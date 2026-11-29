@@ -20,7 +20,8 @@ def test_database_forces_studio_publish_off_and_cascades_revocation():
     assert text.startswith("BEGIN;")
     assert text.rstrip().endswith("COMMIT;")
     assert "NEW.can_publish := FALSE" in text
-    assert "AFTER UPDATE OF can_view, can_edit, can_create OR DELETE ON studio_clients" in text
+    assert "AFTER UPDATE OF can_view, can_edit, can_create ON studio_clients" in text
+    assert "BEFORE DELETE ON studio_clients" in text
     assert "active=FALSE" in text
     assert "can_view=FALSE" in text
     assert "can_edit=FALSE" in text

@@ -86,7 +86,13 @@ $$;
 
 DROP TRIGGER IF EXISTS trg_sync_label_permissions_from_studio_client ON studio_clients;
 CREATE TRIGGER trg_sync_label_permissions_from_studio_client
-AFTER UPDATE OF can_view, can_edit, can_create OR DELETE ON studio_clients
+AFTER UPDATE OF can_view, can_edit, can_create ON studio_clients
+FOR EACH ROW EXECUTE FUNCTION sync_label_permissions_from_studio_client();
+
+-- La disattivazione delle etichette verifica il collegamento ancora presente.
+DROP TRIGGER IF EXISTS trg_revoke_label_permissions_before_studio_delete ON studio_clients;
+CREATE TRIGGER trg_revoke_label_permissions_before_studio_delete
+BEFORE DELETE ON studio_clients
 FOR EACH ROW EXECUTE FUNCTION sync_label_permissions_from_studio_client();
 
 -- Gli account studio creati da nuovi flussi non sono considerati verificati automaticamente.
