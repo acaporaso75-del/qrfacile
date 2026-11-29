@@ -4,7 +4,26 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+from starlette.requests import Request
+
+from qrfacile_app import auth_routes, compliance_ui, legal_pages
+
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize(("path", "render", "title"), [
+    ("/cookies", legal_pages.cookies, "Cookie Policy"),
+    ("/support", legal_pages.support, "Supporto e assistenza"),
+    ("/ai-policy", compliance_ui.ai_policy, "Trasparenza e utilizzo dell’intelligenza artificiale"),
+    ("/login", auth_routes.login_get, "Accedi a QRFACILE"),
+    ("/forgot-password", auth_routes.forgot_password_get, "Recupero password"),
+])
+def test_public_page_renders_one_primary_heading(path, render, title):
+    request = Request({"type": "http", "method": "GET", "path": path, "headers": [], "query_string": b""})
+    html = render(request).body.decode("utf-8")
+    headings = re.findall(r"<h1\b[^>]*>(.*?)</h1>", html, re.IGNORECASE | re.DOTALL)
+    assert [h.strip() for h in headings] == [title]
 
 
 def _ratio(fg: str, bg: str) -> float:

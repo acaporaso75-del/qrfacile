@@ -215,7 +215,7 @@ def _forgot_password_body(msg: str = "", err: str = "") -> str:
     return f"""
     <section style="max-width:760px;margin:34px auto 0;padding:0 20px">
       <div class="card" style="padding:28px">
-        <div class="h1">Recupero password</div>
+        <h1 class="h1">Recupero password</h1>
         <div class="p" style="margin-top:10px;line-height:1.6">
           Inserisci l'email del tuo account QRFACILE. Se l'account esiste, riceverai un link valido per 60 minuti.
         </div>
@@ -502,9 +502,9 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
 
           <div style="padding:42px 42px 38px">
             <div style="text-align:left">
-              <div class="h1" style="margin:0;font-size:36px;letter-spacing:-.8px">
+              <h1 class="h1" style="margin:0;font-size:36px;letter-spacing:-.8px">
                 Accedi a QRFACILE
-              </div>
+              </h1>
 
               <div class="p" style="font-size:16px;margin-top:12px;line-height:1.6">
                 Gestisci etichette digitali vino, QR code, lotti, crediti ed esportazioni

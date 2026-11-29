@@ -486,7 +486,7 @@ def cookies(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Cookie</div>
-        <div class="legalTitle">Cookie Policy</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Cookie Policy</h1>
         <div class="legalSub">
           Informativa sull’utilizzo di cookie e strumenti tecnici nella piattaforma QRFACILE.
         </div>
@@ -892,7 +892,7 @@ def support(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Supporto</div>
-        <div class="legalTitle">Supporto e assistenza</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Supporto e assistenza</h1>
         <div class="legalSub">
           Canali e modalità di supporto per cantine, studi grafici e utenti della piattaforma QRFACILE.
         </div>

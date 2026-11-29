@@ -24,7 +24,7 @@ def ai_policy(request: Request):
     body = f"""
     <section style="max-width:980px;margin:0 auto">
       <div class="card">
-        <div class="h1">Trasparenza e utilizzo dell’intelligenza artificiale</div>
+        <h1 class="h1">Trasparenza e utilizzo dell’intelligenza artificiale</h1>
         <div class="p">Versione {AI_POLICY_VERSION}</div>
       </div>
       <div class="card" style="margin-top:14px">
