@@ -31,13 +31,16 @@ DECLARE
     kept_fingerprint TEXT;
     uniqueness_exists BOOLEAN;
 BEGIN
-    SELECT EXISTS (
-        SELECT 1
-          FROM pg_constraint
-         WHERE conname = 'uq_qr_wines_qr_item_id'
-           AND conrelid = 'public.qr_wines'::regclass
-           AND contype = 'u'
-    ) INTO uniqueness_exists;
+    SELECT c.contype = 'u' AND c.conkey = ARRAY[a.attnum]
+      INTO uniqueness_exists
+      FROM pg_constraint c
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attname = 'qr_item_id' AND NOT a.attisdropped
+     WHERE c.conname = 'uq_qr_wines_qr_item_id'
+       AND c.conrelid = 'public.qr_wines'::regclass;
+
+    IF FOUND AND uniqueness_exists IS NOT TRUE THEN
+        RAISE EXCEPTION 'uq_qr_wines_qr_item_id must be UNIQUE (qr_item_id)';
+    END IF;
 
     IF uniqueness_exists THEN
         IF EXISTS (
@@ -198,10 +201,12 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1
-          FROM pg_constraint
-         WHERE conname = 'uq_qr_wines_qr_item_id'
-           AND conrelid = 'public.qr_wines'::regclass
-           AND contype = 'u'
+          FROM pg_constraint c
+          JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attname = 'qr_item_id' AND NOT a.attisdropped
+         WHERE c.conname = 'uq_qr_wines_qr_item_id'
+           AND c.conrelid = 'public.qr_wines'::regclass
+           AND c.contype = 'u'
+           AND c.conkey = ARRAY[a.attnum]
     ) THEN
         RAISE EXCEPTION 'uq_qr_wines_qr_item_id was not created';
     END IF;

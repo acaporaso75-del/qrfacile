@@ -78,6 +78,33 @@ def test_backup_verification_rejects_checksum_mismatch_and_path_escape(tmp_path)
         check_release_preflight._verified_backup_files(backup)
 
 
+@pytest.mark.parametrize("names", [
+    ("database.dump", "./database.dump", "filesystem.tar"),
+    ("a.dump", "b.dump"),
+    ("a.tar.gz", "b.tar"),
+])
+def test_backup_requires_distinct_database_and_filesystem_artifacts(tmp_path, names):
+    digest = hashlib.sha256(b"fixture").hexdigest()
+    for name in names:
+        (tmp_path / name).write_bytes(b"fixture")
+    (tmp_path / "SHA256SUMS").write_text(
+        "".join(f"{digest}  {name}\n" for name in names), encoding="utf-8"
+    )
+    with pytest.raises(ValueError):
+        check_release_preflight._verified_backup_files(tmp_path)
+
+
+def test_backup_accepts_timestamped_artifacts_and_additional_checksums(tmp_path):
+    names = ("20261129_staging_database.dump", "20261129_staging_filesystem.tar.gz", "inventory.txt")
+    manifest = []
+    for name in names:
+        content = name.encode()
+        (tmp_path / name).write_bytes(content)
+        manifest.append(f"{hashlib.sha256(content).hexdigest()}  {name}")
+    (tmp_path / "SHA256SUMS").write_text("\n".join(manifest), encoding="utf-8")
+    check_release_preflight._verified_backup_files(tmp_path)
+
+
 def test_preflight_rejects_stale_or_future_dated_backup(tmp_path):
     runtime_root = tmp_path / "runtime"
     candidate = tmp_path / "candidate"

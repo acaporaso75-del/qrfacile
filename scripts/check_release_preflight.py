@@ -71,11 +71,14 @@ def _origin(value: str) -> str:
     return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
 
 
-def _verified_backup_files(path: Path) -> int:
+def _verified_backup_files(path: Path) -> None:
     manifest = path / "SHA256SUMS"
     if not manifest.is_file():
         raise ValueError("manifest assente")
-    entries = 0
+    root = path.resolve()
+    seen = set()
+    has_dump = False
+    has_archive = False
     for raw_line in manifest.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line:
@@ -84,17 +87,24 @@ def _verified_backup_files(path: Path) -> int:
         if not match:
             raise ValueError("manifest non valido")
         expected, relative = match.groups()
-        item = (path / relative).resolve(strict=False)
-        if path.resolve() not in item.parents or not item.is_file() or item.is_symlink():
+        item = root / relative
+        if root not in item.parents or Path(relative).is_absolute() or item.resolve() != item or not item.is_file():
             raise ValueError("percorso backup non valido")
+        stat = item.stat()
+        identity = (stat.st_dev, stat.st_ino)
+        if identity in seen:
+            raise ValueError("artefatto backup ripetuto")
+        seen.add(identity)
         digest = hashlib.sha256()
         with item.open("rb") as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
         if digest.hexdigest().lower() != expected.lower():
             raise ValueError("checksum non valido")
-        entries += 1
-    return entries
+        has_dump |= item.name.endswith(".dump")
+        has_archive |= item.name.endswith((".tar", ".tar.gz", ".tgz"))
+    if not (has_dump and has_archive):
+        raise ValueError("dump PostgreSQL o archivio filesystem assente")
 
 
 def _backup_age_seconds(path: Path) -> float | None:
@@ -200,9 +210,8 @@ def evaluate_preflight(
         errors.append("backup pre-deploy non disponibile")
     else:
         try:
-            if _verified_backup_files(backup_path) < 2:
-                errors.append("backup pre-deploy incompleto o non verificabile")
-            elif (
+            _verified_backup_files(backup_path)
+            if (
                 backup_age_seconds is None
                 or backup_age_seconds < -300
                 or backup_age_seconds > max_backup_age_seconds
