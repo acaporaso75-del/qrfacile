@@ -215,9 +215,9 @@ def register_studio_get(err: str = "", msg: str = "", invite: str = "", next: st
                 </label>
               </fieldset>
 
-              <div class="h1" style="margin-top:14px;font-size:36px;letter-spacing:-.8px">
+              <h1 class="h1" style="margin:14px 0 0;font-size:36px;font-weight:inherit;letter-spacing:-.8px">
                 Registrazione Studio
-              </div>
+              </h1>
 
               <div class="p" style="font-size:16px;margin-top:10px;line-height:1.6">
                 Crea il profilo dello studio grafico per collaborare con le cantine,

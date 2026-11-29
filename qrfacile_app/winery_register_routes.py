@@ -244,9 +244,9 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                 Account Cantina
               </div>
 
-              <div class="h1" style="margin-top:14px;font-size:36px;letter-spacing:-.8px">
+              <h1 class="h1" style="margin:14px 0 0;font-size:36px;font-weight:inherit;letter-spacing:-.8px">
                 Registrazione Cantina
-              </div>
+              </h1>
 
               <div class="p" style="font-size:16px;margin-top:10px;line-height:1.6">
                 Bastano email, password e nome della cantina: in un minuto hai
