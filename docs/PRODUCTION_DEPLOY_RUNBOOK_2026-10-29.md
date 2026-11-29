@@ -105,9 +105,17 @@ lo smoke test di produzione dopo il rilascio.
 
 ## Migrazioni
 
-Applicare, sotto il ruolo applicativo e nell’ordine registrato in `PRODUCTION_RELEASE_GATE_2026-10-29.md`, esclusivamente le migrazioni non ancora presenti nel database effettivo.
+Dalla radice del checkout candidato, con l’ambiente Python del progetto, stampare la sequenza richiesta dal preflight:
 
-Prima di attivare il codice di prenotazione della capture, applicare anche `sql/2026_paypal_capture_reservation.sql` e verificare la presenza della colonna nullable `orders.paypal_capture_requested_at`. Gli ordini preesistenti mantengono il valore NULL. Un ritorno con capture prenotata interroga lo stato PayPal. Se manca la conferma, riconciliare con il provider prima di un nuovo pagamento.
+```bash
+python -c "from scripts.check_release_preflight import REQUIRED_MIGRATIONS; print(*REQUIRED_MIGRATIONS, sep='\n')"
+```
+
+Confrontare questa sequenza con lo schema del database QRFACILE e con le migrazioni già applicate. Provare le migrazioni mancanti, nello stesso ordine e sotto il ruolo applicativo, sul restore isolato del backup previsto per il rilascio. Registrare lo SHA, l’identità del backup e gli esiti. Nella finestra di produzione approvata applicare soltanto le migrazioni mancanti, nello stesso ordine.
+
+Per `sql/2026_paypal_capture_reservation.sql`, verificare la colonna nullable `orders.paypal_capture_requested_at`. Gli ordini preesistenti mantengono il valore NULL. Un ritorno con capture prenotata interroga lo stato PayPal. Se manca la conferma, riconciliare con il provider prima di un nuovo pagamento.
+
+Per `sql/2026_order_invoice_handoff.sql`, verificare in `orders` le colonne `invoice_handoff_sent_at`, `invoice_handoff_attempts` e `invoice_handoff_last_error`. Alla prima applicazione, per un ordine preesistente i valori attesi sono rispettivamente NULL, 0 e NULL.
 
 Regole:
 
@@ -118,7 +126,7 @@ Regole:
 - acquisire conteggi e schema prima e dopo;
 - non cancellare backup o directory di quarantena durante la finestra di osservazione.
 
-La migrazione è stata provata due volte su restore, ma deve essere rivalidata contro un backup acquisito immediatamente prima del deploy se i dati produttivi sono cambiati.
+Il verbale `PRODUCTION_RELEASE_GATE_2026-10-29.md` documenta le 19 migrazioni provate sul backup del 29 ottobre. La prenotazione della capture e la consegna dei documenti richiedono evidenze per il candidato e il backup del nuovo rilascio.
 
 ## Attivazione applicazione
 
