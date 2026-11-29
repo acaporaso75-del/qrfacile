@@ -162,7 +162,11 @@ def test_customer_pages_have_no_inline_fixed_column_grids():
             tag = source[source.rfind("<", 0, match.start()):match.end()]
             classes = re.search(r'class="([^"]+)"', tag)
             collapses = classes and any(
-                re.search(rf"\.{re.escape(name)}\s*\{{+\s*grid-template-columns:\s*1fr\s*!important", source)
+                re.search(
+                    rf"\.{re.escape(name)}\s*\{{+\s*grid-template-columns:\s*"
+                    r"(?:1fr|minmax\(\s*0\s*,\s*1fr\s*\))\s*!important",
+                    source,
+                )
                 for name in classes.group(1).split()
             )
             if not collapses:
