@@ -10,7 +10,9 @@ from qrfacile_app import seo_ui
 from qrfacile_app.admin_home_ui import _load_revenue_kpi
 from qrfacile_app.legal_core import REQUIRED_LEGAL_DOCUMENTS, record_registration_acceptances
 from qrfacile_app.legal_pages import privacy, terms
+from qrfacile_app.studio_register_routes import register_studio_get
 from qrfacile_app.ui_shell import page_public
+from qrfacile_app.winery_register_routes import register_winery_get
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,6 +130,15 @@ def test_registration_fails_closed_when_legal_catalogue_is_missing():
     cursor = _LegalCursor(documents_present=False)
     with pytest.raises(RuntimeError, match="Documento legale obbligatorio non attivo"):
         record_registration_acceptances(cursor, user_id=42, request=_request())
+
+
+def test_registration_forms_show_the_versions_recorded_on_acceptance(monkeypatch):
+    monkeypatch.setitem(REQUIRED_LEGAL_DOCUMENTS, "terms", "2027-01-31")
+    monkeypatch.setitem(REQUIRED_LEGAL_DOCUMENTS, "privacy", "2027-02-03")
+    for response in (register_winery_get(_request()), register_studio_get()):
+        html = response.body.decode()
+        assert "Termini di servizio</a> (versione 31/01/2027)" in html
+        assert "informativa privacy</a> (versione 03/02/2027)" in html
 
 
 def test_registration_forms_require_terms_and_privacy_acknowledgement():

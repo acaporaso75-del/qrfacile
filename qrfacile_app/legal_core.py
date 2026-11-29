@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 
 from fastapi import Request
 
@@ -9,6 +10,10 @@ REQUIRED_LEGAL_DOCUMENTS = {
     "terms": "2026-10-29",
     "privacy": "2026-10-25",
 }
+
+
+def registration_version_label(document_key: str) -> str:
+    return date.fromisoformat(REQUIRED_LEGAL_DOCUMENTS[document_key]).strftime("%d/%m/%Y")
 
 
 def client_ip(request: Request) -> str | None:

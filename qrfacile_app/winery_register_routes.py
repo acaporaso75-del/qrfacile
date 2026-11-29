@@ -7,7 +7,7 @@ from psycopg.rows import dict_row
 from passlib.hash import pbkdf2_sha256
 
 from qrfacile_app.db import pg
-from qrfacile_app.legal_core import record_registration_acceptances
+from qrfacile_app.legal_core import record_registration_acceptances, registration_version_label
 from qrfacile_app.fiscal_profile import normalized_italian_fiscal_profile
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
 from qrfacile_app.services.email_verification import create_verification
@@ -288,11 +288,11 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                 <legend style="font-weight:800;padding:0 6px">Condizioni e privacy</legend>
                 <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45">
                   <input type="checkbox" name="terms_accepted" value="yes" required style="margin-top:4px">
-                  <span>Ho letto e accetto i <a href="/terms" target="_blank" rel="noopener">Termini di servizio</a> (versione 25/10/2026).</span>
+                  <span>Ho letto e accetto i <a href="/terms" target="_blank" rel="noopener">Termini di servizio</a> (versione {registration_version_label("terms")}).</span>
                 </label>
                 <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45;margin-top:10px">
                   <input type="checkbox" name="privacy_acknowledged" value="yes" required style="margin-top:4px">
-                  <span>Dichiaro di aver letto l’<a href="/privacy" target="_blank" rel="noopener">informativa privacy</a> (versione 25/10/2026). Non è un consenso marketing.</span>
+                  <span>Dichiaro di aver letto l’<a href="/privacy" target="_blank" rel="noopener">informativa privacy</a> (versione {registration_version_label("privacy")}). Non è un consenso marketing.</span>
                 </label>
               </fieldset>
 
