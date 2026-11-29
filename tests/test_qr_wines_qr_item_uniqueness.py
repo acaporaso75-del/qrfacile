@@ -45,9 +45,12 @@ def test_migration_adds_uniqueness_and_writes_duplicate_audit_event():
 
 
 def test_wine_creation_handles_only_the_expected_unique_violation():
+    from psycopg.errors import UniqueViolation
+    from qrfacile_app import premium_ui
+
     text = (ROOT / "qrfacile_app" / "premium_ui.py").read_text(encoding="utf-8")
 
-    assert "from psycopg.errors import UniqueViolation" in text
+    assert premium_ui.UniqueViolation is UniqueViolation
     assert 'QR_WINES_QR_ITEM_UNIQUE_CONSTRAINT = "uq_qr_wines_qr_item_id"' in text
     assert "except UniqueViolation as exc:" in text
     assert "exc.diag.constraint_name == QR_WINES_QR_ITEM_UNIQUE_CONSTRAINT" in text
