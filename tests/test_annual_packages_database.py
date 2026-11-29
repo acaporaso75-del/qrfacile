@@ -76,3 +76,60 @@ def test_concurrent_spend_cannot_overdraw(annual_database):
         results = list(pool.map(lambda _: spend(), range(2)))
     assert sorted(results) == ["insufficient", "ok"]
     assert conn.execute("SELECT balance FROM credit_balance WHERE user_id=1").fetchone()[0] == 0
+
+
+def test_annual_spend_uses_earliest_expiry_and_preserves_legacy_units(annual_database):
+    conn, _, _ = annual_database
+    conn.execute("""
+        INSERT INTO credit_ledger(user_id,credit_type,delta,reason,created_at,expires_at)
+        VALUES (1,'wine',2,'legacy',1,NULL),
+               (1,'wine',4,'annual_purchase',1,extract(epoch FROM now())::bigint + 86400),
+               (1,'wine',2,'annual_purchase',1,extract(epoch FROM now())::bigint + 3600);
+        INSERT INTO credit_ledger(user_id,credit_type,delta,created_at) VALUES (1,'wine',-3,1);
+    """)
+    assert conn.execute("SELECT annual_used FROM credit_ledger WHERE expires_at IS NOT NULL ORDER BY expires_at").fetchall() == [(2,), (1,)]
+    conn.execute("UPDATE credit_ledger SET expires_at=2 WHERE expires_at IS NOT NULL")
+    assert conn.execute("SELECT balance FROM credit_balance WHERE user_id=1").fetchone() == (2,)
+
+
+def test_two_new_wines_share_last_unit_without_leaving_an_orphan(annual_database, monkeypatch):
+    from qrfacile_app import premium_ui
+
+    conn, url, schema = annual_database
+    conn.execute("""
+        CREATE TABLE wineries(id bigint PRIMARY KEY,name text,owner_user_id bigint);
+        INSERT INTO wineries VALUES (9,'Cantina test',1);
+        CREATE TABLE wines_master(id bigint PRIMARY KEY,name text,winery_id bigint);
+        INSERT INTO wines_master VALUES (7,'Vino test',9);
+        CREATE TABLE subscriptions(user_id bigint,winery_id bigint,status text,plan text,expires_at bigint);
+        CREATE TABLE qr_items(id bigserial PRIMARY KEY,owner_user_id bigint,winery_id bigint,qr_type text,
+               status text,slug text,title text,has_back int,public_path text,payload jsonb,created_at bigint,updated_at bigint);
+        CREATE TABLE qr_wines(id bigserial PRIMARY KEY,qr_item_id bigint REFERENCES qr_items(id),
+               winery_id bigint,wine_name text,expires_at bigint,created_at bigint,updated_at bigint);
+        INSERT INTO credit_ledger(user_id,credit_type,delta,created_at,expires_at)
+        VALUES (1,'wine',1,1,extract(epoch FROM now())::bigint + 3600);
+    """)
+    monkeypatch.setattr(premium_ui, "pg", lambda: psycopg.connect(url, options=f"-csearch_path={schema}"))
+    monkeypatch.setattr(premium_ui, "require_csrf_or_same_origin", lambda request: None)
+    monkeypatch.setattr(premium_ui, "require_any_role", lambda *args, **kwargs: {"id": 1, "role": "winery"})
+    columns = {r[0] for r in conn.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name='qr_wines'", (schema,)
+    )}
+    monkeypatch.setattr(premium_ui, "_columns", lambda cur, table: columns)
+    barrier = Barrier(2)
+    def slug():
+        barrier.wait(timeout=10)  # Both requests have seen the last available unit.
+        return uuid4().hex
+    monkeypatch.setattr(premium_ui, "new_slug", slug)
+
+    def create(lot):
+        return premium_ui.new_wine_post(None, 9, 7, "", "", lot, "750", "", 10, "self", "")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(create, ["lot-a", "lot-b"]))
+    assert [r.status_code for r in responses] == [303, 303]
+    locations = [r.headers["location"] for r in responses]
+    assert sum(url.startswith("/app/wine/") for url in locations) == 1
+    assert sum(url.startswith("/app/billing?err=") for url in locations) == 1
+    assert conn.execute("""SELECT (SELECT count(*) FROM qr_items), (SELECT count(*) FROM qr_wines),
+                            (SELECT count(*) FROM credit_ledger WHERE delta < 0),
+                            (SELECT balance FROM credit_balance WHERE user_id=1)""").fetchone() == (1, 1, 1, 0)
