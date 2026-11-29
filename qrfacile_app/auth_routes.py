@@ -669,7 +669,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
           }
 
           .login-grid {
-            grid-template-columns: 1fr !important;
+            grid-template-columns: minmax(0, 1fr) !important;
           }
 
           .login-grid aside {
@@ -688,6 +688,10 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
         }
 
         @media (max-width: 520px) {
+          .login-grid form > div {
+            grid-template-columns: minmax(0, 1fr);
+          }
+
           .login-register-grid a {
             white-space:normal !important;
           }
