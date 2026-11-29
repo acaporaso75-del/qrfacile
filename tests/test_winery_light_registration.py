@@ -80,8 +80,8 @@ def _post(monkeypatch, **overrides):
         billing_cap="",
         province="",
         billing_country="IT",
-        terms_accepted="yes",
-        privacy_acknowledged="yes",
+        terms_accepted=reg.REQUIRED_LEGAL_DOCUMENTS["terms"],
+        privacy_acknowledged=reg.REQUIRED_LEGAL_DOCUMENTS["privacy"],
         invite="",
         next="",
     )

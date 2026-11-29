@@ -7,7 +7,7 @@ from psycopg.rows import dict_row
 from passlib.hash import pbkdf2_sha256
 
 from qrfacile_app.db import pg
-from qrfacile_app.legal_core import record_registration_acceptances, registration_version_label
+from qrfacile_app.legal_core import REQUIRED_LEGAL_DOCUMENTS, record_registration_acceptances, registration_version_label
 from qrfacile_app.fiscal_profile import normalized_italian_fiscal_profile
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
 from qrfacile_app.services.email_verification import create_verification
@@ -287,11 +287,11 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
               <fieldset style="margin-top:18px;padding:16px;border:1px solid rgba(15,23,42,.14);border-radius:14px">
                 <legend style="font-weight:800;padding:0 6px">Condizioni e privacy</legend>
                 <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45">
-                  <input type="checkbox" name="terms_accepted" value="yes" required style="margin-top:4px">
+                  <input type="checkbox" name="terms_accepted" value="{REQUIRED_LEGAL_DOCUMENTS['terms']}" required style="margin-top:4px">
                   <span>Ho letto e accetto i <a href="/terms" target="_blank" rel="noopener">Termini di servizio</a> (versione {registration_version_label("terms")}).</span>
                 </label>
                 <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45;margin-top:10px">
-                  <input type="checkbox" name="privacy_acknowledged" value="yes" required style="margin-top:4px">
+                  <input type="checkbox" name="privacy_acknowledged" value="{REQUIRED_LEGAL_DOCUMENTS['privacy']}" required style="margin-top:4px">
                   <span>Dichiaro di aver letto l’<a href="/privacy" target="_blank" rel="noopener">informativa privacy</a> (versione {registration_version_label("privacy")}). Non è un consenso marketing.</span>
                 </label>
               </fieldset>
@@ -520,9 +520,15 @@ def register_winery_post(
     if password != (password_confirm or ""):
         return RedirectResponse("/register-winery?err=Le%20password%20non%20coincidono", status_code=303)
 
-    if terms_accepted != "yes" or privacy_acknowledged != "yes":
+    if not terms_accepted or not privacy_acknowledged:
         return RedirectResponse(
             "/register-winery?err=Devi%20accettare%20i%20Termini%20e%20confermare%20la%20Privacy",
+            status_code=303,
+        )
+    if (terms_accepted, privacy_acknowledged) != (REQUIRED_LEGAL_DOCUMENTS["terms"], REQUIRED_LEGAL_DOCUMENTS["privacy"]):
+        message = quote_plus("I documenti sono stati aggiornati. Rileggi le versioni indicate e conferma di nuovo.")
+        return RedirectResponse(
+            f"/register-winery?err={message}&invite={quote_plus(invite)}&next={quote_plus(next)}",
             status_code=303,
         )
 

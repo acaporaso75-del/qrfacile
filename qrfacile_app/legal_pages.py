@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+from qrfacile_app.legal_core import registration_version_label
 from qrfacile_app.ui_shell import page_public
 
 router = APIRouter()
@@ -574,14 +575,14 @@ def terms(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Termini</div>
-        <div class="legalTitle">Termini di servizio</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Termini di servizio</h1>
         <div class="legalSub">
           Condizioni generali di utilizzo della piattaforma QRFACILE.
         </div>
       </div>
 
       <div class="legalNotice">
-        """ + _updated() + """
+        Versione vigente: """ + registration_version_label("terms") + """
       </div>
 
       <div class="legalCard">

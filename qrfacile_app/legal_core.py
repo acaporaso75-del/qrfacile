@@ -7,7 +7,7 @@ from fastapi import Request
 
 
 REQUIRED_LEGAL_DOCUMENTS = {
-    "terms": "2026-10-29",
+    "terms": "2026-11-30",
     "privacy": "2026-10-25",
 }
 
