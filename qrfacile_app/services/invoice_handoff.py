@@ -270,31 +270,66 @@ def send_invoice_handoff(order_id: int, *, force: bool = False) -> str:
             order = cur.fetchone()
             if not order:
                 return "order_not_found"
+            # Older versions recorded ambiguous SMTP failures as smtp_delivery_failed.
+            if order.get("invoice_handoff_last_error") in ("smtp_delivery_uncertain", "smtp_delivery_failed"):
+                return "smtp_delivery_uncertain"
             if order.get("invoice_handoff_sent_at") and not force:
                 conn.commit()
                 return "already_sent"
-            error = ""
             try:
                 if recipients is None:
                     raise InvoiceHandoffError("recipients_not_configured")
                 data = invoice_data(order)
-                sent, error = send_email_message(build_message(data, *recipients))
-                if not sent:
-                    raise InvoiceHandoffError(error or "smtp_delivery_failed")
+                message = build_message(data, *recipients)
             except InvoiceHandoffError as exc:
-                error = str(exc)
+                cur.execute("""UPDATE orders SET invoice_handoff_attempts=invoice_handoff_attempts+1,
+                               invoice_handoff_last_error=%s WHERE id=%s""", (str(exc), order_id))
+                conn.commit()
+                return str(exc)
+            # Commit the attempt before contacting SMTP. On process loss, it stays uncertain.
+            cur.execute("""UPDATE orders SET invoice_handoff_attempts=invoice_handoff_attempts+1,
+                           invoice_handoff_last_error='smtp_delivery_uncertain' WHERE id=%s
+                           RETURNING invoice_handoff_attempts""", (order_id,))
+            attempt = cur.fetchone()["invoice_handoff_attempts"]
+            conn.commit()
+            # Serialize reconciliation with the actual send, and fence a superseded attempt.
+            cur.execute("""SELECT id FROM orders WHERE id=%s AND invoice_handoff_attempts=%s
+                           AND invoice_handoff_last_error='smtp_delivery_uncertain' FOR UPDATE""",
+                        (order_id, attempt))
+            if not cur.fetchone():
+                return "attempt_superseded"
+            sent, error = send_email_message(message, distinguish_uncertain=True)
+            stored_error = "smtp_not_delivered" if error == "smtp_delivery_failed" else error
             cur.execute(
                 """
                 UPDATE orders
-                SET invoice_handoff_attempts = COALESCE(invoice_handoff_attempts, 0) + 1,
-                    invoice_handoff_sent_at = CASE WHEN %s THEN now() ELSE invoice_handoff_sent_at END,
+                SET invoice_handoff_sent_at = CASE WHEN %s THEN now() ELSE invoice_handoff_sent_at END,
                     invoice_handoff_last_error = %s
                 WHERE id = %s
                 """,
-                (not error, error or None, int(order_id)),
+                (sent, None if sent else stored_error or "smtp_delivery_uncertain", int(order_id)),
             )
         conn.commit()
-    return "sent" if not error else error
+    return "sent" if sent else error or "smtp_delivery_uncertain"
+
+
+def reconcile_invoice_handoff(order_id: int, attempt: int, delivered: bool, admin_id: int) -> bool:
+    with pg() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE orders SET
+                           invoice_handoff_sent_at=CASE WHEN %s THEN now() ELSE invoice_handoff_sent_at END,
+                           invoice_handoff_last_error=%s
+                           WHERE id=%s AND invoice_handoff_attempts=%s
+                           AND invoice_handoff_last_error IN ('smtp_delivery_uncertain','smtp_delivery_failed') RETURNING id""",
+                        (delivered, None if delivered else "confirmed_not_delivered", order_id, attempt))
+            if not cur.fetchone():
+                return False
+            cur.execute("""INSERT INTO audit_log (user_id,role,action,entity_type,entity_id,meta,created_at)
+                           VALUES (%s,'admin','invoice_handoff_reconciled','orders',%s,
+                           jsonb_build_object('attempt',%s::integer,'delivered',%s::boolean),now())""",
+                        (admin_id, order_id, attempt, delivered))
+        conn.commit()
+    return True
 
 
 def handoff_after_payment(order_id: int | None) -> str:

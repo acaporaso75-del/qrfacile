@@ -141,3 +141,5 @@ def test_email_is_not_resent_after_sending_started(monkeypatch):
     monkeypatch.setattr(te, "_sleep", lambda s: pytest.fail("no retry after sending started"))
     assert te.send_email_message(_message()) == (False, "smtp_delivery_failed")
     assert attempts == ["connect"]
+    assert te.send_email_message(_message(), distinguish_uncertain=True) == (False, "smtp_delivery_uncertain")
+    assert attempts == ["connect", "connect"]

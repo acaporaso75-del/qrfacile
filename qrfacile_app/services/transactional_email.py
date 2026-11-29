@@ -46,7 +46,7 @@ _sleep = time.sleep
 _RETRY_DELAYS = (1.0, 3.0)
 
 
-def send_email_message(message: EmailMessage) -> tuple[bool, str]:
+def send_email_message(message: EmailMessage, *, distinguish_uncertain: bool = False) -> tuple[bool, str]:
     config = load_smtp_config()
     if config is None:
         return False, "smtp_not_configured"
@@ -65,26 +65,30 @@ def send_email_message(message: EmailMessage) -> tuple[bool, str]:
                 with smtplib.SMTP_SSL(config.host, config.port, timeout=25, context=context) as client:
                     client.login(config.username, config.password)
                     sending = True
-                    client.send_message(message)
+                    refused = client.send_message(message)
             else:
                 with smtplib.SMTP(config.host, config.port, timeout=25) as client:
                     client.starttls(context=context)
                     client.login(config.username, config.password)
                     sending = True
-                    client.send_message(message)
+                    refused = client.send_message(message)
+            if refused and distinguish_uncertain:
+                return False, "smtp_delivery_uncertain"
             return True, ""
         except smtplib.SMTPRecipientsRefused:
             return False, "smtp_recipient_refused"
+        except (smtplib.SMTPSenderRefused, smtplib.SMTPDataError):
+            return False, "smtp_delivery_failed"
         except ssl.SSLCertVerificationError:
             return False, "smtp_delivery_failed"
         except (socket.gaierror, ConnectionRefusedError, TimeoutError, OSError) as exc:
             # Only connection problems before sending (e.g. intermittent DNS) are retried:
             # a message that may have left is never sent twice.
             if sending or isinstance(exc, smtplib.SMTPException) or attempt == len(_RETRY_DELAYS):
-                return False, "smtp_delivery_failed"
+                return False, "smtp_delivery_uncertain" if sending and distinguish_uncertain else "smtp_delivery_failed"
             _sleep(_RETRY_DELAYS[attempt])
         except Exception:
-            return False, "smtp_delivery_failed"
+            return False, "smtp_delivery_uncertain" if sending and distinguish_uncertain else "smtp_delivery_failed"
     return False, "smtp_delivery_failed"
 
 

@@ -152,7 +152,7 @@ def _cancel_failed_order(order_id: int) -> None:
         with pg() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "UPDATE orders SET status='cancelled' WHERE id=%s AND status='pending'",
+                    "UPDATE orders SET status='cancelled' WHERE id=%s AND status='pending' AND paypal_capture_requested_at IS NULL",
                     (int(order_id),),
                 )
                 conn.commit()
@@ -172,7 +172,7 @@ def _checkout_error(order_id: int, exc: Exception) -> RedirectResponse:
 
 def _capture_error(order_id: int, exc: Exception) -> RedirectResponse:
     logger.warning("Conferma PayPal fallita per ordine %s: %s", order_id, type(exc).__name__)
-    message = "Non è stato possibile confermare il pagamento. Nessun credito è stato caricato; riprova o contatta l'assistenza."
+    message = "Conferma del pagamento in attesa. Riapri il ritorno PayPal per verificarne lo stato o contatta l'assistenza."
     return RedirectResponse(
         f"/app/billing?err={quote_plus(message)}",
         status_code=303,
@@ -759,6 +759,7 @@ def paypal_return(
                     WHERE id=%s
                       AND user_id=%s
                     LIMIT 1
+                    FOR UPDATE
                     """,
                     (int(order_id), uid),
                 )
@@ -772,6 +773,7 @@ def paypal_return(
                     WHERE paypal_order_id=%s
                       AND user_id=%s
                     LIMIT 1
+                    FOR UPDATE
                     """,
                     (paypal_order_id, uid),
                 )
@@ -796,19 +798,26 @@ def paypal_return(
 
             if order.get('payment_environment') not in (None, 'unknown', PAYPAL_MODE):
                 raise HTTPException(409, 'Ambiente del pagamento diverso da quello corrente')
+            if order["status"] != "pending":
+                raise HTTPException(409, "Ordine non più pagabile")
             load_order_product(order)
+            try:
+                token_api = _paypal_token()
+            except (HTTPException, requests.RequestException, RuntimeError, ValueError) as exc:
+                return _capture_error(int(order["id"]), exc)
+            reconcile = order.get("paypal_capture_requested_at") is not None
+            if not reconcile:
+                cur.execute("UPDATE orders SET paypal_capture_requested_at=now() WHERE id=%s", (order["id"],))
+            conn.commit()
 
     try:
-        token_api = _paypal_token()
-        r = _paypal_post(
-            f"{PAYPAL_BASE}/v2/checkout/orders/{paypal_order_id}/capture",
-            headers={
-                "Authorization": f"Bearer {token_api}",
-                "Content-Type": "application/json",
-                "PayPal-Request-Id": f"qrfacile-capture-{int(order['id'])}",
-            },
-            timeout=30,
-        )
+        endpoint = f"{PAYPAL_BASE}/v2/checkout/orders/{paypal_order_id}"
+        headers = {"Authorization": f"Bearer {token_api}"}
+        if reconcile:
+            r = requests.get(endpoint, headers=headers, timeout=30)
+        else:
+            headers.update({"Content-Type": "application/json", "PayPal-Request-Id": f"qrfacile-capture-{int(order['id'])}"})
+            r = _paypal_post(endpoint + "/capture", headers=headers, timeout=30)
         if r.status_code >= 400:
             raise RuntimeError("Capture PayPal non disponibile")
         capture_data = r.json()
@@ -819,6 +828,14 @@ def paypal_return(
             raise RuntimeError("Pagamento PayPal non completato")
         capture_id = validate_capture(capture_data, order)
     except (HTTPException, RuntimeError, requests.RequestException, ValueError) as exc:
+        # No capture was dispatched on a definite connection failure. A later
+        # return may reserve it again; ambiguous failures remain reserved.
+        if not reconcile and isinstance(exc, requests.RequestException) and _request_not_sent(exc):
+            with pg() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("""UPDATE orders SET paypal_capture_requested_at=NULL
+                                   WHERE id=%s AND status='pending'""", (order["id"],))
+                conn.commit()
         return _capture_error(int(order["id"]), exc)
 
     with pg() as conn:

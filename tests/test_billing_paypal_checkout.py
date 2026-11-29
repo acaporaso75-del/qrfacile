@@ -433,6 +433,73 @@ def test_studio_annual_purchase_requires_quote_before_db_or_provider(monkeypatch
     assert not state["queries"] and not state["posts"]
 
 
+def test_cancelled_return_never_requests_provider_token_or_capture(monkeypatch):
+    state = _install_checkout_mocks(monkeypatch, _ProviderResponse())
+    state["order"] = {"id": 77, "paypal_order_id": "PP-77", "status": "cancelled"}
+    monkeypatch.setattr(paypal_ui, "_paypal_token", lambda: pytest.fail("provider contacted"))
+    with pytest.raises(HTTPException) as exc:
+        paypal_ui.paypal_return(_request("/paypal/return"), token="PP-77", order_id=77)
+    assert exc.value.status_code == 409 and not state["posts"]
+
+
+@pytest.mark.integration
+def test_reserved_capture_survives_cleanup_and_reconciles_without_second_post(local_test_database_url, monkeypatch):
+    from uuid import uuid4
+    import psycopg
+    from psycopg import sql
+    from psycopg.types.json import Jsonb
+    from qrfacile_app import billing_ui
+    from qrfacile_app.annual_packages import annual_quote
+
+    schema = "capture_test_" + uuid4().hex
+    def connect():
+        return psycopg.connect(local_test_database_url, options=f"-csearch_path={schema}", connect_timeout=5)
+    with psycopg.connect(local_test_database_url, autocommit=True) as owner:
+        owner.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        try:
+            with connect() as conn:
+                conn.execute("""CREATE TABLE orders(id bigint PRIMARY KEY,user_id bigint,status text,
+                    paypal_order_id text, pack text,commercial_snapshot jsonb, amount_cents int,currency text,
+                    payment_environment text,paid_at bigint,created_at bigint,paypal_capture_id text);
+                    CREATE TABLE credit_ledger(user_id bigint,credit_type text,delta int,reason text,
+                    ref_table text,ref_id bigint,created_at bigint,expires_at bigint)""")
+                migration = (ROOT / "sql/2026_paypal_capture_reservation.sql").read_text(encoding="utf-8")
+                conn.execute(migration)
+                conn.execute(migration)
+                conn.execute("""INSERT INTO orders(id,user_id,status,paypal_order_id,pack,commercial_snapshot,
+                    amount_cents,currency,payment_environment,created_at)
+                    VALUES(77,42,'pending','PP-77','annual_start',%s,12078,'EUR','sandbox',1)""",
+                    (Jsonb(annual_quote("annual_start","IT","12345678903")),))
+            calls = []
+            def capture(*args, **kwargs):
+                calls.append("capture")
+                with connect() as concurrent:
+                    concurrent.execute("SET LOCAL lock_timeout='1s'")
+                    billing_ui._cleanup_old_pending_orders(concurrent.cursor(), 42)
+                    assert concurrent.execute("SELECT status,paypal_capture_requested_at IS NOT NULL FROM orders").fetchone() == ("pending", True)
+                raise paypal_ui.requests.ReadTimeout("simulated missing response")
+            def lookup(*args, **kwargs):
+                calls.append("lookup")
+                return _ProviderResponse(payload={"id":"PP-77","status":"COMPLETED","purchase_units":[
+                    {"payments":{"captures":[{"id":"CAP-TEST","status":"COMPLETED",
+                                              "amount":{"currency_code":"EUR","value":"120.78"}}]}}]})
+            monkeypatch.setattr(paypal_ui, "pg", connect)
+            monkeypatch.setattr(paypal_ui, "require_any_role", lambda *a: {"id":42,"role":"winery"})
+            monkeypatch.setattr(paypal_ui, "_paypal_token", lambda: "sandbox-test")
+            monkeypatch.setattr(paypal_ui, "_paypal_post", capture)
+            monkeypatch.setattr(paypal_ui.requests, "get", lookup)
+            request = _request("/paypal/return")
+            assert "err=" in paypal_ui.paypal_return(request, "PP-77", 77).headers["location"]
+            assert "msg=" in paypal_ui.paypal_return(request, "PP-77", 77).headers["location"]
+            assert "msg=" in paypal_ui.paypal_return(request, "PP-77", 77).headers["location"]
+            assert calls == ["capture","lookup"]
+            with connect() as conn:
+                assert conn.execute("SELECT status,paypal_capture_id FROM orders").fetchone() == ("paid","CAP-TEST")
+                assert conn.execute("SELECT delta FROM credit_ledger").fetchall() == [(15,)]
+        finally:
+            owner.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+
 def test_capture_wrong_gross_amount_never_marks_paid_or_grants(monkeypatch):
     from qrfacile_app.annual_packages import annual_quote
     state = _install_checkout_mocks(monkeypatch, _ProviderResponse(payload={

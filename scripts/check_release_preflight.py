@@ -44,6 +44,7 @@ REQUIRED_MIGRATIONS = (
     "2026_production_qr_wines_qr_item_unique.sql",
     "2026_unified_invitations.sql",
     "2026_orders_payment_environment.sql",
+    "2026_paypal_capture_reservation.sql",
     "2026_sell_ready_legal_documents.sql",
     "2026_annual_wine_packages.sql",
     "2026_winery_fiscal_profile.sql",

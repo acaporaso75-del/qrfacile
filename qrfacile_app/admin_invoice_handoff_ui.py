@@ -1,18 +1,19 @@
 """Admin view of paid orders handed over to Danea Easyfatt for invoicing."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
-from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
+from qrfacile_app.csrf_core import csrf_input, require_csrf, require_csrf_or_same_origin
 from qrfacile_app.db import pg
 from qrfacile_app.services.invoice_handoff import (
     InvoiceHandoffError,
     build_easyfatt_xml,
     invoice_data,
     load_recipients,
+    reconcile_invoice_handoff,
     send_invoice_handoff,
 )
 from qrfacile_app.ui_shell import esc, page, pill, top_actions
@@ -29,10 +30,16 @@ _ERRORS = {
     "smtp_not_configured": "SMTP non configurato",
     "smtp_recipient_refused": "Destinatario rifiutato dal server di posta",
     "smtp_delivery_failed": "Invio e-mail non riuscito",
+    "smtp_not_delivered": "Invio e-mail non riuscito",
+    "smtp_delivery_uncertain": "Verificare la consegna presso il server di posta e la fatturazione",
+    "confirmed_not_delivered": "Mancata consegna verificata",
+    "attempt_superseded": "Tentativo già gestito",
 }
 
 
 def _status(order: dict) -> str:
+    if order.get("invoice_handoff_last_error") in ("smtp_delivery_uncertain", "smtp_delivery_failed"):
+        return pill("Consegna da verificare", "warn")
     if order.get("invoice_handoff_sent_at"):
         return pill("Inviato a fatturazione", "green")
     if order.get("invoice_handoff_last_error"):
@@ -51,7 +58,9 @@ def invoice_handoff_page(request: Request, msg: str = "", err: str = ""):
                 SELECT to_jsonb(o) AS o
                 FROM orders o
                 WHERE o.status='paid'
-                ORDER BY o.paid_at DESC NULLS LAST, o.id DESC
+                ORDER BY COALESCE(to_jsonb(o)->>'invoice_handoff_last_error'
+                                  IN ('smtp_delivery_uncertain','smtp_delivery_failed'), false) DESC,
+                         o.paid_at DESC NULLS LAST, o.id DESC
                 LIMIT 100
                 """
             )
@@ -89,6 +98,14 @@ def invoice_handoff_page(request: Request, msg: str = "", err: str = ""):
             if data
             else ""
         )
+        if error in ("smtp_delivery_uncertain", "smtp_delivery_failed"):
+            resend = f"""
+            <form method="post" action="/admin/invoices/{order_id}/reconcile">
+              {token}<input type="hidden" name="attempt" value="{int(order['invoice_handoff_attempts'])}">
+              <p>Verifica prima l’esito dell’invio con la fatturazione.</p>
+              <button class="btn" name="result" value="delivered">Conferma consegna</button>
+              <button class="btn" name="result" value="not_delivered">Conferma mancata consegna</button>
+            </form>"""
         cards.append(
             f"""
             <article class="card" style="margin-top:12px">
@@ -157,3 +174,15 @@ def resend_invoice_handoff(request: Request, order_id: int):
         return RedirectResponse("/admin/invoices?msg=Inviato%20a%20fatturazione", status_code=303)
     message = _ERRORS.get(result, "Invio non riuscito")
     return RedirectResponse(f"/admin/invoices?err={message.replace(' ', '%20')}", status_code=303)
+
+
+@router.post("/admin/invoices/{order_id}/reconcile")
+def reconcile_delivery(request: Request, order_id: int, attempt: int = Form(...), result: str = Form(...),
+                       csrf_token: str = Form("")):
+    require_csrf(request, csrf_token)
+    admin = require_any_role(request, ("admin",))
+    if result not in {"delivered", "not_delivered"} or attempt < 1:
+        raise HTTPException(400, "Esito non valido")
+    if not reconcile_invoice_handoff(order_id, attempt, result == "delivered", int(admin["id"])):
+        raise HTTPException(409, "Tentativo già gestito o cambiato")
+    return RedirectResponse("/admin/invoices?msg=Esito%20registrato", status_code=303)

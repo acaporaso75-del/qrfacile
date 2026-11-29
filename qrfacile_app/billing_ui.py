@@ -27,6 +27,7 @@ def _cleanup_old_pending_orders(cur, user_id: int):
         WHERE user_id=%s
           AND status='pending'
           AND paid_at IS NULL
+          AND paypal_capture_requested_at IS NULL
           AND created_at < %s
         """,
         (int(user_id), cutoff),
