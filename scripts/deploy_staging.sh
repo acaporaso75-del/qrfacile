@@ -18,6 +18,63 @@ die() {
   exit 1
 }
 
+release_healthy() {
+  "$root/venv/bin/python" "$root/scripts/verify_release_health.py" \
+    --url "http://127.0.0.1:${port}/healthz" \
+    --expected-environment "$environment" --expected-release "$1"
+}
+
+wait_for_release() {
+  local attempt
+  for ((attempt=0; attempt<30; attempt++)); do
+    if release_healthy "$1"; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+restore_after_cutover_failure() {
+  local rc=$1
+  trap - EXIT
+  printf 'ROLLBACK_BEGIN target=%s previous=%s\n' "$sha" "$old_sha" >&2
+  # The paths show which atomic renames completed, including on interruption.
+  if [[ -d "$rollback" ]]; then
+    if [[ -d "$root" ]]; then
+      systemctl stop "$service" || die "rollback: arresto candidato fallito"
+      mv -T -- "$root" "$failed" || die "rollback: conservazione candidato fallita"
+    fi
+    mv -T -- "$rollback" "$root" || die "rollback: ripristino directory fallito"
+  fi
+  systemctl start "$service" || die "rollback: riavvio servizio fallito"
+  wait_for_release "$old_sha" || die "rollback: verifica release precedente fallita"
+  printf 'ROLLBACK_OK previous=%s\n' "$old_sha" >&2
+  exit "$rc"
+}
+
+activate_candidate() (
+  local persistent
+  [[ ! -e "$rollback" && ! -L "$rollback" && ! -e "$failed" && ! -L "$failed" ]] || die "destinazione rollback occupata"
+  trap 'restore_after_cutover_failure "$?"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  systemctl stop "$service"
+  # Copy the final state while the staging service cannot write to these paths.
+  for persistent in uploads logs invoices qr; do
+    rm -rf -- "${candidate:?}/${persistent:?}"
+    if [[ -e "$root/$persistent" || -L "$root/$persistent" ]]; then
+      cp -a -- "$root/$persistent" "$candidate/$persistent"
+    fi
+  done
+  mv -T -- "$root" "$rollback"
+  mv -T -- "$candidate" "$root"
+  systemctl start "$service"
+  wait_for_release "$sha" || die "health check non superato entro 30 secondi"
+  trap - EXIT
+)
+
+# The cutover fixture sources the functions above without running a deployment.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
+
 sha=""
 root=""
 service=""
@@ -45,6 +102,10 @@ fi
 [[ "$environment" == "staging" ]] || die "questo script accetta esclusivamente --environment staging"
 
 root="$(readlink -f "$root")"
+parent="$(dirname "$root")"
+name="$(basename "$root")"
+exec 9>>"$parent/.${name}.deploy.lock"
+flock -n 9 || die "deploy già in corso per $root"
 [[ -d "$root/.git" ]] || die "repository Git assente in $root"
 [[ ! -L "$root" ]] || die "--root non può essere un collegamento simbolico"
 [[ -f "$root/.env" ]] || die ".env staging assente"
@@ -75,34 +136,17 @@ old_sha="$(as_repo_owner git -C "$root" rev-parse HEAD)"
 as_repo_owner git -C "$root" cat-file -e "$sha^{commit}" || die "SHA target non presente nel repository"
 
 timestamp="$(date +%Y%m%d_%H%M%S)"
-parent="$(dirname "$root")"
-name="$(basename "$root")"
 backup_root="${parent}/qrfacile-backups/staging"
 backup_dir="${backup_root}/${timestamp}_staging_${old_sha:0:12}"
 candidate="${parent}/.${name}.release-${timestamp}-${sha:0:12}"
 rollback="${root}.rollback-${timestamp}-${old_sha:0:12}"
 failed="${root}.failed-${timestamp}-${sha:0:12}"
-swapped=0
+[[ ! -e "$candidate" && ! -L "$candidate" && ! -e "$backup_dir" ]] || die "directory di preparazione già presente"
 
 # shellcheck disable=SC2329 # invoked through the EXIT trap
 cleanup() {
   rc=$?
-  if (( rc != 0 && swapped == 1 )); then
-    printf 'ROLLBACK_BEGIN target=%s previous=%s\n' "$sha" "$old_sha" >&2
-    systemctl stop "$service" || true
-    if [[ -d "$root" && ! -e "$failed" ]]; then
-      mv "$root" "$failed"
-    fi
-    if [[ -d "$rollback" && ! -e "$root" ]]; then
-      mv "$rollback" "$root"
-    fi
-    systemctl start "$service" || true
-    "$root/venv/bin/python" "$root/scripts/verify_release_health.py" \
-      --url "http://127.0.0.1:${port}/healthz" \
-      --expected-environment "$environment" \
-      --expected-release "$old_sha" || true
-    printf 'ROLLBACK_END failed_release=%s\n' "$failed" >&2
-  elif (( rc != 0 )) && [[ -d "$candidate" ]]; then
+  if (( rc != 0 )) && [[ -d "$candidate" ]]; then
     rm -rf -- "$candidate"
   fi
   exit "$rc"
@@ -174,12 +218,6 @@ as_repo_owner git -C "$candidate" checkout --detach "$sha"
 [[ "$(as_repo_owner git -C "$candidate" rev-parse HEAD)" == "$sha" ]] || die "checkout candidato non corrisponde allo SHA richiesto"
 cp -a "$root/.env" "$candidate/.env"
 cp -a "$root/venv" "$candidate/venv"
-for persistent in uploads logs invoices qr; do
-  if [[ -e "$root/$persistent" ]]; then
-    rm -rf -- "${candidate:?}/${persistent:?}"
-    cp -a "$root/$persistent" "$candidate/$persistent"
-  fi
-done
 if [[ -f "$root/gunicorn.conf.py" ]]; then
   cp -a "$root/gunicorn.conf.py" "$candidate/gunicorn.conf.py"
 fi
@@ -228,24 +266,7 @@ and verifies /healthz on port $port against the previous SHA.
 EOF
 chmod 0600 "$backup_dir/ROLLBACK_PLAN.txt"
 
-systemctl stop "$service"
-mv "$root" "$rollback"
-mv "$candidate" "$root"
-swapped=1
-systemctl start "$service"
-
-for _ in $(seq 1 30); do
-  if "$root/venv/bin/python" "$root/scripts/verify_release_health.py" \
-      --url "http://127.0.0.1:${port}/healthz" \
-      --expected-environment "$environment" \
-      --expected-release "$sha"; then
-    swapped=0
-    trap - EXIT
-    printf 'DEPLOY_OK environment=%s release=%s backup=%s rollback=%s\n' \
-      "$environment" "$sha" "$backup_dir" "$rollback"
-    exit 0
-  fi
-  sleep 1
-done
-
-die "health check non superato entro 30 secondi"
+trap - EXIT
+activate_candidate
+printf 'DEPLOY_OK environment=%s release=%s backup=%s rollback=%s\n' \
+  "$environment" "$sha" "$backup_dir" "$rollback"

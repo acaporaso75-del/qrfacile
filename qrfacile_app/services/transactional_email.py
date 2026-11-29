@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import smtplib
 import socket
+import ssl
 import time
 from dataclasses import dataclass
 from email.message import EmailMessage
@@ -59,20 +60,23 @@ def send_email_message(message: EmailMessage) -> tuple[bool, str]:
     for attempt in range(len(_RETRY_DELAYS) + 1):
         sending = False
         try:
+            context = ssl.create_default_context()
             if config.port == 465:
-                with smtplib.SMTP_SSL(config.host, config.port, timeout=25) as client:
+                with smtplib.SMTP_SSL(config.host, config.port, timeout=25, context=context) as client:
                     client.login(config.username, config.password)
                     sending = True
                     client.send_message(message)
             else:
                 with smtplib.SMTP(config.host, config.port, timeout=25) as client:
-                    client.starttls()
+                    client.starttls(context=context)
                     client.login(config.username, config.password)
                     sending = True
                     client.send_message(message)
             return True, ""
         except smtplib.SMTPRecipientsRefused:
             return False, "smtp_recipient_refused"
+        except ssl.SSLCertVerificationError:
+            return False, "smtp_delivery_failed"
         except (socket.gaierror, ConnectionRefusedError, TimeoutError, OSError) as exc:
             # Only connection problems before sending (e.g. intermittent DNS) are retried:
             # a message that may have left is never sent twice.

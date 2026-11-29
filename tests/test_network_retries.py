@@ -98,7 +98,7 @@ def test_email_retries_when_the_server_name_does_not_resolve(monkeypatch):
         def __exit__(self, *exc):
             return False
 
-        def starttls(self):
+        def starttls(self, *, context):
             pass
 
         def login(self, *a):
@@ -127,7 +127,7 @@ def test_email_is_not_resent_after_sending_started(monkeypatch):
         def __exit__(self, *exc):
             return False
 
-        def starttls(self):
+        def starttls(self, *, context):
             pass
 
         def login(self, *a):
