@@ -478,6 +478,7 @@ def privacy(request: Request):
         actions_html=_actions(),
         description="Informativa privacy QRFACILE: dati trattati, finalità, basi giuridiche, conservazione e diritti degli interessati.",
         canonical_path="/privacy",
+        structured_data=[],  # The published consent revision pins the complete HTML.
     ))
 
 
@@ -776,6 +777,7 @@ def terms(request: Request):
         actions_html=_actions(),
         description="Termini di servizio QRFACILE per cantine, studi grafici e operatori professionali.",
         canonical_path="/terms",
+        structured_data=[],  # The published consent revision pins the complete HTML.
     ))
 
 @router.get("/trust", response_class=HTMLResponse)

@@ -442,6 +442,14 @@ def page_public(
         else ""
     )
     structured_html = ""
+    if structured_data is None and canonical_url:
+        structured_data = {
+            "@context": "https://schema.org",
+            "@type": "WebPage",
+            "url": canonical_url,
+            "name": title,
+            "description": description,
+        }
     if structured_data:
         payloads = structured_data if isinstance(structured_data, list) else [structured_data]
         structured_html = "\n".join(
