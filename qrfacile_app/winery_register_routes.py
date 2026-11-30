@@ -288,11 +288,11 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                 <legend style="font-weight:800;padding:0 6px">Condizioni e privacy</legend>
                 <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45">
                   <input type="checkbox" name="terms_accepted" value="{REQUIRED_LEGAL_DOCUMENTS['terms']}" required style="margin-top:4px">
-                  <span>Ho letto e accetto i <a href="/terms" target="_blank" rel="noopener">Termini di servizio</a> (versione {registration_version_label("terms")}).</span>
+                  <span>Ho letto e accetto i <a href="/terms" target="_blank" rel="noopener" style="text-decoration:underline !important;text-underline-offset:.15em">Termini di servizio</a> (versione {registration_version_label("terms")}).</span>
                 </label>
                 <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45;margin-top:10px">
                   <input type="checkbox" name="privacy_acknowledged" value="{REQUIRED_LEGAL_DOCUMENTS['privacy']}" required style="margin-top:4px">
-                  <span>Dichiaro di aver letto l’<a href="/privacy" target="_blank" rel="noopener">informativa privacy</a> (versione {registration_version_label("privacy")}). Non è un consenso marketing.</span>
+                  <span>Dichiaro di aver letto l’<a href="/privacy" target="_blank" rel="noopener" style="text-decoration:underline !important;text-underline-offset:.15em">informativa privacy</a> (versione {registration_version_label("privacy")}). Non è un consenso marketing.</span>
                 </label>
               </fieldset>
 
