@@ -32,12 +32,11 @@ def paypal_webhooks_page(request: Request, view: str = "open"):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
-                SELECT e.id, e.event_id, e.event_type, e.payment_environment,
-                       e.verification_status, e.order_id, e.resource_id,
+                SELECT e.id, e.event_type, e.payment_environment,
+                       e.verification_status, e.order_id,
                        e.failure_code, e.received_at, e.reviewed_at,
-                       e.review_resolution, e.review_notes, u.email AS reviewer_email
+                       e.review_resolution
                 FROM paypal_webhook_events e
-                LEFT JOIN users u ON u.id=e.reviewed_by_user_id
                 WHERE %s = 'all'
                    OR (%s = 'open'
                        AND e.verification_status IN ('manual_review','failed')
@@ -76,11 +75,11 @@ def paypal_webhooks_page(request: Request, view: str = "open"):
                 <strong>{esc(row.get('event_type') or '-')}</strong>
                 {_status(row.get('verification_status'), row.get('reviewed_at'))}
               </div>
-              <p class="muted">Evento {esc(row.get('event_id') or '-')} · ambiente {esc(row.get('payment_environment') or '-')}</p>
-              <p>Ordine interno: {esc(str(row.get('order_id') or '-'))} · risorsa PayPal: {esc(row.get('resource_id') or '-')}</p>
+              <p class="muted">Caso interno {int(row['id'])} · ambiente {esc(row.get('payment_environment') or '-')}</p>
+              <p>Ordine interno: {esc(str(row.get('order_id') or '-'))}</p>
               <p>Errore/stato: {esc(row.get('failure_code') or '-')}</p>
               <p class="muted">Ricevuto: {esc(str(row.get('received_at') or '-'))}</p>
-              {f"<p>Revisione: {esc(row.get('review_resolution') or '-')} · {esc(row.get('reviewer_email') or '-')}</p><p>{esc(row.get('review_notes') or '')}</p>" if row.get('reviewed_at') else ''}
+              {f"<p>Revisione: {esc(row.get('review_resolution') or '-')}</p>" if row.get('reviewed_at') else ''}
               {review_form}
             </article>
             """

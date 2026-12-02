@@ -21,13 +21,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize("order_id,expected", [(55, "55"), (None, "-")])
-def test_admin_queue_formats_database_types(monkeypatch, order_id, expected):
+@pytest.mark.parametrize("view", ["open", "resolved", "all"])
+def test_admin_queue_formats_database_types(monkeypatch, order_id, expected, view):
     received = datetime(2026, 12, 1, 10, 30, tzinfo=timezone.utc)
     cur = MagicMock()
     cur.fetchall.return_value = [{
         "id": 14, "order_id": order_id, "received_at": received,
         "event_type": "PAYMENT.CAPTURE.REFUNDED", "payment_environment": "sandbox",
         "verification_status": "manual_review",
+        "event_id": "WH-private-id", "resource_id": "CAP-private-id",
+        "reviewed_at": received if view == "resolved" else None,
+        "review_resolution": "resolved_external", "reviewer_email": "reviewer@example.invalid",
+        "review_notes": "private note from operator",
     }]
     conn = MagicMock()
     conn.cursor.return_value = nullcontext(cur)
@@ -35,13 +40,21 @@ def test_admin_queue_formats_database_types(monkeypatch, order_id, expected):
     guard = MagicMock(return_value={"email": "operator@example.invalid"})
     monkeypatch.setattr(admin_paypal_webhooks_ui, "require_any_role", guard)
     request = Request({"type": "http", "method": "GET", "path": "/admin/paypal-webhooks", "headers": []})
-    response = admin_paypal_webhooks_ui.paypal_webhooks_page(request)
+    response = admin_paypal_webhooks_ui.paypal_webhooks_page(request, view=view)
     guard.assert_called_once_with(request, ("admin",))
     assert response.status_code == 200
     html = response.body.decode()
-    assert f"Ordine interno: {expected} " in html
+    assert f"Ordine interno: {expected}<" in html
+    assert "Caso interno 14" in html
+    for private_value in ("WH-private-id", "CAP-private-id", "reviewer@example.invalid",
+                          "private note from operator"):
+        assert private_value not in html
     assert f"Ricevuto: {received}" in html
-    assert "/admin/paypal-webhooks/14/review" in html
+    if view == "resolved":
+        assert "resolved_external" in html
+        assert "/admin/paypal-webhooks/14/review" not in html
+    else:
+        assert "/admin/paypal-webhooks/14/review" in html
 
 
 def _event(*, amount="120.78", currency="EUR", order_id="PP-77"):
