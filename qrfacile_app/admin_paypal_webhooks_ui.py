@@ -77,9 +77,9 @@ def paypal_webhooks_page(request: Request, view: str = "open"):
                 {_status(row.get('verification_status'), row.get('reviewed_at'))}
               </div>
               <p class="muted">Evento {esc(row.get('event_id') or '-')} · ambiente {esc(row.get('payment_environment') or '-')}</p>
-              <p>Ordine interno: {esc(row.get('order_id') or '-')} · risorsa PayPal: {esc(row.get('resource_id') or '-')}</p>
+              <p>Ordine interno: {esc(str(row.get('order_id') or '-'))} · risorsa PayPal: {esc(row.get('resource_id') or '-')}</p>
               <p>Errore/stato: {esc(row.get('failure_code') or '-')}</p>
-              <p class="muted">Ricevuto: {esc(row.get('received_at') or '-')}</p>
+              <p class="muted">Ricevuto: {esc(str(row.get('received_at') or '-'))}</p>
               {f"<p>Revisione: {esc(row.get('review_resolution') or '-')} · {esc(row.get('reviewer_email') or '-')}</p><p>{esc(row.get('review_notes') or '')}</p>" if row.get('reviewed_at') else ''}
               {review_form}
             </article>

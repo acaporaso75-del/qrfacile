@@ -20,6 +20,30 @@ from qrfacile_app.services import invoice_handoff
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize("order_id,expected", [(55, "55"), (None, "-")])
+def test_admin_queue_formats_database_types(monkeypatch, order_id, expected):
+    received = datetime(2026, 12, 1, 10, 30, tzinfo=timezone.utc)
+    cur = MagicMock()
+    cur.fetchall.return_value = [{
+        "id": 14, "order_id": order_id, "received_at": received,
+        "event_type": "PAYMENT.CAPTURE.REFUNDED", "payment_environment": "sandbox",
+        "verification_status": "manual_review",
+    }]
+    conn = MagicMock()
+    conn.cursor.return_value = nullcontext(cur)
+    monkeypatch.setattr(admin_paypal_webhooks_ui, "pg", lambda: nullcontext(conn))
+    guard = MagicMock(return_value={"email": "operator@example.invalid"})
+    monkeypatch.setattr(admin_paypal_webhooks_ui, "require_any_role", guard)
+    request = Request({"type": "http", "method": "GET", "path": "/admin/paypal-webhooks", "headers": []})
+    response = admin_paypal_webhooks_ui.paypal_webhooks_page(request)
+    guard.assert_called_once_with(request, ("admin",))
+    assert response.status_code == 200
+    html = response.body.decode()
+    assert f"Ordine interno: {expected} " in html
+    assert f"Ricevuto: {received}" in html
+    assert "/admin/paypal-webhooks/14/review" in html
+
+
 def _event(*, amount="120.78", currency="EUR", order_id="PP-77"):
     return {
         "id": "WH-1",
