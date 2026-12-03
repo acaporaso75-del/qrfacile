@@ -18,6 +18,15 @@ die() {
   exit 1
 }
 
+staging_root() {
+  local physical logical
+  [[ "$1" == /* && -d "$1" ]] || die "--root deve indicare una directory assoluta esistente"
+  physical="$(realpath -e -- "$1")" || die "directory staging non risolvibile"
+  logical="$(realpath -s -- "$1")" || die "percorso staging non valido"
+  [[ "$physical" != "/" && "$physical" == "$logical" ]] || die "directory staging radice o collegata simbolicamente"
+  printf '%s\n' "$physical"
+}
+
 release_healthy() {
   "$root/venv/bin/python" "$root/scripts/verify_release_health.py" \
     --url "http://127.0.0.1:${port}/healthz" \
@@ -94,20 +103,18 @@ done
 
 [[ ${EUID} -eq 0 ]] || die "eseguire come root"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "--sha deve essere uno SHA Git completo"
-[[ "$root" == /* && "$root" != "/" ]] || die "--root deve essere un percorso assoluto non radice"
 [[ "$service" =~ ^[A-Za-z0-9_.@-]+\.service$ ]] || die "--service non valido"
 if [[ ! "$port" =~ ^[0-9]+$ ]] || (( port < 1 || port > 65535 )); then
   die "--port non valida"
 fi
 [[ "$environment" == "staging" ]] || die "questo script accetta esclusivamente --environment staging"
 
-root="$(readlink -f "$root")"
+root="$(staging_root "$root")"
 parent="$(dirname "$root")"
 name="$(basename "$root")"
 exec 9>>"$parent/.${name}.deploy.lock"
 flock -n 9 || die "deploy già in corso per $root"
 [[ -d "$root/.git" ]] || die "repository Git assente in $root"
-[[ ! -L "$root" ]] || die "--root non può essere un collegamento simbolico"
 [[ -f "$root/.env" ]] || die ".env staging assente"
 [[ -x "$root/venv/bin/python" ]] || die "virtualenv staging assente"
 command -v git >/dev/null || die "git assente"

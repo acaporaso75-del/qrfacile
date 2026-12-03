@@ -7,6 +7,7 @@ repository owner through as_repo_owner.
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -48,6 +49,35 @@ def test_repository_owner_is_resolved_from_the_checkout():
 
 def test_script_is_valid_bash():
     subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
+
+
+def test_staging_root_accepts_an_existing_directory(tmp_path):
+    shutil.copyfile(SCRIPT, tmp_path / "deploy.sh")
+    (tmp_path / "staging").mkdir()
+    subprocess.run(
+        ["bash", "-c", 'source ./deploy.sh; [[ $(staging_root "$PWD/staging/") == "$(realpath staging)" ]]'],
+        cwd=tmp_path, check=True,
+    )
+
+
+@pytest.mark.parametrize("target", ["relative", "/./", "./missing", "./alias", "./alias/child"])
+def test_staging_root_rejects_an_invalid_target(tmp_path, target):
+    shutil.copyfile(SCRIPT, tmp_path / "deploy.sh")
+    (tmp_path / "staging" / "child").mkdir(parents=True)
+    command = """
+source ./deploy.sh
+ln -s staging alias
+[[ -L alias ]] || exit 2
+target=$1
+if [[ $target == ./* ]]; then target="$PWD/${target#./}"; fi
+staging_root "$target"
+"""
+    env = os.environ.copy()
+    if os.name == "nt":
+        env["MSYS"] = "winsymlinks"
+    result = subprocess.run(["bash", "-c", command, "fixture", target], cwd=tmp_path, env=env, capture_output=True)
+    assert result.returncode != 0
+    assert b"DEPLOY_ERROR" in result.stderr
 
 
 @pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck non installato")
