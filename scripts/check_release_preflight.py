@@ -8,8 +8,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 
@@ -73,6 +74,29 @@ def _origin(value: str) -> str:
     return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
 
 
+def _contains_application(archive: Path) -> bool:
+    required = {"main.py", "requirements.txt", "qrfacile_app/__init__.py"}
+    by_root: dict[tuple[str, ...], set[str]] = {}
+    try:
+        with tarfile.open(archive, "r|*") as members:
+            for member in members:
+                path = PurePosixPath(member.name)
+                if not member.isfile() or path.is_absolute() or ".." in path.parts:
+                    continue
+                # The deployment archives either the tree or its enclosing directory.
+                for depth in (0, 1):
+                    root = path.parts[:depth]
+                    relative = "/".join(path.parts[depth:])
+                    if relative in required:
+                        found = by_root.setdefault(root, set())
+                        found.add(relative)
+                        if found == required:
+                            return True
+    except (OSError, EOFError, tarfile.TarError):
+        return False
+    return False
+
+
 def _verified_backup_files(path: Path) -> None:
     manifest = path / "SHA256SUMS"
     if not manifest.is_file():
@@ -104,7 +128,8 @@ def _verified_backup_files(path: Path) -> None:
         if digest.hexdigest().lower() != expected.lower():
             raise ValueError("checksum non valido")
         has_dump |= item.name.endswith(".dump")
-        has_archive |= item.name.endswith((".tar", ".tar.gz", ".tgz"))
+        if not has_archive and item.name.endswith((".tar", ".tar.gz", ".tgz")):
+            has_archive = _contains_application(item)
     if not (has_dump and has_archive):
         raise ValueError("dump PostgreSQL o archivio filesystem assente")
 

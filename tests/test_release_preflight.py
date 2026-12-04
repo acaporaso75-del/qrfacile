@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import tarfile
 from pathlib import Path
 from runpy import run_path
 
@@ -50,11 +52,24 @@ def _release_tree(root: Path) -> None:
         (root / "sql" / name).write_text("BEGIN; COMMIT;\n", encoding="utf-8")
 
 
-def _verified_backup(root: Path) -> None:
+def _archive_bytes(names, mode="w"):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode=mode) as archive:
+        for name in names:
+            data = b"# fixture\n"
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _verified_backup(root: Path, archive=None) -> None:
     root.mkdir()
     files = {
         "database.dump": b"database",
-        "filesystem.tar": b"filesystem",
+        "filesystem.tar": archive if archive is not None else _archive_bytes(
+            ["main.py", "requirements.txt", "qrfacile_app/__init__.py"]
+        ),
     }
     manifest = []
     for name, content in files.items():
@@ -99,10 +114,25 @@ def test_backup_accepts_timestamped_artifacts_and_additional_checksums(tmp_path)
     manifest = []
     for name in names:
         content = name.encode()
+        if name.endswith(".tar.gz"):
+            content = _archive_bytes(["qrfacile-staging/main.py", "qrfacile-staging/requirements.txt",
+                                      "qrfacile-staging/qrfacile_app/__init__.py"], "w:gz")
         (tmp_path / name).write_bytes(content)
         manifest.append(f"{hashlib.sha256(content).hexdigest()}  {name}")
     (tmp_path / "SHA256SUMS").write_text("\n".join(manifest), encoding="utf-8")
     check_release_preflight._verified_backup_files(tmp_path)
+
+
+@pytest.mark.parametrize("archive", [
+    b"not an archive",
+    _archive_bytes(["qrfacile/uploads/photo.jpg"]),
+    _archive_bytes(["first/main.py", "first/requirements.txt", "second/qrfacile_app/__init__.py"]),
+], ids=["unreadable", "uploads-only", "separate-roots"])
+def test_backup_requires_application_files_under_one_root(tmp_path, archive):
+    backup = tmp_path / "backup"
+    _verified_backup(backup, archive)
+    with pytest.raises(ValueError, match="archivio filesystem"):
+        check_release_preflight._verified_backup_files(backup)
 
 
 def test_preflight_rejects_stale_or_future_dated_backup(tmp_path):
