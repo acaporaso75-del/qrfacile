@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize(("path", "render", "title"), [
+    ("/legal", legal_pages.legal, "Note legali"),
+    ("/privacy", legal_pages.privacy, "Privacy Policy"),
+    ("/trust", legal_pages.trust, "Affidabilità e continuità del servizio"),
     ("/cookies", legal_pages.cookies, "Cookie Policy"),
     ("/support", legal_pages.support, "Supporto e assistenza"),
     ("/ai-policy", compliance_ui.ai_policy, "Trasparenza e utilizzo dell’intelligenza artificiale"),

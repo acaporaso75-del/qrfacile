@@ -163,6 +163,37 @@ def test_terms_revision_preserves_history_and_switches_at_cutover(local_test_dat
         assert conn.execute("SELECT retired_at FROM legal_documents WHERE version='2026-10-29'").fetchone() == (None,)
 
 
+def test_privacy_heading_revision_preserves_existing_acknowledgements(local_test_database_url):
+    seed = (ROOT / "sql/2026_sell_ready_legal_documents.sql").read_text(encoding="utf8")
+    upgrade = (ROOT / "sql/2026_legal_privacy_accessibility.sql").read_text(encoding="utf8")
+    version = REQUIRED_LEGAL_DOCUMENTS["privacy"]
+    html = privacy(_request()).body
+    digest = hashlib.sha256(html).hexdigest()
+    assert b"Versione vigente: 05/12/2026" in html
+    with psycopg.connect(local_test_database_url, autocommit=True) as conn:
+        conn.execute("""CREATE TEMP TABLE legal_documents (document_key text, version text, title text,
+            content_sha256 text, effective_at timestamptz, retired_at timestamptz,
+            PRIMARY KEY (document_key, version))""")
+        conn.execute("CREATE TEMP TABLE legal_acceptances (document_key text, document_version text)")
+        conn.execute(seed)
+        conn.execute("INSERT INTO legal_acceptances VALUES ('privacy', '2026-10-25')")
+        query = """SELECT version,content_sha256,effective_at,retired_at FROM legal_documents
+                   WHERE document_key='privacy' ORDER BY effective_at"""
+        original, = conn.execute(query).fetchall()
+        conn.execute(upgrade)
+        previous, current = conn.execute(query).fetchall()
+        assert previous[:3] == original[:3] and previous[3] == current[2]
+        assert current[:2] == (version, digest) and current[3] is None
+        conn.execute(seed)
+        conn.execute(upgrade)
+        assert conn.execute(query).fetchall() == [previous, current]
+        assert conn.execute("SELECT * FROM legal_acceptances").fetchall() == [("privacy", "2026-10-25")]
+        conn.execute("UPDATE legal_documents SET content_sha256='different' WHERE version=%s", (version,))
+        with pytest.raises(psycopg.errors.RaiseException, match="incompatibile"):
+            conn.execute(upgrade)
+        conn.execute("ROLLBACK")
+
+
 def test_registration_fails_closed_when_legal_catalogue_is_missing():
     cursor = _LegalCursor(documents_present=False)
     with pytest.raises(RuntimeError, match="Documento legale obbligatorio non attivo"):

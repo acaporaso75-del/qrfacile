@@ -245,7 +245,7 @@ def legal(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Note legali</div>
-        <div class="legalTitle">Note legali</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Note legali</h1>
         <div class="legalSub">
           Informazioni legali e societarie relative al servizio QRFACILE.
         </div>
@@ -342,14 +342,14 @@ def privacy(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Privacy</div>
-        <div class="legalTitle">Privacy Policy</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Privacy Policy</h1>
         <div class="legalSub">
           Informativa sul trattamento dei dati personali degli utenti della piattaforma QRFACILE.
         </div>
       </div>
 
       <div class="legalNotice">
-        """ + _updated() + """
+        Versione vigente: """ + registration_version_label("privacy") + """
       </div>
 
       <div class="legalCard">
@@ -786,7 +786,7 @@ def trust(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Affidabilità</div>
-        <div class="legalTitle">Affidabilità e continuità del servizio</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Affidabilità e continuità del servizio</h1>
         <div class="legalSub">
           Informazioni operative sulle misure organizzative e tecniche adottate per proteggere
           il lavoro delle cantine e preservare nel tempo la consultabilità dei QR stampati.

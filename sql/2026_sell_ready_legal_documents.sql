@@ -22,6 +22,7 @@ ON CONFLICT (document_key, version) DO UPDATE SET
     title = EXCLUDED.title,
     content_sha256 = EXCLUDED.content_sha256,
     effective_at = EXCLUDED.effective_at,
-    retired_at = NULL;
+    retired_at = NULL
+WHERE legal_documents.document_key <> 'privacy' OR legal_documents.retired_at IS NULL;
 
 COMMIT;
