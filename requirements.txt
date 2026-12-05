@@ -1,4 +1,6 @@
 fastapi
+# FastAPI 0.165.1 imports opentelemetry._logs, deprecated in API 1.46.
+opentelemetry-api<1.46
 uvicorn[standard]
 psycopg[binary]
 python-multipart
