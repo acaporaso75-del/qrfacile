@@ -1,0 +1,5 @@
+BEGIN;
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS paypal_capture_requested_at TIMESTAMPTZ;
+
+COMMIT;
