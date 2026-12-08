@@ -1,16 +1,18 @@
-"""The owner can check a saved destination or PDF before publishing a Link QR."""
+"""The owner can check saved content before publishing a Link QR."""
 from __future__ import annotations
 
 import asyncio
+import io
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
+from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 
-from qrfacile_app.modules.content_types import pdf
+from qrfacile_app.modules.content_types import minipage, pdf
 from qrfacile_app.modules.link import app_ui
 
 
@@ -117,6 +119,10 @@ def test_draft_pdf_is_previewed_inline_from_the_private_area(owned_link, render_
     cursor.execute.assert_called_once()
     assert cursor.execute.call_args.args[0].strip().startswith("SELECT")
 
+    assert _file_body(response) == path.read_bytes()
+
+
+def _file_body(response):
     messages = []
 
     async def send(message):
@@ -127,7 +133,7 @@ def test_draft_pdf_is_previewed_inline_from_the_private_area(owned_link, render_
 
     asyncio.run(response({"type": "http", "method": "GET", "headers": []}, receive, send))
     assert messages[0]["status"] == 200
-    assert b"".join(m.get("body", b"") for m in messages) == path.read_bytes()
+    return b"".join(m.get("body", b"") for m in messages)
 
 
 @pytest.mark.parametrize(("status", "kind", "file_override"), [
@@ -165,4 +171,87 @@ def test_draft_pdf_preview_cannot_read_the_file_of_another_qr(owned_link, saved_
     request, _ = owned_link(payload)
     with pytest.raises(HTTPException) as exc:
         app_ui.link_pdf_preview(request, 42)
+    assert exc.value.status_code == 404
+
+
+@pytest.fixture
+def saved_mini_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(minipage, "get_uploads_dir", lambda: tmp_path)
+    image = io.BytesIO()
+    Image.new("RGB", (16, 16), "white").save(image, format="PNG")
+    image.seek(0)
+    content = minipage.MiniPageType().parse(
+        {
+            "minipage_title": "Bottega di prova",
+            "minipage_text": "Offerta <primavera>",
+            "minipage_button_kind_1": "site",
+            "minipage_button_value_1": "https://listino.example.test/",
+        },
+        {"minipage_logo": SimpleNamespace(filename="logo.png", file=image)},
+        None,
+        qr_item_id=42,
+    )
+    return {"type": "minipage", "content": {"minipage": content}}, tmp_path / content["logo"]
+
+
+def test_draft_mini_page_previews_its_content_and_logo_privately(owned_link, render_detail, saved_mini_page):
+    payload, path = saved_mini_page
+    html = render_detail(payload)
+    assert 'href="/app/link/42/preview"' in html
+    assert "Anteprima della mini-pagina" in html
+    assert 'href="/d/LINK42"' not in html
+
+    request, cursor = owned_link(payload)
+    preview = app_ui.link_minipage_preview(request, 42)
+    body = preview.body.decode()
+    assert preview.headers["cache-control"] == "no-store"
+    assert preview.headers["referrer-policy"] == "no-referrer"
+    assert "Anteprima privata" in body and "Bottega di prova" in body
+    assert "Offerta &lt;primavera&gt;" in body
+    assert 'href="https://listino.example.test/"' in body
+    assert 'src="/app/link/42/preview/logo"' in body
+    assert "/d/LINK42/logo" not in body and "/segnala/" not in body
+    cursor.execute.assert_called_once()
+    assert cursor.execute.call_args.args[0].strip().startswith("SELECT")
+
+    request, cursor = owned_link(payload)
+    logo = app_ui.link_minipage_preview_logo(request, 42)
+    assert logo.media_type == "image/png"
+    assert logo.headers["cache-control"] == "no-store"
+    assert _file_body(logo) == path.read_bytes()
+    cursor.execute.assert_called_once()
+    assert cursor.execute.call_args.args[0].strip().startswith("SELECT")
+
+    public = minipage.MiniPageType().public_response(payload["content"]["minipage"], slug="LINK42")
+    assert 'src="/d/LINK42/logo"' in public.body.decode()
+    assert "/segnala/LINK42" in public.body.decode()
+    assert "/app/link/42/preview" not in public.body.decode()
+
+
+@pytest.mark.parametrize(("status", "kind", "owner", "code"), [
+    ("bozza", "minipage", 2, 403),
+    ("attiva", "minipage", 1, 404),
+    ("sospesa", "minipage", 1, 404),
+    ("bozza", "link", 1, 404),
+])
+def test_mini_page_and_logo_require_ownership_and_the_current_draft(owned_link, saved_mini_page, status, kind, owner, code):
+    payload, _ = saved_mini_page
+    payload["type"] = kind
+    for read in (app_ui.link_minipage_preview, app_ui.link_minipage_preview_logo):
+        request, _ = owned_link(payload, status=status, owner=owner)
+        with pytest.raises(HTTPException) as exc:
+            read(request, 42)
+        assert exc.value.status_code == code
+
+
+def test_mini_page_preview_cannot_read_the_logo_of_another_qr(owned_link, saved_mini_page, tmp_path):
+    payload, path = saved_mini_page
+    other_logo = "modules/link/99/altro-logo.png"
+    other_path = tmp_path / other_logo
+    other_path.parent.mkdir(parents=True)
+    other_path.write_bytes(path.read_bytes())
+    payload["content"]["minipage"]["logo"] = other_logo
+    request, _ = owned_link(payload)
+    with pytest.raises(HTTPException) as exc:
+        app_ui.link_minipage_preview_logo(request, 42)
     assert exc.value.status_code == 404

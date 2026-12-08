@@ -1,6 +1,7 @@
 """Common contract of the content types a module QR can show."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Mapping, Protocol
 
 from fastapi.responses import Response
@@ -34,3 +35,16 @@ def read_limited(upload: Any, max_bytes: int) -> bytes | None:
     if len(data) > max_bytes:
         return None
     return data
+
+
+def draft_asset_path(uploads_dir: str | Path, value: object, *, qr_item_id: int, suffix: str) -> Path:
+    """Resolve a saved preview asset in this Link QR's own folder."""
+    relative = Path(str(value or ""))
+    folder = Path("modules", "link", str(qr_item_id))
+    if relative.parent != folder or relative.suffix != suffix:
+        raise FileNotFoundError("File di bozza non disponibile")
+    uploads = Path(uploads_dir).resolve()
+    path = (uploads / relative).resolve()
+    if path.parent != uploads / folder or not path.is_file():
+        raise FileNotFoundError("File di bozza non disponibile")
+    return path

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi.responses import FileResponse, Response
 
-from qrfacile_app.modules.content_types.base import ContentError, read_limited
+from qrfacile_app.modules.content_types.base import ContentError, draft_asset_path, read_limited
 from qrfacile_app.services.storage import get_uploads_dir
 from qrfacile_app.ui_shell import esc
 
@@ -67,14 +67,7 @@ class PdfType:
         return _inline_response(path, content.get("name") or "documento.pdf")
 
     def draft_response(self, content: dict, *, qr_item_id: int) -> Response:
-        relative = Path(str(content.get("file") or ""))
-        folder = Path("modules", "link", str(qr_item_id))
-        if relative.parent != folder or relative.suffix != ".pdf":
-            raise FileNotFoundError("File PDF non disponibile")
-        uploads = Path(get_uploads_dir()).resolve()
-        path = (uploads / relative).resolve()
-        if path.parent != uploads / folder:
-            raise FileNotFoundError("File PDF non disponibile")
+        path = draft_asset_path(get_uploads_dir(), content.get("file"), qr_item_id=qr_item_id, suffix=".pdf")
         return _inline_response(path, _safe_name(str(content.get("name") or "")))
 
     def editor_html(self, content: dict | None) -> str:

@@ -301,11 +301,11 @@ def _stats_html(cur, row: dict) -> str:
     return "<section class='card' style='margin-top:14px'><h2 class='h2'>Statistiche</h2>" + "".join(parts) + "</section>"
 
 
-def _draft_pdf(row: dict) -> dict | None:
+def _draft_content(row: dict, kind: str) -> dict | None:
     if (row.get("status") or "").lower() != "bozza":
         return None
     payload = row["payload"]
-    if payload.get("type") != "pdf" or not isinstance(payload.get("content"), dict):
+    if payload.get("type") != kind or not isinstance(payload.get("content"), dict):
         return None
     resolved = _content(payload)
     return resolved[1] if resolved else None
@@ -372,10 +372,15 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
                 f'<a class="btn" href="{esc(saved["url"])}" target="_blank" '
                 'rel="noopener noreferrer">Apri il link salvato</a>'
             )
-        elif _draft_pdf(row) is not None:
+        elif _draft_content(row, "pdf") is not None:
             try_link = (
                 f'<a class="btn" href="/app/link/{qid}/preview.pdf" target="_blank" '
                 'rel="noopener noreferrer">Anteprima del PDF</a>'
+            )
+        elif _draft_content(row, "minipage") is not None:
+            try_link = (
+                f'<a class="btn" href="/app/link/{qid}/preview" target="_blank" '
+                'rel="noopener noreferrer">Anteprima della mini-pagina</a>'
             )
     if contents.get("wifi"):
         try_link += (
@@ -519,17 +524,37 @@ def link_status_post(request: Request, qr_id: int, status: str = Form("")):
     return _go(f"/app/link/{int(qr_id)}", msg="QR pubblicato" if status == "attiva" else "QR messo in bozza")
 
 
-@router.get("/app/link/{qr_id}/preview.pdf")
-def link_pdf_preview(request: Request, qr_id: int):
+def _require_draft_preview(request: Request, qr_id: int, kind: str) -> dict:
     user = _user(request)
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             row = _owned(cur, qr_id, user)
-    content = _draft_pdf(row)
+    content = _draft_content(row, kind)
     if content is None:
-        raise HTTPException(404, "Anteprima del PDF non disponibile")
+        raise HTTPException(404, "Anteprima non disponibile")
+    return content
+
+
+@router.get("/app/link/{qr_id}/preview")
+def link_minipage_preview(request: Request, qr_id: int) -> Response:
+    content = _require_draft_preview(request, qr_id, "minipage")
+    return CONTENT_TYPES["minipage"].draft_response(content, qr_item_id=qr_id)
+
+
+@router.get("/app/link/{qr_id}/preview/logo")
+def link_minipage_preview_logo(request: Request, qr_id: int) -> Response:
+    content = _require_draft_preview(request, qr_id, "minipage")
     try:
-        return CONTENT_TYPES["pdf"].draft_response(content, qr_item_id=int(row["id"]))
+        return CONTENT_TYPES["minipage"].draft_logo_response(content, qr_item_id=qr_id)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(404, "Logo non disponibile") from exc
+
+
+@router.get("/app/link/{qr_id}/preview.pdf")
+def link_pdf_preview(request: Request, qr_id: int):
+    content = _require_draft_preview(request, qr_id, "pdf")
+    try:
+        return CONTENT_TYPES["pdf"].draft_response(content, qr_item_id=qr_id)
     except (OSError, ValueError, RuntimeError) as exc:
         raise HTTPException(404, "Anteprima del PDF non disponibile") from exc
 

@@ -7,10 +7,10 @@ import re
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from PIL import Image
 
-from qrfacile_app.modules.content_types.base import ContentError, read_limited
+from qrfacile_app.modules.content_types.base import ContentError, draft_asset_path, read_limited
 from qrfacile_app.modules.content_types.link import valid_url
 from qrfacile_app.services.storage import get_uploads_dir
 from qrfacile_app.ui_shell import esc
@@ -124,9 +124,31 @@ class MiniPageType:
         return {content["logo"]} if content.get("logo") else set()
 
     def public_response(self, content: dict, *, slug: str) -> Response:
+        return self._render(content, slug=slug)
+
+    def draft_response(self, content: dict, *, qr_item_id: int) -> Response:
+        return self._render(content, qr_item_id=qr_item_id)
+
+    def draft_logo_response(self, content: dict, *, qr_item_id: int) -> Response:
+        path = draft_asset_path(get_uploads_dir(), content.get("logo"), qr_item_id=qr_item_id, suffix=".png")
+        return FileResponse(path, media_type="image/png", headers={
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        })
+
+    def _render(self, content: dict, *, slug: str = "", qr_item_id: int | None = None) -> Response:
+        headers = {"Cache-Control": "no-store"}
+        if qr_item_id is None:
+            logo_url = f"/d/{slug}/logo"
+            note = ""
+            footer = f'Pagina creata con QRFacile · <a href="/segnala/{esc(slug)}">Segnala contenuto</a>'
+        else:
+            logo_url = f"/app/link/{qr_item_id}/preview/logo"
+            note = '<p class="preview-note">Anteprima privata. Il QR resta in bozza.</p>'
+            footer = f'<a href="/app/link/{qr_item_id}">Torna alla bozza</a>'
+            headers["Referrer-Policy"] = "no-referrer"
         logo = ""
         if content.get("logo"):
-            logo = f'<img class="logo" src="/d/{esc(slug)}/logo" alt="Logo {esc(content["title"])}">'
+            logo = f'<img class="logo" src="{esc(logo_url)}" alt="Logo {esc(content["title"])}">'
         buttons = "".join(
             f'<a class="button" href="{esc(b["href"])}" rel="noopener">{esc(BUTTON_KINDS.get(b["kind"], b["kind"]))}</a>'
             for b in content.get("buttons") or []
@@ -138,6 +160,7 @@ class MiniPageType:
 <style>
 body{{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f5f7fb;color:#0f172a}}
 main{{max-width:520px;margin:0 auto;padding:28px 18px}}
+.preview-note{{margin:0 0 12px;padding:10px 12px;border-radius:12px;background:#dbeafe;color:#1e3a8a}}
 .card{{background:#fff;border:1px solid #e3e8f0;border-radius:22px;padding:24px;text-align:center;box-shadow:0 14px 34px rgba(15,23,42,.08)}}
 .logo{{width:96px;height:96px;object-fit:contain;border-radius:18px;margin-bottom:12px}}
 h1{{font-size:26px;margin:6px 0 10px}}
@@ -147,9 +170,9 @@ h1{{font-size:26px;margin:6px 0 10px}}
 footer{{margin-top:18px;text-align:center;font-size:12px;color:#556377}}
 footer a{{color:#556377}}
 </style></head>
-<body><main><div class="card">{logo}<h1>{esc(content["title"])}</h1>{text}<div class="buttons">{buttons}</div></div>
-<footer>Pagina creata con QRFacile · <a href="/segnala/{esc(slug)}">Segnala contenuto</a></footer></main></body></html>"""
-        return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+<body><main>{note}<div class="card">{logo}<h1>{esc(content["title"])}</h1>{text}<div class="buttons">{buttons}</div></div>
+<footer>{footer}</footer></main></body></html>"""
+        return HTMLResponse(html, headers=headers)
 
     def editor_html(self, content: dict | None) -> str:
         content = content or {}

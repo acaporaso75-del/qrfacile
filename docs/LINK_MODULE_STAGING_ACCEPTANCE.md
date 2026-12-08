@@ -55,6 +55,14 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
       il PDF inline reale, l'accesso e il rifiuto dei file di un altro QR.
       41 test mirati passati in locale; casella staging ancora aperta.
 - [ ] Mini-pagina: titolo obbligatorio; pulsanti tel/WhatsApp/email/mappa/sito corretti; testo con `<script>` mostrato come testo; nessun `<script>` nella pagina pubblica.
+- [ ] Bozza Mini-pagina: chi l'ha salvata controlla titolo, testo, pulsanti e
+      logo con «Anteprima della mini-pagina», senza pubblicare né contare
+      scansioni. Pagina e logo non sono accessibili a un altro account e
+      l'anteprima non si apre più se la bozza viene pubblicata, sospesa o
+      passa a un altro tipo. Il percorso pubblico rimane distinto.
+      Evidenza locale: `tests/test_link_draft_preview.py` verifica il rendering,
+      il PNG del logo e i controlli di accesso; 53 test mirati passati.
+      Collaudo staging e telefono reale ancora aperti.
 - [ ] Nuovi tipi, uno per uno, da telefono vero (iPhone e Android):
       Biglietto da visita → "Aggiungi contatto"; Wi-Fi → pagina con rete e password + "QR Wi-Fi diretto" scaricato che collega da solo;
       Recensioni → pagina di recensione Google; WhatsApp → chat con messaggio già scritto;
