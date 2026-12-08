@@ -317,7 +317,7 @@ def save_profile(request: Request, wine_id: int, name: str = Form(...), width: i
             VALUES (%s,%s,%s,%s,%s) ON CONFLICT (winery_id,name) DO UPDATE
             SET width_mm=EXCLUDED.width_mm, height_mm=EXCLUDED.height_mm, dpi=EXCLUDED.dpi RETURNING id
         """, (wine["winery_id"], name.strip(), width, height, dpi))
-        profile = cur.fetchone()[0]
+        profile = cur.fetchone()["id"]
     return RedirectResponse(f"/app/wine/{wine_id}/stampa?profile={profile}", status_code=303)
 
 

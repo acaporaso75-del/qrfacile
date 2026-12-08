@@ -79,3 +79,17 @@ def test_zpl_does_not_interpret_qr_contents_as_commands(dpi):
     assert URL.encode() not in zpl
     with pytest.raises(ValueError, match="piccolo"):
         drawing_for(URL, EAN, "both", 20, 20)
+
+
+def test_save_profile_uses_application_database_row_shape(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from qrfacile_app import gs1_ui
+
+    cursor = SimpleNamespace(execute=lambda *args: None, fetchone=lambda: {"id": 33})
+    connection = SimpleNamespace(cursor=lambda: nullcontext(cursor))
+    monkeypatch.setattr(gs1_ui, "pg", lambda: nullcontext(connection))
+    monkeypatch.setattr(gs1_ui, "_print_lot", lambda *args: ({"role": "winery"}, {"winery_id": 4}, "", None))
+    monkeypatch.setattr(gs1_ui, "require_csrf", lambda *args: None)
+    response = gs1_ui.save_profile(None, 2, "Rotolo", 75, 35, 203, "")
+    assert response.headers["location"] == "/app/wine/2/stampa?profile=33"
