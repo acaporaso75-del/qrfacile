@@ -11,3 +11,8 @@ aiosmtplib
 reportlab
 passlib[bcrypt]
 requests
+openpyxl
+defusedxml
+pypdfium2
+pypdf
+zxing-cpp

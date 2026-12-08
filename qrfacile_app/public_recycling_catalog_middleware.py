@@ -9,7 +9,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from qrfacile_app.services.recycling_catalog import CATALOG_SOURCE, CATALOG_VERSION, RECYCLING_CATALOG
 
-PUBLIC_LABEL_PATH = re.compile(r"^/(?:e|preview)/[^/]+/?$")
+PUBLIC_LABEL_PATH = re.compile(r"^/(?:(?:e|preview)/[^/]+/?|01/[0-9]{14}/10/.+)$")
 
 
 class PublicRecyclingCatalogMiddleware(BaseHTTPMiddleware):

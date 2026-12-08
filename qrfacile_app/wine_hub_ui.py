@@ -923,6 +923,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
         <a class="wineHubTab" href="/app/wine/{int(wine_id)}/images">Immagini</a>
         <a class="wineHubTab" href="/app/wine/{int(wine_id)}/compliance">Dati obbligatori</a>
         <a class="wineHubTab" href="/app/wine/{int(wine_id)}/export">Export</a>
+        {f'<a class="wineHubTab" href="/app/wine/{int(wine_id)}/stampa">Stampa GS1</a>' if getattr(getattr(request.scope.get("app"), "state", None), "gs1_print", False) else ""}
       </div>
 
       <div class="card wineHubActionBar">

@@ -1,0 +1,165 @@
+"""GS1 identification and workbook matching without external lookups."""
+import os
+import re
+import unicodedata
+from io import BytesIO
+from urllib.parse import quote, urlsplit
+from zipfile import BadZipFile, ZipFile
+
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
+
+LOT = re.compile(r"""[0-9A-Za-z!"%&'()*+,./:;<=>?_\-]{1,20}""")
+MAX_WORKBOOK_BYTES = 2_000_000
+
+
+def enabled(request):
+    return getattr(getattr(request.scope.get("app"), "state", None), "gs1_print", False)
+
+
+def gtin14(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{8}|[0-9]{12,14}", value.strip()):
+        raise ValueError("Il GTIN deve contenere 8, 12, 13 o 14 cifre.")
+    digits = value.strip()
+    check = -sum(int(digit) * (3 if i % 2 == 0 else 1)
+                 for i, digit in enumerate(reversed(digits[:-1]))) % 10
+    if check != int(digits[-1]) or not int(digits):
+        raise ValueError("Cifra di controllo GTIN non valida.")
+    return digits.zfill(14)
+
+
+def digital_link(base, gtin, lot):
+    url = urlsplit(base)
+    if (url.scheme not in ("http", "https") or not url.netloc or url.path.rstrip("/")
+            or url.username or url.password or url.query or url.fragment):
+        raise ValueError("Origine del Digital Link non valida.")
+    if url.scheme != "https" and os.getenv("APP_ENV") == "production":
+        raise ValueError("Il Digital Link richiede HTTPS in produzione.")
+    if not LOT.fullmatch(lot or "") or any(part in (".", "..") for part in lot.split("/")):
+        raise ValueError("Per GS1 il lotto deve avere da 1 a 20 caratteri ammessi dallo standard.")
+    return f"{base.rstrip('/')}/01/{gtin14(gtin)}/10/{quote(lot, safe='')}"
+
+
+def _key(value):
+    text = unicodedata.normalize("NFKD", str(value or "")).casefold()
+    return "".join(char for char in text if char.isalnum())
+
+
+def _volume(value, unit):
+    text = str(value or "").strip().replace(",", ".")
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(ml|cl|l|mlt|clt|ltr)?", text, re.I)
+    units = {"ml": 1, "mlt": 1, "millilitro": 1, "millilitri": 1, "cl": 10, "clt": 10,
+             "centilitro": 10, "centilitri": 10, "l": 1000, "ltr": 1000, "litro": 1000, "litri": 1000}
+    if not match:
+        raise ValueError("Contenuto non riconosciuto.")
+    multiplier = units.get((match[2] or unit or "").casefold())
+    if not multiplier:
+        raise ValueError("Unità di misura mancante o non riconosciuta.")
+    ml = float(match[1]) * multiplier
+    if ml != int(ml) or not 1 <= ml <= 5000:
+        raise ValueError("Capacità non valida.")
+    return int(ml)
+
+
+def _excel_gtin(cell):
+    value = cell.value
+    if isinstance(value, int) and not isinstance(value, bool):
+        mask = cell.number_format
+        if re.fullmatch(r"0{8}|0{12,14}", mask):
+            return gtin14(str(value).zfill(len(mask)))
+        raise ValueError("GTIN numerico senza formato a cifre fisse. Esportalo come testo.")
+    return gtin14(value)
+
+
+def workbook_rows(data):
+    if not data or len(data) > MAX_WORKBOOK_BYTES:
+        raise ValueError("Carica un file Excel .xlsx di massimo 2 MB.")
+    try:
+        with ZipFile(BytesIO(data)) as archive:
+            parts = archive.infolist()
+            if len(parts) > 100 or sum(part.file_size for part in parts) > 12_000_000:
+                raise ValueError("Il file Excel supera i limiti di importazione.")
+        book = load_workbook(BytesIO(data), read_only=True, data_only=True, keep_links=False)
+    except (BadZipFile, InvalidFileException, KeyError, OSError) as exc:
+        raise ValueError("Il file non è un Excel .xlsx leggibile.") from exc
+
+    aliases = {
+        "gtin": {"gtin", "ean", "gtin13", "codicegtin", "codiceean", "codiceabarre"},
+        "name": {"descrizione", "descrizioneprodotto", "descrizioneprodottoit",
+                 "denominazione", "nomeprodotto", "nome", "productdescription"},
+        "volume": {"contenutonetto", "contenutonetto1", "contenuto", "quantitacontenutonetto",
+                   "volumeml", "capacitaml", "netcontent", "volume"},
+        "unit": {"unita", "unitamisura", "unitadimisura", "unitadimisuracontenutonetto",
+                 "unitadimisuracontenutonetto1", "netcontentunit"},
+    }
+    try:
+        for sheet in book.worksheets:
+            rows = sheet.iter_rows(max_col=80)
+            for number, cells in enumerate(rows, 1):
+                keys = [_key(cell.value) for cell in cells]
+                indexes = {field: next((i for i, key in enumerate(keys) if key in names), None)
+                           for field, names in aliases.items()}
+                if all(indexes[field] is not None for field in ("gtin", "name", "volume")):
+                    volume_key = keys[indexes["volume"]]
+                    break
+                if number == 12:
+                    break
+            else:
+                continue
+            if any(indexes[field] is None for field in ("gtin", "name", "volume")):
+                continue
+
+            results = []
+            for line, cells in enumerate(rows, number + 1):
+                if line - number > 500:
+                    raise ValueError("Sono ammesse al massimo 500 righe per importazione.")
+                name = str(cells[indexes["name"]].value or "").strip()[:250]
+                code = cells[indexes["gtin"]]
+                if not name and code.value is None:
+                    continue
+                try:
+                    unit_index = indexes["unit"]
+                    unit = str(cells[unit_index].value or "").strip() if unit_index is not None else ""
+                    if not unit and volume_key.endswith("ml"):
+                        unit = "ml"
+                    volume = _volume(cells[indexes["volume"]].value, unit)
+                    results.append({"line": line, "name": name, "volume_ml": volume, "gtin": _excel_gtin(code)})
+                except ValueError as exc:
+                    results.append({"line": line, "name": name, "error": str(exc)})
+            return results
+        raise ValueError("Colonne GTIN, descrizione e contenuto non trovate nel file Excel.")
+    finally:
+        book.close()
+
+
+def match_workbook(rows, masters, formats):
+    by_name = {}
+    for master in masters:
+        by_name.setdefault(_key(master["name"]), []).append(master["id"])
+    by_format = {(row["wine_master_id"], row["volume_ml"]): row["gtin"] for row in formats}
+    by_gtin = {row["gtin"]: (row["wine_master_id"], row["volume_ml"]) for row in formats if row["gtin"]}
+    proposed = {}
+    codes = {}
+    for row in rows:
+        if row.get("error"):
+            continue
+        ids = by_name.get(_key(row["name"]), [])
+        if len(ids) != 1:
+            row["error"] = "Nome non abbinato in modo univoco a un vino della cantina."
+            continue
+        row["wine_master_id"] = ids[0]
+        key = (ids[0], row["volume_ml"])
+        proposed.setdefault(key, set()).add(row["gtin"])
+        codes.setdefault(row["gtin"], set()).add(key)
+
+    for row in rows:
+        if row.get("error"):
+            continue
+        code = row["gtin"]
+        key = (row["wine_master_id"], row["volume_ml"])
+        if (len(proposed[key]) > 1 or len(codes[code]) > 1
+                or by_format.get(key) not in (None, code) or by_gtin.get(code, key) != key):
+            row["error"] = "Conflitto tra GTIN e formato già associato o presente nel file."
+        elif by_format.get(key) == code:
+            row["unchanged"] = True
+    return rows

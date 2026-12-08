@@ -8,6 +8,7 @@ from psycopg.errors import CheckViolation, UniqueViolation
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
+from qrfacile_app.gs1 import digital_link, enabled as gs1_enabled
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.util import new_slug
 from qrfacile_app.auth_core import (
@@ -396,6 +397,7 @@ def new_wine_get(
 
     selected_winery = None
     wine_masters = []
+    trade_formats = []
     studios = []
     balances = {"wine": 0, "generic": 0}
 
@@ -424,6 +426,13 @@ def new_wine_get(
                 except Exception:
                     wine_masters = []
 
+                if gs1_enabled(request):
+                    cur.execute('''
+                        SELECT f.id, f.wine_master_id, f.volume_ml, f.gtin, m.name
+                        FROM wine_trade_formats f JOIN wines_master m ON m.id=f.wine_master_id
+                        WHERE m.winery_id=%s ORDER BY m.name, f.volume_ml
+                    ''', (int(winery_id),))
+                    trade_formats = cur.fetchall()
                 studios = _connected_studios(cur, int(winery_id))
 
             cur.execute(
@@ -456,6 +465,20 @@ def new_wine_get(
         # A winery with a single wine should not have to pick it from a list.
         selected_master_id = next(iter(master_ids))
     keep_master_selection = selected_master_id in master_ids
+    format_picker = ""
+    if gs1_enabled(request) and sel_wid:
+        format_options = "".join(
+            f'<option value="{f["id"]}" data-master="{f["wine_master_id"]}" data-volume="{f["volume_ml"]}">'
+            f'{esc(f["name"])} · {f["volume_ml"]} ml{(" · " + esc(f["gtin"])) if f["gtin"] else ""}</option>'
+            for f in trade_formats
+        )
+        format_picker = f"""
+          <div>
+            <label for="wine-format">Formato salvato</label>
+            <select id="wine-format" name="trade_format_id"><option value="0">Inserimento manuale</option>{format_options}</select>
+            <p><a href="/app/wine-formats?winery_id={sel_wid}&amp;wine_master_id={selected_master_id}">Gestisci formati ed EAN</a></p>
+          </div>
+        """
     master_placeholder_selected = "" if keep_master_selection else "selected"
     master_opts = [f"<option value='0' {master_placeholder_selected}>— Scegli il vino —</option>"]
 
@@ -597,6 +620,7 @@ def new_wine_get(
 
         <div class="newWineGrid3">
           <input type="hidden" name="wine_name">
+          {format_picker}
 
           <div>
             <label for="f-vintage">Annata (se dichiarata in etichetta)</label>
@@ -862,6 +886,23 @@ def new_wine_get(
       </style>
 
       <script>
+        const tradeFormat = document.getElementById("wine-format");
+        if (tradeFormat) {{
+          const master = document.getElementById("wine-master-id");
+          const volume = document.getElementById("wine-volume-ml");
+          function syncFormat() {{
+            for (const option of tradeFormat.options) {{
+              option.disabled = option.hidden = Boolean(option.dataset.master && option.dataset.master !== master.value);
+            }}
+            if (tradeFormat.selectedOptions[0]?.disabled) tradeFormat.value = "0";
+            const selectedVolume = tradeFormat.selectedOptions[0]?.dataset.volume;
+            volume.readOnly = Boolean(selectedVolume);
+            if (selectedVolume) volume.value = selectedVolume;
+          }}
+          master.addEventListener("change", syncFormat);
+          tradeFormat.addEventListener("change", syncFormat);
+          syncFormat();
+        }}
         function newWineReloadForWinery(selectEl) {{
           var wineryId = selectEl && selectEl.value ? selectEl.value : "0";
           if (!wineryId || wineryId === "0") return;
@@ -956,6 +997,7 @@ def new_wine_post(
     vintage: str = Form(""),
     lot: str = Form(""),
     volume_ml: str = Form("750"),
+    trade_format_id: int = Form(0),
     alcohol: str = Form(""),
     qr_duration_years: int = Form(10),
     studio_work_mode: str = Form("self"),
@@ -1031,6 +1073,25 @@ def new_wine_post(
                     f"/app/new-wine?winery_id={int(winery_id)}&err=Seleziona%20prima%20una%20etichetta%20esistente",
                     status_code=303,
                 )
+
+            gs1_code = None
+            if type(trade_format_id) is int and trade_format_id:
+                if not gs1_enabled(request):
+                    raise HTTPException(422, "Formato non disponibile")
+                cur.execute('''
+                    SELECT volume_ml, gtin FROM wine_trade_formats
+                    WHERE id=%s AND wine_master_id=%s FOR SHARE
+                ''', (trade_format_id, wine_master_id))
+                trade_format = cur.fetchone()
+                if not trade_format:
+                    raise HTTPException(422, "Il formato non appartiene al vino selezionato.")
+                vol = trade_format["volume_ml"]
+                gs1_code = trade_format["gtin"]
+                if gs1_code:
+                    try:
+                        digital_link("https://qrfacile.it", gs1_code, lot)
+                    except ValueError as exc:
+                        raise HTTPException(422, str(exc)) from exc
 
             sub_ok, sub_msg = _subscription_gate_for_new_wine(
                 cur,
@@ -1158,6 +1219,14 @@ def new_wine_post(
                     )
                 raise
             wine_id = int(cur.fetchone()["id"])
+            if gs1_code:
+                cur.execute("""
+                    INSERT INTO wine_gs1_lots(wine_id, gtin, lot) VALUES (%s,%s,%s)
+                    ON CONFLICT (gtin, lot) DO NOTHING RETURNING wine_id
+                """, (wine_id, gs1_code, lot))
+                if not cur.fetchone():
+                    conn.rollback()
+                    raise HTTPException(409, "Esiste già un lotto con questo GTIN e codice.")
 
             try:
                 cur.execute(

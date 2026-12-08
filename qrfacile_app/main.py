@@ -22,6 +22,8 @@ RUNTIME_CONFIG = get_runtime_config(validate=True)
 
 app = FastAPI(title="QRFACILE")
 app.state.app_base_url = RUNTIME_CONFIG.app_base_url
+app.state.gs1_print = RUNTIME_CONFIG.environment == "staging" and os.getenv("QRFACILE_GS1_PRINT", "1") == "1"
+app.state.gs1_base_url = os.getenv("QRFACILE_GS1_BASE_URL") or app.state.app_base_url
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(PublicRecyclingCatalogMiddleware)
 app.add_middleware(ComplianceScoreMiddleware)
@@ -213,6 +215,9 @@ include_router_safe("qrfacile_app.public")
 include_router_safe("qrfacile_app.publish_routes")
 include_router_safe("qrfacile_app.uploads_routes")
 include_router_safe("qrfacile_app.export_qr_ui")
+if app.state.gs1_print:
+    from qrfacile_app.gs1_ui import router as gs1_router
+    app.include_router(gs1_router)
 include_router_safe("qrfacile_app.export_compat")
 include_router_safe("qrfacile_app.send_print")
 include_router_safe("qrfacile_app.labels_search")

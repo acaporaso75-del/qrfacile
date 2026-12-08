@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+from qrfacile_app.gs1 import enabled as gs1_enabled
 from qrfacile_app.ui_shell import page_public
 
 router = APIRouter()
@@ -238,8 +239,24 @@ def home(request: Request):
     </div>
     """
 
+    if gs1_enabled(request):
+        hero = """
+          <section class="moduleIntro" aria-labelledby="gs1-home-title">
+            <h1 id="gs1-home-title">Il tuo EAN, il tuo QR. Stampa le etichette in cantina.</h1>
+            <p>Salva l’EAN una volta per formato. Per ogni lotto, QRFacile prepara
+            il codice a barre, il QR GS1 Digital Link e i file per la stampa.</p>
+            <a class="btn btn-primary" href="/register-winery">Crea un’etichetta</a>
+          </section>
+        """
+        body = body.replace("{module_chooser}", hero + "{module_chooser}")
+
     # QRFacile Link is not released yet: its tile shows "In arrivo".
-    body = body.replace("{module_chooser}", _module_chooser(False))
+    chooser = _module_chooser(False)
+    if gs1_enabled(request):
+        chooser = chooser.replace('<h1 id="scegli-title">Cosa vuoi fare con il tuo QR?</h1>',
+                                  '<h2 id="scegli-title">Cosa vuoi fare con il tuo QR?</h2>')
+        chooser = chooser.replace(".chooserHeading h1", ".chooserHeading h2")
+    body = body.replace("{module_chooser}", chooser)
 
     return HTMLResponse(page_public(
         title="QRFACILE · Piattaforma QR modulare",

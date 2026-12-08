@@ -527,6 +527,7 @@ def _render_label_page(
     *,
     preview: bool,
     wine_id: int | None = None,
+    public_path: str | None = None,
 ):
     slug = (slug or "").strip()
     locale = choose_language(request)
@@ -888,7 +889,7 @@ def _render_label_page(
 
     lang_links = []
 
-    preview_path = f"/app/wine/{int(row['wine_id'])}/preview" if preview else f"/e/{ui.esc(slug)}"
+    preview_path = f"/app/wine/{int(row['wine_id'])}/preview" if preview else (public_path or f"/e/{ui.esc(slug)}")
     for lang_code in SUPPORTED_LOCALES:
         active = " active" if lang_code == locale else ""
         lang_links.append(
