@@ -258,10 +258,11 @@ owner="$(stat -c '%u:%g' "$root")"
 chown -R "$owner" "$candidate"
 (
   cd "$candidate"
-  "$candidate/venv/bin/python" -m pip install --disable-pip-version-check -r requirements.txt
-  "$candidate/venv/bin/python" -m compileall -q qrfacile_app scripts tests main.py
-  "$candidate/venv/bin/python" scripts/project_security_audit.py --fail-on critical
-  "$candidate/venv/bin/python" scripts/check_sql_transactions.py
+  as_repo_owner "$candidate/venv/bin/python" -m pip install --disable-pip-version-check -r requirements.txt
+  as_repo_owner "$candidate/venv/bin/python" -m compileall -q qrfacile_app scripts tests main.py
+  as_repo_owner "$candidate/venv/bin/python" -c 'from qrfacile_app.gs1 import workbook_rows; from qrfacile_app.gs1_print import crossed_codes; import zxingcpp'
+  as_repo_owner "$candidate/venv/bin/python" scripts/project_security_audit.py --fail-on critical
+  as_repo_owner "$candidate/venv/bin/python" scripts/check_sql_transactions.py
 )
 
 cat > "$backup_dir/ROLLBACK_PLAN.txt" <<EOF
