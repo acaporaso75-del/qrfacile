@@ -241,14 +241,32 @@ def home(request: Request):
 
     if gs1_enabled(request):
         hero = """
-          <section class="moduleIntro" aria-labelledby="gs1-home-title">
-            <h1 id="gs1-home-title">Il tuo EAN, il tuo QR. Stampa le etichette in cantina.</h1>
-            <p>Salva l’EAN una volta per formato. Per ogni lotto, QRFacile prepara
-            il codice a barre, il QR GS1 Digital Link e i file per la stampa.</p>
-            <div class="guideActions">
-              <a class="btn btn-primary" href="/register-winery">Crea un’etichetta</a>
-              <a class="btn" href="/guide#ean-cantina">Guida EAN e Codifico</a>
+          <link rel="stylesheet" href="/static/retro-label.css">
+          <section class="beverage-hero" aria-labelledby="gs1-home-title">
+            <div class="beverage-hero-copy">
+              <h1 id="gs1-home-title">Dal tuo EAN alla retroetichetta, in cantina.</h1>
+              <p>Importa i codici da Codifico. Per ogni lotto ritrovi il codice a barre e il QR GS1 Digital Link.
+              Scegli la grafica, guardala sulla bottiglia e scarica la prova di stampa.</p>
+              <div class="beverage-hero-actions">
+                <a class="btn btn-primary" href="/guide/retroetichetta">Prova la retroetichetta</a>
+                <a class="btn" href="/register-winery">Crea un’etichetta vino</a>
+              </div>
+              <nav class="beverage-hero-links" aria-label="Guide e moduli">
+                <a href="/guide#ean-cantina">Importa l’EAN</a>
+                <a href="/guide#stampanti-cantina">Stampanti Snapweb</a>
+                <a href="#scegli-title">Tutti i moduli</a>
+              </nav>
+              <div class="beverage-hero-categories">
+                <p>In anteprima anche per</p>
+                <a href="/guide/retroetichetta?bevanda=liquori">Liquori e distillati</a>
+                <a href="/guide/retroetichetta?bevanda=birra">Birra</a>
+                <a href="/guide/retroetichetta?bevanda=analcoliche">Bevande analcoliche</a>
+              </div>
             </div>
+            <figure class="beverage-hero-media retro-scene">
+              <img src="/static/retro-bottiglia.webp" alt="Bottiglia di vino con una prova di retroetichetta" fetchpriority="high">
+              <img class="retro-overlay" src="/guide/retroetichetta/anteprima.svg?stile=avorio" alt="">
+            </figure>
           </section>
         """
         body = body.replace("{module_chooser}", hero + "{module_chooser}")

@@ -20,6 +20,43 @@ SAMPLE = {"winery_name": "Cantina dimostrativa", "wine_name": "Vino di esempio",
           "lot": "ESEMPIO", "volume_ml": 750, "alcohol": 13}
 
 
+FIC = "https://eur-lex.europa.eu/eli/reg/2011/1169"
+SPIRITS = "https://eur-lex.europa.eu/eli/reg/2019/787"
+BEVERAGES = {
+    "vino": ("Vino", SAMPLE, "", ""),
+    "liquori": (
+        "Liquori e distillati",
+        {"winery_name": "Distilleria dimostrativa", "wine_name": "Liquore di esempio",
+         "lot": "DEMO-LIQ", "volume_ml": 500, "alcohol": 28},
+        "Raccogli denominazione legale e categoria, quantità, titolo alcolometrico, operatore e allergeni pertinenti. "
+        "Verifica le regole della categoria prima di usare nomi riservati o indicazioni geografiche.",
+        SPIRITS,
+    ),
+    "birra": (
+        "Birra",
+        {"winery_name": "Birrificio dimostrativo", "wine_name": "Birra di esempio",
+         "lot": "DEMO-BIR", "volume_ml": 330, "alcohol": 5},
+        "Raccogli denominazione, quantità, titolo alcolometrico se applicabile, operatore e allergeni, "
+        "come i cereali contenenti glutine quando presenti. Verifica le regole italiane della denominazione.",
+        FIC,
+    ),
+    "analcoliche": (
+        "Bevande analcoliche",
+        {"winery_name": "Produttore dimostrativo", "wine_name": "Bibita di esempio",
+         "lot": "DEMO-ANA", "volume_ml": 250, "alcohol": None},
+        "Prepara denominazione, quantità, ingredienti, allergeni, dichiarazione nutrizionale e dati dell’operatore. "
+        "Verifica le eventuali esenzioni e le regole specifiche del prodotto.",
+        FIC,
+    ),
+}
+
+
+def _beverage(key):
+    if key not in BEVERAGES:
+        raise HTTPException(422, "Categoria non disponibile")
+    return BEVERAGES[key]
+
+
 def _style(key):
     if key not in STYLES:
         raise HTTPException(422, "Modello non disponibile")
@@ -88,6 +125,10 @@ def render_guide_section():
           <a href="https://gs1it.org/servizi/verifica-certificazione-codici-a-barre/">Verifica GS1 Italy dei codici stampati</a>.</li>
         </ol>
         <a class="btn btn-primary" href="/guide/retroetichetta">Prova i modelli con un lotto di esempio</a>
+        <p>Esplora in anteprima anche
+        <a href="/guide/retroetichetta?bevanda=liquori">liquori e distillati</a>,
+        <a href="/guide/retroetichetta?bevanda=birra">birra</a> e
+        <a href="/guide/retroetichetta?bevanda=analcoliche">bevande analcoliche</a>.</p>
         <h3>Quanto può costare</h3>
         <div class="retro-grid">{_quote_cards()}</div>
         {_price_note()}
@@ -102,14 +143,25 @@ def _price_note():
       Fasce di guida datate {RATES_FROM:%d/%m/%Y} e visibili fino al {RATES_UNTIL:%d/%m/%Y}.</p>"""
 
 
-def _configurator(request, style, package, wine_id=None):
+def _configurator(request, style, package, wine_id=None, beverage="vino"):
     template = _style(style)
     title, price, description = _quote(package)
-    checks = ''
+    beverage_field = ""
+    checks = ""
+    bottle = beverage == "vino"
+    guidance = ("Per il vino fermo in Italia completa la verifica di denominazione, provenienza, imbottigliatore, "
+                "allergeni, diciture e requisiti grafici. Verifica la grafica su carta e le richieste di ciascun distributore.")
     if wine_id is None:
         root = "/guide/retroetichetta"
+        name, _, checklist, source = _beverage(beverage)
+        beverage_field = f'<label for="retro-beverage">Tipo di prodotto</label><select id="retro-beverage" name="bevanda">{_options(((key, data[0]) for key, data in BEVERAGES.items()), beverage)}</select>'
         note = 'I dati mostrati sono dimostrativi. Apri un lotto della tua cantina per scaricare la tua bozza.'
         download = '<a class="btn" href="/app/wine-formats">Gestisci i tuoi formati ed EAN</a>'
+        if not bottle:
+            note = f'{esc(name)} · Anteprima con dati dimostrativi'
+            guidance = esc(checklist)
+            checks = f'<p><a href="{source}">Consulta il regolamento europeo</a></p>'
+            download = f'<a class="btn" href="/support?{urlencode({"subject": f"Retroetichetta - {name}"})}">Chiedi informazioni per il tuo prodotto</a>'
         user = None
     else:
         user, wine, _, ean = _print_lot(request, wine_id)
@@ -117,6 +169,15 @@ def _configurator(request, style, package, wine_id=None):
         note = f'Lotto {esc(wine["lot"])} · ' + (f'EAN-13 {esc(ean)}' if ean else 'EAN-13 non disponibile per questo GTIN')
         download = f'<a class="btn btn-primary" href="{root}/bozza.pdf?stile={style}">Scarica bozza PDF</a>'
         checks = f'<p><a href="/app/wine/{wine_id}/compliance-report">Apri il report del lotto</a></p>'
+    asset_url = f"{root}/anteprima.svg?{urlencode({'stile': style, 'bevanda': beverage})}"
+    bottle_preview = f"""
+      <figure class="retro-mockup">
+        <div class="retro-scene">
+          <img src="/static/retro-bottiglia.webp" alt="Bottiglia vista da dietro in studio">
+          <img class="retro-overlay" src="{esc(asset_url)}" alt="">
+        </div>
+        <figcaption>Bottiglia in studio · {esc(template.name)}</figcaption>
+      </figure>""" if bottle else ""
     form = f"""
       <link rel="stylesheet" href="/static/retro-label.css">
       <div class="retro-layout">
@@ -124,11 +185,12 @@ def _configurator(request, style, package, wine_id=None):
           <h1>Prepara la retroetichetta</h1>
           <p>{note}</p>
           <form method="get" action="{root}" class="retro-form">
-            <label for="retro-style">1. Modello grafico</label>
+            {beverage_field}
+            <label for="retro-style">Modello grafico</label>
             <select id="retro-style" name="stile">
               {_options(((key, value.name) for key, value in STYLES.items()), style)}
             </select>
-            <label for="retro-package">2. Dove la userai</label>
+            <label for="retro-package">Dove la userai</label>
             <select id="retro-package" name="percorso">
               {_options(((key, value[0]) for key, value in PACKAGES.items()), package)}
             </select>
@@ -140,25 +202,17 @@ def _configurator(request, style, package, wine_id=None):
             {_price_note()}
             <a href="/support?{urlencode({'subject': f'Preventivo retroetichetta - {title}'})}">Chiedi il preventivo</a>
           </section>
-          <h2>3. Verifica prima di stampare</h2>
-          <p>La bozza riprende i dati disponibili del lotto. Per il vino fermo in Italia completa la verifica di
-          denominazione, provenienza, imbottigliatore, allergeni, diciture e requisiti grafici.
-          Verifica la grafica su carta e le richieste di ciascun distributore.</p>
+          <h2>Verifica prima di stampare</h2>
+          <p>{guidance}</p>
           {checks}
           {download}
           <p><a href="/guide#retroetichetta">Guida retroetichetta</a> ·
           <a href="/guide#stampanti-cantina">Confronta le stampanti Snapweb</a></p>
         </div>
         <div class="retro-visuals">
-          <figure class="retro-mockup">
-            <div class="retro-scene">
-              <img src="/static/retro-bottiglia.webp" alt="Bottiglia vista da dietro in studio">
-              <img class="retro-overlay" src="{root}/anteprima.svg?stile={style}" alt="">
-            </div>
-            <figcaption>Bottiglia in studio · {esc(template.name)}</figcaption>
-          </figure>
-          <figure class="retro-flat">
-            <img src="{root}/anteprima.svg?stile={style}" alt="Bozza della retroetichetta, modello {esc(template.name)}">
+          {bottle_preview}
+          <figure class="retro-flat{" retro-flat-demo" if not bottle else ""}">
+            <img src="{esc(asset_url)}" alt="Bozza della retroetichetta, modello {esc(template.name)}">
             <figcaption>Bozza in piano · 75 × 95 mm</figcaption>
           </figure>
         </div>
@@ -170,8 +224,8 @@ def _configurator(request, style, package, wine_id=None):
 
 
 @router.get("/guide/retroetichetta")
-def guide_preview(request: Request, stile: str = "avorio", percorso: str = "base"):
-    return _configurator(request, stile, percorso)
+def guide_preview(request: Request, stile: str = "avorio", percorso: str = "base", bevanda: str = "vino"):
+    return _configurator(request, stile, percorso, beverage=bevanda)
 
 
 @router.get("/app/wine/{wine_id}/retro")
@@ -191,8 +245,10 @@ def _asset(wine, url, ean, style, fmt):
 
 
 @router.get("/guide/retroetichetta/anteprima.svg")
-def guide_artwork(stile: str = "avorio"):
-    return _asset(SAMPLE, SAMPLE_URL, SAMPLE_EAN, stile, "svg")
+def guide_artwork(stile: str = "avorio", bevanda: str = "vino"):
+    _, sample, _, _ = _beverage(bevanda)
+    url = SAMPLE_URL.rsplit("/", 1)[0] + "/" + sample["lot"]
+    return _asset(sample, url, SAMPLE_EAN, stile, "svg")
 
 
 @router.get("/app/wine/{wine_id}/retro/anteprima.svg")

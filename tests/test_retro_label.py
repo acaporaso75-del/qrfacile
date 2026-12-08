@@ -36,3 +36,20 @@ def test_expired_price_disappears_but_quote_and_partner_links_remain(monkeypatch
     html = _hardware()
     assert "545,50" not in html
     assert all(printer.url in html for printer in retro_label.PRINTERS)
+
+
+@pytest.mark.parametrize("kind, product", [
+    ("liquori", "Liquore di esempio"),
+    ("birra", "Birra di esempio"),
+    ("analcoliche", "Bibita di esempio"),
+])
+def test_beverage_demos_render_own_artwork(kind, product):
+    from qrfacile_app.retro_ui import _configurator, guide_artwork
+
+    html = _configurator(None, "lineare", "base", beverage=kind).body.decode()
+    assert "Anteprima con dati dimostrativi" in html
+    assert "Consulta il regolamento europeo" in html
+    assert "Scarica bozza PDF" not in html
+    assert f"bevanda={kind}" in html
+    svg = guide_artwork("lineare", kind)
+    assert svg.status_code == 200 and product in svg.body.decode()
