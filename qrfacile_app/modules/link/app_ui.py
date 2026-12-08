@@ -340,7 +340,8 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
         """
         for key in STATS_LEVELS
     )
-    active = (row.get("status") or "").lower() == "attiva"
+    status = (row.get("status") or "").lower()
+    active = status == "attiva"
     public = _public_url(request, str(row["slug"]))
     status_form = f"""
     <form method="post" action="/app/link/{qid}/status" style="display:inline">
@@ -350,6 +351,17 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
     </form>
     """
     try_link = f'<a class="btn" href="/d/{esc(row["slug"])}" target="_blank" rel="noopener">Prova il QR</a>' if active else ""
+    draft_hint = ""
+    if status == "bozza":
+        draft_hint = '<p class="p">Il QR è in bozza: chi lo scansiona non può ancora aprirlo.</p>'
+        draft_link = _content(payload) if current == "link" else None
+        if draft_link:
+            _, saved = draft_link
+            # Test the destination without visiting the public scan route.
+            try_link = (
+                f'<a class="btn" href="{esc(saved["url"])}" target="_blank" '
+                'rel="noopener noreferrer">Apri il link salvato</a>'
+            )
     if contents.get("wifi"):
         try_link += (
             f'<a class="btn" href="/app/link/{qid}/wifi-qr.png" download>QR Wi-Fi diretto (si collega da solo, non modificabile)</a>'
@@ -366,6 +378,7 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
         <div>
           <p class="p">Indirizzo del QR: <code>{esc(public)}</code></p>
           <p class="p">Contenuto in uso: <b>{esc(CONTENT_TYPES[current].label if current in CONTENT_TYPES else current)}</b></p>
+          {draft_hint}
           <div class="row" style="gap:8px;flex-wrap:wrap">
             {status_form}{try_link}
             <a class="btn" href="/app/link/{qid}/qr.png" download>Scarica PNG</a>

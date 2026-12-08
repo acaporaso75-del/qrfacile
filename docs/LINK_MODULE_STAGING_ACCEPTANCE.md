@@ -30,6 +30,11 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
 - [ ] Primo accesso: modulo di accettazione condizioni Link; senza spunta non si prosegue.
 - [ ] Sidebar account Azienda: solo "I miei QR", "Crediti", "Dati di fatturazione"; nessuna voce vino.
 - [ ] Crea 3 QR gratis (Link, PDF, Mini-pagina); il 4° senza crediti → pagina Crediti.
+- [ ] Bozza Link: «Apri il link salvato» apre la destinazione in una nuova scheda
+      senza passare da `/d/` né incrementare le scansioni. In bozza `/d/<slug>`
+      resta 404. Il pulsante non compare se l'indirizzo manca, non è valido o
+      il tipo in uso non è Link. Copertura locale: `tests/test_link_draft_preview.py`
+      e `tests/test_module_public_resolver.py`. Verifica staging ancora da eseguire.
 - [ ] Link: `javascript:` rifiutato; URL valido → pubblica → "Prova il QR" apre la destinazione.
 - [ ] `/uploads/modules/...` risponde 404: PDF e loghi si aprono solo da `/d/<slug>` (e `/d/<slug>/logo`) finché il QR è attivo.
 - [ ] PDF: file non PDF rinominato `.pdf` rifiutato; PDF > 10 MB rifiutato; PDF valido si apre inline.
