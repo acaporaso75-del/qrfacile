@@ -382,6 +382,11 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
                 f'<a class="btn" href="/app/link/{qid}/preview" target="_blank" '
                 'rel="noopener noreferrer">Anteprima della mini-pagina</a>'
             )
+        elif _draft_content(row, "gallery") is not None:
+            try_link = (
+                f'<a class="btn" href="/app/link/{qid}/preview/gallery" target="_blank" '
+                'rel="noopener noreferrer">Anteprima della galleria</a>'
+            )
     if contents.get("wifi"):
         try_link += (
             f'<a class="btn" href="/app/link/{qid}/wifi-qr.png" download>QR Wi-Fi diretto (si collega da solo, non modificabile)</a>'
@@ -557,6 +562,21 @@ def link_pdf_preview(request: Request, qr_id: int):
         return CONTENT_TYPES["pdf"].draft_response(content, qr_item_id=qr_id)
     except (OSError, ValueError, RuntimeError) as exc:
         raise HTTPException(404, "Anteprima del PDF non disponibile") from exc
+
+
+@router.get("/app/link/{qr_id}/preview/gallery")
+def link_gallery_preview(request: Request, qr_id: int) -> Response:
+    content = _require_draft_preview(request, qr_id, "gallery")
+    return CONTENT_TYPES["gallery"].draft_response(content, qr_item_id=qr_id)
+
+
+@router.get("/app/link/{qr_id}/preview/gallery/{name}")
+def link_gallery_preview_image(request: Request, qr_id: int, name: str) -> Response:
+    content = _require_draft_preview(request, qr_id, "gallery")
+    try:
+        return CONTENT_TYPES["gallery"].draft_image_response(content, name, qr_item_id=qr_id)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(404, "Foto non disponibile") from exc
 
 
 @router.get("/app/link/{qr_id}/qr.{fmt}")

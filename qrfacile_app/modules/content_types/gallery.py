@@ -9,9 +9,9 @@ from pathlib import Path
 from fastapi.responses import FileResponse
 from PIL import Image
 
-from qrfacile_app.modules.content_types.base import ContentError, read_limited
+from qrfacile_app.modules.content_types.base import ContentError, draft_asset_path, read_limited
 from qrfacile_app.modules.content_types.link import valid_url
-from qrfacile_app.modules.content_types.page import field, public_page, text
+from qrfacile_app.modules.content_types.page import draft_preview_page, field, public_page, text
 from qrfacile_app.services.storage import get_uploads_dir
 from qrfacile_app.ui_shell import esc
 
@@ -46,6 +46,21 @@ def _save_image(upload, qr_item_id: int) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     image.save(target, format="PNG", optimize=True)
     return relative
+
+
+def _image_at(content: dict, name: str) -> str | None:
+    match = re.fullmatch(r"img-(\d{1,2})", name or "")
+    images = content.get("images")
+    if not match or not isinstance(images, list) or not 1 <= int(match[1]) <= len(images):
+        return None
+    relative = images[int(match[1]) - 1]
+    return relative if isinstance(relative, str) and relative else None
+
+
+def _image_response(path: Path) -> FileResponse:
+    return FileResponse(path, media_type="image/png", headers={
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+    })
 
 
 class GalleryType:
@@ -84,19 +99,29 @@ class GalleryType:
         return set(content.get("images") or [])
 
     def asset_response(self, content: dict, name: str):
-        match = re.fullmatch(r"img-(\d{1,2})", name or "")
-        images = content.get("images") or []
-        if not match or not 1 <= int(match.group(1)) <= len(images):
+        relative = _image_at(content, name)
+        if relative is None:
             return None
-        relative = images[int(match.group(1)) - 1]
         path = Path(get_uploads_dir()) / relative
         if ".." in relative or not path.is_file():
             return None
-        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+        return _image_response(path)
 
     def public_response(self, content: dict, *, slug: str):
+        inner = self._render(content, photo_base=f"/d/{slug}/a")
+        return public_page(content["title"], inner, slug=slug)
+
+    def draft_response(self, content: dict, *, qr_item_id: int):
+        inner = self._render(content, photo_base=f"/app/link/{qr_item_id}/preview/gallery")
+        return draft_preview_page(content["title"], inner, qr_item_id=qr_item_id)
+
+    def draft_image_response(self, content: dict, name: str, *, qr_item_id: int) -> FileResponse:
+        path = draft_asset_path(get_uploads_dir(), _image_at(content, name), qr_item_id=qr_item_id, suffix=".png")
+        return _image_response(path)
+
+    def _render(self, content: dict, *, photo_base: str) -> str:
         photos = "".join(
-            f'<img src="/d/{esc(slug)}/a/img-{index}" alt="Foto {index} di {esc(content["title"])}" loading="lazy">'
+            f'<img src="{esc(photo_base)}/img-{index}" alt="Foto {index} di {esc(content["title"])}" loading="lazy">'
             for index in range(1, len(content.get("images") or []) + 1)
         )
         videos = "".join(
@@ -104,8 +129,7 @@ class GalleryType:
             for index, url in enumerate(content.get("videos") or [], start=1)
         )
         text_html = f'<p class="text">{esc(content["text"])}</p>' if content.get("text") else ""
-        inner = f'<h1>{esc(content["title"])}</h1>{text_html}<div class="grid">{photos}</div>{videos}'
-        return public_page(content["title"], inner, slug=slug)
+        return f'<h1>{esc(content["title"])}</h1>{text_html}<div class="grid">{photos}</div>{videos}'
 
     def editor_html(self, content: dict | None) -> str:
         content = content or {}

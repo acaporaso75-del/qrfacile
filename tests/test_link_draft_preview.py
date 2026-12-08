@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 
-from qrfacile_app.modules.content_types import minipage, pdf
+from qrfacile_app.modules.content_types import gallery, minipage, pdf
 from qrfacile_app.modules.link import app_ui
 
 
@@ -255,3 +255,83 @@ def test_mini_page_preview_cannot_read_the_logo_of_another_qr(owned_link, saved_
     with pytest.raises(HTTPException) as exc:
         app_ui.link_minipage_preview_logo(request, 42)
     assert exc.value.status_code == 404
+
+
+@pytest.fixture
+def saved_gallery(tmp_path, monkeypatch):
+    monkeypatch.setattr(gallery, "get_uploads_dir", lambda: tmp_path)
+    image = io.BytesIO()
+    Image.new("RGB", (16, 16), "white").save(image, format="PNG")
+    image.seek(0)
+    content = gallery.GalleryType().parse(
+        {"gallery_title": "Vetrina di prova", "gallery_text": "Offerta <primavera>",
+         "gallery_video_1": "https://video.example.test/1"},
+        {"gallery_image_1": SimpleNamespace(filename="foto.png", file=image)},
+        None,
+        qr_item_id=42,
+    )
+    return {"type": "gallery", "content": {"gallery": content}}, tmp_path / content["images"][0]
+
+
+def test_draft_gallery_previews_the_saved_photo_and_video_link(owned_link, render_detail, saved_gallery):
+    payload, path = saved_gallery
+    preview_url = "/app/link/42/preview/gallery"
+    html = render_detail(payload)
+    assert f'href="{preview_url}"' in html and "Anteprima della galleria" in html
+    assert 'href="/d/LINK42"' not in html
+
+    request, cursor = owned_link(payload)
+    preview = app_ui.link_gallery_preview(request, 42)
+    body = preview.body.decode()
+    assert preview.status_code == 200 and preview.headers["cache-control"] == "no-store"
+    assert preview.headers["referrer-policy"] == "no-referrer"
+    assert "Anteprima privata" in body and "Vetrina di prova" in body
+    assert "Offerta &lt;primavera&gt;" in body and 'href="https://video.example.test/1"' in body
+    assert f'src="{preview_url}/img-1"' in body and 'alt="Foto 1 di Vetrina di prova"' in body
+    assert "/uploads/" not in body and "/d/LINK42" not in body and "<iframe" not in body
+    assert 'href="/app/link/42">Torna alla bozza' in body
+    cursor.execute.assert_called_once()
+    assert cursor.execute.call_args.args[0].strip().startswith("SELECT")
+
+    request, cursor = owned_link(payload)
+    photo = app_ui.link_gallery_preview_image(request, 42, "img-1")
+    assert photo.media_type == "image/png" and photo.headers["cache-control"] == "no-store"
+    assert _file_body(photo) == path.read_bytes()
+    cursor.execute.assert_called_once()
+    assert cursor.execute.call_args.args[0].strip().startswith("SELECT")
+
+    public = gallery.GalleryType().public_response(payload["content"]["gallery"], slug="LINK42").body.decode()
+    assert 'src="/d/LINK42/a/img-1"' in public and preview_url not in public
+
+
+@pytest.mark.parametrize(("status", "kind", "owner", "code"), [
+    ("bozza", "gallery", 2, 403),
+    ("attiva", "gallery", 1, 404),
+    ("sospesa", "gallery", 1, 404),
+    ("bozza", "link", 1, 404),
+])
+def test_gallery_preview_and_photo_require_ownership_and_the_current_draft(owned_link, saved_gallery, status, kind, owner, code):
+    payload, _ = saved_gallery
+    payload["type"] = kind
+    request, _ = owned_link(payload, status=status, owner=owner)
+    with pytest.raises(HTTPException) as page_error:
+        app_ui.link_gallery_preview(request, 42)
+    with pytest.raises(HTTPException) as photo_error:
+        app_ui.link_gallery_preview_image(request, 42, "img-1")
+    assert page_error.value.status_code == photo_error.value.status_code == code
+
+
+def test_gallery_preview_rejects_an_unknown_or_unrelated_photo(owned_link, saved_gallery, tmp_path):
+    payload, path = saved_gallery
+    request, _ = owned_link(payload)
+    with pytest.raises(HTTPException) as unknown:
+        app_ui.link_gallery_preview_image(request, 42, "img-2")
+    assert unknown.value.status_code == 404
+
+    other_path = tmp_path / "modules/link/99/altro.png"
+    other_path.parent.mkdir(parents=True)
+    other_path.write_bytes(path.read_bytes())
+    payload["content"]["gallery"]["images"][0] = "modules/link/99/altro.png"
+    with pytest.raises(HTTPException) as unrelated:
+        app_ui.link_gallery_preview_image(request, 42, "img-1")
+    assert unrelated.value.status_code == 404

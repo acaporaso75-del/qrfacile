@@ -1,4 +1,4 @@
-"""Shared public page shell for content types (no script, everything escaped by callers)."""
+"""Shared page shell for QR content (no script; callers escape dynamic HTML)."""
 from __future__ import annotations
 
 from fastapi.responses import HTMLResponse
@@ -22,12 +22,26 @@ footer a{color:#556377}
 
 
 def public_page(title: str, inner_html: str, *, slug: str) -> HTMLResponse:
+    footer = f'Pagina creata con QRFacile · <a href="/segnala/{esc(slug)}">Segnala contenuto</a>'
+    return _render_page(title, inner_html, footer)
+
+
+def draft_preview_page(title: str, inner_html: str, *, qr_item_id: int) -> HTMLResponse:
+    note = "<p>Anteprima privata. Il QR resta in bozza.</p>"
+    footer = f'<a href="/app/link/{int(qr_item_id)}">Torna alla bozza</a>'
+    response = _render_page(title, note + inner_html, footer)
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Robots-Tag"] = "noindex"
+    return response
+
+
+def _render_page(title: str, inner_html: str, footer_html: str) -> HTMLResponse:
     html = (
         "<!doctype html><html lang=\"it\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
         f"<title>{esc(title)}</title><style>{_CSS}</style></head><body><main>"
         f"<div class=\"card\">{inner_html}</div>"
-        f"<footer>Pagina creata con QRFacile · <a href=\"/segnala/{esc(slug)}\">Segnala contenuto</a></footer>"
+        f"<footer>{footer_html}</footer>"
         "</main></body></html>"
     )
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})

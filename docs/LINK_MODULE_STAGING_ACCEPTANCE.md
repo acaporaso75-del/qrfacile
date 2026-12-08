@@ -68,6 +68,16 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
       Recensioni → pagina di recensione Google; WhatsApp → chat con messaggio già scritto;
       Galleria → foto visibili da `/d/<slug>/a/img-N`, foto non immagine rifiutata, 13ª foto rifiutata;
       Evento → "Aggiungi al calendario" apre il file .ics con data e ora giuste (Europe/Rome).
+- [ ] Bozza Galleria: chi gestisce un'attività salva titolo, foto e link ai
+      video e apre «Anteprima della galleria» per controllare ordine e contenuti.
+      La pagina e le foto sono riservate, disponibili solo per la bozza in uso.
+      Verificare anteprima, foto PNG, accesso da un altro account e passaggio a
+      un altro tipo o a Pubblica. Nessun cambio a `/d/`, stato o statistiche;
+      niente video incorporati o verifiche su siti esterni.
+      Evidenza locale nella modifica che aggiunge questo punto (base `de7bfc6`,
+      `APP_ENV=test`): anteprima 200 e PNG verificato byte per byte; altro account
+      403, foto estranea o bozza non in uso 404. Le letture non scrivono sul DB.
+      56 test mirati passati, 14 integrazioni escluse. Restano staging e telefono reale.
 - [ ] Cambio tipo (Link → PDF → Link): il link precedente è ancora compilato.
 - [ ] Cambio tipo su un QR pubblicato (Mini-pagina → Link → Mini-pagina):
       lo stesso QR apre il contenuto in uso. Il logo non risponde più
