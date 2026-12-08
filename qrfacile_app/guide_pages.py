@@ -121,6 +121,20 @@ GUIDE_STYLE = """
   padding-left:20px;
 }
 
+#ean-cantina p,
+#ean-cantina li {
+  font-weight:450;
+  font-size:15px;
+}
+
+#ean-cantina ol { padding-left:1.45rem; }
+#ean-cantina li + li { margin-top:.6rem; }
+#ean-cantina a:not(.btn) {
+  color:#115e59;
+  text-decoration:underline;
+  text-underline-offset:.16em;
+}
+
 .guideCardAction {
   margin-top:18px;
 }
@@ -161,9 +175,8 @@ EAN_GUIDE = """
           le immagini dei barcode finalizzati dalla <strong>Area di Download</strong>.</li>
           <li><strong>Importa in QRFacile.</strong> In <strong>Crea lotto → Gestisci formati ed EAN</strong>,
           carica l’Excel, premi <strong>Vedi anteprima</strong> e conferma. Se il nome non coincide
-          con quello di QRFacile, scarica il modello già compilato con i vini, copia i GTIN come testo
-          mantenendo gli zeri iniziali e indica il contenuto e l’unità di misura. Lascia vuoti i GTIN
-          che vuoi aggiungere in un secondo momento.</li>
+          con quello di QRFacile, usa il modello con i nomi già compilati. Incolla i GTIN come testo e indica la capacità.
+          Puoi lasciare vuote le righe che completerai in seguito.</li>
           <li><strong>Riusa i dati.</strong> Quando crei un lotto, scegli il formato salvato.
           Capacità e GTIN tornano disponibili per il QR GS1, il codice a barre e i file di stampa.
           La stessa anagrafica sarà la base delle future retroetichette.</li>
