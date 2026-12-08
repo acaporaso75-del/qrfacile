@@ -9,7 +9,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from qrfacile_app.services.recycling_catalog import CATALOG_SOURCE, CATALOG_VERSION, RECYCLING_CATALOG
 
-PUBLIC_LABEL_PATH = re.compile(r"^/(?:(?:e|preview)/[^/]+/?|01/[0-9]{14}/10/.+)$")
+PUBLIC_LABEL_PATH = re.compile(r"^/(?:e|preview)/[^/]+/?$")
+GS1_LABEL_PATH = re.compile(r"^/01/[0-9]{14}/10/.+$")
 
 
 class PublicRecyclingCatalogMiddleware(BaseHTTPMiddleware):
@@ -20,7 +21,7 @@ class PublicRecyclingCatalogMiddleware(BaseHTTPMiddleware):
         content_type = response.headers.get("content-type", "").lower()
         if (
             request.method != "GET"
-            or not PUBLIC_LABEL_PATH.match(request.url.path)
+            or not (PUBLIC_LABEL_PATH.match(request.url.path) or GS1_LABEL_PATH.match(request.url.path))
             or response.status_code != 200
             or "text/html" not in content_type
         ):
