@@ -208,7 +208,7 @@ def _safe_filename(s: str) -> str:
 def _wine(cur, wine_id: int):
     cur.execute("""
       SELECT qw.id AS wine_id, qw.winery_id, qw.wine_name, qw.vintage, qw.lot,
-             qi.slug, w.name AS winery_name
+             qw.alcohol, qw.volume_ml, qi.slug, w.name AS winery_name
       FROM qr_wines qw
       JOIN qr_items qi ON qi.id=qw.qr_item_id
       JOIN wineries w ON w.id=qw.winery_id

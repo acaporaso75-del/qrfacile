@@ -306,6 +306,7 @@ def print_setup(request: Request, wine_id: int, profile: int = 0):
     """
     return _page("Stampa in cantina", f"""
       <h1>Stampa in cantina</h1><p>{esc(wine["wine_name"])} · lotto {esc(wine["lot"])}</p>
+      <p><a class="btn" href="/app/wine/{wine_id}/retro">Prepara la retroetichetta</a></p>
       <form action="{root}" method="get">
         <label for="print-profile">Profilo rotolo</label>
         <select id="print-profile" name="profile"><option value="0">75 × 35 mm</option>{options}</select>

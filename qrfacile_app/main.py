@@ -217,7 +217,10 @@ include_router_safe("qrfacile_app.uploads_routes")
 include_router_safe("qrfacile_app.export_qr_ui")
 if app.state.gs1_print:
     from qrfacile_app.gs1_ui import router as gs1_router
+    from qrfacile_app.retro_ui import router as retro_router
+
     app.include_router(gs1_router)
+    app.include_router(retro_router)
 include_router_safe("qrfacile_app.export_compat")
 include_router_safe("qrfacile_app.send_print")
 include_router_safe("qrfacile_app.labels_search")

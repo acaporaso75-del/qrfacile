@@ -179,7 +179,7 @@ EAN_GUIDE = """
           Puoi lasciare vuote le righe che completerai in seguito.</li>
           <li><strong>Riusa i dati.</strong> Quando crei un lotto, scegli il formato salvato.
           Capacità e GTIN tornano disponibili per il QR GS1, il codice a barre e i file di stampa.
-          La stessa anagrafica sarà la base delle future retroetichette.</li>
+          La stessa anagrafica alimenta <a href="#retroetichetta">la bozza della retroetichetta</a>.</li>
         </ol>
         <p><a href="https://gs1it.org/servizi/codifico/">Guida ufficiale Codifico</a> ·
         <a href="https://gs1it.org/servizi/verified-by-gs1/">Verifica un codice su GS1 Italy</a></p>
@@ -275,7 +275,9 @@ def guide(request: Request):
     ean_link = '<a class="btn" href="#ean-cantina">Guida EAN e Codifico</a>' if gs1_enabled(request) else ""
     body = body.replace("{ean_link}", ean_link, 1)
     if ean_link:
-        body = body.replace(GUIDE_STYLE, EAN_GUIDE + GUIDE_STYLE, 1)
+        from qrfacile_app.retro_ui import render_guide_section
+
+        body = body.replace(GUIDE_STYLE, EAN_GUIDE + render_guide_section() + GUIDE_STYLE, 1)
 
     return HTMLResponse(page_public(
         title="QRFACILE · Manuali operativi",
