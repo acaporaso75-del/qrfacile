@@ -36,6 +36,14 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
       il tipo in uso non è Link. Copertura locale: `tests/test_link_draft_preview.py`
       e `tests/test_module_public_resolver.py`. Verifica staging ancora da eseguire.
 - [ ] Link: `javascript:` rifiutato; URL valido → pubblica → "Prova il QR" apre la destinazione.
+- [ ] Cambia la destinazione di un QR Link già pubblicato: lo stesso PNG
+      esportato prima della modifica apre la nuova destinazione senza ristampa.
+      Nessun nuovo QR o addebito; indirizzo e stato pubblicato restano invariati.
+      Prova locale del 2026-12-08 (Europe/Rome): PostgreSQL 16.16 isolato,
+      redirect 302 dalla prima alla seconda destinazione di prova sullo stesso
+      indirizzo `/d/`, decodifica del PNG e riesportazione identica byte per byte.
+      25 test mirati passati, inclusa la regressione in `tests/test_link_app_area.py`.
+      Non è una verifica su staging.
 - [ ] `/uploads/modules/...` risponde 404: PDF e loghi si aprono solo da `/d/<slug>` (e `/d/<slug>/logo`) finché il QR è attivo.
 - [ ] PDF: file non PDF rinominato `.pdf` rifiutato; PDF > 10 MB rifiutato; PDF valido si apre inline.
 - [ ] Mini-pagina: titolo obbligatorio; pulsanti tel/WhatsApp/email/mappa/sito corretti; testo con `<script>` mostrato come testo; nessun `<script>` nella pagina pubblica.

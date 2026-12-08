@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import psycopg
 import pytest
@@ -208,6 +209,57 @@ def test_downloads_use_d_url(area, monkeypatch):
     assert seen == [f"https://www.qrfacile.it/d/{row['slug']}"] * 3
     with pytest.raises(HTTPException):
         area.ui.link_qr_file(_request(), row["id"], "exe")
+
+
+def test_printed_link_qr_survives_destination_change(area, monkeypatch):
+    from qrfacile_app import export_qr_ui
+    from qrfacile_app.modules import public as resolver
+
+    monkeypatch.setattr(resolver, "pg", lambda: psycopg.connect(area.url, row_factory=dict_row))
+    _create(area, name="Listino")
+    qr_id = area.sql("SELECT id FROM qr_items")[0]["id"]
+
+    def save_destination(url):
+        response = asyncio.run(area.ui.link_content_post(_request({"type": "link", "link_url": url}), qr_id))
+        assert response.status_code == 303 and "err=" not in response.headers["location"]
+
+    first_url = "https://first.example.test/listino"
+    new_url = "https://second.example.test/listino"
+    save_destination(first_url)
+    published = area.ui.link_status_post(_request(), qr_id, status="attiva")
+    assert published.status_code == 303 and "err=" not in published.headers["location"]
+    identity_sql = "SELECT id, slug, public_path, status FROM qr_items"
+    original = area.sql(identity_sql)[0]
+    assert original["status"] == "attiva"
+
+    request = _request()
+    request.app.state.app_base_url = "https://qr.example.test"
+    urls = []
+    render_png = export_qr_ui._qr_png
+
+    def record_png(url, *args):
+        urls.append(url)
+        return render_png(url, *args)
+
+    monkeypatch.setattr(export_qr_ui, "_qr_png", record_png)
+    printed = area.ui.link_qr_file(request, qr_id, "png")
+    assert printed.media_type == "image/png"
+    assert printed.body.startswith(b"\x89PNG\r\n\x1a\n")
+    assert urls == [f"https://qr.example.test/d/{original['slug']}"]
+    printed_url = urls[0]
+    original_slug = urlsplit(printed_url).path.removeprefix("/d/")
+    before = resolver.link_public(request, original_slug)
+    assert (before.status_code, before.headers["location"]) == (302, first_url)
+
+    save_destination(new_url)
+
+    # Resolve the address recorded on the original PNG, not a fresh export.
+    after = resolver.link_public(request, original_slug)
+    assert (after.status_code, after.headers["location"]) == (302, new_url)
+    assert area.sql(identity_sql) == [original]
+    assert area.sql("SELECT COUNT(*) AS n FROM credit_ledger")[0]["n"] == 0
+    area.ui.link_qr_file(request, qr_id, "png")
+    assert urls == [printed_url, printed_url]
 
 
 def test_beta_pages_redirect_only_when_on(monkeypatch):
