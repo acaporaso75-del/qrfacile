@@ -46,6 +46,14 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
       Non è una verifica su staging.
 - [ ] `/uploads/modules/...` risponde 404: PDF e loghi si aprono solo da `/d/<slug>` (e `/d/<slug>/logo`) finché il QR è attivo.
 - [ ] PDF: file non PDF rinominato `.pdf` rifiutato; PDF > 10 MB rifiutato; PDF valido si apre inline.
+- [ ] Bozza PDF: chi ha salvato il listino apre «Anteprima del PDF» nell'area
+      riservata e controlla che sia il documento giusto prima di pubblicare.
+      La prova non cambia lo stato, non passa dal QR pubblico e non registra
+      scansioni. Un altro account non può aprirla. Anteprima non disponibile
+      per file mancanti, QR sospesi o PDF conservati come tipo non in uso.
+      Evidenza locale su Link: `tests/test_link_draft_preview.py` verifica
+      il PDF inline reale, l'accesso e il rifiuto dei file di un altro QR.
+      41 test mirati passati in locale; casella staging ancora aperta.
 - [ ] Mini-pagina: titolo obbligatorio; pulsanti tel/WhatsApp/email/mappa/sito corretti; testo con `<script>` mostrato come testo; nessun `<script>` nella pagina pubblica.
 - [ ] Nuovi tipi, uno per uno, da telefono vero (iPhone e Android):
       Biglietto da visita → "Aggiungi contatto"; Wi-Fi → pagina con rete e password + "QR Wi-Fi diretto" scaricato che collega da solo;

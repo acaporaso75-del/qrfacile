@@ -1,18 +1,21 @@
-"""The owner can check a saved destination before publishing a Link QR."""
+"""The owner can check a saved destination or PDF before publishing a Link QR."""
 from __future__ import annotations
 
+import asyncio
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
+from reportlab.pdfgen.canvas import Canvas
 
+from qrfacile_app.modules.content_types import pdf
 from qrfacile_app.modules.link import app_ui
 
 
 @pytest.fixture
-def render_detail(monkeypatch):
+def owned_link(monkeypatch):
     user = {"id": 1, "email": "owner@example.test", "role": "business"}
     request = SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(app_base_url="https://app.example.test")),
@@ -24,7 +27,7 @@ def render_detail(monkeypatch):
     monkeypatch.setattr(app_ui.switches, "is_enabled", lambda key: key == "link")
     monkeypatch.setattr(app_ui, "csrf_input", lambda request: "")
 
-    def render(payload, *, status="bozza", owner=1):
+    def prepare(payload, *, status="bozza", owner=1):
         row = {
             "id": 42, "slug": "LINK42", "title": "Listino", "owner_user_id": owner,
             "status": status, "payload": payload, "stats_level": "none",
@@ -32,7 +35,16 @@ def render_detail(monkeypatch):
         cursor = SimpleNamespace(execute=Mock(), fetchone=lambda: row)
         conn = SimpleNamespace(cursor=lambda **_: nullcontext(cursor))
         monkeypatch.setattr(app_ui, "pg", lambda: nullcontext(conn))
-        response = app_ui.link_detail(request, row["id"])
+        return request, cursor
+
+    return prepare
+
+
+@pytest.fixture
+def render_detail(owned_link):
+    def render(payload, **state):
+        request, cursor = owned_link(payload, **state)
+        response = app_ui.link_detail(request, 42)
         cursor.execute.assert_called_once()
         assert cursor.execute.call_args.args[0].strip().startswith("SELECT")
         return response.body.decode()
@@ -75,3 +87,82 @@ def test_other_account_cannot_see_the_draft_preview(render_detail):
     with pytest.raises(HTTPException) as exc:
         render_detail({"url": "https://listino.example.test/"}, owner=2)
     assert exc.value.status_code == 403
+
+
+@pytest.fixture
+def saved_pdf(tmp_path, monkeypatch):
+    monkeypatch.setattr(pdf, "get_uploads_dir", lambda: tmp_path)
+    relative = "modules/link/42/listino.pdf"
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True)
+    document = Canvas(str(path))
+    document.drawString(40, 750, "Listino di prova")
+    document.save()
+    return {"type": "pdf", "content": {"pdf": {"file": relative, "name": "listino.pdf"}}}, path
+
+
+def test_draft_pdf_is_previewed_inline_from_the_private_area(owned_link, render_detail, saved_pdf):
+    payload, path = saved_pdf
+    html = render_detail(payload)
+    assert 'href="/app/link/42/preview.pdf"' in html
+    assert "Anteprima del PDF" in html
+    assert 'href="/d/LINK42"' not in html
+
+    request, cursor = owned_link(payload)
+    response = app_ui.link_pdf_preview(request, 42)
+    assert response.media_type == "application/pdf"
+    assert response.headers["content-disposition"] == 'inline; filename="listino.pdf"'
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    cursor.execute.assert_called_once()
+    assert cursor.execute.call_args.args[0].strip().startswith("SELECT")
+
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    async def receive():
+        return {"type": "http.request"}
+
+    asyncio.run(response({"type": "http", "method": "GET", "headers": []}, receive, send))
+    assert messages[0]["status"] == 200
+    assert b"".join(m.get("body", b"") for m in messages) == path.read_bytes()
+
+
+@pytest.mark.parametrize(("status", "kind", "file_override"), [
+    ("attiva", "pdf", None),
+    ("sospesa", "pdf", None),
+    ("bozza", "link", None),
+    ("bozza", "pdf", "modules/link/42/mancante.pdf"),
+])
+def test_pdf_preview_requires_a_saved_current_draft(owned_link, saved_pdf, status, kind, file_override):
+    payload, _ = saved_pdf
+    payload["type"] = kind
+    if file_override is not None:
+        payload["content"]["pdf"]["file"] = file_override
+    request, _ = owned_link(payload, status=status)
+    with pytest.raises(HTTPException) as exc:
+        app_ui.link_pdf_preview(request, 42)
+    assert exc.value.status_code == 404
+
+
+def test_other_account_cannot_open_a_draft_pdf(owned_link, saved_pdf):
+    payload, _ = saved_pdf
+    request, _ = owned_link(payload, owner=2)
+    with pytest.raises(HTTPException) as exc:
+        app_ui.link_pdf_preview(request, 42)
+    assert exc.value.status_code == 403
+
+
+def test_draft_pdf_preview_cannot_read_the_file_of_another_qr(owned_link, saved_pdf, tmp_path):
+    payload, path = saved_pdf
+    other_file = "modules/link/99/altro.pdf"
+    other_path = tmp_path / other_file
+    other_path.parent.mkdir(parents=True)
+    other_path.write_bytes(path.read_bytes())
+    payload["content"]["pdf"]["file"] = other_file
+    request, _ = owned_link(payload)
+    with pytest.raises(HTTPException) as exc:
+        app_ui.link_pdf_preview(request, 42)
+    assert exc.value.status_code == 404

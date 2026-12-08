@@ -20,6 +20,20 @@ def _safe_name(filename: str) -> str:
     return stem[:80] + ".pdf"
 
 
+def _inline_response(path: Path, filename: str) -> Response:
+    if not path.is_file():
+        raise FileNotFoundError("File PDF non disponibile")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 class PdfType:
     key = "pdf"
     label = "PDF"
@@ -50,17 +64,18 @@ class PdfType:
 
     def public_response(self, content: dict, *, slug: str) -> Response:
         path = Path(get_uploads_dir()) / content["file"]
-        if not path.is_file():
-            raise FileNotFoundError(content["file"])
-        return FileResponse(
-            path,
-            media_type="application/pdf",
-            headers={
-                "Content-Disposition": f'inline; filename="{content.get("name") or "documento.pdf"}"',
-                "X-Content-Type-Options": "nosniff",
-                "Cache-Control": "no-store",
-            },
-        )
+        return _inline_response(path, content.get("name") or "documento.pdf")
+
+    def draft_response(self, content: dict, *, qr_item_id: int) -> Response:
+        relative = Path(str(content.get("file") or ""))
+        folder = Path("modules", "link", str(qr_item_id))
+        if relative.parent != folder or relative.suffix != ".pdf":
+            raise FileNotFoundError("File PDF non disponibile")
+        uploads = Path(get_uploads_dir()).resolve()
+        path = (uploads / relative).resolve()
+        if path.parent != uploads / folder:
+            raise FileNotFoundError("File PDF non disponibile")
+        return _inline_response(path, _safe_name(str(content.get("name") or "")))
 
     def editor_html(self, content: dict | None) -> str:
         current = ""

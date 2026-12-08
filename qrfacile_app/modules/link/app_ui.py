@@ -301,6 +301,16 @@ def _stats_html(cur, row: dict) -> str:
     return "<section class='card' style='margin-top:14px'><h2 class='h2'>Statistiche</h2>" + "".join(parts) + "</section>"
 
 
+def _draft_pdf(row: dict) -> dict | None:
+    if (row.get("status") or "").lower() != "bozza":
+        return None
+    payload = row["payload"]
+    if payload.get("type") != "pdf" or not isinstance(payload.get("content"), dict):
+        return None
+    resolved = _content(payload)
+    return resolved[1] if resolved else None
+
+
 @router.get("/app/link/{qr_id}", response_class=HTMLResponse)
 def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
     user = _user(request)
@@ -361,6 +371,11 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
             try_link = (
                 f'<a class="btn" href="{esc(saved["url"])}" target="_blank" '
                 'rel="noopener noreferrer">Apri il link salvato</a>'
+            )
+        elif _draft_pdf(row) is not None:
+            try_link = (
+                f'<a class="btn" href="/app/link/{qid}/preview.pdf" target="_blank" '
+                'rel="noopener noreferrer">Anteprima del PDF</a>'
             )
     if contents.get("wifi"):
         try_link += (
@@ -502,6 +517,21 @@ def link_status_post(request: Request, qr_id: int, status: str = Form("")):
             cur.execute("UPDATE qr_items SET status=%s, updated_at=%s WHERE id=%s", (status, _now(), int(row["id"])))
         conn.commit()
     return _go(f"/app/link/{int(qr_id)}", msg="QR pubblicato" if status == "attiva" else "QR messo in bozza")
+
+
+@router.get("/app/link/{qr_id}/preview.pdf")
+def link_pdf_preview(request: Request, qr_id: int):
+    user = _user(request)
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            row = _owned(cur, qr_id, user)
+    content = _draft_pdf(row)
+    if content is None:
+        raise HTTPException(404, "Anteprima del PDF non disponibile")
+    try:
+        return CONTENT_TYPES["pdf"].draft_response(content, qr_item_id=int(row["id"]))
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(404, "Anteprima del PDF non disponibile") from exc
 
 
 @router.get("/app/link/{qr_id}/qr.{fmt}")
