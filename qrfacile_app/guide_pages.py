@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+from qrfacile_app.gs1 import enabled as gs1_enabled
 from qrfacile_app.ui_shell import page_public
 
 router = APIRouter()
@@ -145,13 +146,42 @@ GUIDE_STYLE = """
 """
 
 
+EAN_GUIDE = """
+      <section id="ean-cantina" class="guideCard" aria-labelledby="ean-cantina-title" style="margin-top:18px">
+        <h2 id="ean-cantina-title">Ottenere e importare gli EAN della cantina</h2>
+        <p>Salva un GTIN per ciascun formato commerciale. Una bottiglia da 750 ml e un Magnum
+        possono avere codici diversi. I lotti della stessa referenza riprendono l’EAN già salvato.</p>
+        <ol>
+          <li><strong>Hai già un EAN?</strong> Copia le cifre sotto il codice a barre della tua referenza.
+          Se ti mancano i codici, <a href="https://gs1it.org/iscriviti/">richiedili a GS1 Italy</a>
+          e assegnali ai prodotti della cantina in <a href="https://codifico.gs1it.org/">Codifico</a>.</li>
+          <li><strong>Scarica i numeri.</strong> In Codifico apri <strong>Strumenti → Esporta</strong>
+          e scegli l’export delle anagrafiche in formato Excel. Per QRFacile serve il foglio .xlsx
+          con i numeri GTIN, la descrizione e il contenuto. Codifico permette anche di scaricare
+          le immagini dei barcode finalizzati dalla <strong>Area di Download</strong>.</li>
+          <li><strong>Importa in QRFacile.</strong> In <strong>Crea lotto → Gestisci formati ed EAN</strong>,
+          carica l’Excel, premi <strong>Vedi anteprima</strong> e conferma. Se il nome non coincide
+          con quello di QRFacile, scarica il modello già compilato con i vini, copia i GTIN come testo
+          mantenendo gli zeri iniziali e indica il contenuto e l’unità di misura. Lascia vuoti i GTIN
+          che vuoi aggiungere in un secondo momento.</li>
+          <li><strong>Riusa i dati.</strong> Quando crei un lotto, scegli il formato salvato.
+          Capacità e GTIN tornano disponibili per il QR GS1, il codice a barre e i file di stampa.
+          La stessa anagrafica sarà la base delle future retroetichette.</li>
+        </ol>
+        <p><a href="https://gs1it.org/servizi/codifico/">Guida ufficiale Codifico</a> ·
+        <a href="https://gs1it.org/servizi/verified-by-gs1/">Verifica un codice su GS1 Italy</a></p>
+        <a class="btn btn-primary" href="/app/wine-formats">Apri Formati ed EAN</a>
+      </section>
+"""
+
+
 @router.get("/guide", response_class=HTMLResponse)
 def guide(request: Request):
     body = """
     <section class="guideWrap">
       <div class="guideHero">
         <div class="guideEyebrow">QRFACILE · Guide operative</div>
-        <div class="guideTitle">Manuali operativi QRFACILE</div>
+        <h1 class="guideTitle">Manuali operativi QRFACILE</h1>
         <div class="guideSub">
           Guide pratiche per cantine, studi grafici e stampa QR.
         </div>
@@ -159,6 +189,7 @@ def guide(request: Request):
           <a class="btn btn-primary" href="/login">Accedi</a>
           <a class="btn" href="/register-winery">Inizia gratis</a>
           <a class="btn" href="/support">Supporto</a>
+          {ean_link}
         </div>
       </div>
 
@@ -227,6 +258,11 @@ def guide(request: Request):
       """ + GUIDE_STYLE + """
     </section>
     """
+
+    ean_link = '<a class="btn" href="#ean-cantina">Guida EAN e Codifico</a>' if gs1_enabled(request) else ""
+    body = body.replace("{ean_link}", ean_link, 1)
+    if ean_link:
+        body = body.replace(GUIDE_STYLE, EAN_GUIDE + GUIDE_STYLE, 1)
 
     return HTMLResponse(page_public(
         title="QRFACILE · Manuali operativi",

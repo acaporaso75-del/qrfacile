@@ -11,11 +11,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
-from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.auth_core import require_any_role, winery_id_for_owner
 from qrfacile_app.csrf_core import csrf_input, csrf_token_for_request, require_csrf
 from qrfacile_app.db import pg
 from qrfacile_app.export_qr_ui import _require_export_access, _wine
-from qrfacile_app.gs1 import MAX_WORKBOOK_BYTES, digital_link, enabled, gtin14, match_workbook, workbook_rows
+from qrfacile_app.gs1 import MAX_WORKBOOK_BYTES, digital_link, enabled, format_workbook, gtin14, match_workbook, workbook_rows
 from qrfacile_app.gs1_print import MAX_PDF_BYTES, crossed_codes, drawing_for, proof_status, render_asset
 from qrfacile_app.public import _render_label_page
 from qrfacile_app.ui_shell import esc, page, top_actions
@@ -72,7 +72,14 @@ def _format_redirect(winery_id, **params):
 
 
 @router.get("/app/wine-formats")
-def formats(request: Request, winery_id: int, wine_master_id: int = 0, msg: str = "", err: str = ""):
+def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: str = "", err: str = ""):
+    _enabled(request)
+    if winery_id == 0:
+        user = require_any_role(request, ROLES)
+        if user["role"] == "winery":
+            winery_id = winery_id_for_owner(int(user["id"])) or 0
+        if not winery_id:
+            return RedirectResponse("/app/new-wine", status_code=303)
     user = _access(request, winery_id)
     with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
         masters, formats = _records(cur, winery_id)
@@ -87,8 +94,11 @@ def formats(request: Request, winery_id: int, wine_master_id: int = 0, msg: str 
     )
     return _page("Formati ed EAN", f"""
       <h1>Formati ed EAN</h1>
+      <p>Salva il GTIN per vino e capacità. Lo ritroverai quando crei un lotto
+      e potrai riusarlo nella futura retroetichetta.</p>
+      <p><a href="/guide#ean-cantina">Guida per ottenere e importare gli EAN</a></p>
       <p role="status">{esc(msg)}</p><p role="alert">{esc(err)}</p>
-      <ul>{items}</ul>
+      {f'<ul>{items}</ul>' if items else '<p>La cantina non ha ancora salvato formati.</p>'}
       <form class="card" method="post" action="/app/wine-formats">
         {csrf_input(request)}
         <input type="hidden" name="winery_id" value="{winery_id}">
@@ -97,21 +107,47 @@ def formats(request: Request, winery_id: int, wine_master_id: int = 0, msg: str 
         <input class="input" type="number" id="format-volume" name="volume_ml" min="1" max="5000" value="750" required>
         <label for="format-ean">GTIN/EAN già assegnato (opzionale)</label>
         <input class="input" id="format-ean" name="gtin" inputmode="numeric" maxlength="14">
-        <p><a href="https://gs1it.org/iscriviti/">Richiedi i codici a GS1 Italy</a> ·
-        <a href="https://gs1it.org/servizi/codifico/">Vai a Codifico</a></p>
+        <p>Hai un solo codice? Copia qui le cifre sotto il codice a barre della referenza.</p>
         <p>La verifica formale controlla le cifre. La verifica del prodotto e dell’assegnatario è separata.</p>
         <button class="btn btn-primary">Salva formato</button>
       </form>
       <form class="card" method="post" enctype="multipart/form-data" action="/app/wine-formats/import">
         {csrf_input(request)}
         <input type="hidden" name="winery_id" value="{winery_id}">
-        <h2>Importa da Codifico</h2>
-        <label for="codifico">Excel con EAN, descrizione e contenuto</label>
+        <h2>Importa più EAN</h2>
+        <ol>
+          <li><a href="https://codifico.gs1it.org/">Accedi a Codifico</a> e scarica il file
+          da <strong>Strumenti → Esporta → Excel</strong>.</li>
+          <li>Carica il file qui. Se le descrizioni sono diverse dai nomi dei vini in QRFacile,
+          usa il modello con i vini già compilati.</li>
+          <li>Controlla l’anteprima e conferma gli abbinamenti corretti.</li>
+        </ol>
+        <p><a class="btn" href="/app/wine-formats/template?winery_id={winery_id}&amp;wine_master_id={wine_master_id}">Scarica il modello Excel</a></p>
+        <label for="codifico">File Excel .xlsx con GTIN, vino, capacità e unità di misura</label>
         <input class="input" id="codifico" name="file" type="file" accept=".xlsx" required>
         <button class="btn">Vedi anteprima</button>
       </form>
       <p><a class="btn" href="/app/new-wine?winery_id={winery_id}&amp;wine_master_id={wine_master_id}">Crea lotto</a></p>
     """, user)
+
+
+@router.get("/app/wine-formats/template")
+def download_template(request: Request, winery_id: int, wine_master_id: int = 0):
+    _access(request, winery_id)
+    with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+        masters, formats = _records(cur, winery_id)
+    if wine_master_id:
+        masters = [master for master in masters if master["id"] == wine_master_id]
+        if not masters:
+            raise HTTPException(404, "Vino non disponibile.")
+    try:
+        workbook = format_workbook(masters, formats)
+    except ValueError as exc:
+        return _format_redirect(winery_id, err=str(exc))
+    return Response(
+        workbook, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="qrfacile-formati-ean.xlsx"'},
+    )
 
 
 @router.post("/app/wine-formats")

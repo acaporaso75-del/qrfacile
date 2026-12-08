@@ -245,7 +245,10 @@ def home(request: Request):
             <h1 id="gs1-home-title">Il tuo EAN, il tuo QR. Stampa le etichette in cantina.</h1>
             <p>Salva l’EAN una volta per formato. Per ogni lotto, QRFacile prepara
             il codice a barre, il QR GS1 Digital Link e i file per la stampa.</p>
-            <a class="btn btn-primary" href="/register-winery">Crea un’etichetta</a>
+            <div class="guideActions">
+              <a class="btn btn-primary" href="/register-winery">Crea un’etichetta</a>
+              <a class="btn" href="/guide#ean-cantina">Guida EAN e Codifico</a>
+            </div>
           </section>
         """
         body = body.replace("{module_chooser}", hero + "{module_chooser}")

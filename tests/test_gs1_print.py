@@ -1,10 +1,10 @@
 from io import BytesIO
 
 import pytest
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from pypdf import PdfReader
 
-from qrfacile_app.gs1 import digital_link, gtin14, match_workbook, workbook_rows
+from qrfacile_app.gs1 import digital_link, format_workbook, gtin14, match_workbook, workbook_rows
 from qrfacile_app.gs1_print import crossed_codes, drawing_for, proof_status, render_asset
 
 
@@ -43,7 +43,7 @@ def test_codifico_preview_keeps_zeroes_and_reports_conflicts():
     assert result[0]["unchanged"] is True
     assert result[0]["gtin"] == "09520123456788"
     assert result[1]["gtin"] == "09520123456788" and result[1]["error"]
-    assert "testo" in result[2]["error"]
+    assert result[2]["gtin"] == "09520123456788" and result[2]["error"]
     assert "univoco" in result[3]["error"]
 
 
@@ -93,3 +93,37 @@ def test_save_profile_uses_application_database_row_shape(monkeypatch):
     monkeypatch.setattr(gs1_ui, "require_csrf", lambda *args: None)
     response = gs1_ui.save_profile(None, 2, "Rotolo", 75, 35, 203, "")
     assert response.headers["location"] == "/app/wine/2/stampa?profile=33"
+
+
+def test_prefilled_qr_template_round_trips_and_protects_text():
+    masters = [{"id": 1, "name": "=Falanghina"}, {"id": 2, "name": "Magnum"}]
+    original = [{"wine_master_id": 1, "volume_ml": 750, "gtin": "09520123456788"}]
+    content = format_workbook(masters, original)
+    xlsx = load_workbook(BytesIO(content))
+    try:
+        assert xlsx.active["A2"].number_format == "@"
+        assert xlsx.active["B2"].value == "=Falanghina"
+        assert xlsx.active["B2"].data_type == "s"
+        assert xlsx.active["A3"].value is None
+        assert xlsx.active["B3"].value == "Magnum"
+    finally:
+        xlsx.close()
+    parsed = match_workbook(workbook_rows(content), masters, original)
+    assert len(parsed) == 1
+    assert parsed[0]["unchanged"] is True
+
+
+def test_ean_guide_appears_only_with_available_feature():
+    from types import SimpleNamespace
+    from starlette.requests import Request
+    from qrfacile_app.guide_pages import guide
+
+    app = SimpleNamespace(state=SimpleNamespace(gs1_print=True))
+    request = Request({"type": "http", "method": "GET", "path": "/guide", "headers": [],
+                       "query_string": b"", "app": app})
+    staging_html = guide(request).body.decode()
+    assert 'id="ean-cantina"' in staging_html
+    assert "https://codifico.gs1it.org/" in staging_html
+    assert "/app/wine-formats" in staging_html
+    app.state.gs1_print = False
+    assert 'id="ean-cantina"' not in guide(request).body.decode()

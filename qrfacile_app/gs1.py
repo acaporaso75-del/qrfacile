@@ -6,7 +6,8 @@ from io import BytesIO
 from urllib.parse import quote, urlsplit
 from zipfile import BadZipFile, ZipFile
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils.exceptions import InvalidFileException
 
 LOT = re.compile(r"""[0-9A-Za-z!"%&'()*+,./:;<=>?_\-]{1,20}""")
@@ -67,7 +68,9 @@ def _excel_gtin(cell):
         mask = cell.number_format
         if re.fullmatch(r"0{8}|0{12,14}", mask):
             return gtin14(str(value).zfill(len(mask)))
-        raise ValueError("GTIN numerico senza formato a cifre fisse. Esportalo come testo.")
+        # GTINs fit in Excel's 15-digit precision. Re-pad canonical lengths
+        # only after the checksum is validated. Shortened values stay invalid.
+        return gtin14(str(value))
     return gtin14(value)
 
 
@@ -115,7 +118,7 @@ def workbook_rows(data):
                     raise ValueError("Sono ammesse al massimo 500 righe per importazione.")
                 name = str(cells[indexes["name"]].value or "").strip()[:250]
                 code = cells[indexes["gtin"]]
-                if not name and code.value is None:
+                if code.value is None or (isinstance(code.value, str) and not code.value.strip()):
                     continue
                 try:
                     unit_index = indexes["unit"]
@@ -130,6 +133,41 @@ def workbook_rows(data):
         raise ValueError("Colonne GTIN, descrizione e contenuto non trovate nel file Excel.")
     finally:
         book.close()
+
+
+def format_workbook(masters, formats):
+    existing = {}
+    for item in formats:
+        existing.setdefault(item["wine_master_id"], []).append(item)
+    rows = []
+    for master in masters:
+        for item in existing.get(master["id"], ({"volume_ml": None, "gtin": None},)):
+            rows.append((item["gtin"], master["name"], item["volume_ml"], "ml"))
+    if len(rows) > 500:
+        raise ValueError("Il modello supera 500 righe. Scaricalo per un vino alla volta.")
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Formati ed EAN"
+    sheet.append(["GTIN", "Descrizione prodotto", "Contenuto netto", "Unità di misura"])
+    for row in rows:
+        sheet.append(row)
+        name = sheet.cell(sheet.max_row, 2)
+        name.data_type = "s"
+    sheet.freeze_panes = "C2"
+    for column, width in zip("ABCD", (22, 46, 22, 22)):
+        sheet.column_dimensions[column].width = width
+    for cell in sheet[1]:
+        cell.fill = PatternFill("solid", fgColor="0F766E")
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.alignment = Alignment(vertical="center")
+    sheet.row_dimensions[1].height = 25
+    for index in range(2, 502):
+        sheet.cell(index, 1).number_format = "@"
+    output = BytesIO()
+    book.save(output)
+    book.close()
+    return output.getvalue()
 
 
 def match_workbook(rows, masters, formats):
