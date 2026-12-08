@@ -104,12 +104,22 @@ def _active_row(slug: str, module: str) -> dict | None:
 
 
 def module_logo(request: Request, slug: str, *, module: str = "link") -> Response:
-    """Logo of an active mini-page. Module files are never public under /uploads."""
+    """Serve the logo only while the published QR shows a mini-page."""
     row = _active_row(slug, module)
-    payload = (row or {}).get("payload") if isinstance((row or {}).get("payload"), dict) else {}
-    logo = str(((payload.get("content") or {}).get("minipage") or {}).get("logo") or "")
-    expected_prefix = f"modules/{module}/{int(row['id'])}/" if row else ""
-    if not row or not logo.startswith(expected_prefix) or ".." in logo:
+    if not row:
+        return not_found()
+    payload = row.get("payload")
+    if not isinstance(payload, dict) or payload.get("type") != "minipage":
+        return not_found()
+    if not isinstance(payload.get("content"), dict):
+        return not_found()
+    resolved = _content(payload)
+    if resolved is None:
+        return not_found()
+    _, content = resolved
+    logo = str(content.get("logo") or "")
+    expected_prefix = f"modules/{module}/{int(row['id'])}/"
+    if not logo.startswith(expected_prefix) or ".." in logo:
         return not_found()
     path = Path(get_uploads_dir()) / logo
     if not path.is_file():

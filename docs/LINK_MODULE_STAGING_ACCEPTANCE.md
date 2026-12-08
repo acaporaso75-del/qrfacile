@@ -69,6 +69,13 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
       Galleria → foto visibili da `/d/<slug>/a/img-N`, foto non immagine rifiutata, 13ª foto rifiutata;
       Evento → "Aggiungi al calendario" apre il file .ics con data e ora giuste (Europe/Rome).
 - [ ] Cambio tipo (Link → PDF → Link): il link precedente è ancora compilato.
+- [ ] Cambio tipo su un QR pubblicato (Mini-pagina → Link → Mini-pagina):
+      lo stesso QR apre il contenuto in uso. Il logo non risponde più
+      all'indirizzo pubblico durante l'uso del Link, ma resta salvato e torna
+      visibile riattivando la Mini-pagina, senza ricaricarlo.
+      Regressione locale `test_minipage_logo_is_served_through_the_resolver`:
+      stesso slug, redirect 302 per il Link e risposte 200 → 404 → 200 per il logo;
+      il file resta presente. Collaudo staging da eseguire.
 - [ ] Download PNG/SVG/PDF: il QR contiene `https://<host>/d/<slug>`.
 - [ ] Statistiche: livello "Solo numero" → 10 scansioni = una riga con `scans=10`; livello "Dettagliate" → righe per ora/dispositivo/lingua; nessuna colonna con IP o user agent (`\d qr_scan_daily`).
 - [ ] Utente Cantina: voce sidebar "QR Link" porta a `/app/link`; `/app/new-external` e `/app/external/<id>` reindirizzano.

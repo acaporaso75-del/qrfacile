@@ -69,6 +69,20 @@ def test_minipage_logo_is_served_through_the_resolver(monkeypatch, tmp_path):
     assert 'src="/d/MINI/logo"' in html and "/uploads/" not in html
     logo = resolver.module_logo(REQUEST, "MINI")
     assert logo.status_code == 200 and logo.media_type == "image/png"
+
+    payload = rows["MINI"]["payload"]
+    payload["content"]["link"] = {"url": "https://listino.example.test/"}
+    payload["type"] = "link"
+    redirect = resolver.resolve_module_qr(REQUEST, "MINI")
+    assert redirect.status_code == 302 and redirect.headers["location"] == "https://listino.example.test/"
+    assert resolver.module_logo(REQUEST, "MINI").status_code == 404
+    assert (tmp_path / content["logo"]).is_file()
+
+    payload["type"] = "minipage"
+    restored = resolver.resolve_module_qr(REQUEST, "MINI")
+    assert restored.status_code == 200 and 'src="/d/MINI/logo"' in restored.body.decode()
+    assert resolver.module_logo(REQUEST, "MINI").status_code == 200
+
     rows["MINI"]["status"] = "sospesa"
     assert resolver.module_logo(REQUEST, "MINI").status_code == 404
 
