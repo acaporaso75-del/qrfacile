@@ -68,6 +68,21 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
       Evidenza locale su Link: `tests/test_link_draft_preview.py` verifica
       il PDF inline reale, l'accesso e il rifiuto dei file di un altro QR.
       41 test mirati passati in locale; casella staging ancora aperta.
+- [ ] Recupero del PDF di una bozza: se il documento salvato non è più
+      disponibile, il gestore vede l'invito a ricaricarlo e non può pubblicare
+      un QR che non si apre. Carica il listino, controlla il PDF in anteprima,
+      pubblica e sostituisce il listino: lo stesso QR serve il nuovo PDF.
+      Verificare su browser locale a 320 px il blocco sia nella scheda sia lato
+      server, il PDF inline e il PNG invariato. Nessuna modifica a QR esistenti,
+      listino commerciale, risolutore pubblico o file fuori dal collaudo.
+      Evidenza locale nella modifica che aggiorna questo punto (base `1384e63`):
+      i file mancanti o vuoti non si possono aprire in anteprima o pubblicare.
+      Chrome headless a 320 px, route FastAPI su loopback, account e DB simulati:
+      404 in bozza, PDF inline 200 dopo il caricamento in area riservata e
+      /d/ 200 dopo Pubblica. Un upload non PDF lascia il documento precedente;
+      un PDF sostitutivo serve i nuovi byte dallo stesso /d/, con PNG identico.
+      Nessun overflow o violazione axe 4.10.2 nella scheda; 56 test superati,
+      inclusa la prova browser. Lettore PDF del telefono reale non collaudato.
 - [ ] Mini-pagina: titolo obbligatorio; pulsanti tel/WhatsApp/email/mappa/sito corretti; testo con `<script>` mostrato come testo; nessun `<script>` nella pagina pubblica.
 - [ ] Bozza Mini-pagina: chi l'ha salvata controlla titolo, testo, pulsanti e
       logo con «Anteprima della mini-pagina», senza pubblicare né contare
@@ -167,6 +182,19 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
 
 ## 6. Spegnimento
 - [ ] Switch `link` spento → punto 1 di nuovo tutto PASS; i QR `/d/` pubblicati continuano a funzionare.
+
+## Stato locale del flusso base — 2026-12-09
+
+- **Verificato localmente:** dai contenuti in bozza al QR pubblicato, Link
+  (`6c0b073`), Mini-pagina (`1384e63`) e PDF (commit del recupero PDF indicato
+  sopra). Browser a 320 px, upload fittizi, DB simulato nelle prove
+  browser; la continuità del cambio destinazione ha anche l'evidenza isolata
+  PostgreSQL del punto 2. Il QR resta invariato nelle tre prove.
+- **Non verificato sul ramo corrente:** PostgreSQL reale per le ultime
+  modifiche, runtime staging, telefono reale, registrazione con SMTP e i gate
+  commerciali. Non è un'accettazione staging e Link non è attivato.
+- **Prossima azione per Link:** pubblicare il ramo per ottenere la CI solo
+  dopo autorizzazione; poi collaudo staging senza vendite, con backup e rollback.
 
 ## Report finale
 `LINK_STAGING_ACCEPTANCE: PASS|FAIL` + elenco FAIL con passo, evidenza, file/riga se noti.

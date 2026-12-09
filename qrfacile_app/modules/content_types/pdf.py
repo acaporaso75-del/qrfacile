@@ -59,6 +59,17 @@ class PdfType:
     def is_complete(self, content: dict) -> bool:
         return bool(content.get("file"))
 
+    def publication_issue(self, content: dict, *, qr_item_id: int) -> str:
+        """Check the saved PDF before offering preview or publishing it."""
+        try:
+            path = draft_asset_path(get_uploads_dir(), content.get("file"), qr_item_id=qr_item_id, suffix=".pdf")
+            with path.open("rb") as stream:
+                if stream.read(5) == b"%PDF-":
+                    return ""
+        except (OSError, ValueError, RuntimeError):
+            pass
+        return "Il PDF salvato non è disponibile. Caricalo di nuovo."
+
     def files(self, content: dict) -> set[str]:
         return {content["file"]} if content.get("file") else set()
 

@@ -446,6 +446,32 @@ def test_minipage_save_closes_multipart_logo_on_success_and_error(editable_link,
         assert file.closed
 
 
+@pytest.mark.parametrize("empty_file", [False, True])
+def test_draft_with_unavailable_pdf_cannot_be_previewed_or_published(editable_link, saved_pdf, empty_file):
+    payload, path = saved_pdf
+    missing = path.with_name("indisponibile.pdf")
+    if empty_file:
+        missing.write_bytes(b"")
+    payload["content"]["pdf"]["file"] = "modules/link/42/indisponibile.pdf"
+
+    request, cursor, connection, row, _ = editable_link(payload, status="bozza")
+    html = app_ui.link_detail(request, 42).body.decode()
+    assert "Il PDF salvato non è disponibile. Caricalo di nuovo." in html
+    assert 'href="#link-edit-pdf"' in html
+    assert 'href="/app/link/42/preview.pdf"' not in html and ">Pubblica</button>" not in html
+    with pytest.raises(HTTPException) as unavailable:
+        app_ui.link_pdf_preview(request, 42)
+    assert unavailable.value.status_code == 404
+
+    result = app_ui.link_status_post(request, 42, status="attiva")
+    query = parse_qs(urlsplit(result.headers["location"]).query)
+    assert query == {"err": ["Il PDF salvato non è disponibile. Caricalo di nuovo."]}
+    assert row["status"] == "bozza" and payload == row["payload"]
+    connection.commit.assert_not_called()
+    connection.rollback.assert_called_once()
+    assert all(call.args[0].strip().startswith("SELECT") for call in cursor.execute.call_args_list)
+
+
 def test_published_link_keeps_its_destination_until_new_gallery_is_complete(editable_link):
     destination = "https://listino.example.test/"
     payload = {"type": "link", "content": {"link": {"url": destination}}}

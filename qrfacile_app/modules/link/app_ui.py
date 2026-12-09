@@ -302,6 +302,14 @@ def _stats_html(cur, row: dict) -> str:
     return "<section class='card' style='margin-top:14px'><h2 class='h2'>Statistiche</h2>" + "".join(parts) + "</section>"
 
 
+def _publication_issue(resolved: tuple[str, dict] | None, qr_id: int) -> str:
+    if resolved is None:
+        return "Completa il contenuto prima di pubblicare."
+    kind, content = resolved
+    check = getattr(CONTENT_TYPES[kind], "publication_issue", None)
+    return check(content, qr_item_id=qr_id) if check else ""
+
+
 def _draft_content(row: dict, kind: str) -> dict | None:
     if (row.get("status") or "").lower() != "bozza":
         return None
@@ -309,7 +317,9 @@ def _draft_content(row: dict, kind: str) -> dict | None:
     if payload.get("type") != kind or not isinstance(payload.get("content"), dict):
         return None
     resolved = _content(payload)
-    return resolved[1] if resolved else None
+    if resolved is None or _publication_issue(resolved, int(row["id"])):
+        return None
+    return resolved[1]
 
 
 @router.get("/app/link/{qr_id}", response_class=HTMLResponse)
@@ -365,8 +375,12 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
     draft_hint = ""
     if status == "bozza":
         draft_hint = '<p class="p">Il QR è in bozza: chi lo scansiona non può ancora aprirlo.</p>'
-        ready_kind, saved = _content(payload) or ("", {})
-        if not ready_kind:
+        resolved = _content(payload)
+        ready_kind, saved = resolved or ("", {})
+        issue = _publication_issue(resolved, qid)
+        if issue:
+            if resolved is not None:
+                draft_hint += f'<p class="p">{esc(issue)}</p>'
             editor = f"link-edit-{current}" if current in CONTENT_TYPES else "link-contents"
             status_form = f'<a class="btn btn-primary" href="#{editor}">Compila il contenuto</a>'
         elif ready_kind == "link":
@@ -464,9 +478,13 @@ def _save_link_content(qr_id: int, user: dict, form: FormData):
             try:
                 content_type = CONTENT_TYPES[kind]
                 parsed = content_type.parse(fields, files, contents.get(kind), qr_item_id=int(row["id"]))
-                if (row.get("status") or "").lower() == "attiva" and not content_type.is_complete(parsed):
-                    hint = getattr(content_type, "incomplete_hint", "Completa il nuovo contenuto.")
-                    raise ContentError(f"{hint} Il QR resta pubblicato con il contenuto precedente.")
+                if (row.get("status") or "").lower() == "attiva":
+                    if not content_type.is_complete(parsed):
+                        hint = getattr(content_type, "incomplete_hint", "Completa il nuovo contenuto.")
+                        raise ContentError(f"{hint} Il QR resta pubblicato con il contenuto precedente.")
+                    issue = _publication_issue((kind, parsed), int(row["id"]))
+                    if issue:
+                        raise ContentError(issue)
             except ContentError as exc:
                 conn.rollback()
                 return _go(f"/app/link/{int(qr_id)}", err=str(exc))
@@ -534,9 +552,11 @@ def link_status_post(request: Request, qr_id: int, status: str = Form("")):
             if (row.get("status") or "").lower() == "sospesa" and (user.get("role") or "").lower() != "admin":
                 conn.rollback()
                 return _go(f"/app/link/{int(qr_id)}", err="QR sospeso dopo una segnalazione: scrivi a info@qrfacile.it.")
-            if status == "attiva" and _content(row["payload"]) is None:
-                conn.rollback()
-                return _go(f"/app/link/{int(qr_id)}", err="Completa il contenuto prima di pubblicare.")
+            if status == "attiva":
+                issue = _publication_issue(_content(row["payload"]), int(row["id"]))
+                if issue:
+                    conn.rollback()
+                    return _go(f"/app/link/{int(qr_id)}", err=issue)
             cur.execute("UPDATE qr_items SET status=%s, updated_at=%s WHERE id=%s", (status, _now(), int(row["id"])))
         conn.commit()
     return _go(f"/app/link/{int(qr_id)}", msg="QR pubblicato" if status == "attiva" else "QR messo in bozza")
