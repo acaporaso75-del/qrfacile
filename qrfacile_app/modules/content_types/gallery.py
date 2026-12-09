@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from fastapi.responses import FileResponse
@@ -63,6 +64,19 @@ def _image_response(path: Path) -> FileResponse:
     })
 
 
+def _stored_photo_issue(photos: Iterable[tuple[int, str]], *, qr_item_id: int) -> str:
+    for index, relative in photos:
+        try:
+            path = draft_asset_path(get_uploads_dir(), relative, qr_item_id=qr_item_id, suffix=".png")
+            with path.open("rb") as stream:
+                if stream.read(1):
+                    continue
+        except (OSError, ValueError, RuntimeError):
+            pass
+        return f"La foto {index} non è disponibile. Toglila e, se serve, caricala di nuovo."
+    return ""
+
+
 class GalleryType:
     key = "gallery"
     label = "Galleria foto e video"
@@ -73,12 +87,18 @@ class GalleryType:
         if not title:
             raise ContentError("Inserisci il titolo della galleria.")
         description = str(form.get("gallery_text") or "").strip()[:600]
-        images = list((previous or {}).get("images") or [])
-        images = [img for index, img in enumerate(images, start=1) if form.get(f"gallery_remove_{index}") != "on"]
+        retained = [(index, image) for index, image in enumerate((previous or {}).get("images") or [], start=1)
+                    if form.get(f"gallery_remove_{index}") != "on"]
         uploads = [files.get(f"gallery_image_{i}") for i in range(1, UPLOAD_SLOTS + 2)]
         uploads = [u for u in uploads if u is not None and getattr(u, "filename", "")]
-        if len(images) + len(uploads) > MAX_IMAGES:
+        if len(retained) + len(uploads) > MAX_IMAGES:
             raise ContentError(f"Puoi avere al massimo {MAX_IMAGES} foto.")
+        # Reject unavailable retained files before writing any new uploads.
+        # Keep the original label number so the owner can remove the right photo.
+        issue = _stored_photo_issue(retained, qr_item_id=qr_item_id)
+        if issue:
+            raise ContentError(issue)
+        images = [image for _, image in retained]
         for upload in uploads:
             saved = _save_image(upload, qr_item_id)
             if saved not in images:
@@ -95,6 +115,9 @@ class GalleryType:
 
     def is_complete(self, content: dict) -> bool:
         return bool(content.get("title")) and bool(content.get("images") or content.get("videos"))
+
+    def publication_issue(self, content: dict, *, qr_item_id: int) -> str:
+        return _stored_photo_issue(enumerate(content.get("images") or [], start=1), qr_item_id=qr_item_id)
 
     def files(self, content: dict) -> set[str]:
         return set(content.get("images") or [])

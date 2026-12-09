@@ -5,7 +5,7 @@ import asyncio
 import io
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import psycopg
 import pytest
@@ -262,6 +262,64 @@ def test_printed_link_qr_survives_destination_change(area, monkeypatch):
     assert area.sql("SELECT COUNT(*) AS n FROM credit_ledger")[0]["n"] == 0
     area.ui.link_qr_file(request, qr_id, "png")
     assert urls == [printed_url, printed_url]
+
+
+def test_printed_qr_keeps_link_until_missing_gallery_photo_is_replaced(area, tmp_path, monkeypatch):
+    from qrfacile_app.modules import public as resolver
+    from qrfacile_app.modules.content_types import gallery
+    from tests.test_link_draft_preview import _file_body
+    from tests.test_link_more_content_types import _png
+
+    monkeypatch.setattr(resolver, "pg", lambda: psycopg.connect(area.url, row_factory=dict_row))
+    monkeypatch.setattr(gallery, "get_uploads_dir", lambda: tmp_path)
+    monkeypatch.setattr(area.ui, "get_uploads_dir", lambda: tmp_path)
+    _create(area, name="Vetrina di prova")
+    qr_id = area.sql("SELECT id FROM qr_items")[0]["id"]
+
+    def save(kind, **fields):
+        response = asyncio.run(area.ui.link_content_post(_request({"type": kind, **fields}), qr_id))
+        assert response.status_code == 303
+        return parse_qs(urlsplit(response.headers["location"]).query)
+
+    def photo(width):
+        return _upload("foto-prova.png", _png((width, 18)))
+
+    fields = {"gallery_title": "Vetrina di prova"}
+    assert "msg" in save("gallery", **fields, gallery_image_1=photo(20), gallery_image_2=photo(21))
+    destination = "https://negozio.example.test/listino"
+    assert "msg" in save("link", link_url=destination)
+    published = area.ui.link_status_post(_request(), qr_id, status="attiva")
+    assert "err=" not in published.headers["location"]
+    identity_sql = "SELECT id, slug, owner_user_id, status, public_path, stats_level FROM qr_items"
+    original = area.sql(identity_sql)[0]
+    assert original["status"] == "attiva"
+    payload_before = area.sql("SELECT payload FROM qr_items")[0]["payload"]
+    photo_path = (tmp_path / payload_before["content"]["gallery"]["images"][1]).resolve()
+    assert photo_path.parent == tmp_path.resolve() / "modules" / "link" / str(qr_id) and photo_path.suffix == ".png"
+    photo_path.unlink()  # Simulate the loss of this test-only file.
+
+    request = _request()
+    printed = area.ui.link_qr_file(request, qr_id, "png").body
+    assert printed.startswith(b"\x89PNG\r\n\x1a\n")
+    before = resolver.link_public(request, original["slug"])
+    assert (before.status_code, before.headers["location"]) == (302, destination)
+    saved_files = set(tmp_path.rglob("*.png"))
+    refused = save("gallery", **fields, gallery_remove_1="on", gallery_image_1=photo(22))
+    assert "La foto 2 non è disponibile" in refused["err"][0]
+    assert set(tmp_path.rglob("*.png")) == saved_files
+    unchanged = resolver.link_public(request, original["slug"])
+    assert (unchanged.status_code, unchanged.headers["location"]) == (302, destination)
+    assert area.sql("SELECT payload FROM qr_items") == [{"payload": payload_before}]
+
+    assert "msg" in save("gallery", **fields, gallery_remove_2="on", gallery_image_1=photo(22))
+    recovered = resolver.link_public(request, original["slug"])
+    assert recovered.status_code == 200 and b"Vetrina di prova" in recovered.body
+    replacement = resolver.link_asset(request, original["slug"], "img-2")
+    assert replacement.status_code == 200 and _file_body(replacement).startswith(b"\x89PNG\r\n\x1a\n")
+    assert area.sql(identity_sql) == [original]
+    assert area.ui.link_qr_file(request, qr_id, "png").body == printed
+    assert area.sql("SELECT count(*) AS n FROM credit_ledger") == [{"n": 0}]
+    assert area.sql("SELECT count(*) AS n FROM qr_scan_daily") == [{"n": 0}]
 
 
 def test_beta_pages_redirect_only_when_on(monkeypatch):

@@ -472,6 +472,29 @@ def test_draft_with_unavailable_pdf_cannot_be_previewed_or_published(editable_li
     assert all(call.args[0].strip().startswith("SELECT") for call in cursor.execute.call_args_list)
 
 
+@pytest.mark.parametrize("empty_file", [False, True])
+def test_draft_gallery_with_unavailable_photo_requires_recovery_before_publication(editable_link, saved_gallery, empty_file):
+    payload, photo = saved_gallery
+    payload["content"]["gallery"]["images"][0] = "modules/link/42/indisponibile.png"
+    if empty_file:
+        photo.with_name("indisponibile.png").write_bytes(b"")
+    request, cursor, connection, row, _ = editable_link(payload, status="bozza")
+    html = app_ui.link_detail(request, 42).body.decode()
+    assert "La foto 1 non è disponibile" in html and 'href="#link-edit-gallery"' in html
+    assert 'href="/app/link/42/preview/gallery"' not in html and ">Pubblica</button>" not in html
+    with pytest.raises(HTTPException) as unavailable:
+        app_ui.link_gallery_preview(request, 42)
+    assert unavailable.value.status_code == 404
+
+    refused = app_ui.link_status_post(request, 42, status="attiva")
+    err = parse_qs(urlsplit(refused.headers["location"]).query)["err"][0]
+    assert "La foto 1 non è disponibile" in err
+    assert row["status"] == "bozza" and row["payload"] == payload
+    connection.rollback.assert_called_once()
+    connection.commit.assert_not_called()
+    assert all(call.args[0].strip().startswith("SELECT") for call in cursor.execute.call_args_list)
+
+
 def test_published_link_keeps_its_destination_until_new_gallery_is_complete(editable_link):
     destination = "https://listino.example.test/"
     payload = {"type": "link", "content": {"link": {"url": destination}}}

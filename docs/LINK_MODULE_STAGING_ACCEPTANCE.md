@@ -137,6 +137,24 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
       200. Bozza incompleta salvata ma non pubblicabile. Entrambi i percorsi
       di scrittura richiedono il lock della riga. 50 test mirati passati,
       2 integrazioni escluse; verifica con PostgreSQL reale e staging aperta.
+- [ ] Galleria con foto salvata ma non più disponibile (base `3feb3cb`):
+      il gestore vede quale foto togliere o ricaricare. Una bozza con il
+      riferimento rotto non si apre in anteprima e non si pubblica; il
+      passaggio di un QR già stampato da Link alla galleria non deve
+      togliere la destinazione funzionante. Rimuovendo il riferimento e
+      caricando una foto fittizia, si apre la galleria dallo stesso QR.
+      Verificare su PostgreSQL locale isolato il cambio rifiutato, il 302
+      conservato, il recupero e il PNG identico. Nessuna foto di clienti,
+      nessuna richiesta ai video esterni, nessuna prova su staging.
+      Evidenza locale del 2026-12-09: la prova prima della correzione
+      mostrava ancora «Pubblica» con la foto mancante. Ora foto assente o
+      vuota: anteprima 404 e pubblicazione rifiutata. Sul QR attivo la foto
+      non disponibile è indicata col numero originale, senza salvare nuovi
+      file finché manca una foto mantenuta. Su PostgreSQL 16.16 isolato il
+      302 resta invariato; tolto il riferimento e caricata la sostituzione,
+      galleria e foto rispondono 200, stesso PNG e nessun addebito o contatore.
+      61 test mirati, 2 integrazioni, compilazione e audit passati. Base di
+      test rimossa e cluster fermato; la casella staging resta aperta.
 - [ ] Cambio tipo su un QR pubblicato (Mini-pagina → Link → Mini-pagina):
       lo stesso QR apre il contenuto in uso. Il logo non risponde più
       all'indirizzo pubblico durante l'uso del Link, ma resta salvato e torna
@@ -190,9 +208,10 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
   sopra). Browser a 320 px, upload fittizi, DB simulato nelle prove
   browser; la continuità del cambio destinazione ha anche l'evidenza isolata
   PostgreSQL del punto 2. Il QR resta invariato nelle tre prove.
-- **Non verificato sul ramo corrente:** PostgreSQL reale per le ultime
-  modifiche, runtime staging, telefono reale, registrazione con SMTP e i gate
-  commerciali. Non è un'accettazione staging e Link non è attivato.
+- **Non verificato sul ramo corrente:** la copertura con PostgreSQL reale
+  è limitata ai percorsi documentati sopra. Runtime staging, telefono reale,
+  registrazione con SMTP e gate commerciali restano da verificare. Non è
+  un'accettazione staging e Link non è attivato.
 - **Prossima azione per Link:** pubblicare il ramo per ottenere la CI solo
   dopo autorizzazione; poi collaudo staging senza vendite, con backup e rollback.
 
