@@ -184,7 +184,7 @@ def link_list(request: Request, msg: str = "", err: str = ""):
             f"""
             <li class="card" style="margin-top:10px;list-style:none">
               <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
-                <a href="/app/link/{int(row['id'])}"><b>{esc(row.get('title') or 'QR senza nome')}</b></a>
+                <a class="linkQrTitle" href="/app/link/{int(row['id'])}"><b>{esc(row.get('title') or 'QR senza nome')}</b></a>
                 {_state_pill(row.get('status') or '')}
               </div>
               <p class="p" style="margin:6px 0 0">{esc(kind.label if kind else 'Link')} {scans}</p>
@@ -394,14 +394,14 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
     body = f"""
     <section class="card">
       <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <h2 class="h2" style="margin:0">{esc(row.get('title') or 'QR senza nome')}</h2>
+        <h2 class="h2 linkQrTitle" style="margin:0">{esc(row.get('title') or 'QR senza nome')}</h2>
         {_state_pill(row.get('status') or '')}
       </div>
       <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;align-items:center">
         <img src="/app/link/{qid}/qr.png" alt="QR code di {esc(row.get('title') or '')}" width="160" height="160"
              style="border:1px solid rgba(15,23,42,.12);border-radius:12px;background:#fff">
-        <div>
-          <p class="p">Indirizzo del QR: <code>{esc(public)}</code></p>
+        <div class="linkQrInfo">
+          <p class="p">Indirizzo del QR: <code class="linkQrAddress">{esc(public)}</code></p>
           <p class="p">Contenuto in uso: <b>{esc(CONTENT_TYPES[current].label if current in CONTENT_TYPES else current)}</b></p>
           {draft_hint}
           <div class="row" style="gap:8px;flex-wrap:wrap">

@@ -94,6 +94,19 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
 ## 3. Accessibilità
 - [ ] axe-core 4.10 su `/link`, `/register-business`, `/app/link`, `/app/link/new`, `/app/link/<id>`, `/app/billing-profile`, `/segnala/<slug>`: 0 violazioni serious/critical.
 - [ ] Zoom 400 % / 320 px: nessuno scroll orizzontale; tutti i controlli raggiungibili da tastiera con focus visibile.
+- [ ] Elenco e scheda QR su schermo stretto: chi gestisce un QR con nome e
+      indirizzo lunghi lo ritrova nell'elenco, apre la bozza, legge tutto l'indirizzo
+      e raggiunge anteprima e download senza scorrere in orizzontale. Verificare a 320 px
+      con CSS reale, dati fittizi, Tab e axe. Nessuna modifica al menu comune,
+      al QR esportato, alla pubblicazione o alle regole dei crediti.
+      Evidenza locale nella modifica che aggiorna questo punto (base `887eb59`):
+      Chrome headless 158 con Playwright e risposte simulate, senza rete esterna.
+      A 320 px elenco e scheda passano da 647 e 797 px a 320 px; indirizzo
+      completo su tre righe. A 1280 px nessuno scorrimento. Apertura da tastiera
+      e focus visibile sui cinque comandi della scheda; axe 4.10.2 WCAG 2.1
+      A/AA senza violazioni nelle due viste. 33 test mirati superati
+      (32 pytest + 1 browser), 1 integrazione esclusa. Zoom effettivo, telefono
+      reale e staging non verificati.
 
 ## 4. Acquisto in PayPal **Sandbox** (switch `link_sales_it` acceso)
 - [ ] Senza profilo di fatturazione → rimando a `/app/billing-profile`.

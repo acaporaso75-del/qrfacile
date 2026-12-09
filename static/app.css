@@ -504,6 +504,18 @@ textarea{
   flex-wrap:wrap;
 }
 
+/* Keep the saved label and printed address readable on narrow Link pages. */
+.linkQrTitle,
+.linkQrInfo{
+  min-width:0;
+  max-width:100%;
+}
+
+.linkQrTitle,
+.linkQrAddress{
+  overflow-wrap:anywhere;
+}
+
 .grid2{
   display:grid;
   grid-template-columns:1fr 1fr;

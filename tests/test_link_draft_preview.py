@@ -85,6 +85,22 @@ def test_published_qr_keeps_its_public_test_link(render_detail):
     assert "Apri il link salvato" not in html
 
 
+def test_link_pages_keep_the_full_qr_title_and_address_with_wrap_classes(owned_link, monkeypatch):
+    request, cursor = owned_link({"type": "link", "content": {"link": {"url": "https://listino.example.test/"}}})
+    row = cursor.fetchone()
+    title = "VetrinaDiProva" * 5 + "Listino"
+    row["title"] = title
+    cursor.fetchall = lambda: [row]
+    monkeypatch.setattr(app_ui, "_accepted", lambda *_: True)
+
+    listing = app_ui.link_list(request).body.decode()
+    assert f'<a class="linkQrTitle" href="/app/link/42"><b>{title}</b></a>' in listing
+    detail = app_ui.link_detail(request, 42).body.decode()
+    assert f'<h2 class="h2 linkQrTitle" style="margin:0">{title}</h2>' in detail
+    assert '<code class="linkQrAddress">https://app.example.test/d/LINK42</code>' in detail
+    assert '<div class="linkQrInfo">' in detail
+
+
 def test_other_account_cannot_see_the_draft_preview(render_detail):
     with pytest.raises(HTTPException) as exc:
         render_detail({"url": "https://listino.example.test/"}, owner=2)
