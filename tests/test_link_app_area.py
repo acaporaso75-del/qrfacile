@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -70,8 +71,9 @@ def area(monkeypatch):
 
 
 def _request(form=None):
+    @asynccontextmanager
     async def get_form():
-        return form or {}
+        yield form or {}
 
     return SimpleNamespace(
         form=get_form, headers={}, cookies={},

@@ -4,7 +4,8 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
+from tempfile import SpooledTemporaryFile
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock
@@ -13,6 +14,7 @@ import pytest
 from fastapi import HTTPException
 from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
+from starlette.datastructures import FormData, UploadFile
 
 from qrfacile_app.modules import public as resolver
 from qrfacile_app.modules.content_types import gallery, minipage, pdf
@@ -290,6 +292,21 @@ def test_mini_page_preview_cannot_read_the_logo_of_another_qr(owned_link, saved_
     assert exc.value.status_code == 404
 
 
+def test_mini_page_keeps_long_title_and_text_wrappable_in_both_views():
+    title = "BottegaColleAlto" * 5
+    description = "InformazioniSullaBottega" * 12
+    content = {"title": title, "text": description, "buttons": []}
+    mini_page = minipage.MiniPageType()
+    for response in (
+        mini_page.draft_response(content, qr_item_id=42),
+        mini_page.public_response(content, slug="LINK42"),
+    ):
+        html = response.body.decode()
+        assert f"<h1>{title}</h1>" in html
+        assert f'<p class="text">{description}</p>' in html
+        assert "overflow-wrap:anywhere" in html
+
+
 @pytest.fixture
 def saved_gallery(tmp_path, monkeypatch):
     monkeypatch.setattr(gallery, "get_uploads_dir", lambda: tmp_path)
@@ -388,8 +405,9 @@ def editable_link(owned_link, monkeypatch, tmp_path):
         cursor.execute.side_effect = persist
 
         def save(**fields):
+            @asynccontextmanager
             async def form():
-                return {"type": "gallery", "gallery_title": "Galleria di prova", **fields}
+                yield {"type": "gallery", "gallery_title": "Galleria di prova", **fields}
 
             request.form = form
             response = asyncio.run(app_ui.link_content_post(request, row["id"]))
@@ -400,6 +418,32 @@ def editable_link(owned_link, monkeypatch, tmp_path):
         return request, cursor, cursor.connection, row, save
 
     return prepare
+
+
+@pytest.mark.parametrize("title, expected", [("Bottega di prova", "msg"), ("", "err")])
+def test_minipage_save_closes_multipart_logo_on_success_and_error(editable_link, monkeypatch, tmp_path, title, expected):
+    monkeypatch.setattr(minipage, "get_uploads_dir", lambda: tmp_path)
+    request, _, _, _, _ = editable_link({"type": "minipage", "content": {}}, status="bozza")
+    with SpooledTemporaryFile() as file:
+        Image.new("RGB", (16, 16), "white").save(file, format="PNG")
+        file.seek(0)
+        multipart = FormData({
+            "type": "minipage", "minipage_title": title,
+            "minipage_logo": UploadFile(file, filename="logo-prova.png"),
+        })
+
+        @asynccontextmanager
+        async def form():
+            try:
+                yield multipart
+            finally:
+                await multipart.close()
+
+        request.form = form
+        response = asyncio.run(app_ui.link_content_post(request, 42))
+        assert response.status_code == 303
+        assert expected in parse_qs(urlsplit(response.headers["location"]).query)
+        assert file.closed
 
 
 def test_published_link_keeps_its_destination_until_new_gallery_is_complete(editable_link):

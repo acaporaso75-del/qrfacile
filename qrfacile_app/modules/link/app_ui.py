@@ -15,6 +15,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.rows import dict_row
+from starlette.datastructures import FormData
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
@@ -439,7 +440,11 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
 async def link_content_post(request: Request, qr_id: int):
     require_csrf_or_same_origin(request)
     user = _user(request)
-    form = await request.form()
+    async with request.form() as form:
+        return _save_link_content(qr_id, user, form)
+
+
+def _save_link_content(qr_id: int, user: dict, form: FormData):
     fields = {key: value for key, value in form.items() if isinstance(value, str)}
     files = {key: value for key, value in form.items() if not isinstance(value, str)}
     kind = fields.get("type") or ""

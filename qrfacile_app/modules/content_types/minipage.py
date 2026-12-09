@@ -161,7 +161,7 @@ class MiniPageType:
 body{{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f5f7fb;color:#0f172a}}
 main{{max-width:520px;margin:0 auto;padding:28px 18px}}
 .preview-note{{margin:0 0 12px;padding:10px 12px;border-radius:12px;background:#dbeafe;color:#1e3a8a}}
-.card{{background:#fff;border:1px solid #e3e8f0;border-radius:22px;padding:24px;text-align:center;box-shadow:0 14px 34px rgba(15,23,42,.08)}}
+.card{{background:#fff;border:1px solid #e3e8f0;border-radius:22px;padding:24px;text-align:center;overflow-wrap:anywhere;box-shadow:0 14px 34px rgba(15,23,42,.08)}}
 .logo{{width:96px;height:96px;object-fit:contain;border-radius:18px;margin-bottom:12px}}
 h1{{font-size:26px;margin:6px 0 10px}}
 .text{{color:#334155;line-height:1.55;white-space:pre-line}}

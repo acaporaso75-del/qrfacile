@@ -77,6 +77,22 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
       Evidenza locale: `tests/test_link_draft_preview.py` verifica il rendering,
       il PNG del logo e i controlli di accesso; 53 test mirati passati.
       Collaudo staging e telefono reale ancora aperti.
+- [ ] Mini-pagina da telefono: il gestore carica un logo, salva titolo, testo
+      e pulsante, poi apre l'anteprima e pubblica. Chi scansiona lo stesso QR
+      legge titolo e testo per intero senza scorrere in orizzontale, anche
+      con parole molto lunghe. Verificare a 320 px il logo, il passaggio da
+      anteprima riservata a pagina pubblica e il focus sul pulsante.
+      Fuori ambito: collegamenti esterni reali, cambio del file originale o
+      dei dati pubblicati, staging e attivazione del modulo.
+      Evidenza locale nella modifica che aggiorna questo punto (base `6c0b073`):
+      Chrome headless, route FastAPI su loopback, account e DB simulati.
+      A 320 px anteprima e pagina pubblica passano da 2171 a 320 px.
+      Logo reale di prova: 403 per altro account, 404 sul QR in bozza,
+      200 e stessi byte dopo Pubblica; anteprima privata non più accessibile.
+      PNG del QR decodificato e identico, focus visibile sul pulsante e axe
+      4.10.2 senza violazioni nella pagina pubblica. Il file temporaneo
+      dell'upload viene chiuso sia su successo sia su errore di validazione.
+      67 test mirati superati (incluso il browser), 3 integrazioni escluse.
 - [ ] Nuovi tipi, uno per uno, da telefono vero (iPhone e Android):
       Biglietto da visita → "Aggiungi contatto"; Wi-Fi → pagina con rete e password + "QR Wi-Fi diretto" scaricato che collega da solo;
       Recensioni → pagina di recensione Google; WhatsApp → chat con messaggio già scritto;
