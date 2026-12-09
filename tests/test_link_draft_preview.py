@@ -70,6 +70,17 @@ def test_draft_links_directly_to_its_saved_destination(render_detail):
     assert "chi lo scansiona non può ancora aprirlo" in html
     assert 'href="/d/LINK42"' not in html
     assert "https://app.example.test/d/LINK42" in html
+    assert 'action="/app/link/42/status"' in html and ">Pubblica</button>" in html
+    assert "Compila il contenuto</a>" not in html
+
+
+@pytest.mark.parametrize("kind", ["link", "pdf", "minipage", "gallery"])
+def test_incomplete_draft_guides_to_its_editor_instead_of_publication(render_detail, kind):
+    html = render_detail({"type": kind, "content": {}})
+    assert f'href="#link-edit-{kind}">Compila il contenuto</a>' in html
+    assert f'<summary id="link-edit-{kind}"' in html
+    assert 'action="/app/link/42/status"' not in html
+    assert ">Pubblica</button>" not in html
 
 
 @pytest.mark.parametrize("payload", [
@@ -88,6 +99,7 @@ def test_published_qr_keeps_its_public_test_link(render_detail):
     assert 'href="/d/LINK42"' in html
     assert "Prova il QR" in html
     assert "Apri il link salvato" not in html
+    assert "Metti in bozza" in html and "Compila il contenuto</a>" not in html
 
 
 def test_link_pages_keep_the_full_qr_title_and_address_with_wrap_classes(owned_link, monkeypatch):

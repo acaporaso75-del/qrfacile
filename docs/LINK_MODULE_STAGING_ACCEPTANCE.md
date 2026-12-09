@@ -30,6 +30,20 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
 - [ ] Primo accesso: modulo di accettazione condizioni Link; senza spunta non si prosegue.
 - [ ] Sidebar account Azienda: solo "I miei QR", "Crediti", "Dati di fatturazione"; nessuna voce vino.
 - [ ] Crea 3 QR gratis (Link, PDF, Mini-pagina); il 4° senza crediti → pagina Crediti.
+- [ ] Prima bozza: il gestore che ha appena creato un QR senza contenuto vede
+      «Compila il contenuto» e raggiunge il modulo già aperto per il tipo scelto,
+      non «Pubblica». Dopo aver salvato un contenuto completo può provarlo,
+      pubblicarlo e scaricare lo stesso QR. Verificare su browser locale a
+      320 px: bozza non pubblica, anteprima, pubblicazione e PNG decodificato.
+      Fuori ambito: registrazione, acquisti e modifiche ai controlli del server.
+      Evidenza locale nella modifica che aggiorna questo punto (base `fff236c`):
+      Chrome headless, route FastAPI su loopback, account e DB simulati.
+      Invio sul link alla scheda e Tab raggiungono il campo; /d/ resta 404 in
+      bozza anche dopo l'anteprima, poi 302 verso il listino fittizio. PNG
+      decodificato sullo stesso /d/, identico prima e dopo Pubblica.
+      Nessuno scorrimento orizzontale a 320 px; axe 4.10.2 senza violazioni
+      sulla scheda pubblicata. 33 test di regressione + 1 prova browser superati;
+      PostgreSQL reale, telefono reale e staging non collaudati qui.
 - [ ] Bozza Link: «Apri il link salvato» apre la destinazione in una nuova scheda
       senza passare da `/d/` né incrementare le scansioni. In bozza `/d/<slug>`
       resta 404. Il pulsante non compare se l'indirizzo manca, non è valido o

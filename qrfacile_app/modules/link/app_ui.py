@@ -328,7 +328,7 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
     editors = "".join(
         f"""
         <details class="card" style="margin-top:10px"{' open' if key == current else ''}>
-          <summary style="cursor:pointer;font-weight:800">{esc(ctype.label)}{' · in uso' if key == current else ''}</summary>
+          <summary id="link-edit-{key}" style="cursor:pointer;font-weight:800">{esc(ctype.label)}{' · in uso' if key == current else ''}</summary>
           <p class="muted">{esc(TYPE_HELP.get(key, ''))}</p>
           <form method="post" action="/app/link/{qid}/content" enctype="multipart/form-data" style="display:grid;gap:10px">
             {token}
@@ -364,25 +364,27 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
     draft_hint = ""
     if status == "bozza":
         draft_hint = '<p class="p">Il QR è in bozza: chi lo scansiona non può ancora aprirlo.</p>'
-        draft_link = _content(payload) if current == "link" else None
-        if draft_link:
-            _, saved = draft_link
+        ready_kind, saved = _content(payload) or ("", {})
+        if not ready_kind:
+            editor = f"link-edit-{current}" if current in CONTENT_TYPES else "link-contents"
+            status_form = f'<a class="btn btn-primary" href="#{editor}">Compila il contenuto</a>'
+        elif ready_kind == "link":
             # Test the destination without visiting the public scan route.
             try_link = (
                 f'<a class="btn" href="{esc(saved["url"])}" target="_blank" '
                 'rel="noopener noreferrer">Apri il link salvato</a>'
             )
-        elif _draft_content(row, "pdf") is not None:
+        elif ready_kind == "pdf":
             try_link = (
                 f'<a class="btn" href="/app/link/{qid}/preview.pdf" target="_blank" '
                 'rel="noopener noreferrer">Anteprima del PDF</a>'
             )
-        elif _draft_content(row, "minipage") is not None:
+        elif ready_kind == "minipage":
             try_link = (
                 f'<a class="btn" href="/app/link/{qid}/preview" target="_blank" '
                 'rel="noopener noreferrer">Anteprima della mini-pagina</a>'
             )
-        elif _draft_content(row, "gallery") is not None:
+        elif ready_kind == "gallery":
             try_link = (
                 f'<a class="btn" href="/app/link/{qid}/preview/gallery" target="_blank" '
                 'rel="noopener noreferrer">Anteprima della galleria</a>'
@@ -413,7 +415,7 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
         </div>
       </div>
     </section>
-    <section style="margin-top:14px">
+    <section id="link-contents" style="margin-top:14px">
       <h2 class="h2">Cosa apre il QR</h2>
       {editors}
     </section>
