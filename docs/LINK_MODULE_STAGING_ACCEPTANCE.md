@@ -17,6 +17,16 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
 - [ ] `/`, `/link`, `/pricing`: Link "In arrivo", nessun prezzo Link, nessun link a `/register-business`.
 - [ ] `/register-business`, `/app/link` → 404 per un utente non admin.
 - [ ] QR Link beta già stampati: `/d/<slug>` → 302 alla destinazione; `/e/<slug>` beta → 301 a `/d/`.
+      Chi prepara il collaudo deve ritrovare entrambe le tappe del vecchio
+      QR prima e dopo la migrazione, usando i gestori reali e una base
+      PostgreSQL isolata con uno slug fittizio. Non seguire l'URL esterno e
+      non toccare né contare i QR reali. Questo completa la regressione
+      locale della catena; non sostituisce il controllo su staging.
+      Evidenza locale del 2026-12-09: i gestori effettivi restituiscono
+      `/e/AAA` → 301 `/d/AAA` → 302 alla stessa destinazione fittizia,
+      prima e dopo due applicazioni della migrazione. Connessioni dei
+      lettori in sola lettura. 1 integrazione passata su PostgreSQL 16.16
+      a `127.0.0.1`; base di prova rimossa, cluster fermato.
 - [ ] `python scripts/check_historic_qr.py --base-url http://127.0.0.1:8001` →
       `HISTORIC_QR_OK`, con `link=N/broken=0`.
       Controllo locale del candidato (base `5ed3c53`): chi verifica un QR
@@ -229,8 +239,11 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
   è limitata ai percorsi documentati sopra. Runtime staging, telefono reale,
   registrazione con SMTP e gate commerciali restano da verificare. Non è
   un'accettazione staging e Link non è attivato.
-- **Prossima azione per Link:** pubblicare il ramo per ottenere la CI solo
-  dopo autorizzazione; poi collaudo staging senza vendite, con backup e rollback.
+- **Prossima azione per Link:** autorizzare il push del ramo separato e
+  concordare la base di una PR Draft dedicata per ottenere la CI. Il push
+  del ramo Link, da solo, non attiva la Compliance CI attuale. Solo dopo
+  la CI e una nuova autorizzazione: collaudo staging senza vendite, con
+  backup e rollback.
 
 ## Report finale
 `LINK_STAGING_ACCEPTANCE: PASS|FAIL` + elenco FAIL con passo, evidenza, file/riga se noti.

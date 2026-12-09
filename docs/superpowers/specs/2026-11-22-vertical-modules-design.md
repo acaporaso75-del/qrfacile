@@ -230,3 +230,43 @@ rallentare il sito già funzionante.
 - Granularità esatta delle categorie dispositivo e normalizzazione della
   lingua.
 - Ordine interno dei lavori e suddivisione in commit.
+
+## Consegna della fase locale — 2026-12-09
+
+I cinque flussi sono stati provati separatamente, con dati fittizi. Gli SHA
+qui sotto identificano il codice verificato, non un rilascio combinato.
+Nessun ramo è stato unito alla PR Wine e nessun nuovo modulo è stato attivato.
+
+| Modulo | SHA applicativo locale | Ultimo risultato utile |
+|---|---|---|
+| Link | `fd7c7c8`, `claude/qrfacile-link-module` | Stesso QR dopo cambio destinazione o sostituzione del contenuto. Galleria incompleta rifiutata, destinazione funzionante conservata. Il controllo dei QR storici verifica il redirect senza seguirlo. |
+| Menù | `5a4c58b`, `codex/qrfacile-menu` | Dall'editor si pubblica, scarica il PDF e aggiorna la carta. Stesso PNG; una correzione non valida lascia visibile la carta precedente. |
+| Quiz/Formazione | `769180b`, `codex/qrfacile-quiz` | Il quiz pubblicato resta ritrovabile e scaricabile ma non modificabile. L'ospite risponde senza account e senza salvare tentativi. |
+| Eventi | `e79479d`, `codex/qrfacile-eventi` | Lo stesso QR mostra la nuova sala dopo una modifica valida. Il programma è leggibile senza account. |
+| Magazzino | `39f8820`, `codex/qrfacile-magazzino` | Stesso QR dopo il cambio scaffale. Dopo il login il proprietario torna alla scheda; un altro account riceve 404. |
+
+Le prove comprendono verifiche HTTP e isolamento su PostgreSQL 16.16
+locale, oltre ai controlli a 320 px sui passaggi indicati nei singoli rami.
+Per Link, vedere [la checklist esistente](../../LINK_MODULE_STAGING_ACCEPTANCE.md),
+inclusa la catena del QR beta `/e/` → `/d/` prima e dopo la migrazione. Per
+gli altri moduli, vedere le appendici omonime di questa specifica sullo
+SHA in tabella. Pubblicazione ed export dei prototipi sono nel router di
+collaudo, non nell'app distribuita. Staging, telefono fisico, stampa e
+configurazioni reali restano da verificare; vendita, legale e IVA sono gate
+separati.
+
+**Home:** la PR Wine #12 è ancora Draft su `c3c36f1`, Compliance CI verde
+(run `47551494074` su quello SHA, non sui rami locali). Il controllo
+registrato in `64fdca2` ha confermato le sei schede in testa a 320–3840 px;
+bottiglia e guida sono nel modulo Wine. In GS1/stampa `4d48948`, con la
+preview simulata, la vetrina retroetichetta precede ancora le schede:
+collocazione da decidere sul ramo separato, non corretta qui. Il tutorial
+Wine non viene pubblicato prima del GO. La correzione del ritorno dal login
+è nel ramo Magazzino; il difetto corrispondente letto nella PR #12 non è
+stato corretto in Wine.
+
+**Ripresa:** prima autorizzazione utile, pubblicare separatamente il ramo
+Link e scegliere la base di una Draft PR di verifica. Il solo push del
+ramo non avvia la Compliance CI attuale. Deploy e attivazioni richiedono
+decisioni successive. La cadenza automatica di sviluppo locale si ferma
+qui in attesa di quel passaggio: non è un via libera per il go-live.
