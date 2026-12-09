@@ -19,6 +19,23 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
 - [ ] QR Link beta già stampati: `/d/<slug>` → 302 alla destinazione; `/e/<slug>` beta → 301 a `/d/`.
 - [ ] `python scripts/check_historic_qr.py --base-url http://127.0.0.1:8001` →
       `HISTORIC_QR_OK`, con `link=N/broken=0`.
+      Controllo locale del candidato (base `5ed3c53`): chi verifica un QR
+      Link già stampato deve sapere se il redirect porta proprio alla
+      destinazione salvata, non semplicemente se riceve un 302. Confrontare
+      `Location` per Link Diretto e beta, senza seguire il redirect e senza
+      riportare gli URL. Verificare su loopback un 302 corretto e uno verso
+      una pagina diversa, e su PostgreSQL isolato estrarre il solo indirizzo
+      del tipo Link. Fuori ambito: nuovi probe su staging o produzione,
+      verifica dei siti di destinazione e cambi alle risposte delle pagine.
+      Evidenza locale del 2026-12-09: un 302 diretto alla pagina sbagliata
+      ora conta come rotto, così come una risposta 200 al posto del redirect
+      o un `Location` assente. Redirect corretto, PDF e letture Wine/legacy
+      conservano il comportamento atteso. Il server di prova su loopback
+      ha ricevuto solo la richiesta al QR; JSON/output non contengono il
+      valore di `Location` né la destinazione salvata. 15 test mirati e 3
+      integrazioni su PostgreSQL 16.16 isolato passati, compreso il cambio
+      destinazione sullo stesso QR. Compilazione e audit verdi. Nessuna
+      casella di accettazione staging chiusa in questa prova.
 
 ## 2. Switch `link` acceso (da `/admin/modules`)
 - [ ] Home: card "Link Diretto" Attivo; `/link` con CTA "Crea il tuo account gratuito"; `/pricing` con "€ 29 IVA inclusa".

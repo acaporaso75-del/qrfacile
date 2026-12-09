@@ -1,13 +1,14 @@
 """Check that every QR already printed on bottles still opens its page.
 
-Read-only. Two families of printed QR codes are checked:
+Read-only. The following families of printed QR codes are checked:
 
 - legacy WordPress pages imported in ``legacy_pages`` (``/<slug>``), served
   by the catch-all router in ``legacy_routes``;
 - QRFacile wine pages (``/e/<slug>``) whose ``qr_items.status`` is ``attiva``;
 - QRFacile Link codes (``/d/<slug>``, beta ``qr_type='external'`` rows and
-  ``module='link'`` rows) that are ``attiva``: a redirect (3xx) counts as
-  working, the destination site itself is not fetched.
+  ``module='link'`` rows) that are ``attiva``: direct links must redirect to
+  their saved destination, which is not fetched or reported. Other Link
+  content types keep the HTTP status check.
 
 A page counts as working only if it answers 200 **and** shows its content:
 a wine page that renders "Etichetta non ancora pubblicata" (also HTTP 200)
@@ -59,21 +60,37 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _fetch_status(url: str, timeout: float) -> int:
-    """HTTP status without following redirects (Link codes point off-site)."""
+def _fetch_link_response(url: str, timeout: float) -> tuple[int, str]:
+    """Read status and Location without following redirects or reading the body."""
     opener = urllib.request.build_opener(_NoRedirect)
     request = urllib.request.Request(url, headers={"User-Agent": "qrfacile-historic-qr-check"})
     try:
         with opener.open(request, timeout=timeout) as response:  # noqa: S310 - operator-given base URL
-            return response.status
+            return response.status, response.headers.get("Location", "")
     except urllib.error.HTTPError as exc:
-        return exc.code
+        with exc:
+            return exc.code, exc.headers.get("Location", "") if exc.headers is not None else ""
     except (urllib.error.URLError, TimeoutError, OSError):
-        return 0
+        return 0, ""
 
 
-def classify_link_code(status: int) -> str:
-    return "ok" if 200 <= status < 400 else f"http_{status}"
+def classify_link_code(status: int, location: str, *, content_type: str, destination: str | None) -> str:
+    if not 200 <= status < 400:
+        return f"http_{status}"
+    if content_type != "link":
+        return "ok"
+    if status not in {301, 302, 303, 307, 308}:
+        return "expected_redirect"
+    from starlette.responses import RedirectResponse
+
+    from qrfacile_app.modules.content_types.link import valid_url
+
+    if not destination or not valid_url(destination):
+        return "invalid_saved_destination"
+    if not location:
+        return "missing_redirect_location"
+    expected = RedirectResponse(destination).headers["location"]
+    return "ok" if location == expected else "incorrect_redirect_destination"
 
 
 def classify_wine_page(status: int, body: str) -> str:
@@ -153,7 +170,13 @@ def load_link_slugs(database_url: str) -> list[dict]:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT q.slug FROM qr_items q
+                SELECT q.slug,
+                       COALESCE(NULLIF(q.payload->>'type', ''), 'link') AS content_type,
+                       CASE WHEN COALESCE(NULLIF(q.payload->>'type', ''), 'link') = 'link' THEN
+                           CASE WHEN COALESCE(q.payload #> '{content,link}', '{}'::jsonb) IN ('{}'::jsonb, 'null'::jsonb)
+                                THEN q.payload->>'url' ELSE q.payload #>> '{content,link,url}' END
+                       END AS destination
+                FROM qr_items q
                 WHERE lower(q.status) = 'attiva'
                   AND (q.qr_type = 'external' OR to_jsonb(q)->>'module' = 'link')
                 ORDER BY q.id
@@ -189,7 +212,9 @@ def run(
         results["wine"].append({"slug": slug, "wine_id": row.get("wine_id"), **outcomes})
     for row in links or []:
         slug = str(row.get("slug") or "").strip()
-        results["link"].append({"slug": slug, "outcome": classify_link_code(_fetch_status(f"{base}/d/{slug}", timeout))})
+        status, location = _fetch_link_response(f"{base}/d/{slug}", timeout)
+        outcome = classify_link_code(status, location, content_type=row["content_type"], destination=row.get("destination"))
+        results["link"].append({"slug": slug, "outcome": outcome})
     broken_legacy = [r for r in results["legacy"] if r["outcome"] != "ok"]
     broken_link = [r for r in results["link"] if r["outcome"] != "ok"]
     working = {"ok", "ok_data_being_updated"}
