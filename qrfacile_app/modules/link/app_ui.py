@@ -92,7 +92,7 @@ def _go(path: str, *, msg: str = "", err: str = "") -> RedirectResponse:
     return RedirectResponse(f"{path}{query}", status_code=303)
 
 
-def _owned(cur, qr_id: int, user: dict) -> dict:
+def _owned(cur, qr_id: int, user: dict, *, for_update: bool = False) -> dict:
     cur.execute(
         """
         SELECT id, owner_user_id, slug, title, status, payload, public_path,
@@ -100,7 +100,7 @@ def _owned(cur, qr_id: int, user: dict) -> dict:
         FROM qr_items q
         WHERE id=%s AND (to_jsonb(q)->>'module'='link' OR qr_type='external')
         LIMIT 1
-        """,
+        """ + (" FOR UPDATE" if for_update else ""),
         (int(qr_id),),
     )
     row = cur.fetchone()
@@ -447,13 +447,19 @@ async def link_content_post(request: Request, qr_id: int):
         with conn.cursor(row_factory=dict_row) as cur:
             if not _accepted(cur, user):
                 return RedirectResponse("/app/link", status_code=303)
-            row = _owned(cur, qr_id, user)
+            # Use the same row lock as publishing so the status cannot
+            # change between validation and saving.
+            row = _owned(cur, qr_id, user, for_update=True)
             payload = dict(row["payload"])
             contents = dict(payload.get("content") or {})
             if not contents.get("link") and payload.get("url"):
                 contents["link"] = {"url": payload["url"]}
             try:
-                parsed = CONTENT_TYPES[kind].parse(fields, files, contents.get(kind), qr_item_id=int(row["id"]))
+                content_type = CONTENT_TYPES[kind]
+                parsed = content_type.parse(fields, files, contents.get(kind), qr_item_id=int(row["id"]))
+                if (row.get("status") or "").lower() == "attiva" and not content_type.is_complete(parsed):
+                    hint = getattr(content_type, "incomplete_hint", "Completa il nuovo contenuto.")
+                    raise ContentError(f"{hint} Il QR resta pubblicato con il contenuto precedente.")
             except ContentError as exc:
                 conn.rollback()
                 return _go(f"/app/link/{int(qr_id)}", err=str(exc))
@@ -517,7 +523,7 @@ def link_status_post(request: Request, qr_id: int, status: str = Form("")):
         raise HTTPException(422, "Stato non valido")
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            row = _owned(cur, qr_id, user)
+            row = _owned(cur, qr_id, user, for_update=True)
             if (row.get("status") or "").lower() == "sospesa" and (user.get("role") or "").lower() != "admin":
                 conn.rollback()
                 return _go(f"/app/link/{int(qr_id)}", err="QR sospeso dopo una segnalazione: scrivi a info@qrfacile.it.")

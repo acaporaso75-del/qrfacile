@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 from contextlib import nullcontext
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock
 
 import pytest
@@ -12,8 +14,10 @@ from fastapi import HTTPException
 from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 
+from qrfacile_app.modules import public as resolver
 from qrfacile_app.modules.content_types import gallery, minipage, pdf
 from qrfacile_app.modules.link import app_ui
+from tests.test_module_public_resolver import REQUEST, _install
 
 
 @pytest.fixture
@@ -35,7 +39,8 @@ def owned_link(monkeypatch):
             "status": status, "payload": payload, "stats_level": "none",
         }
         cursor = SimpleNamespace(execute=Mock(), fetchone=lambda: row)
-        conn = SimpleNamespace(cursor=lambda **_: nullcontext(cursor))
+        conn = SimpleNamespace(cursor=lambda **_: nullcontext(cursor), rollback=Mock(), commit=Mock())
+        cursor.connection = conn
         monkeypatch.setattr(app_ui, "pg", lambda: nullcontext(conn))
         return request, cursor
 
@@ -351,3 +356,86 @@ def test_gallery_preview_rejects_an_unknown_or_unrelated_photo(owned_link, saved
     with pytest.raises(HTTPException) as unrelated:
         app_ui.link_gallery_preview_image(request, 42, "img-1")
     assert unrelated.value.status_code == 404
+
+
+@pytest.fixture
+def editable_link(owned_link, monkeypatch, tmp_path):
+    monkeypatch.setattr(app_ui, "_accepted", lambda *_: True)
+    monkeypatch.setattr(app_ui, "require_csrf_or_same_origin", lambda *_: None)
+    monkeypatch.setattr(app_ui, "get_uploads_dir", lambda: tmp_path)
+
+    def prepare(payload, *, status="attiva"):
+        request, cursor = owned_link(payload, status=status)
+        row = cursor.fetchone()
+        _install(monkeypatch, {row["slug"]: row})
+
+        def persist(sql, params):
+            if sql.startswith("UPDATE qr_items SET payload"):
+                row["payload"] = json.loads(params[0])
+
+        cursor.execute.side_effect = persist
+
+        def save(**fields):
+            async def form():
+                return {"type": "gallery", "gallery_title": "Galleria di prova", **fields}
+
+            request.form = form
+            response = asyncio.run(app_ui.link_content_post(request, row["id"]))
+            assert response.status_code == 303
+            assert urlsplit(response.headers["location"]).path == "/app/link/42"
+            return parse_qs(urlsplit(response.headers["location"]).query)
+
+        return request, cursor, cursor.connection, row, save
+
+    return prepare
+
+
+def test_published_link_keeps_its_destination_until_new_gallery_is_complete(editable_link):
+    destination = "https://listino.example.test/"
+    payload = {"type": "link", "content": {"link": {"url": destination}}}
+    _, cursor, connection, row, save = editable_link(payload)
+
+    result = save()
+    assert "err" in result and "Il QR resta pubblicato" in result["err"][0]
+    assert row["payload"] == payload and row["status"] == "attiva"
+    connection.rollback.assert_called_once()
+    connection.commit.assert_not_called()
+    cursor.execute.assert_called_once()
+    assert "FOR UPDATE" in cursor.execute.call_args.args[0]
+    prior = resolver.resolve_module_qr(REQUEST, "LINK42")
+    assert prior.status_code == 302 and prior.headers["location"] == destination
+
+    assert "msg" in save(gallery_video_1="https://video.example.test/1")
+    updated = resolver.resolve_module_qr(REQUEST, "LINK42")
+    assert updated.status_code == 200 and "Galleria di prova" in updated.body.decode()
+    assert row["id"] == 42 and row["slug"] == "LINK42" and row["status"] == "attiva"
+    assert row["payload"]["content"]["link"]["url"] == destination
+    connection.commit.assert_called_once()
+
+
+def test_active_gallery_cannot_remove_its_last_photo_without_a_replacement(editable_link, saved_gallery):
+    payload, photo = saved_gallery
+    payload["content"]["gallery"]["videos"] = []
+    _, cursor, connection, row, save = editable_link(payload)
+
+    assert "err" in save(gallery_remove_1="on")
+    connection.commit.assert_not_called()
+    cursor.execute.assert_called_once()
+    assert row["payload"] == payload and photo.is_file()
+    response = resolver.module_asset(REQUEST, "LINK42", "img-1")
+    assert response.status_code == 200 and _file_body(response) == photo.read_bytes()
+
+
+def test_incomplete_gallery_draft_can_be_saved_but_not_published(editable_link):
+    request, cursor, connection, row, save = editable_link({}, status="bozza")
+
+    assert "msg" in save()
+    assert row["status"] == "bozza" and row["payload"]["type"] == "gallery"
+    connection.commit.assert_called_once()
+
+    publish = app_ui.link_status_post(request, 42, status="attiva")
+    assert "err=" in publish.headers["location"]
+    connection.rollback.assert_called_once()
+    connection.commit.assert_called_once()
+    assert "FOR UPDATE" in cursor.execute.call_args.args[0]
+    assert resolver.resolve_module_qr(REQUEST, "LINK42").status_code == 404

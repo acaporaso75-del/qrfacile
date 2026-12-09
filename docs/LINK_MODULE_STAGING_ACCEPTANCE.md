@@ -79,6 +79,19 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
       403, foto estranea o bozza non in uso 404. Le letture non scrivono sul DB.
       56 test mirati passati, 14 integrazioni escluse. Restano staging e telefono reale.
 - [ ] Cambio tipo (Link → PDF → Link): il link precedente è ancora compilato.
+- [ ] Cambio incompleto dopo la stampa: chi gestisce un QR pubblicato prova
+      a passare a una Galleria senza foto o video, oppure toglie l'ultimo
+      elemento. Il salvataggio spiega cosa manca e lo stesso QR continua a
+      mostrare il contenuto precedente. Dopo aver aggiunto un elemento valido,
+      il salvataggio aggiorna quel QR senza ristampa. Una bozza incompleta resta
+      salvabile, non pubblicabile. Verificare anche che il file precedente
+      non venga rimosso; nessuna modifica a QR, crediti o regole di pubblicazione.
+      Evidenza locale nella modifica che aggiorna questo punto (base `2ec7c80`,
+      dati fittizi, DB simulato): errore senza UPDATE, destinazione 302 o foto
+      PNG 200 invariata; con contenuto completo lo stesso slug serve la Galleria
+      200. Bozza incompleta salvata ma non pubblicabile. Entrambi i percorsi
+      di scrittura richiedono il lock della riga. 50 test mirati passati,
+      2 integrazioni escluse; verifica con PostgreSQL reale e staging aperta.
 - [ ] Cambio tipo su un QR pubblicato (Mini-pagina → Link → Mini-pagina):
       lo stesso QR apre il contenuto in uso. Il logo non risponde più
       all'indirizzo pubblico durante l'uso del Link, ma resta salvato e torna

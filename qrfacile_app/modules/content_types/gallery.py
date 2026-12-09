@@ -66,6 +66,7 @@ def _image_response(path: Path) -> FileResponse:
 class GalleryType:
     key = "gallery"
     label = "Galleria foto e video"
+    incomplete_hint = "Aggiungi almeno una foto o un link a un video."
 
     def parse(self, form, files, previous, *, qr_item_id):
         title = text(form, "gallery_title", 80)
