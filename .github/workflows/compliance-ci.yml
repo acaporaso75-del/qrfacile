@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, staging, feature/legal-ai-compliance-2026]
   push:
-    branches: [main, staging, feature/legal-ai-compliance-2026]
+    branches: [main, staging, feature/legal-ai-compliance-2026, claude/qrfacile-link-module]
 
 permissions:
   contents: read
