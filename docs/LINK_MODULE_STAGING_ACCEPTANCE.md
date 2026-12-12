@@ -3,6 +3,8 @@
 Branch: `claude/qrfacile-link-module` (separato dal rilascio Wine, PR #12).
 Esegue: Codex su staging (192.168.1.139 / DB 192.168.1.143). **Nessuna azione in
 produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
+La checklist non autorizza il deploy: il candidato Link non va usato per
+sostituire lo staging Wine. Vedere [candidato e prossimo gate](#candidato-link-e-prossimo-gate).
 
 ## 0. Prima di tutto
 - [ ] Backup DB staging (dump) e tag del commit attuale di staging.
@@ -53,7 +55,6 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
 - [ ] Account Azienda → "Attiva Wine" → nome cantina → dashboard vino con 3 QR vino gratuiti; Link resta utilizzabile; ripetere l'attivazione non crea una seconda cantina né altri crediti.
 - [ ] Verificare che `wineries` accetti una riga con solo owner_user_id, name, billing_country, created_at (nessun NOT NULL che lo impedisca).
 - [ ] Cantina esistente: dopo il login continua ad atterrare sulla dashboard vino; da "Menu" apre Link e lo ritrova al login successivo.
-- [ ] Cantina con profilo fiscale completo che compra QR Link 10: nessuna richiesta di dati fattura, file Danea con i dati della cantina.
 - [ ] Primo accesso: modulo di accettazione condizioni Link; senza spunta non si prosegue.
 - [ ] Sidebar account Azienda: solo "I miei QR", "Crediti", "Dati di fatturazione"; nessuna voce vino.
 - [ ] Crea 3 QR gratis (Link, PDF, Mini-pagina); il 4° senza crediti → pagina Crediti.
@@ -212,10 +213,15 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
       reale e staging non verificati.
 
 ## 4. Acquisto in PayPal **Sandbox** (switch `link_sales_it` acceso)
+
+Sessione separata: eseguire solo con autorizzazione esplicita ai pagamenti
+Sandbox. Non cambiare gli switch di vendita durante il collaudo tecnico.
+
 - [ ] Senza profilo di fatturazione → rimando a `/app/billing-profile`.
 - [ ] Privato italiano (codice fiscale) → ordine € 29,00; mail Danea con file `.DefXml`:
       `CustomerFiscalCode` valorizzato, `CustomerEInvoiceDestCode` `0000000`, IVA 22 % € 5,23, oggetto con "[TEST SANDBOX - NON FATTURARE]".
 - [ ] Azienda italiana (P.IVA + SDI) → € 29,00, IVA 22 %.
+- [ ] Cantina con profilo fiscale completo che compra QR Link 10: nessuna richiesta di dati fattura, file Danea con i dati della cantina.
 - [ ] Profilo extra-UE con `link_sales_foreign` **spento** → acquisto rifiutato con messaggio chiaro.
 - [ ] Con `link_sales_foreign` acceso: extra-UE → € 23,77 senza IVA, nota "non soggetta"; azienda UE con VIES valido → € 23,77 reverse charge.
 - [ ] Dopo il pagamento: +10 crediti QR Link nel registro crediti.
@@ -235,15 +241,50 @@ produzione.** Segreti mai stampati. Ogni punto: PASS / FAIL con evidenza breve.
   sopra). Browser a 320 px, upload fittizi, DB simulato nelle prove
   browser; la continuità del cambio destinazione ha anche l'evidenza isolata
   PostgreSQL del punto 2. Il QR resta invariato nelle tre prove.
-- **Non verificato sul ramo corrente:** la copertura con PostgreSQL reale
-  è limitata ai percorsi documentati sopra. Runtime staging, telefono reale,
-  registrazione con SMTP e gate commerciali restano da verificare. Non è
-  un'accettazione staging e Link non è attivato.
-- **Prossima azione per Link:** autorizzare il push del ramo separato e
-  concordare la base di una PR Draft dedicata per ottenere la CI. Il push
-  del ramo Link, da solo, non attiva la Compliance CI attuale. Solo dopo
-  la CI e una nuova autorizzazione: collaudo staging senza vendite, con
-  backup e rollback.
+- Runtime staging, telefono reale, registrazione con SMTP e gate commerciali
+  restano da verificare. Nessuna casella staging è chiusa da una prova locale.
+
+## Candidato Link e prossimo gate
+
+Snapshot GitHub verificato il 2026-12-12.
+
+- **Candidato pubblicato:** `888fc9900c8b0e72efdc7815be30e3799d1cd0fa` su
+  `claude/qrfacile-link-module`. [Compliance CI #48994190538](https://github.com/acaporaso75-del/qrfacile/actions/runs/48994190538)
+  verde su quello SHA: 764 test passati, nessuno saltato; audit, scansione
+  segreti, ShellCheck e controlli SQL verdi. Passano cambio destinazione del
+  QR stampato, recupero foto della galleria e lettura del PNG con Starlette
+  1.10.0. Il push del ramo Link ora attiva la CI. Non c'è una PR Link aperta.
+- **Non verificato:** deploy Link, sessione browser sul runtime staging,
+  telefono reale, consegna SMTP e vendite. La CI non autorizza l'attivazione.
+
+Confronto in sola lettura dei rami pubblicati (`git merge-base`,
+`git rev-list --left-right --count <base>...<Link>`):
+
+| Possibile base | SHA | Commit solo sulla base | Commit solo su Link |
+|---|---|---:|---:|
+| `main` | `de0a4f1` | 0 | 385 |
+| `staging` | `59cf70a` | 0 | 142 |
+| Ramo Wine della PR #12, Draft | `c3c36f1` | 45 | 41 |
+
+Link e Wine hanno base comune `68f4ddf`. Gli otto file modificati da entrambi
+i lati riguardano login (`auth_routes.py`), crediti (`billing_ui.py`),
+home (`landing_routes.py`), termini (`legal_core.py`), PayPal
+(`paypal_ui.py`), listino (`pricing_ui.py`), Danea
+(`services/invoice_handoff.py`) e navigazione (`ui_shell.py`). È una lista da
+rivedere, non un esito di merge. Il candidato Link non include la cronologia
+Wine successiva alla separazione, compresi i commit `9871f40` e `1efdf04`
+del webhook. Non sostituire lo staging condiviso con questo SHA.
+
+**Prossimo gate:** autorizzare e scegliere la base di una PR Draft separata
+per la sola revisione di Link. Base proposta:
+`codex/production-integration-20261029`, per limitare il diff rispetto alla
+base comune; niente merge né cambi alla PR Wine #12. Prima di ogni futuro
+collaudo, concordare un ambiente isolato o un candidato che includa le
+correzioni Wine da preservare, con CI verde sul suo SHA. Solo con nuova
+autorizzazione: identificare la baseline, verificare backup e percorso di
+rollback di codice **e** DB (il rollback dello script non ripristina il DB),
+eseguire i punti 0–3, 5 e 6 senza vendite; `link_sales_it` e
+`link_sales_foreign` restano spenti. Il punto 4 richiede una decisione separata.
 
 ## Report finale
 `LINK_STAGING_ACCEPTANCE: PASS|FAIL` + elenco FAIL con passo, evidenza, file/riga se noti.

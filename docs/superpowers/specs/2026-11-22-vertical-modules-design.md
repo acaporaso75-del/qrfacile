@@ -265,8 +265,10 @@ Wine non viene pubblicato prima del GO. La correzione del ritorno dal login
 è nel ramo Magazzino; il difetto corrispondente letto nella PR #12 non è
 stato corretto in Wine.
 
-**Ripresa:** prima autorizzazione utile, pubblicare separatamente il ramo
-Link e scegliere la base di una Draft PR di verifica. Il solo push del
-ramo non avvia la Compliance CI attuale. Deploy e attivazioni richiedono
-decisioni successive. La cadenza automatica di sviluppo locale si ferma
-qui in attesa di quel passaggio: non è un via libera per il go-live.
+**Ripresa (2026-12-12):** ramo Link pubblicato separatamente, CI verde sul
+candidato `888fc99`. Per SHA, CI e confronto con Wine, vedere
+[candidato Link e prossimo gate](../../LINK_MODULE_STAGING_ACCEPTANCE.md#candidato-link-e-prossimo-gate).
+Il prossimo passo richiede la scelta autorizzata della base di una Draft PR
+dedicata. Il candidato Link non va installato al posto di Wine sullo staging
+condiviso: un futuro collaudo richiede un ambiente isolato o un candidato
+compatibile, e autorizzazioni distinte per deploy, vendite e attivazione.
