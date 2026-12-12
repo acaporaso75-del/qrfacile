@@ -160,13 +160,29 @@ def test_draft_pdf_is_previewed_inline_from_the_private_area(owned_link, render_
 def _file_body(response):
     messages = []
 
-    async def send(message):
-        messages.append(message)
+    async def read_response():
+        request_delivered = False
+        response_complete = asyncio.Event()
 
-    async def receive():
-        return {"type": "http.request"}
+        async def send(message):
+            messages.append(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                response_complete.set()
 
-    asyncio.run(response({"type": "http", "method": "GET", "headers": []}, receive, send))
+        async def receive():
+            nonlocal request_delivered
+            if not request_delivered:
+                request_delivered = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            # Do not keep returning requests while FileResponse streams the body.
+            await response_complete.wait()
+            return {"type": "http.disconnect"}
+
+        scope = {"type": "http", "method": "GET", "headers": []}
+        await asyncio.wait_for(response(scope, receive, send), timeout=5)
+        assert response_complete.is_set()
+
+    asyncio.run(read_response())
     assert messages[0]["status"] == 200
     return b"".join(m.get("body", b"") for m in messages)
 
