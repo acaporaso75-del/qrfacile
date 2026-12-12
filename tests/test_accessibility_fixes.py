@@ -4,7 +4,29 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+from starlette.requests import Request
+
+from qrfacile_app import auth_routes, compliance_ui, legal_pages
+
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize(("path", "render", "title"), [
+    ("/legal", legal_pages.legal, "Note legali"),
+    ("/privacy", legal_pages.privacy, "Privacy Policy"),
+    ("/trust", legal_pages.trust, "Affidabilità e continuità del servizio"),
+    ("/cookies", legal_pages.cookies, "Cookie Policy"),
+    ("/support", legal_pages.support, "Supporto e assistenza"),
+    ("/ai-policy", compliance_ui.ai_policy, "Trasparenza e utilizzo dell’intelligenza artificiale"),
+    ("/login", auth_routes.login_get, "Accedi a QRFACILE"),
+    ("/forgot-password", auth_routes.forgot_password_get, "Recupero password"),
+])
+def test_public_page_renders_one_primary_heading(path, render, title):
+    request = Request({"type": "http", "method": "GET", "path": path, "headers": [], "query_string": b""})
+    html = render(request).body.decode("utf-8")
+    headings = re.findall(r"<h1\b[^>]*>(.*?)</h1>", html, re.IGNORECASE | re.DOTALL)
+    assert [h.strip() for h in headings] == [title]
 
 
 def _ratio(fg: str, bg: str) -> float:
@@ -27,6 +49,22 @@ def test_primary_buttons_and_muted_text_meet_wcag_aa_contrast():
     assert _ratio("#ffffff", _css_var("accent")) >= 4.5
     for background in ("#ffffff", "#ecfdf5", "#eff6ff", "#f5f7fb", "#eef3f8"):
         assert _ratio(_css_var("muted"), background) >= 4.5, background
+
+
+def test_quote_links_are_underlined_without_hover_or_focus():
+    from starlette.requests import Request
+
+    from qrfacile_app.pricing_ui import pricing_page
+    from qrfacile_app.ui_shell import quote_request_link
+
+    request = Request({"type": "http", "method": "GET", "path": "/pricing", "headers": [], "query_string": b""})
+    html = pricing_page(request).body.decode()
+    billing_template = (ROOT / "qrfacile_app" / "billing_ui.py").read_text(encoding="utf-8")
+    quote_link = quote_request_link()
+    assert quote_link.startswith('<a href="/support" style="text-decoration:underline !important;')
+    assert quote_link.endswith('>richiedi un preventivo</a>')
+    assert quote_link in html
+    assert "{quote_request_link()}" in billing_template
 
 
 def test_white_numbers_on_teal_badges_meet_contrast():
@@ -146,7 +184,11 @@ def test_customer_pages_have_no_inline_fixed_column_grids():
             tag = source[source.rfind("<", 0, match.start()):match.end()]
             classes = re.search(r'class="([^"]+)"', tag)
             collapses = classes and any(
-                re.search(rf"\.{re.escape(name)}\s*\{{+\s*grid-template-columns:\s*1fr\s*!important", source)
+                re.search(
+                    rf"\.{re.escape(name)}\s*\{{+\s*grid-template-columns:\s*"
+                    r"(?:1fr|minmax\(\s*0\s*,\s*1fr\s*\))\s*!important",
+                    source,
+                )
                 for name in classes.group(1).split()
             )
             if not collapses:

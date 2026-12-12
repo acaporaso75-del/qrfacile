@@ -189,10 +189,10 @@ def test_handoff_is_sent_once_and_failures_are_recorded(monkeypatch):
     monkeypatch.setenv("QRFACILE_INVOICE_TO", "billing@example.test")
     monkeypatch.setenv("QRFACILE_INVOICE_CC", "cc@example.test")
 
-    monkeypatch.setattr(ih, "send_email_message", lambda message: (False, "smtp_delivery_failed"))
+    monkeypatch.setattr(ih, "send_email_message", lambda message, **kw: (False, "smtp_delivery_failed"))
     assert ih.send_invoice_handoff(order_id) == "smtp_delivery_failed"
 
-    monkeypatch.setattr(ih, "send_email_message", lambda message: (sent.append(message) or True, ""))
+    monkeypatch.setattr(ih, "send_email_message", lambda message, **kw: (sent.append(message) or True, ""))
     assert ih.send_invoice_handoff(order_id) == "sent"
     assert ih.send_invoice_handoff(order_id) == "already_sent"
     assert ih.handoff_after_payment(order_id) == "already_sent"
@@ -208,13 +208,46 @@ def test_handoff_is_sent_once_and_failures_are_recorded(monkeypatch):
     assert ih.send_invoice_handoff(order_id, force=True) == "sent"
     assert len(sent) == 2
 
+    def accepted_then_interrupted(message, *, distinguish_uncertain):
+        assert distinguish_uncertain
+        sent.append(message)
+        raise RuntimeError("simulated process interruption")
+
+    monkeypatch.setattr(ih, "send_email_message", accepted_then_interrupted)
+    with pytest.raises(RuntimeError, match="interruption"):
+        ih.send_invoice_handoff(order_id, force=True)
+    assert ih.handoff_after_payment(order_id) == "smtp_delivery_uncertain"
+    assert ih.send_invoice_handoff(order_id, force=True) == "smtp_delivery_uncertain"
+    assert len(sent) == 3
+    with psycopg.connect(url) as conn:
+        conn.execute("""CREATE TABLE audit_log(user_id bigint, role text, action text, entity_type text,
+                        entity_id bigint, meta jsonb, created_at timestamptz)""")
+    assert not ih.reconcile_invoice_handoff(order_id, 3, True, 5)
+    assert ih.reconcile_invoice_handoff(order_id, 4, True, 5)
+    assert not ih.reconcile_invoice_handoff(order_id, 4, False, 5)
+    assert ih.handoff_after_payment(order_id) == "already_sent"
+    with psycopg.connect(url) as conn:
+        assert conn.execute("SELECT user_id, meta FROM audit_log").fetchall() == [
+            (5, {"attempt": 4, "delivered": True})
+        ]
+        # Older versions did not distinguish a lost SMTP reply from definite non-delivery.
+        conn.execute("""UPDATE orders SET invoice_handoff_sent_at=NULL,
+                        invoice_handoff_last_error='smtp_delivery_failed' WHERE id=%s""", (order_id,))
+    assert ih.handoff_after_payment(order_id) == "smtp_delivery_uncertain"
+    assert ih.reconcile_invoice_handoff(order_id, 4, False, 5)
+    monkeypatch.setattr(ih, "send_email_message", lambda message, **kw: (sent.append(message) or True, ""))
+    assert ih.handoff_after_payment(order_id) == "sent"
+    assert ih.handoff_after_payment(order_id) == "already_sent"
+    assert len(sent) == 4
+
 
 def test_admin_page_lists_paid_orders_with_download_and_resend(monkeypatch):
     from types import SimpleNamespace
     from qrfacile_app import admin_invoice_handoff_ui as ui
 
     rows = [
-        {"o": dict(_order(), invoice_handoff_sent_at=None, invoice_handoff_last_error="smtp_delivery_failed")},
+        {"o": dict(_order(), invoice_handoff_sent_at=None, invoice_handoff_last_error="smtp_not_delivered")},
+        {"o": dict(_order(id=79), invoice_handoff_attempts=1, invoice_handoff_last_error="smtp_delivery_failed")},
         {"o": dict(_order(id=78, commercial_snapshot=None, pack="start"))},
     ]
 
@@ -243,6 +276,7 @@ def test_admin_page_lists_paid_orders_with_download_and_resend(monkeypatch):
     html = ui.invoice_handoff_page(SimpleNamespace(cookies={})).body.decode()
     assert "/admin/invoices/77/easyfatt.DefXml" in html
     assert 'action="/admin/invoices/77/send"' in html and 'name="csrf_token"' in html
+    assert 'action="/admin/invoices/79/reconcile"' in html and 'action="/admin/invoices/79/send"' not in html
     assert "Cantina Prova &amp; Figli S.r.l." in html and "€ 120.78" in html
     assert "Invio e-mail non riuscito" in html
     assert "/admin/invoices/78/easyfatt.DefXml" not in html

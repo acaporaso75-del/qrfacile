@@ -5,6 +5,7 @@ UPDATE legal_documents
    SET retired_at = TIMESTAMPTZ '2026-10-29 00:00:00+01'
  WHERE document_key = 'terms'
    AND version <> '2026-10-29'
+   AND effective_at < TIMESTAMPTZ '2026-10-29 00:00:00+01'
    AND (
        retired_at IS NULL
        OR retired_at > TIMESTAMPTZ '2026-10-29 00:00:00+01'

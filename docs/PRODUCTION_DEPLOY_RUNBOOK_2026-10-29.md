@@ -93,11 +93,29 @@ python scripts/check_release_preflight.py \
   --max-backup-age-hours 24
 ```
 
-Il comando verifica identità del checkout e del runtime, configurazione senza mostrarla, approvazioni esterne, accettazione accessibilità, prova reale SMTP/alert, collaudo webhook PayPal Sandbox firmato e prova di restore isolata per lo SHA funzionale/PR e il backup esatti, destinatario alert, modalità e configurazione webhook PayPal, database produttivo, set delle 19 migrazioni, backup recente (massimo 24 ore) con almeno due artefatti verificati dal relativo `SHA256SUMS`, percorso rollback e spazio disco. Sono ammessi dopo lo SHA approvato soltanto commit che modificano i documenti di evidenza o gli esatti validatori/test di release elencati nell'allowlist; qualunque modifica successiva al runtime, alle migrazioni o alla configurazione invalida il gate. Qualunque esito diverso da `RELEASE_PREFLIGHT_OK` impedisce lo swap. I validatori stampano soltanto nomi di sezioni/campi mancanti, mai i contenuti compilati.
+Il comando verifica identità del checkout e del runtime, configurazione senza mostrarla, approvazioni esterne, accettazione accessibilità, prova reale SMTP/alert, collaudo webhook PayPal Sandbox firmato e prova di restore isolata per lo SHA funzionale/PR e il backup esatti, destinatario alert, modalità e configurazione webhook PayPal, database produttivo, elenco delle migrazioni richieste dal preflight, backup recente (massimo 24 ore) con almeno due artefatti verificati dal relativo `SHA256SUMS`, percorso rollback e spazio disco. Sono ammessi dopo lo SHA approvato soltanto commit che modificano i documenti di evidenza o gli esatti validatori/test di release elencati nell'allowlist; qualunque modifica successiva al runtime, alle migrazioni o alla configurazione invalida il gate. Qualunque esito diverso da `RELEASE_PREFLIGHT_OK` impedisce lo swap. I validatori stampano soltanto nomi di sezioni/campi mancanti, mai i contenuti compilati.
+
+`--expected-environment production` indica l'ambiente da rilasciare: governa
+la verifica della configurazione runtime, il verbale operativo SMTP/alert e
+quello del restore del backup. I verbali di accessibilità e di webhook PayPal
+Sandbox devono invece attestare collaudi su **staging**, entrambi sullo stesso
+SHA esatto di `--expected-release`. Un ambiente mancante, ambiguo o errato per
+uno di questi verbali blocca il preflight. Le prove di staging non sostituiscono
+lo smoke test di produzione dopo il rilascio.
 
 ## Migrazioni
 
-Applicare, sotto il ruolo applicativo e nell’ordine registrato in `PRODUCTION_RELEASE_GATE_2026-10-29.md`, esclusivamente le migrazioni non ancora presenti nel database effettivo.
+Dalla radice del checkout candidato, con l’ambiente Python del progetto, stampare la sequenza richiesta dal preflight:
+
+```bash
+python -c "from scripts.check_release_preflight import REQUIRED_MIGRATIONS; print(*REQUIRED_MIGRATIONS, sep='\n')"
+```
+
+Confrontare questa sequenza con lo schema del database QRFACILE e con le migrazioni già applicate. Provare le migrazioni mancanti, nello stesso ordine e sotto il ruolo applicativo, sul restore isolato del backup previsto per il rilascio. Registrare lo SHA, l’identità del backup e gli esiti. Nella finestra di produzione approvata applicare soltanto le migrazioni mancanti, nello stesso ordine.
+
+Per `sql/2026_paypal_capture_reservation.sql`, verificare la colonna nullable `orders.paypal_capture_requested_at`. Gli ordini preesistenti mantengono il valore NULL. Un ritorno con capture prenotata interroga lo stato PayPal. Se manca la conferma, riconciliare con il provider prima di un nuovo pagamento.
+
+Per `sql/2026_order_invoice_handoff.sql`, verificare in `orders` le colonne `invoice_handoff_sent_at`, `invoice_handoff_attempts` e `invoice_handoff_last_error`. Alla prima applicazione, per un ordine preesistente i valori attesi sono rispettivamente NULL, 0 e NULL.
 
 Regole:
 
@@ -108,7 +126,7 @@ Regole:
 - acquisire conteggi e schema prima e dopo;
 - non cancellare backup o directory di quarantena durante la finestra di osservazione.
 
-La migrazione è stata provata due volte su restore, ma deve essere rivalidata contro un backup acquisito immediatamente prima del deploy se i dati produttivi sono cambiati.
+Il verbale `PRODUCTION_RELEASE_GATE_2026-10-29.md` documenta le 19 migrazioni provate sul backup del 29 ottobre. La prenotazione della capture e la consegna dei documenti richiedono evidenze per il candidato e il backup del nuovo rilascio.
 
 ## Attivazione applicazione
 

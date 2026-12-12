@@ -1,3 +1,7 @@
+import ssl
+
+import pytest
+
 from qrfacile_app.services import transactional_email
 from scripts import check_transactional_email
 
@@ -23,7 +27,9 @@ class _Client:
     def __exit__(self, *_args):
         return False
 
-    def starttls(self):
+    def starttls(self, *, context):
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname
         self.started_tls = True
 
     def login(self, _username, _password):
@@ -91,6 +97,31 @@ def test_attachment_message_uses_central_sender_and_sanitizes_recipient_error(mo
 
     monkeypatch.setattr(transactional_email.smtplib, "SMTP_SSL", refuse)
     assert transactional_email.send_email_message(message) == (False, "smtp_recipient_refused")
+
+
+@pytest.mark.parametrize("port", ["465", "587"])
+def test_certificate_failure_stops_before_login_on_both_transports(monkeypatch, port):
+    config = transactional_email.load_smtp_config(_environment(port))
+    monkeypatch.setattr(transactional_email, "load_smtp_config", lambda: config)
+    contexts = []
+    logins = []
+
+    def reject_certificate(*args, context, **kwargs):
+        contexts.append(context)
+        raise ssl.SSLCertVerificationError("test-only certificate error")
+
+    client = _Client()
+    monkeypatch.setattr(client, "login", lambda *args: logins.append(args))
+    monkeypatch.setattr(client, "starttls", reject_certificate)
+    monkeypatch.setattr(transactional_email.smtplib, "SMTP_SSL", reject_certificate)
+    monkeypatch.setattr(transactional_email.smtplib, "SMTP", lambda *args, **kwargs: client)
+    monkeypatch.setattr(transactional_email, "_sleep", lambda _: pytest.fail("certificate failure retried"))
+    assert transactional_email.send_text_email(to_email="internal@example.test", subject="Test", body="Test") == (
+        False, "smtp_delivery_failed"
+    )
+    assert len(contexts) == 1
+    assert contexts[0].verify_mode == ssl.CERT_REQUIRED and contexts[0].check_hostname
+    assert not logins and client.message is None
 
 
 def test_preflight_reports_only_transport_and_port(monkeypatch, capsys):

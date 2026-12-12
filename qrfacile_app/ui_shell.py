@@ -47,6 +47,11 @@ def top_actions(*links: tuple[str, str]) -> str:
     return " ".join(out)
 
 
+def quote_request_link() -> str:
+    # Keep the inline link identifiable even with a previously cached app.css.
+    return '<a href="/support" style="text-decoration:underline !important;text-underline-offset:.15em">richiedi un preventivo</a>'
+
+
 def _brand_logo_html(size: int = 44) -> str:
     return f"""
       <img src="/static/qrfacile.svg" alt="QRFACILE" style="
@@ -427,6 +432,8 @@ def page_public(
     canonical_path: str = "",
     robots: str = "index,follow",
     structured_data: dict | list[dict] | None = None,
+    *,
+    wide_layout: bool = False,
 ) -> str:
     if not actions_html:
         actions_html = (
@@ -436,6 +443,7 @@ def page_public(
         )
 
     header = _public_topbar(actions_html=actions_html)
+    wrap_class = "publicWrap publicWrapWide" if wide_layout else "publicWrap"
 
     description = (
         description.strip()
@@ -457,6 +465,14 @@ def page_public(
         else ""
     )
     structured_html = ""
+    if structured_data is None and canonical_url:
+        structured_data = {
+            "@context": "https://schema.org",
+            "@type": "WebPage",
+            "url": canonical_url,
+            "name": title,
+            "description": description,
+        }
     if structured_data:
         payloads = structured_data if isinstance(structured_data, list) else [structured_data]
         structured_html = "\n".join(
@@ -490,7 +506,7 @@ def page_public(
 </head>
 <body>
 <a class="skipLink" href="#main-content">Vai al contenuto principale</a>
-<div class="publicWrap">
+<div class="{wrap_class}">
   {header}
 
   <main class="publicMain" id="main-content" tabindex="-1">

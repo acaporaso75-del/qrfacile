@@ -38,16 +38,22 @@ def test_pricing_shows_link_pack_vat_included_when_on(monkeypatch):
 def test_home_link_card_active_only_when_on(monkeypatch):
     monkeypatch.setattr(switches, "is_enabled", lambda key: False)
     off = landing_routes.home(_request()).body.decode()
-    card_off = off.split("<b>Link Diretto</b>")[0].rsplit("moduleCard", 1)[1]
-    assert "In arrivo" in card_off
+    card_off = _link_card(off)
+    assert 'class="chooserCard"' in card_off and "In arrivo" in card_off
+    assert 'href="/link"' in card_off and '/register-business' not in card_off
     monkeypatch.setattr(switches, "is_enabled", lambda key: True)
     on = landing_routes.home(_request()).body.decode()
-    card_on = on.split("<b>Link Diretto</b>")[0].rsplit('<article class="moduleCard', 1)[1]
-    assert "Attivo" in card_on and "In arrivo" not in card_on
+    card_on = _link_card(on)
+    assert 'class="chooserCard active"' in card_on and "In arrivo" not in card_on
+    assert 'href="/register-business"' in card_on
 
 
 def _chooser(html: str) -> str:
     return html.split('id="scegli"', 1)[1].split("</section>", 1)[0]
+
+
+def _link_card(html: str) -> str:
+    return next(card for card in _chooser(html).split("</article>") if "<h2>Ho un'attività</h2>" in card)
 
 
 def test_home_starts_with_module_chooser(monkeypatch):

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 
 from fastapi import Request
 
 
 REQUIRED_LEGAL_DOCUMENTS = {
-    "terms": "2026-10-29",
-    "privacy": "2026-10-25",
+    "terms": "2026-11-30",
+    "privacy": "2026-12-05",
 }
 
 # QRFacile Link addendum (customer content + aggregated scan statistics).
@@ -25,6 +26,10 @@ LINK_TERMS_SUMMARY = (
     "forma aggregata (giorno, ora, tipo di dispositivo, lingua), senza indirizzi IP, "
     "cookie o altri dati personali di chi scansiona."
 )
+
+
+def registration_version_label(document_key: str) -> str:
+    return date.fromisoformat(REQUIRED_LEGAL_DOCUMENTS[document_key]).strftime("%d/%m/%Y")
 
 
 def client_ip(request: Request) -> str | None:

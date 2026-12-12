@@ -4,7 +4,7 @@ from typing import Set
 
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
-from psycopg.errors import UniqueViolation
+from psycopg.errors import CheckViolation, UniqueViolation
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
@@ -940,6 +940,13 @@ def _subscription_gate_for_new_wine(cur, user: dict, owner_user_id: int, winery_
 
 
 
+def _insufficient_wine_credits() -> RedirectResponse:
+    return RedirectResponse(
+        url="/app/billing?err=Crediti%20wine%20insufficienti%3A%20acquista%20o%20rinnova%20un%20piano",
+        status_code=303,
+    )
+
+
 @router.post("/app/new-wine")
 def new_wine_post(
     request: Request,
@@ -1051,10 +1058,7 @@ def new_wine_post(
 
             if balance_wine < credit_cost:
                 conn.rollback()
-                return RedirectResponse(
-                    url="/app/billing?err=Crediti%20wine%20insufficienti%3A%20acquista%20o%20rinnova%20un%20piano",
-                    status_code=303,
-                )
+                return _insufficient_wine_credits()
 
             slug = new_slug()
             public_path = f"/e/{slug}"
@@ -1155,15 +1159,21 @@ def new_wine_post(
                 raise
             wine_id = int(cur.fetchone()["id"])
 
-            cur.execute(
-                """
-                INSERT INTO credit_ledger
-                  (user_id, credit_type, delta, reason, ref_table, ref_id, created_at)
-                VALUES
-                  (%s, 'wine', %s, 'wine_lot_create', 'qr_wines', %s, %s)
-                """,
-                (owner_user_id, -credit_cost, wine_id, ts),
-            )
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO credit_ledger
+                      (user_id, credit_type, delta, reason, ref_table, ref_id, created_at)
+                    VALUES
+                      (%s, 'wine', %s, 'wine_lot_create', 'qr_wines', %s, %s)
+                    """,
+                    (owner_user_id, -credit_cost, wine_id, ts),
+                )
+            except CheckViolation as exc:
+                if exc.diag.message_primary != "Insufficient available wine units":
+                    raise
+                conn.rollback()
+                return _insufficient_wine_credits()
 
             if (studio_work_mode or "").strip().lower() == "invite":
                 _create_studio_invite_for_context(

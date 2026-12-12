@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import os
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import psycopg
 import pytest
@@ -16,26 +14,13 @@ POSTCHECK = REPO_ROOT / "sql" / "2026_staging_safety_reconciliation_v1_postcheck
 ROLLBACK = REPO_ROOT / "sql" / "2026_staging_safety_reconciliation_v1_rollback.sql"
 
 
-def _temporary_database_url() -> str:
-    url = os.getenv("QRFACILE_TEST_DATABASE_URL", "").strip()
-    if not url:
-        pytest.skip("QRFACILE_TEST_DATABASE_URL non configurata")
-    parsed = urlsplit(url)
-    database = parsed.path.lstrip("/")
-    if parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
-        pytest.fail("I test migrazione possono contattare soltanto PostgreSQL locale")
-    if not database.startswith("qrfacile_test_"):
-        pytest.fail("Il database temporaneo deve iniziare con qrfacile_test_")
-    return url
-
-
 def _run_sql(conn, path: Path) -> None:
     conn.execute(path.read_text(encoding="utf-8"))
 
 
 @pytest.mark.integration
-def test_reconciliation_migration_postcheck_and_rollback_on_temporary_database():
-    url = _temporary_database_url()
+def test_reconciliation_migration_postcheck_and_rollback_on_temporary_database(local_test_database_url):
+    url = local_test_database_url
     now = int(time.time())
 
     with psycopg.connect(url, autocommit=True) as conn:

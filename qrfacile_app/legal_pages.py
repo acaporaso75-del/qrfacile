@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+from qrfacile_app.legal_core import registration_version_label
 from qrfacile_app.ui_shell import page_public
 
 router = APIRouter()
@@ -244,7 +245,7 @@ def legal(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Note legali</div>
-        <div class="legalTitle">Note legali</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Note legali</h1>
         <div class="legalSub">
           Informazioni legali e societarie relative al servizio QRFACILE.
         </div>
@@ -341,14 +342,14 @@ def privacy(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Privacy</div>
-        <div class="legalTitle">Privacy Policy</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Privacy Policy</h1>
         <div class="legalSub">
           Informativa sul trattamento dei dati personali degli utenti della piattaforma QRFACILE.
         </div>
       </div>
 
       <div class="legalNotice">
-        """ + _updated() + """
+        Versione vigente: """ + registration_version_label("privacy") + """
       </div>
 
       <div class="legalCard">
@@ -477,6 +478,7 @@ def privacy(request: Request):
         actions_html=_actions(),
         description="Informativa privacy QRFACILE: dati trattati, finalità, basi giuridiche, conservazione e diritti degli interessati.",
         canonical_path="/privacy",
+        structured_data=[],  # The published consent revision pins the complete HTML.
     ))
 
 
@@ -486,7 +488,7 @@ def cookies(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Cookie</div>
-        <div class="legalTitle">Cookie Policy</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Cookie Policy</h1>
         <div class="legalSub">
           Informativa sull’utilizzo di cookie e strumenti tecnici nella piattaforma QRFACILE.
         </div>
@@ -574,14 +576,14 @@ def terms(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Termini</div>
-        <div class="legalTitle">Termini di servizio</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Termini di servizio</h1>
         <div class="legalSub">
           Condizioni generali di utilizzo della piattaforma QRFACILE.
         </div>
       </div>
 
       <div class="legalNotice">
-        """ + _updated() + """
+        Versione vigente: """ + registration_version_label("terms") + """
       </div>
 
       <div class="legalCard">
@@ -775,6 +777,7 @@ def terms(request: Request):
         actions_html=_actions(),
         description="Termini di servizio QRFACILE per cantine, studi grafici e operatori professionali.",
         canonical_path="/terms",
+        structured_data=[],  # The published consent revision pins the complete HTML.
     ))
 
 @router.get("/trust", response_class=HTMLResponse)
@@ -783,7 +786,7 @@ def trust(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Affidabilità</div>
-        <div class="legalTitle">Affidabilità e continuità del servizio</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Affidabilità e continuità del servizio</h1>
         <div class="legalSub">
           Informazioni operative sulle misure organizzative e tecniche adottate per proteggere
           il lavoro delle cantine e preservare nel tempo la consultabilità dei QR stampati.
@@ -892,7 +895,7 @@ def support(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Supporto</div>
-        <div class="legalTitle">Supporto e assistenza</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Supporto e assistenza</h1>
         <div class="legalSub">
           Canali e modalità di supporto per cantine, studi grafici e utenti della piattaforma QRFACILE.
         </div>

@@ -8,8 +8,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 
@@ -29,6 +30,8 @@ from scripts.run_operational_monitor import load_alert_recipient
 
 FULL_GIT_SHA = re.compile(r"[0-9a-f]{40}")
 PRODUCTION_ORIGINS = {"https://qrfacile.it", "https://www.qrfacile.it"}
+# These rehearsals are run on the exact candidate in staging, before any swap.
+PREDEPLOY_REHEARSAL_ENVIRONMENT = "staging"
 REQUIRED_MIGRATIONS = (
     "2026_legal_ai_compliance.sql",
     "2026_legal_acceptance_constraints.sql",
@@ -42,6 +45,7 @@ REQUIRED_MIGRATIONS = (
     "2026_production_qr_wines_qr_item_unique.sql",
     "2026_unified_invitations.sql",
     "2026_orders_payment_environment.sql",
+    "2026_paypal_capture_reservation.sql",
     "2026_sell_ready_legal_documents.sql",
     "2026_annual_wine_packages.sql",
     "2026_winery_fiscal_profile.sql",
@@ -50,6 +54,8 @@ REQUIRED_MIGRATIONS = (
     "2026_terms_single_reference_qr.sql",
     "2026_paypal_webhook_events.sql",
     "2026_order_invoice_handoff.sql",
+    "2026_terms_registration_version.sql",
+    "2026_legal_privacy_accessibility.sql",
 )
 
 
@@ -69,11 +75,37 @@ def _origin(value: str) -> str:
     return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
 
 
-def _verified_backup_files(path: Path) -> int:
+def _contains_application(archive: Path) -> bool:
+    required = {"main.py", "requirements.txt", "qrfacile_app/__init__.py"}
+    by_root: dict[tuple[str, ...], set[str]] = {}
+    try:
+        with tarfile.open(archive, "r|*") as members:
+            for member in members:
+                path = PurePosixPath(member.name)
+                if not member.isfile() or path.is_absolute() or ".." in path.parts:
+                    continue
+                # The deployment archives either the tree or its enclosing directory.
+                for depth in (0, 1):
+                    root = path.parts[:depth]
+                    relative = "/".join(path.parts[depth:])
+                    if relative in required:
+                        found = by_root.setdefault(root, set())
+                        found.add(relative)
+                        if found == required:
+                            return True
+    except (OSError, EOFError, tarfile.TarError):
+        return False
+    return False
+
+
+def _verified_backup_files(path: Path) -> None:
     manifest = path / "SHA256SUMS"
     if not manifest.is_file():
         raise ValueError("manifest assente")
-    entries = 0
+    root = path.resolve()
+    seen = set()
+    has_dump = False
+    has_archive = False
     for raw_line in manifest.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line:
@@ -82,17 +114,25 @@ def _verified_backup_files(path: Path) -> int:
         if not match:
             raise ValueError("manifest non valido")
         expected, relative = match.groups()
-        item = (path / relative).resolve(strict=False)
-        if path.resolve() not in item.parents or not item.is_file() or item.is_symlink():
+        item = root / relative
+        if root not in item.parents or Path(relative).is_absolute() or item.resolve() != item or not item.is_file():
             raise ValueError("percorso backup non valido")
+        stat = item.stat()
+        identity = (stat.st_dev, stat.st_ino)
+        if identity in seen:
+            raise ValueError("artefatto backup ripetuto")
+        seen.add(identity)
         digest = hashlib.sha256()
         with item.open("rb") as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
         if digest.hexdigest().lower() != expected.lower():
             raise ValueError("checksum non valido")
-        entries += 1
-    return entries
+        has_dump |= item.name.endswith(".dump")
+        if not has_archive and item.name.endswith((".tar", ".tar.gz", ".tgz")):
+            has_archive = _contains_application(item)
+    if not (has_dump and has_archive):
+        raise ValueError("dump PostgreSQL o archivio filesystem assente")
 
 
 def _backup_age_seconds(path: Path) -> float | None:
@@ -198,9 +238,8 @@ def evaluate_preflight(
         errors.append("backup pre-deploy non disponibile")
     else:
         try:
-            if _verified_backup_files(backup_path) < 2:
-                errors.append("backup pre-deploy incompleto o non verificabile")
-            elif (
+            _verified_backup_files(backup_path)
+            if (
                 backup_age_seconds is None
                 or backup_age_seconds < -300
                 or backup_age_seconds > max_backup_age_seconds
@@ -221,7 +260,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--candidate-root", type=Path, required=True)
     parser.add_argument("--backup-path", type=Path, required=True)
     parser.add_argument("--rollback-path", type=Path, required=True)
-    parser.add_argument("--expected-environment", choices=("staging", "production"), required=True)
+    parser.add_argument(
+        "--expected-environment",
+        choices=("staging", "production"),
+        required=True,
+        help="Ambiente di destinazione; i collaudi accessibilità e webhook Sandbox si eseguono su staging.",
+    )
     parser.add_argument("--expected-release", required=True)
     parser.add_argument("--expected-paypal-mode", choices=("sandbox", "live"), required=True)
     parser.add_argument("--approvals-path", type=Path, required=True)
@@ -289,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
         accessibility_errors=validate_accessibility_acceptance(
             accessibility_text,
             expected_release=expected_release,
-            expected_environment=args.expected_environment,
+            expected_environment=PREDEPLOY_REHEARSAL_ENVIRONMENT,
         ),
         operational_errors=validate_operational_acceptance(
             operational_text,
@@ -299,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         paypal_sandbox_errors=validate_paypal_sandbox_acceptance(
             paypal_sandbox_text,
             expected_release=expected_release,
-            expected_environment=args.expected_environment,
+            expected_environment=PREDEPLOY_REHEARSAL_ENVIRONMENT,
         ),
         restore_errors=validate_restore_acceptance(
             restore_text,

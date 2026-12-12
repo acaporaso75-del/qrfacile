@@ -4,7 +4,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
-from qrfacile_app.ui_shell import page_public, esc
+from qrfacile_app.ui_shell import page_public, esc, quote_request_link
 from qrfacile_app.pricing_config import (
     FREE_WINE_CREDITS_ON_REGISTER,
     QR_STANDARD_YEARS,
@@ -224,7 +224,7 @@ def pricing_page(request: Request):
       su tutte le bottiglie dello stesso vino, annata e lotto. Un vino, un’annata o un lotto
       differente richiede un nuovo QR e il relativo credito.</p>
       <p>Studi grafici, gestione multi-cantina e grandi volumi:
-      <a href="/support">richiedi un preventivo</a>.</p>
+      {quote_request_link()}.</p>
       {paypal_checkout_script()}
       {_link_pricing_section()}
 
@@ -288,7 +288,7 @@ def pricing_page(request: Request):
       }}
 
       .pricingEyebrow {{
-        color:#0f9f8f;
+        color:#0b685f;
         font-weight:950;
         text-transform:uppercase;
         letter-spacing:.08em;
@@ -357,7 +357,7 @@ def pricing_page(request: Request):
         justify-content:center;
         padding:13px 24px;
         border-radius:14px;
-        background:linear-gradient(135deg,#0f9f8f,#0f766e);
+        background:linear-gradient(135deg,#0f766e,#0b625b);
         color:white;
         font-weight:950;
         text-decoration:none;
@@ -429,7 +429,7 @@ def pricing_page(request: Request):
         transform:translateX(-50%);
         padding:8px 18px;
         border-radius:999px;
-        background:linear-gradient(135deg,#0f9f8f,#0f766e);
+        background:linear-gradient(135deg,#0f766e,#0b625b);
         color:white;
         font-size:13px;
         font-weight:950;
@@ -445,7 +445,7 @@ def pricing_page(request: Request):
 
       .priceSubtitle {{
         margin-top:8px;
-        color:#64748b;
+        color:#475569;
         font-size:14px;
         line-height:1.4;
         font-weight:750;
@@ -489,7 +489,7 @@ def pricing_page(request: Request):
         display:flex;
         align-items:center;
         justify-content:center;
-        background:#0f9f8f;
+        background:#0f766e;
         color:white;
         font-size:13px;
         font-weight:950;
@@ -516,7 +516,7 @@ def pricing_page(request: Request):
       }}
 
       .priceBtn.primary {{
-        background:linear-gradient(135deg,#0f9f8f,#0f766e);
+        background:linear-gradient(135deg,#0f766e,#0b625b);
         color:white;
         box-shadow:0 16px 34px rgba(15,118,110,.22);
       }}
@@ -544,7 +544,7 @@ def pricing_page(request: Request):
       }}
 
       .assistIntro p {{
-        color:#64748b;
+        color:#475569;
         font-weight:750;
         line-height:1.55;
       }}
@@ -655,7 +655,7 @@ def pricing_page(request: Request):
       .securityNote {{
         margin:26px auto 0;
         max-width:760px;
-        color:#64748b;
+        color:#475569;
         font-weight:800;
         border-top:1px solid rgba(15,23,42,.08);
         padding-top:20px;

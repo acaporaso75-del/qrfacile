@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import tarfile
 from pathlib import Path
+from runpy import run_path
 
 import pytest
 
@@ -49,11 +52,24 @@ def _release_tree(root: Path) -> None:
         (root / "sql" / name).write_text("BEGIN; COMMIT;\n", encoding="utf-8")
 
 
-def _verified_backup(root: Path) -> None:
+def _archive_bytes(names, mode="w"):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode=mode) as archive:
+        for name in names:
+            data = b"# fixture\n"
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _verified_backup(root: Path, archive=None) -> None:
     root.mkdir()
     files = {
         "database.dump": b"database",
-        "filesystem.tar": b"filesystem",
+        "filesystem.tar": archive if archive is not None else _archive_bytes(
+            ["main.py", "requirements.txt", "qrfacile_app/__init__.py"]
+        ),
     }
     manifest = []
     for name, content in files.items():
@@ -74,6 +90,48 @@ def test_backup_verification_rejects_checksum_mismatch_and_path_escape(tmp_path)
     digest = hashlib.sha256(outside.read_bytes()).hexdigest()
     (backup / "SHA256SUMS").write_text(f"{digest}  ../outside.dump\n", encoding="utf-8")
     with pytest.raises(ValueError):
+        check_release_preflight._verified_backup_files(backup)
+
+
+@pytest.mark.parametrize("names", [
+    ("database.dump", "./database.dump", "filesystem.tar"),
+    ("a.dump", "b.dump"),
+    ("a.tar.gz", "b.tar"),
+])
+def test_backup_requires_distinct_database_and_filesystem_artifacts(tmp_path, names):
+    digest = hashlib.sha256(b"fixture").hexdigest()
+    for name in names:
+        (tmp_path / name).write_bytes(b"fixture")
+    (tmp_path / "SHA256SUMS").write_text(
+        "".join(f"{digest}  {name}\n" for name in names), encoding="utf-8"
+    )
+    with pytest.raises(ValueError):
+        check_release_preflight._verified_backup_files(tmp_path)
+
+
+def test_backup_accepts_timestamped_artifacts_and_additional_checksums(tmp_path):
+    names = ("20261129_staging_database.dump", "20261129_staging_filesystem.tar.gz", "inventory.txt")
+    manifest = []
+    for name in names:
+        content = name.encode()
+        if name.endswith(".tar.gz"):
+            content = _archive_bytes(["qrfacile-staging/main.py", "qrfacile-staging/requirements.txt",
+                                      "qrfacile-staging/qrfacile_app/__init__.py"], "w:gz")
+        (tmp_path / name).write_bytes(content)
+        manifest.append(f"{hashlib.sha256(content).hexdigest()}  {name}")
+    (tmp_path / "SHA256SUMS").write_text("\n".join(manifest), encoding="utf-8")
+    check_release_preflight._verified_backup_files(tmp_path)
+
+
+@pytest.mark.parametrize("archive", [
+    b"not an archive",
+    _archive_bytes(["qrfacile/uploads/photo.jpg"]),
+    _archive_bytes(["first/main.py", "first/requirements.txt", "second/qrfacile_app/__init__.py"]),
+], ids=["unreadable", "uploads-only", "separate-roots"])
+def test_backup_requires_application_files_under_one_root(tmp_path, archive):
+    backup = tmp_path / "backup"
+    _verified_backup(backup, archive)
+    with pytest.raises(ValueError, match="archivio filesystem"):
         check_release_preflight._verified_backup_files(backup)
 
 
@@ -340,6 +398,83 @@ def test_preflight_rejects_missing_runtime_directory_without_exposing_database_u
 
     assert errors == ["directory runtime o persistenti non disponibili"]
     assert "test-only" not in " ".join(errors)
+
+
+def _completed_acceptance_documents(backup: Path) -> dict[str, str]:
+    def fixture(test_file: str, name: str, *args) -> str:
+        return run_path(str(Path(__file__).with_name(f"test_{test_file}.py")))[name](*args)
+
+    staging = "[x] staging  [ ] produzione"
+    production = "[ ] staging  [x] produzione"
+    return {
+        "approvals": fixture("production_approvals", "_complete_document"),
+        "accessibility": fixture("accessibility_acceptance", "_complete_document")
+        .replace(production, staging)
+        .replace("https://www.qrfacile.it", "https://staging.example.test"),
+        "operational-acceptance": fixture("operational_acceptance", "_complete")
+        .replace(staging, production)
+        .replace("https://staging.example.test", "https://www.qrfacile.it"),
+        "paypal-sandbox-acceptance": fixture("paypal_sandbox_acceptance", "_complete"),
+        "restore-acceptance": fixture("restore_acceptance", "_complete_document", backup),
+    }
+
+
+@pytest.mark.parametrize(("document", "before", "after", "error"), [
+    (None, "", "", None),
+    ("accessibility", "[x] staging  [ ] produzione", "[ ] staging  [x] produzione",
+     "accettazione accessibilità incompleta o incoerente"),
+    ("paypal-sandbox-acceptance", "[x] staging  [ ] produzione", "[ ] staging  [x] produzione",
+     "accettazione webhook PayPal Sandbox incompleta o incoerente"),
+    ("paypal-sandbox-acceptance", SHA, "b" * 40,
+     "accettazione webhook PayPal Sandbox incompleta o incoerente"),
+    ("operational-acceptance", "[ ] staging  [x] produzione", "[x] staging  [ ] produzione",
+     "accettazione SMTP/alert incompleta o incoerente"),
+    ("restore-acceptance", "[ ] staging  [x] produzione", "[x] staging  [ ] produzione",
+     "accettazione restore incompleta o incoerente"),
+    ("approvals", "Esito finale: [x] GO  [ ] NO-GO", "Esito finale: [ ] GO  [x] NO-GO",
+     "approvazioni produzione incomplete o incoerenti"),
+])
+def test_production_preflight_validates_rehearsals_without_relaxing_release_gates(
+    tmp_path, monkeypatch, capsys, document, before, after, error
+):
+    candidate = tmp_path / "candidate"
+    rollback = tmp_path / "rollback"
+    backup = tmp_path / "backup"
+    _release_tree(candidate)
+    _release_tree(rollback)
+    _verified_backup(backup)
+    for name, value in _production_source(tmp_path / "runtime").items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(check_release_preflight, "_git_head", lambda _root: SHA)
+
+    documents = _completed_acceptance_documents(backup)
+    if document is not None:
+        assert before in documents[document]
+        documents[document] = documents[document].replace(before, after)
+    args = [
+        "--candidate-root", str(candidate),
+        "--backup-path", str(backup),
+        "--rollback-path", str(rollback),
+        "--expected-environment", "production",
+        "--expected-release", SHA,
+        "--expected-paypal-mode", "sandbox",
+        "--expected-pr", "12",
+        "--min-free-gb", "0.001",
+    ]
+    for name, content in documents.items():
+        path = tmp_path / f"{name}.md"
+        path.write_text(content, encoding="utf-8")
+        args.extend([f"--{name}-path", str(path)])
+
+    exit_code = check_release_preflight.main(args)
+    output = capsys.readouterr()
+    if error is None:
+        assert exit_code == 0, output.err
+        assert f"RELEASE_PREFLIGHT_OK environment=production release={SHA}" in output.out
+    else:
+        assert exit_code == 1
+        assert output.err.splitlines() == [f"RELEASE_PREFLIGHT_MISMATCH {error}"]
+        assert "RELEASE_PREFLIGHT_OK" not in output.out
 
 
 def test_preflight_never_reports_sensitive_configuration(tmp_path, monkeypatch, capsys):
