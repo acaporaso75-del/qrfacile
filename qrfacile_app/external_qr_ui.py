@@ -10,6 +10,7 @@ from qrfacile_app.db import pg
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.ui_shell import esc, page
 from qrfacile_app.util import new_slug
+from qrfacile_app.modules.switches import is_enabled
 
 router = APIRouter()
 
@@ -40,6 +41,8 @@ def _balances(cur, user_id: int) -> dict:
 @router.get("/app/new-external", response_class=HTMLResponse)
 def new_external_get(request: Request, msg: str = "", err: str = ""):
     u = require_any_role(request, ("winery", "studio", "admin"))
+    if is_enabled("link"):
+        return RedirectResponse("/app/link/new", status_code=303)
     uid = int(u["id"])
     email = (u.get("email") or "").strip()
     role = (u.get("role") or "").lower().strip()
@@ -100,6 +103,9 @@ def new_external_get(request: Request, msg: str = "", err: str = ""):
 def new_external_create(request: Request, target_url: str = Form(...)):
     require_csrf_or_same_origin(request)
     u = require_any_role(request, ("winery", "studio", "admin"))
+    if is_enabled("link"):
+        # With the module on, new QR codes go through /app/link (terms, types).
+        return RedirectResponse("/app/link/new", status_code=303)
     uid = int(u["id"])
 
     target_url = (target_url or "").strip()
@@ -166,6 +172,8 @@ def new_external_create(request: Request, target_url: str = Form(...)):
 @router.get("/app/external/{qr_id}", response_class=HTMLResponse)
 def external_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
     u = require_any_role(request, ("winery", "studio", "admin"))
+    if is_enabled("link"):
+        return RedirectResponse(f"/app/link/{int(qr_id)}", status_code=303)
     uid = int(u["id"])
     email = (u.get("email") or "").strip()
     role = (u.get("role") or "").lower().strip()
@@ -287,8 +295,17 @@ def external_update_target(request: Request, qr_id: int, target_url: str = Form(
         with conn.cursor(row_factory=dict_row) as cur:
             _owned_external(cur, qr_id, u)
             cur.execute(
-                "UPDATE qr_items SET payload=jsonb_build_object('url', %s::text), updated_at=%s WHERE id=%s",
-                (target_url, now(), int(qr_id)),
+                # Merge: PDF / mini-page content of module rows must survive.
+                """
+                UPDATE qr_items
+                SET payload=COALESCE(payload, '{}'::jsonb) || jsonb_build_object(
+                      'url', %s::text, 'type', 'link',
+                      'content', COALESCE(payload->'content', '{}'::jsonb)
+                                 || jsonb_build_object('link', jsonb_build_object('url', %s::text))),
+                    updated_at=%s
+                WHERE id=%s
+                """,
+                (target_url, target_url, now(), int(qr_id)),
             )
         conn.commit()
     return RedirectResponse(f"/app/external/{int(qr_id)}?msg=Destinazione%20aggiornata", status_code=303)
@@ -322,26 +339,3 @@ _NOT_FOUND_HTML = (
     "<div class='card'><h1 class='h1'>QR non attivo</h1><p>Questo QR non è collegato a nessun contenuto.</p></div>"
     "</main></body></html>"
 )
-
-
-@router.get("/d/{slug}")
-def direct_link_public(slug: str):
-    """Public resolver of QR Link codes: redirect to the current destination.
-
-    302 + no-store so a changed destination applies at the next scan.
-    """
-    slug = (slug or "").strip()
-    if not slug or len(slug) > 64 or "\x00" in slug:
-        return HTMLResponse(_NOT_FOUND_HTML, status_code=404)
-    with pg() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT status, payload FROM qr_items WHERE slug=%s AND qr_type='external' LIMIT 1",
-                (slug,),
-            )
-            row = cur.fetchone()
-    payload = (row or {}).get("payload") or {}
-    target = payload.get("url") if isinstance(payload, dict) else ""
-    if not row or str(row.get("status") or "").lower() != "attiva" or not _valid_target(target or ""):
-        return HTMLResponse(_NOT_FOUND_HTML, status_code=404)
-    return RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store"})

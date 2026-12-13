@@ -1,8 +1,11 @@
 """Printed QR codes must keep working across releases."""
 from __future__ import annotations
 
+import json
 import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 from urllib.parse import urlsplit
 
 import psycopg
@@ -108,3 +111,87 @@ def test_published_qr_is_never_hidden_by_the_stricter_gate():
     assert 'if continuity_notice and status != "attiva":' in source
     assert "in aggiornamento da parte del produttore" in source
     assert "being updated by the producer" in source
+
+
+def test_historic_check_includes_link_codes(monkeypatch):
+    destination = "https://negozio.example.test/catalogo à?rif=prova"
+    direct = {"content_type": "link", "destination": destination}
+    responses = {
+        "http://x/d/LNK1": (302, "https://negozio.example.test/catalogo%20%C3%A0?rif=prova"),
+        "http://x/d/LNK2": (200, ""),
+        "http://x/d/LNK3": (404, ""),
+        "http://x/d/LNK4": (302, "/login"),
+        "http://x/d/LNK5": (200, ""),
+        "http://x/d/LNK6": (302, ""),
+        "http://x/d/LNK7": (302, "https://negozio.example.test/altro"),
+    }
+    monkeypatch.setattr(chk, "_fetch_link_response", lambda url, timeout: responses[url])
+    links = [
+        {"slug": "LNK1", **direct}, {"slug": "LNK2", "content_type": "pdf"}, {"slug": "LNK3", **direct},
+        {"slug": "LNK4", **direct}, {"slug": "LNK5", **direct}, {"slug": "LNK6", **direct},
+        {"slug": "LNK7", "content_type": "link", "destination": None},
+    ]
+    report = chk.run("http://x", 5, legacy=[], wines=[], app_segments=set(),
+                     links=links)
+    assert [row["outcome"] for row in report["link"]] == [
+        "ok", "ok", "http_404", "incorrect_redirect_destination", "expected_redirect",
+        "missing_redirect_location", "invalid_saved_destination",
+    ]
+    assert report["summary"]["link_total"] == 7 and report["summary"]["link_broken"] == 5
+    assert report["summary"]["ok"] is False
+    assert all(set(row) == {"slug", "outcome"} for row in report["link"])
+    assert "negozio.example.test" not in json.dumps(report) and "/login" not in json.dumps(report)
+    clean = chk.run("http://x", 5, legacy=[], wines=[], app_segments=set(), links=links[:2])
+    assert clean["summary"]["ok"] is True
+
+
+def test_link_http_probe_reads_location_without_opening_it():
+    requested = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requested.append(self.path)
+            self.send_response(302 if self.path == "/d/DEMO" else 200)
+            if self.path == "/d/DEMO":
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/target")
+            self.end_headers()
+
+        def log_message(self, _format, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            base_url = f"http://127.0.0.1:{server.server_port}"
+            assert chk._fetch_link_response(f"{base_url}/d/DEMO", 2) == (302, f"{base_url}/target")
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
+    assert requested == ["/d/DEMO"]
+
+
+@pytest.mark.integration
+def test_load_link_slugs_reads_active_link_and_beta_rows():
+    url = _database_url()
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+        conn.execute(
+            """
+            CREATE TABLE qr_items (
+                id serial PRIMARY KEY, slug text, status text, qr_type text, module text, payload jsonb
+            );
+            INSERT INTO qr_items (slug, status, qr_type, module, payload) VALUES
+              ('BETA', 'attiva', 'external', NULL, '{"url":"https://beta.example.test/"}'),
+              ('NEW', 'attiva', 'external', 'link',
+                '{"type":"link","url":"https://old.example.test/","content":{"link":{"url":"https://new.example.test/"}}}'),
+              ('PDF', 'attiva', 'external', 'link', '{"type":"pdf","url":"https://old.example.test/"}'),
+              ('DRAFT', 'bozza', 'external', 'link', '{}'), ('WINE', 'attiva', 'wine', NULL, '{}');
+            """
+        )
+    assert chk.load_link_slugs(url) == [
+        {"slug": "BETA", "content_type": "link", "destination": "https://beta.example.test/"},
+        {"slug": "NEW", "content_type": "link", "destination": "https://new.example.test/"},
+        {"slug": "PDF", "content_type": "pdf", "destination": None},
+    ]
