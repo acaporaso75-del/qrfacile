@@ -11,6 +11,8 @@ from fastapi import APIRouter, HTTPException, Request
 from starlette.datastructures import UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from qrfacile_app.csrf_core import require_csrf
+
 from qrfacile_app.business_card import FIELDS, MAX_IMAGE, MEDIA, clean_profile, document, image_data, link, render_profile, vcard
 
 router = APIRouter()
@@ -35,10 +37,6 @@ def db():
 def form_token(request):
     from qrfacile_app.csrf_core import csrf_input
     return csrf_input(request)
-
-def check_token(request, values):
-    from qrfacile_app.csrf_core import require_csrf
-    require_csrf(request, values.get("csrf_token") or "")
 
 def card_row(slug, uid=None):
     if not re.fullmatch("[0-9a-f]{24}", slug):
@@ -123,7 +121,7 @@ async def save(request: Request,slug: str):
     if not content_length.isdecimal() or int(content_length) > 5 * MAX_IMAGE + 65_536:
         raise HTTPException(413, "Dimensione del modulo non valida")
     values = await request.form(max_fields=55, max_files=len(MEDIA), max_part_size=20_000)
-    check_token(request,values)
+    require_csrf(request, values.get("csrf_token") or "")
     intent=values.get("intent")
     if intent not in ("draft", "publish", "unpublish", "resume") or (not old and intent not in ("draft", "publish")):
         raise HTTPException(400)
