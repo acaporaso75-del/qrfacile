@@ -107,6 +107,7 @@ include_router_safe("qrfacile_app.guide_pages")
 include_router_safe("qrfacile_app.context_ui")
 
 # APP core UI
+include_router_safe("qrfacile_app.business_card_ui")
 include_router_safe("qrfacile_app.start_ui")
 include_router_safe("qrfacile_app.dashboard_ui")
 include_router_safe("qrfacile_app.billing_ui")
