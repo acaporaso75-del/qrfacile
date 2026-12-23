@@ -38,6 +38,12 @@ class BusinessCardTests(unittest.TestCase):
             for call in (lambda: ui.public_card("a"*24),lambda: ui.public_vcf("a"*24),lambda: ui.owner(None)):
                 with self.assertRaises(HTTPException) as err: call()
                 self.assertEqual(err.exception.status_code,404)
+    def test_management_requires_explicit_csrf_secret(self):
+        with patch.dict("os.environ", {"QRFACILE_VCARD_PILOT": "1", "CSRF_SECRET": "", "SESSION_SECRET": ""}):
+            with self.assertRaises(HTTPException) as err:
+                ui.owner(None)
+        self.assertEqual(err.exception.status_code, 503)
+
     def test_public_page_uses_published_snapshot(self):
         with patch.dict("os.environ",{"QRFACILE_VCARD_PILOT":"1"}), patch.object(ui,"card_row",return_value={"published":self.data,"draft":{**self.data,"first_name":"UNPUBLISHED"}}):
             response=ui.public_card("a"*24)

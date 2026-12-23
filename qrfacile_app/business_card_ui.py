@@ -27,6 +27,8 @@ def guard():
 
 def owner(request):
     guard()
+    if not (os.getenv("CSRF_SECRET") or os.getenv("SESSION_SECRET") or "").strip():
+        raise HTTPException(503, "Configurazione amministrativa incompleta")
     from qrfacile_app.auth_core import require_any_role
     return int(require_any_role(request, ("admin",))["id"])
 

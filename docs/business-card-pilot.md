@@ -37,3 +37,5 @@ A card keeps the same random slug through profile edits and republishing.
   printed-card QR and test it before sending print files to the printer.
 
 Set QRFACILE_VCARD_BASE_URL to an HTTPS staging origin for synthetic exports. Production exports fail closed unless the origin is https://qrfacile.it. Suspension preserves the published snapshot. Disable the flag to hide routes while preserving records.
+
+Provision a random CSRF_SECRET or use the existing SESSION_SECRET via protected environment configuration before enabling editors. The business card editor refuses the generic development fallback.
