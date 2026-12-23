@@ -90,3 +90,10 @@ def test_print_ignores_draft():
     ):
         assert ui.print_card(None, "a" * 24).body == b"pdf"
         export.assert_called_once_with(PROFILE, URL)
+
+
+def test_collaborator_pairing_is_scoped():
+    with patch.dict(os.environ, CSRF_SECRET=os.urandom(24).hex()):
+        assert ui.collaborator_code(1) != ui.collaborator_code(2)
+        assert len(ui.collaborator_code(1)) == 16
+        assert ui.collaborator_code(1) == ui.collaborator_code(1)

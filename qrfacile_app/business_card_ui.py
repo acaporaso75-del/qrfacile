@@ -1,5 +1,6 @@
 """Owner-managed team cards; public pages use a published snapshot."""
 
+import hmac
 import io
 import json
 import os
@@ -32,6 +33,16 @@ PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"}
 
 def enabled():
     return os.getenv("QRFACILE_VCARD_PILOT", "0") == "1"
+
+
+def collaborator_code(uid):
+    """Private account pairing identifier, never included in the public profile."""
+    key = (os.getenv("CSRF_SECRET") or os.getenv("SESSION_SECRET") or "").strip()
+    if not key:
+        raise HTTPException(503)
+    return hmac.digest(key.encode(), f"cards-editor-v1:{uid}".encode(), "sha256").hex()[
+        :16
+    ]
 
 
 def customers():
@@ -151,6 +162,11 @@ def index(request: Request):
     body += link("/app/start", "Centro moduli") + link(
         "/app/business-cards/new", "Nuovo biglietto", True
     )
+    if customers():
+        body += '<section class="card"><strong>Beta gratuita</strong><p>Nessun addebito e nessun consumo di crediti.</p>'
+        if request.state._auth_user["role"] != "admin":
+            body += f"<details><summary>Il mio codice collaboratore</summary><p>Per ricevere una bozza da modificare, comunica al titolare la tua email e questo codice.</p><code>{collaborator_code(uid)}</code></details>"
+        body += "</section>"
     for r in rows:
         path = "/app/business-cards/" + r["slug"]
         status = (
@@ -226,10 +242,15 @@ async def delegate(request: Request, slug: str):
                 (email, uid),
             )
             matches = cur.fetchall()
-            if len(matches) != 1:
-                raise HTTPException(
-                    422, "Indicare un altro account cliente verificato."
+            supplied = str(values.get("editor_code", "")).strip().lower()
+            if (
+                len(matches) != 1
+                or not re.fullmatch("[0-9a-f]{16}", supplied)
+                or not secrets.compare_digest(
+                    collaborator_code(matches[0]["id"]), supplied
                 )
+            ):
+                raise HTTPException(422, "Verifica email e codice del collaboratore.")
             editor_id = matches[0]["id"]
         cur.execute(
             """UPDATE business_cards SET editor_user_id=%s,revision=revision+1,updated_at=now()
@@ -309,7 +330,9 @@ def editor(
         body += f'''<form class="card" method="post" action="{action}/delegate">{form_token(request)}
         <input type="hidden" name="revision" value="{revision}">
         <label>Collaboratore con accesso alla bozza<input type="email" name="editor_email" value="{escape(assignee or "", quote=True)}"></label>
-        <p>Inserisci l’email di un account QRFacile verificato. Potrà leggere e modificare solo questa bozza. Svuota il campo per revocare l’accesso.</p>
+        <label>Codice collaboratore<input name="editor_code" maxlength="16" autocomplete="off"></label>
+        <p>Chiedi al collaboratore il codice nella sezione “Il mio codice collaboratore” dei suoi biglietti.</p>
+        <p>Inserisci l’email di un account QRFacile verificato. Potrà leggere e modificare solo questa bozza. Svuota il campo email per revocare l’accesso.</p>
         <button>Salva accesso</button></form>'''
     if error:
         body += f'<p role="alert">{escape(error)}</p>'
