@@ -1,138 +1,392 @@
-"""Admin-only opt-in pilot; public pages use a published snapshot."""
+"""Owner-managed team cards; public pages use a published snapshot."""
+
 import io
-import os
-import secrets
-import re
 import json
+import os
+import re
+import secrets
 from html import escape
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
-from starlette.datastructures import UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from starlette.datastructures import UploadFile
 
+from qrfacile_app.business_card import (
+    FIELDS,
+    MAX_IMAGE,
+    MEDIA,
+    TEMPLATES,
+    clean_profile,
+    document,
+    image_data,
+    link,
+    render_profile,
+    vcard,
+)
 from qrfacile_app.csrf_core import require_csrf
 
-from qrfacile_app.business_card import FIELDS, MAX_IMAGE, MEDIA, clean_profile, document, image_data, link, render_profile, vcard
-
 router = APIRouter()
-PRIVATE = {"Cache-Control":"no-store", "X-Robots-Tag":"noindex, nofollow"}
+PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"}
+
 
 def enabled():
     return os.getenv("QRFACILE_VCARD_PILOT", "0") == "1"
+
+
+def customers():
+    return os.getenv("QRFACILE_VCARD_CUSTOMERS") == "1"
+
+
+def available(role):
+    return enabled() and (
+        role == "admin" or (customers() and role in ("studio", "winery"))
+    )
+
 
 def guard():
     if not enabled():
         raise HTTPException(404)
 
+
 def owner(request):
     guard()
-    if not (os.getenv("CSRF_SECRET") or os.getenv("SESSION_SECRET") or "").strip():
+    secret = (os.getenv("CSRF_SECRET") or os.getenv("SESSION_SECRET") or "").strip()
+    if not secret or secret == "qrfacile-development-csrf-secret-change-in-production":
         raise HTTPException(503, "Configurazione amministrativa incompleta")
     from qrfacile_app.auth_core import require_any_role
-    return int(require_any_role(request, ("admin",))["id"])
+
+    roles = ("admin", "winery", "studio") if customers() else ("admin",)
+    user = require_any_role(request, roles)
+    uid = int(user["id"])
+    if user["role"] != "admin" and not getattr(request.state, "_cards_verified", False):
+        with db() as conn, conn.cursor() as cur:
+            cur.execute("SELECT id FROM users WHERE id=%s AND email_verified=1", (uid,))
+            if not cur.fetchone():
+                raise HTTPException(
+                    403, "Verifica la tua email per accedere ai biglietti."
+                )
+        request.state._cards_verified = True
+    return uid
+
 
 def db():
     from qrfacile_app.db import pg
+
     return pg()
+
 
 def form_token(request):
     from qrfacile_app.csrf_core import csrf_input
+
     return csrf_input(request)
+
 
 def card_row(slug, uid=None):
     if not re.fullmatch("[0-9a-f]{24}", slug):
         raise HTTPException(404)
     with db() as conn, conn.cursor() as cur:
         if uid is None:
-            cur.execute("SELECT slug,published FROM business_cards WHERE slug=%s AND published IS NOT NULL AND suspended_at IS NULL", (slug,))
+            cur.execute(
+                "SELECT slug,published FROM business_cards WHERE slug=%s AND published IS NOT NULL AND suspended_at IS NULL",
+                (slug,),
+            )
         else:
-            cur.execute("SELECT * FROM business_cards WHERE slug=%s AND owner_user_id=%s", (slug,uid))
+            if customers():
+                cur.execute(
+                    """SELECT b.*, u.email AS editor_email FROM business_cards b
+                               LEFT JOIN users u ON u.id=b.editor_user_id
+                               WHERE b.slug=%s AND (b.owner_user_id=%s OR
+                               (b.editor_user_id=%s AND u.email_verified=1))""",
+                    (slug, uid, uid),
+                )
+            else:
+                cur.execute(
+                    "SELECT * FROM business_cards WHERE slug=%s AND owner_user_id=%s",
+                    (slug, uid),
+                )
         row = cur.fetchone()
     if not row:
         raise HTTPException(404)
     return row
 
+
 def public_url(request, slug):
-    base = os.getenv("QRFACILE_VCARD_BASE_URL", str(request.app.state.app_base_url)).rstrip("/")
-    if os.getenv("APP_ENV", "production") == "production" and base != "https://qrfacile.it":
+    base = os.getenv(
+        "QRFACILE_VCARD_BASE_URL", str(request.app.state.app_base_url)
+    ).rstrip("/")
+    if (
+        os.getenv("APP_ENV", "production") == "production"
+        and base != "https://qrfacile.it"
+    ):
         raise HTTPException(503, "Configurare il dominio ufficiale")
     parsed = urlsplit(base)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.query or parsed.fragment or parsed.path or parsed.username or parsed.password:
-        raise HTTPException(503,"Configurare URL pubblico HTTPS stabile")
-    return base+"/c/"+slug
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.query
+        or parsed.fragment
+        or parsed.path
+        or parsed.username
+        or parsed.password
+    ):
+        raise HTTPException(503, "Configurare URL pubblico HTTPS stabile")
+    return base + "/c/" + slug
+
 
 @router.get("/app/business-cards", response_class=HTMLResponse)
 def index(request: Request):
     uid = owner(request)
     with db() as conn, conn.cursor() as cur:
-        cur.execute("SELECT slug,draft,published,suspended_at FROM business_cards WHERE owner_user_id=%s ORDER BY updated_at DESC",(uid,))
+        sql = """SELECT slug,owner_user_id,draft->>'first_name' AS first_name,
+                 draft->>'last_name' AS last_name, published IS NOT NULL AS live,suspended_at
+                 FROM business_cards WHERE owner_user_id=%s"""
+        args = [uid]
+        if customers():
+            sql += " OR editor_user_id=%s AND EXISTS (SELECT 1 FROM users WHERE id=%s AND email_verified=1)"
+            args.extend((uid, uid))
+        cur.execute(sql + " ORDER BY updated_at DESC", args)
         rows = cur.fetchall()
-    cards = ''.join(f'<section class="card"><h2>{escape(r["draft"]["first_name"]+" "+r["draft"]["last_name"])}</h2><p>{"Sospeso" if r["suspended_at"] else "Pubblicato" if r["published"] else "Bozza"}</p>{link("/app/business-cards/"+r["slug"],"Modifica")}</section>' for r in rows)
-    return HTMLResponse(document("Biglietti da visita digitali",'<header><h1>Biglietti da visita digitali</h1><p>Pilota amministratore · Nessun addebito</p></header>'+link("/app/start","Centro moduli")+link("/app/business-cards/new","Nuovo biglietto",True)+cards),headers=PRIVATE)
+    body = "<header><h1>Biglietti da visita digitali</h1><p>Un QR per persona. Aggiorna i dati anche dopo la stampa.</p></header>"
+    body += link("/app/start", "Centro moduli") + link(
+        "/app/business-cards/new", "Nuovo biglietto", True
+    )
+    for r in rows:
+        path = "/app/business-cards/" + r["slug"]
+        status = (
+            "Sospeso" if r["suspended_at"] else "Pubblicato" if r["live"] else "Bozza"
+        )
+        mine = r["owner_user_id"] == uid
+        name = escape(r["first_name"] + " " + r["last_name"])
+        body += f'<section class="card"><h2>{name}</h2><p>{status}</p>'
+        body += link(path, "Gestisci" if mine else "Modifica bozza condivisa")
+        if mine and customers():
+            body += link(
+                path + "/colleague", "Aggiungi collaboratore con lo stesso stile"
+            )
+        body += "</section>"
+    return HTMLResponse(document("Biglietti da visita digitali", body), headers=PRIVATE)
+
 
 @router.get("/app/business-cards/new", response_class=HTMLResponse)
 def new(request: Request):
     owner(request)
-    return editor(request,{},None,0,False)
+    return editor(request, {}, None, 0, False)
+
+
+COMPANY = (
+    "company",
+    "office_phone",
+    "office_email",
+    "address",
+    "postal_code",
+    "city",
+    "region",
+    "country",
+    "vat",
+    "website",
+    "company_registration",
+    "logo",
+    "accent",
+    "template",
+)
+
+
+@router.get("/app/business-cards/{slug}/colleague")
+def colleague(request: Request, slug: str):
+    uid = owner(request)
+    row = card_row(slug, uid)
+    if not customers() or row["owner_user_id"] != uid:
+        raise HTTPException(403)
+    data = {k: row["draft"][k] for k in COMPANY if k in row["draft"]}
+    return editor(request, data, None, 0, False, source=slug)
+
+
+@router.post("/app/business-cards/{slug}/delegate")
+async def delegate(request: Request, slug: str):
+    uid = owner(request)
+    if not customers() or card_row(slug, uid)["owner_user_id"] != uid:
+        raise HTTPException(403)
+    if (
+        not request.headers.get("content-length", "").isdigit()
+        or int(request.headers["content-length"]) > 4096
+    ):
+        raise HTTPException(413)
+    values = await request.form(max_fields=4, max_files=0)
+    require_csrf(request, values.get("csrf_token") or "")
+    email = str(values.get("editor_email", "")).strip()
+    if not re.fullmatch(r"[0-9]{1,18}", str(values.get("revision", ""))):
+        raise HTTPException(400)
+    with db() as conn, conn.cursor() as cur:
+        editor_id = None
+        if email:
+            cur.execute(
+                """SELECT id FROM users WHERE lower(email)=lower(%s) AND email_verified=1
+                           AND role IN ('winery','studio') AND id<>%s LIMIT 2""",
+                (email, uid),
+            )
+            matches = cur.fetchall()
+            if len(matches) != 1:
+                raise HTTPException(
+                    422, "Indicare un altro account cliente verificato."
+                )
+            editor_id = matches[0]["id"]
+        cur.execute(
+            """UPDATE business_cards SET editor_user_id=%s,revision=revision+1,updated_at=now()
+                       WHERE slug=%s AND owner_user_id=%s AND revision=%s""",
+            (editor_id, slug, uid, int(values["revision"])),
+        )
+        if cur.rowcount != 1:
+            raise HTTPException(409, "Ricaricare il biglietto")
+    return RedirectResponse("/app/business-cards/" + slug, status_code=303)
+
 
 @router.get("/app/business-cards/{slug}", response_class=HTMLResponse)
-def edit(request: Request,slug: str):
-    row=card_row(slug,owner(request))
-    return editor(request,row["draft"],slug,row["revision"],bool(row["published"]), suspended=bool(row["suspended_at"]))
+def edit(request: Request, slug: str):
+    uid = owner(request)
+    row = card_row(slug, uid)
+    return editor(
+        request,
+        row["draft"],
+        slug,
+        row["revision"],
+        bool(row["published"]),
+        suspended=bool(row["suspended_at"]),
+        shared=row["owner_user_id"] != uid,
+        assignee=row.get("editor_email"),
+    )
 
-def editor(request, data, slug, revision, published, error="", suspended=False):
-    action = "/app/business-cards/"+(slug or "new")
-    fields=[]
-    for key,(label,maximum) in FIELDS.items():
-        value = escape(str(data.get(key,"")),quote=True)
-        if key in ("description", "description_en"):
-            control=f'<textarea name="{key}" maxlength="{maximum}" rows="5">{value}</textarea>'
+
+def editor(
+    request,
+    data,
+    slug,
+    revision,
+    published,
+    error="",
+    suspended=False,
+    shared=False,
+    assignee=None,
+    source="",
+):
+    action = "/app/business-cards/" + (slug or "new")
+    selected = data.get("template") or "classico"
+    options = "".join(
+        f'<option value="{k}" {"selected" if selected == k else ""}>{v}</option>'
+        for k, v in TEMPLATES.items()
+    )
+    fields = [
+        f'<label>Modello digitale e di stampa<select name="template">{options}</select></label>'
+    ]
+    if source:
+        fields.append(
+            f'<input type="hidden" name="source" value="{escape(source, quote=True)}">'
+        )
+    for key, (label, maximum) in FIELDS.items():
+        value = escape(str(data.get(key, "")), quote=True)
+        if key == "accent":
+            control = f'<input type="color" style="height:48px" name="accent" value="{value or "#186154"}">'
+        elif key in ("description", "description_en"):
+            control = f'<textarea name="{key}" maxlength="{maximum}" rows="5">{value}</textarea>'
         else:
-            kind="url" if key.endswith("_url") or key in ("website","shop","linkedin","social","maps") else "email" if key.endswith("email") else "text"
-            control=f'<input name="{key}" type="{kind}" maxlength="{maximum}" value="{value}" {"required" if key in ("first_name","last_name") else ""}>'
-        fields.append(f'<label>{escape(label)}{control}</label>')
-    body='<header><h1>Biglietto digitale</h1><p>Solo i dati pubblicati sono visibili tramite il QR.</p></header>'+link("/app/business-cards","Tutti i biglietti")
-    if error: body+=f'<p role="alert">{escape(error)}</p>'
+            kind = (
+                "url"
+                if key.endswith("_url")
+                or key in ("website", "shop", "linkedin", "social", "maps")
+                else "email"
+                if key.endswith("email")
+                else "text"
+            )
+            control = f'<input name="{key}" type="{kind}" maxlength="{maximum}" value="{value}" {"required" if key in ("first_name", "last_name") else ""}>'
+        fields.append(f"<label>{escape(label)}{control}</label>")
+    body = (
+        "<header><h1>Biglietto digitale</h1><p>Solo i dati pubblicati sono visibili tramite il QR.</p></header>"
+        + link("/app/business-cards", "Tutti i biglietti")
+    )
+    if shared:
+        body += "<p>Hai accesso alla bozza. Il titolare controlla e pubblica le modifiche.</p>"
+    elif slug and customers():
+        body += f'''<form class="card" method="post" action="{action}/delegate">{form_token(request)}
+        <input type="hidden" name="revision" value="{revision}">
+        <label>Collaboratore con accesso alla bozza<input type="email" name="editor_email" value="{escape(assignee or "", quote=True)}"></label>
+        <p>Inserisci l’email di un account QRFacile verificato. Potrà leggere e modificare solo questa bozza. Svuota il campo per revocare l’accesso.</p>
+        <button>Salva accesso</button></form>'''
+    if error:
+        body += f'<p role="alert">{escape(error)}</p>'
     for key, label in MEDIA.items():
-        fields.append(f'<label>{label}<input type="file" name="{key}" accept="image/png,image/jpeg,image/webp"></label>')
+        fields.append(
+            f'<label>{label}<input type="file" name="{key}" accept="image/png,image/jpeg,image/webp"></label>'
+        )
         if data.get(key):
-            fields.append(f'<label><input type="checkbox" name="remove_{key}" value="1">Rimuovi {label.lower()}</label>')
-    body+=f'<form class="card" method="post" enctype="multipart/form-data" action="{action}">{form_token(request)}<input type="hidden" name="revision" value="{revision}"><div class="grid">'+''.join(fields)+'</div><p>Pubblica soltanto dati professionali autorizzati.</p><button name="intent" value="draft">Salva bozza</button><button class="primary" name="intent" value="publish">Salva e pubblica</button>'
-    if published:
+            fields.append(
+                f'<label><input type="checkbox" name="remove_{key}" value="1">Rimuovi {label.lower()}</label>'
+            )
+    body += (
+        f'<form class="card" method="post" enctype="multipart/form-data" action="{action}">{form_token(request)}<input type="hidden" name="revision" value="{revision}"><div class="grid">'
+        + "".join(fields)
+        + '</div><p>Pubblica soltanto dati professionali autorizzati.</p><button name="intent" value="draft">Salva bozza</button>'
+    )
+    if not shared:
+        body += '<button class="primary" name="intent" value="publish">Salva e pubblica</button>'
+    if published and not shared:
         if suspended:
             body += '<button name="intent" value="resume" formnovalidate>Riattiva ultima pubblicazione</button>'
         else:
             body += '<button name="intent" value="unpublish" formnovalidate>Sospendi</button>'
-    body+='</form>'
+    body += "</form>"
     if slug:
-        body+=link(f"/app/business-cards/{slug}/preview","Anteprima bozza")
-        if published:
+        body += link(f"/app/business-cards/{slug}/preview", "Anteprima bozza")
+        if published and not shared:
             if not suspended:
                 body += link(f"/c/{slug}", "Apri pubblicazione")
+                body += "<p>PDF della versione pubblicata · 85 × 55 mm con 3 mm di abbondanza. Controlla i dati prima della stampa.</p>"
+                body += link(action + "/stampa.pdf?preview=1", "Anteprima PDF") + link(
+                    action + "/stampa.pdf", "Scarica PDF tipografia", True
+                )
             for kind in ("svg", "png"):
-                body += link(f"/app/business-cards/{slug}/qr.{kind}", f"Scarica QR {kind.upper()}")
+                body += link(
+                    f"/app/business-cards/{slug}/qr.{kind}",
+                    f"Scarica QR {kind.upper()}",
+                )
         body += f'<iframe class="device" title="Anteprima smartphone della bozza" src="/app/business-cards/{slug}/preview" loading="lazy"></iframe>'
-    return HTMLResponse(document("Modifica biglietto",body),headers=PRIVATE,status_code=422 if error else 200)
+    return HTMLResponse(
+        document("Modifica biglietto", body),
+        headers=PRIVATE,
+        status_code=422 if error else 200,
+    )
+
 
 @router.post("/app/business-cards/{slug}")
-async def save(request: Request,slug: str):
-    uid=owner(request)
+async def save(request: Request, slug: str):
+    uid = owner(request)
     old = card_row(slug, uid) if slug != "new" else None
     content_length = request.headers.get("content-length", "")
     if not content_length.isdecimal() or int(content_length) > 5 * MAX_IMAGE + 65_536:
         raise HTTPException(413, "Dimensione del modulo non valida")
-    values = await request.form(max_fields=55, max_files=len(MEDIA), max_part_size=20_000)
+    values = await request.form(
+        max_fields=55, max_files=len(MEDIA), max_part_size=20_000
+    )
     require_csrf(request, values.get("csrf_token") or "")
-    intent=values.get("intent")
-    if intent not in ("draft", "publish", "unpublish", "resume") or (not old and intent not in ("draft", "publish")):
+    intent = values.get("intent")
+    shared = bool(old and old["owner_user_id"] != uid)
+    if shared and intent != "draft":
+        raise HTTPException(403)
+    if intent not in ("draft", "publish", "unpublish", "resume") or (
+        not old and intent not in ("draft", "publish")
+    ):
         raise HTTPException(400)
-    try: rev=int(values.get("revision","0"))
-    except ValueError: raise HTTPException(400) from None
+    if not re.fullmatch(r"[0-9]{1,18}", str(values.get("revision", "0"))):
+        raise HTTPException(400)
+    rev = int(values.get("revision", "0"))
     if intent in ("draft", "publish"):
         try:
             d = clean_profile(values)
             previous = old["draft"] if old else {}
+            if not old and values.get("source"):
+                source = card_row(str(values["source"]), uid)
+                if not customers() or source["owner_user_id"] != uid:
+                    raise HTTPException(403)
+                previous = {"logo": source["draft"].get("logo")}
             for key in MEDIA:
                 upload = values.get(key)
                 if isinstance(upload, UploadFile) and upload.filename:
@@ -140,63 +394,172 @@ async def save(request: Request,slug: str):
                 elif previous.get(key) and values.get("remove_" + key) != "1":
                     d[key] = previous[key]
         except ValueError as exc:
-            return editor(request, {key: values.get(key, "") for key in FIELDS}, None if old is None else slug, rev,
-                          bool(old and old["published"]), str(exc), bool(old and old["suspended_at"]))
+            return editor(
+                request,
+                {key: values.get(key, "") for key in (*FIELDS, "template")},
+                None if old is None else slug,
+                rev,
+                bool(old and old["published"]),
+                str(exc),
+                bool(old and old["suspended_at"]),
+                shared,
+                old.get("editor_email") if old else None,
+                str(values.get("source", "")) if not old else "",
+            )
     with db() as conn, conn.cursor() as cur:
-        if slug=="new":
-            slug=secrets.token_hex(12)
-            cur.execute("INSERT INTO business_cards (slug,owner_user_id,draft,published,published_at) VALUES (%s,%s,%s::jsonb,%s::jsonb,CASE WHEN %s THEN now() END)",(slug,uid,json.dumps(d),json.dumps(d) if intent=="publish" else None,intent=="publish"))
+        if slug == "new":
+            slug = secrets.token_hex(12)
+            cur.execute(
+                "INSERT INTO business_cards (slug,owner_user_id,draft,published,published_at) VALUES (%s,%s,%s::jsonb,%s::jsonb,CASE WHEN %s THEN now() END)",
+                (
+                    slug,
+                    uid,
+                    json.dumps(d),
+                    json.dumps(d) if intent == "publish" else None,
+                    intent == "publish",
+                ),
+            )
+        elif shared:
+            cur.execute(
+                """UPDATE business_cards SET draft=%s::jsonb,revision=revision+1,updated_at=now()
+                           WHERE slug=%s AND editor_user_id=%s AND revision=%s
+                           AND EXISTS (SELECT 1 FROM users WHERE id=%s AND email_verified=1)""",
+                (json.dumps(d), slug, uid, rev, uid),
+            )
         elif intent in ("unpublish", "resume"):
-            cur.execute("""UPDATE business_cards
+            cur.execute(
+                """UPDATE business_cards
                            SET suspended_at=CASE WHEN %s THEN now() END, revision=revision+1, updated_at=now()
                            WHERE slug=%s AND owner_user_id=%s AND revision=%s AND published IS NOT NULL""",
-                        (intent == "unpublish", slug, uid, rev))
-        elif intent=="publish":
-            cur.execute("UPDATE business_cards SET draft=%s::jsonb,published=%s::jsonb,published_at=now(),suspended_at=NULL,revision=revision+1,updated_at=now() WHERE slug=%s AND owner_user_id=%s AND revision=%s",(json.dumps(d),json.dumps(d),slug,uid,rev))
+                (intent == "unpublish", slug, uid, rev),
+            )
+        elif intent == "publish":
+            cur.execute(
+                "UPDATE business_cards SET draft=%s::jsonb,published=%s::jsonb,published_at=now(),suspended_at=NULL,revision=revision+1,updated_at=now() WHERE slug=%s AND owner_user_id=%s AND revision=%s",
+                (json.dumps(d), json.dumps(d), slug, uid, rev),
+            )
         else:
-            cur.execute("UPDATE business_cards SET draft=%s::jsonb,revision=revision+1,updated_at=now() WHERE slug=%s AND owner_user_id=%s AND revision=%s",(json.dumps(d),slug,uid,rev))
-        if cur.rowcount != 1: raise HTTPException(409,"Il biglietto è stato modificato: ricarica la pagina")
-    return RedirectResponse("/app/business-cards/"+slug,status_code=303)
+            cur.execute(
+                "UPDATE business_cards SET draft=%s::jsonb,revision=revision+1,updated_at=now() WHERE slug=%s AND owner_user_id=%s AND revision=%s",
+                (json.dumps(d), slug, uid, rev),
+            )
+        if cur.rowcount != 1:
+            raise HTTPException(
+                409, "Il biglietto è stato modificato: ricarica la pagina"
+            )
+    return RedirectResponse("/app/business-cards/" + slug, status_code=303)
+
 
 @router.get("/app/business-cards/{slug}/preview")
-def preview(request: Request,slug: str,lang: str = "it"):
-    row=card_row(slug,owner(request))
+def preview(request: Request, slug: str, lang: str = "it"):
+    row = card_row(slug, owner(request))
     path = f"/app/business-cards/{slug}/preview"
-    headers = {**PRIVATE, "Content-Security-Policy":
-               "default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'"}
-    return HTMLResponse(render_profile(row["draft"], path + ".vcf", lang=lang, page_url=path), headers=headers)
+    headers = {
+        **PRIVATE,
+        "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'",
+    }
+    return HTMLResponse(
+        render_profile(row["draft"], path + ".vcf", lang=lang, page_url=path),
+        headers=headers,
+    )
+
 
 @router.get("/app/business-cards/{slug}/preview.vcf")
-def preview_vcf(request: Request,slug: str):
-    return card_vcf(card_row(slug,owner(request))["draft"])
+def preview_vcf(request: Request, slug: str):
+    return card_vcf(card_row(slug, owner(request))["draft"])
+
 
 @router.get("/app/business-cards/{slug}/qr.{kind}")
 def qr_export(request: Request, slug: str, kind: str):
-    row = card_row(slug, owner(request))
-    if not row["published"] or kind not in ("svg", "png"):
+    uid = owner(request)
+    row = card_row(slug, uid)
+    if (
+        row["owner_user_id"] != uid
+        or not row["published"]
+        or kind not in ("svg", "png")
+    ):
         raise HTTPException(404)
     import segno
+
     stream = io.BytesIO()
     segno.make(public_url(request, slug), error="m", micro=False).save(
-        stream, kind=kind, scale=4 if kind == "svg" else 32, border=4, dark="#000000", light="#ffffff",
+        stream,
+        kind=kind,
+        scale=4 if kind == "svg" else 32,
+        border=4,
+        dark="#000000",
+        light="#ffffff",
     )
     mime = "image/svg+xml" if kind == "svg" else "image/png"
-    return Response(stream.getvalue(), media_type=mime,
-                    headers={**PRIVATE, "Content-Disposition": f"attachment; filename=business-card-qr.{kind}"})
+    return Response(
+        stream.getvalue(),
+        media_type=mime,
+        headers={
+            **PRIVATE,
+            "Content-Disposition": f"attachment; filename=business-card-qr.{kind}",
+        },
+    )
 
 
-@router.get("/c/{slug}",response_class=HTMLResponse)
-def public_card(slug: str,lang: str = "it"):
+@router.get("/c/{slug}", response_class=HTMLResponse)
+def public_card(slug: str, lang: str = "it"):
     guard()
-    row=card_row(slug)
+    row = card_row(slug)
     path = f"/c/{slug}"
-    return HTMLResponse(render_profile(row["published"], path + "/contact.vcf", lang=lang,
-                                       page_url=path, share=True), headers=PRIVATE)
+    return HTMLResponse(
+        render_profile(
+            row["published"],
+            path + "/contact.vcf",
+            lang=lang,
+            page_url=path,
+            share=True,
+        ),
+        headers=PRIVATE,
+    )
+
 
 def card_vcf(data):
-    return Response(vcard(data),media_type="text/vcard; charset=utf-8",headers={**PRIVATE,"Content-Disposition":"attachment; filename=contact.vcf"})
+    return Response(
+        vcard(data),
+        media_type="text/vcard; charset=utf-8",
+        headers={**PRIVATE, "Content-Disposition": "attachment; filename=contact.vcf"},
+    )
+
 
 @router.get("/c/{slug}/contact.vcf")
 def public_vcf(slug: str):
     guard()
     return card_vcf(card_row(slug)["published"])
+
+
+@router.get("/app/business-cards/{slug}/stampa.pdf")
+def print_card(request: Request, slug: str, preview: bool = False):
+    from .business_card_press import press_pdf
+
+    uid = owner(request)
+    row = card_row(slug, uid)
+    if row["owner_user_id"] != uid or not row["published"] or row["suspended_at"]:
+        raise HTTPException(404)
+    try:
+        pdf = press_pdf(row["published"], public_url(request, slug))
+    except ValueError as exc:
+        return HTMLResponse(
+            document(
+                "Verifica stampa",
+                '<p role="alert">'
+                + escape(str(exc))
+                + "</p>"
+                + link("/app/business-cards/" + slug, "Modifica biglietto"),
+            ),
+            status_code=422,
+            headers=PRIVATE,
+        )
+    disposition = "inline" if preview else "attachment"
+    return Response(
+        pdf,
+        media_type="application/pdf",
+        headers={
+            **PRIVATE,
+            "Content-Disposition": disposition + "; filename=QRFacile-" + slug + ".pdf",
+        },
+    )
