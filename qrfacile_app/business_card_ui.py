@@ -52,7 +52,7 @@ def guard():
 def owner(request):
     guard()
     secret = (os.getenv("CSRF_SECRET") or os.getenv("SESSION_SECRET") or "").strip()
-    if not secret or secret == "qrfacile-development-csrf-secret-change-in-production":
+    if not secret or secret.endswith("-change-in-production"):
         raise HTTPException(503, "Configurazione amministrativa incompleta")
     from qrfacile_app.auth_core import require_any_role
 
