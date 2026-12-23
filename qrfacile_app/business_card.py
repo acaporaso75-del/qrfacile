@@ -1,12 +1,13 @@
 """Public business-card rendering and portable vCard, independent of storage."""
+import base64
+import re
 from html import escape
 from io import BytesIO
-import base64
+from urllib.parse import quote, urlsplit
 
 from PIL import Image, ImageOps
-import re
-from urllib.parse import urlsplit, quote
 
+TEMPLATES = {"classico": "Classico · Logo al centro", "studio": "Studio · Fascia laterale", "linea": "Linea · Accenti geometrici"}
 FIELDS = {
     "first_name": ("Nome", 100), "last_name": ("Cognome", 100),
     "job_title": ("Ruolo", 160), "company": ("Azienda", 160),
@@ -60,6 +61,9 @@ def clean_profile(values):
         raise ValueError("Il colore deve avere il formato #RRGGBB")
     if not out["first_name"] or not out["last_name"]:
         raise ValueError("Nome e cognome sono obbligatori")
+    out["template"] = values.get("template") or "classico"
+    if not isinstance(out["template"], str) or out["template"] not in TEMPLATES:
+        raise ValueError("Modello non valido")
     return out
 
 def v_escape(s):
@@ -90,7 +94,7 @@ def vcard(data):
 STYLE = """
 *{box-sizing:border-box}body{margin:0;background:#f3f5f4;color:#142c39;font:16px/1.5 system-ui,sans-serif}
 main{max-width:680px;margin:auto;padding:22px}header{background:#102739;color:white;padding:28px;border-radius:20px}
-h1{font-size:clamp(28px,6vw,42px);line-height:1.08;margin:12px 0}h2{font-size:19px;margin:0 0 12px}
+h1,h2{overflow-wrap:anywhere}select{width:100%;padding:12px;font:inherit;border-radius:8px}h1{font-size:clamp(28px,6vw,42px);line-height:1.08;margin:12px 0}h2{font-size:19px;margin:0 0 12px}
 p{margin:8px 0;overflow-wrap:anywhere;white-space:pre-line}.card{background:white;border-radius:16px;padding:20px;margin-top:12px}
 a,button{display:inline-block;color:#075c55;overflow-wrap:anywhere}a.action,button{border:1px solid #c9d9d4;background:white;padding:11px 14px;border-radius:10px;text-decoration:none;font:inherit;font-weight:650;margin:4px 3px 4px 0;cursor:pointer}
 a.primary,button.primary{background:#0b665a;color:white;border:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
@@ -193,7 +197,12 @@ def render_profile(data, vcf_url, *, lang="it", page_url="", share=False):
 
     accent = d["accent"] or "#186154"
     langs = f'<nav aria-label="{t("Lingua", "Language")}">{link(page_url+"?lang=it", "Italiano")}{link(page_url+"?lang=en", "English")}</nav>' if page_url else ""
-    body = langs + f'<header style="border-top:5px solid {accent}">'
+    layout = {
+        "classico": "border-top:5px solid ",
+        "studio": "border-radius:0;border-left:14px solid ",
+        "linea": "text-align:center;border-bottom:6px solid ",
+    }[d["template"]]
+    body = langs + f'<header style="{layout}{accent}">'
     body += logo(data, "logo", d["company"], "company-logo") + logo(data, "photo", "", "portrait")
     body += f'<h1>{escape(name)}</h1><p>{escape(title)}</p></header>'
     body += '<section class="card">' + link(vcf_url, t("Salva in rubrica", "Save contact"), True) + personal
