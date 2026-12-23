@@ -221,7 +221,7 @@ def start(request: Request, msg: str = "", err: str = ""):
         "Biglietti da visita digitali",
         "Gestisci i collaboratori, personalizza i biglietti e scarica il PDF per la stampa.",
         "👤",
-        "Attivo" if cards_available(role) else "In arrivo",
+        "Beta gratuita" if cards_available(role) else "In arrivo",
         "Gestisci biglietti" if cards_available(role) else "In arrivo",
         disabled=not (cards_available(role)),
     ))
