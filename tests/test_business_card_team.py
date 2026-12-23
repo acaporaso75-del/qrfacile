@@ -97,3 +97,13 @@ def test_collaborator_pairing_is_scoped():
         assert ui.collaborator_code(1) != ui.collaborator_code(2)
         assert len(ui.collaborator_code(1)) == 16
         assert ui.collaborator_code(1) == ui.collaborator_code(1)
+
+
+def test_full_width_address_below_qr():
+    data = dict(
+        PROFILE,
+        address="Via delle Cantine Storiche, 22",
+        postal_code="12345",
+        city="Cittadella",
+    )
+    assert press_pdf(data, URL).startswith(b"%PDF")

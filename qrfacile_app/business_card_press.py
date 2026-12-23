@@ -95,9 +95,10 @@ def press_pdf(snapshot, url):
         data[k]
         for k in ("mobile", "direct_email", "office_phone", "office_email", "website")
     ]
-    lines.append(
-        " ".join(filter(None, (data["address"], data["postal_code"], data["city"])))
+    address = " ".join(
+        filter(None, (data["address"], data["postal_code"], data["city"]))
     )
+    label(address, 8, 9, 75, 7.6)
     for idx, text in enumerate(filter(None, lines)):
         label(text, 8, 29 - idx * 4, 47, 7.6)
     qr = segno.make(url, error="m", micro=False)
