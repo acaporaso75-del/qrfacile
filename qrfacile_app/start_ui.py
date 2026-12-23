@@ -4,6 +4,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.business_card_ui import enabled as vcard_pilot_enabled
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
 from qrfacile_app.ui_shell import page, top_actions, esc
@@ -221,9 +222,9 @@ def start(request: Request, msg: str = "", err: str = ""):
         "vCard / Biglietto digitale",
         "Modulo per contatti digitali, biglietti da visita e profili aggiornabili collegati a QR.",
         "👤",
-        "In arrivo",
-        "In arrivo",
-        disabled=True,
+        "Pilota" if role == "admin" and vcard_pilot_enabled() else "In arrivo",
+        "Gestisci biglietti" if role == "admin" and vcard_pilot_enabled() else "In arrivo",
+        disabled=not (role == "admin" and vcard_pilot_enabled()),
     ))
 
     tiles.append(_tile(
@@ -511,6 +512,11 @@ def select_mode(request: Request, mode: str = Form(...)):
 
     if mode == "new_wine":
         return RedirectResponse("/app/new-wine", status_code=303)
+
+    if mode == "vcard":
+        if role == "admin" and vcard_pilot_enabled():
+            return RedirectResponse("/app/business-cards", status_code=303)
+        return RedirectResponse("/app/start?err=Modulo%20non%20disponibile", status_code=303)
 
     if mode == "qr_link":
         return RedirectResponse("/app/new-external", status_code=303)
