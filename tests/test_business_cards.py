@@ -1,6 +1,8 @@
 import unittest
+from unittest.mock import patch
+from fastapi import HTTPException
 from qrfacile_app.business_card import clean_profile, render_profile, vcard
-from qrfacile_app.business_card_ui import enabled
+from qrfacile_app import business_card_ui as ui
 
 class BusinessCardTests(unittest.TestCase):
     def setUp(self):
@@ -30,6 +32,17 @@ class BusinessCardTests(unittest.TestCase):
         html=render_profile({"first_name":"A","last_name":"B"},"/c/demo/contact.vcf")
         self.assertNotIn("WhatsApp", html)
         self.assertNotIn("Telefono ufficio",html)
+    def test_disabled_pilot_public_and_private(self):
+        with patch.dict("os.environ",{"QRFACILE_VCARD_PILOT":"0"}):
+            self.assertFalse(ui.enabled())
+            for call in (lambda: ui.public_card("a"*24),lambda: ui.public_vcf("a"*24),lambda: ui.owner(None)):
+                with self.assertRaises(HTTPException) as err: call()
+                self.assertEqual(err.exception.status_code,404)
+    def test_public_page_uses_published_snapshot(self):
+        with patch.dict("os.environ",{"QRFACILE_VCARD_PILOT":"1"}), patch.object(ui,"card_row",return_value={"published":self.data,"draft":{**self.data,"first_name":"UNPUBLISHED"}}):
+            response=ui.public_card("a"*24)
+            self.assertNotIn("UNPUBLISHED",response.body.decode())
+            self.assertEqual(response.headers["cache-control"],"no-store")
     def test_missing_name(self):
         with self.assertRaises(ValueError): clean_profile({"first_name":"A"})
 if __name__=="__main__": unittest.main()
