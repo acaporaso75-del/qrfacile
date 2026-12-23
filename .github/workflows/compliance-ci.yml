@@ -44,6 +44,11 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      - name: Install native dependencies for pinned Pillow source
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
+
       - name: Install application and quality dependencies
         run: |
           python -m pip install --upgrade pip
@@ -74,7 +79,8 @@ jobs:
 
       - name: Audit dependencies for known vulnerabilities
         run: |
-          pip-audit
+          python scripts/verify_pillow_security_build.py
+          pip-audit --vulnerability-service osv --strict
 
       - name: Scan tracked source for secrets
         run: |
