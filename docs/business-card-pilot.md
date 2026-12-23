@@ -10,8 +10,8 @@ A card keeps the same random slug through profile edits and republishing.
    sql/2026_business_cards_pilot.sql to an isolated staging database.
 2. Set QRFACILE_VCARD_PILOT=1 only in staging. Configure app_base_url to the external
    HTTPS staging domain. Do not print that staging QR on permanent stationery.
-3. Sign in as administrator, open Centro Moduli > vCard / Biglietto digitale, create
-   a synthetic profile, save draft, preview, publish, export QR SVG. Verify both
+3. Sign in as administrator, open Centro Moduli > Biglietti da visita digitali, create
+   a synthetic profile, save draft, preview, publish, export QR SVG and PNG. Verify both
    Android and iOS camera, contact import, call, WhatsApp, mail, navigation, pages.
 4. Save changes without publishing: old public data remains. Publish: original QR
    opens the revised profile. Try route from second administrator: owner guard must
@@ -24,10 +24,10 @@ A card keeps the same random slug through profile edits and republishing.
    editor. Confirm consent/authorization and approved fields. Never commit contact data.
 
 ## Follow-on / release gates
-- Team/company accounts and delegated per-card permissions; role for non-winery
-  customers, bulk employee enrollment and managed company logo/profile photo upload.
-- Export PNG/PDF, print proof, scan verification, share link & optionally exchange
-  contacts with explicit opt-in; add supported social channels and documents.
+- Each administrator can manage multiple cards. Records are owner-scoped.
+  Company-managed shared accounts and delegated per-card permissions remain a follow-on.
+- Print proof, scan verification and optional exchange of contacts with explicit opt-in.
+  Share, SVG/PNG and VCF are already available.
 - Define commercial generic-credit plan, limits and retention; enforce atomic
   idempotent billing only after approved. Keep Wine QR separate.
 - Optional privacy-preserving aggregate scan statistics; never attach trackers to
@@ -35,3 +35,5 @@ A card keeps the same random slug through profile edits and republishing.
 - Production URL must be stable, owned by QRFACILE, not staging. Link company website,
   shop and specific division pages only after verifying destinations. Use the actual
   printed-card QR and test it before sending print files to the printer.
+
+Set QRFACILE_VCARD_BASE_URL to an HTTPS staging origin for synthetic exports. Production exports fail closed unless the origin is https://qrfacile.it. Suspension preserves the published snapshot. Disable the flag to hide routes while preserving records.

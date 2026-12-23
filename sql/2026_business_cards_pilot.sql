@@ -8,5 +8,6 @@ CREATE TABLE IF NOT EXISTS business_cards (
     updated_at timestamptz NOT NULL DEFAULT now(),
     published_at timestamptz
 );
+ALTER TABLE business_cards ADD COLUMN IF NOT EXISTS suspended_at timestamptz;
 CREATE INDEX IF NOT EXISTS business_cards_owner_idx ON business_cards(owner_user_id);
 COMMIT;

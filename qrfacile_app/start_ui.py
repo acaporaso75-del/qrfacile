@@ -219,7 +219,7 @@ def start(request: Request, msg: str = "", err: str = ""):
 
     tiles.append(_tile(
         "vcard",
-        "vCard / Biglietto digitale",
+        "Biglietti da visita digitali",
         "Modulo per contatti digitali, biglietti da visita e profili aggiornabili collegati a QR.",
         "👤",
         "Pilota" if role == "admin" and vcard_pilot_enabled() else "In arrivo",
