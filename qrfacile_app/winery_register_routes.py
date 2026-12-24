@@ -1,6 +1,7 @@
 import time
 from urllib.parse import quote_plus
 
+from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, wine_pack_label
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -175,14 +176,8 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
 
                         perms_txt = ", ".join(perms) if perms else "-"
 
-                        pack_labels = {
-                            "annual_start": "Start · 15 unità/anno · €99 + IVA 22%",
-                            "annual_winery": "Cantina · 50 unità/anno · €179 + IVA 22%",
-                            "annual_business": "Business · 100 unità/anno · €299 + IVA 22%",
-                            "unlimited": "Non disponibile online",
-                        }
                         recommended_pack = (inv.get("recommended_pack") or "").strip().lower()
-                        recommended_txt = pack_labels.get(recommended_pack, "")
+                        recommended_txt = wine_pack_label(recommended_pack)
 
                         recommended_html = ""
                         if recommended_txt:
@@ -621,9 +616,9 @@ def register_winery_post(
                 INSERT INTO credit_ledger
                   (user_id, credit_type, delta, reason, ref_table, ref_id, created_at)
                 VALUES
-                  (%s, 'wine', 3, 'seed', 'users', %s, %s)
+                  (%s, 'wine', %s, 'seed', 'users', %s, %s)
                 """,
-                (user_id, user_id, now()),
+                (user_id, FREE_WINE_CREDITS_ON_REGISTER, user_id, now()),
             )
 
             if inv:

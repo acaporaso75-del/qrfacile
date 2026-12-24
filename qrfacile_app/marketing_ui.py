@@ -32,7 +32,7 @@ PRIVATE = {
     "Referrer-Policy": "no-referrer",
 }
 ASSETS = '<link rel="stylesheet" href="/static/marketing.css">'
-ROLES = ("admin", "winery", "studio", "collaborator")
+ROLES = ("business", "admin", "winery", "studio", "collaborator")
 
 
 def guard():
@@ -197,7 +197,7 @@ def editor(request, user, row=None, error="", values=None):
         label, limit = FIELDS[key]
         value = esc(str(data.get(key, "")))
         if key in ("body", "conditions"):
-            control = f'<textarea name="{key}" rows="4" maxlength="{limit}">{value}</textarea>'
+            control = f'<textarea aria-label="{esc(label)}" name="{key}" rows="4" maxlength="{limit}">{value}</textarea>'
         else:
             required = " required" if key in ("title", "brand") else ""
             placeholder = (
@@ -207,7 +207,7 @@ def editor(request, user, row=None, error="", values=None):
                 if key == "whatsapp"
                 else ""
             )
-            control = f'<input name="{key}" maxlength="{limit}" value="{value}" placeholder="{placeholder}"{required}>'
+            control = f'<input aria-label="{esc(label)}" name="{key}" maxlength="{limit}" value="{value}" placeholder="{placeholder}"{required}>'
         return f"<label>{label}{control}</label>"
 
     def upload(key, label):

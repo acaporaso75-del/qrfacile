@@ -28,6 +28,19 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(PublicRecyclingCatalogMiddleware)
 app.add_middleware(ComplianceScoreMiddleware)
 
+
+@app.middleware("http")
+async def _private_module_files(request, call_next):
+    """Module files (PDF, logos) are served only through /d/<slug> while active."""
+    if request.url.path.startswith("/uploads/modules/"):
+        from fastapi.responses import PlainTextResponse
+
+        return PlainTextResponse("Not found", status_code=404)
+    return await call_next(request)
+
+
+
+
 APP_ROOT = str(RUNTIME_CONFIG.app_root)
 STATIC_DIR = str(RUNTIME_CONFIG.static_dir)
 UPLOADS_DIR = str(RUNTIME_CONFIG.uploads_dir)
@@ -94,8 +107,10 @@ MANDATORY_ROUTERS = frozenset(
         # Serves the QR codes printed from the old WordPress site: if it
         # failed to load, every bottle already on the market would 404.
         "qrfacile_app.legacy_routes",
-        # /d/<slug> resolver of printed QR Link codes.
+        # QR Link owner pages (create, change destination, download).
         "qrfacile_app.external_qr_ui",
+        # /d/<slug> resolver of printed QR Link codes.
+        "qrfacile_app.modules.public",
     }
 )
 
@@ -165,12 +180,24 @@ include_router_safe("qrfacile_app.health")
 include_router_safe("qrfacile_app.admin_system_ui")
 include_router_safe("qrfacile_app.admin_paypal_webhooks_ui")
 include_router_safe("qrfacile_app.admin_invoice_handoff_ui")
+include_router_safe("qrfacile_app.modules.admin_ui")
 include_router_safe("qrfacile_app.start_ui")
-include_router_safe("qrfacile_app.marketing_ui")
 include_router_safe("qrfacile_app.dashboard_ui")
 include_router_safe("qrfacile_app.billing_ui")
 include_router_safe("qrfacile_app.paypal_ui")
 include_router_safe("qrfacile_app.external_qr_ui")
+include_router_safe("qrfacile_app.modules.public")
+include_router_safe("qrfacile_app.modules.billing_ui")
+include_router_safe("qrfacile_app.modules.link.register_ui")
+include_router_safe("qrfacile_app.modules.link.app_ui")
+include_router_safe("qrfacile_app.modules.menu.qr_workflow")
+include_router_safe("qrfacile_app.modules.quiz.qr_workflow")
+include_router_safe("qrfacile_app.modules.events.qr_workflow")
+include_router_safe("qrfacile_app.modules.warehouse.qr_workflow")
+include_router_safe("qrfacile_app.modules.warehouse.stock")
+include_router_safe("qrfacile_app.modules.events.attendance")
+include_router_safe("qrfacile_app.modules.abuse_ui")
+include_router_safe("qrfacile_app.modules.account")
 include_router_safe("qrfacile_app.premium_ui")
 include_router_safe("qrfacile_app.label_hub_ui")
 include_router_safe("qrfacile_app.label_media_ui")
@@ -212,6 +239,8 @@ include_router_safe("qrfacile_app.admin_credits_ui")
 include_router_safe("qrfacile_app.admin_customer_ui")
 include_router_safe("qrfacile_app.admin_legacy_ui")
 include_router_safe("qrfacile_app.admin_override_requests_ui")
+include_router_safe("qrfacile_app.business_card_ui")
+include_router_safe("qrfacile_app.marketing_ui")
 include_router_safe("qrfacile_app.public")
 include_router_safe("qrfacile_app.publish_routes")
 include_router_safe("qrfacile_app.uploads_routes")

@@ -317,6 +317,27 @@ def webhook_postgres(monkeypatch):
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("pack,gross,units", [
+    ("start",2900,20), ("pro",7900,60), ("plus",19900,200), ("assistenza_start",7900,0),
+])
+def test_one_time_checkout_webhook_replay_preserves_balance(webhook_postgres, monkeypatch, pack, gross, units):
+    from qrfacile_app.annual_packages import wine_quote
+    conn = webhook_postgres
+    snapshot = (wine_quote(pack, "IT", "12345678903") if units else
+                {"pack": pack, "annual": False, "wine_credits": 0, "generic_credits": 0, "gross_cents": gross})
+    monkeypatch.setattr(paypal_ui, "handoff_after_payment", lambda _: None)
+    conn.execute("""INSERT INTO orders (id,user_id,pack,status,payment_environment,paypal_order_id,
+                 amount_cents,currency,commercial_snapshot)
+                 VALUES (77,21,%s,'pending','sandbox','PP-77',%s,'EUR',%s)""", (pack,gross,Jsonb(snapshot)))
+    conn.commit()
+    event = _event(amount=f"{gross/100:.2f}")
+    for event_id in ("WH-1","WH-1","WH-2"):
+        event["id"] = event_id
+        assert _post_webhook(event, _headers()).status_code == 200
+    assert conn.execute("SELECT delta,expires_at FROM credit_ledger").fetchall() == ([(units,None)] if units else [])
+
+
+@pytest.mark.integration
 def test_pending_sandbox_webhook_grants_annual_credits_once_on_postgres(webhook_postgres, monkeypatch):
     conn = webhook_postgres
     paid_at = 1795798138

@@ -2,6 +2,7 @@ import time
 import secrets
 from typing import Set
 
+from qrfacile_app.pricing_config import credit_cost_for_duration, QR_STANDARD_YEARS, QR_EXTENDED_YEARS
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.errors import CheckViolation, UniqueViolation
@@ -983,7 +984,7 @@ def _subscription_gate_for_new_wine(cur, user: dict, owner_user_id: int, winery_
 
 def _insufficient_wine_credits() -> RedirectResponse:
     return RedirectResponse(
-        url="/app/billing?err=Crediti%20wine%20insufficienti%3A%20acquista%20o%20rinnova%20un%20piano",
+        url="/app/billing?err=Crediti%20wine%20insufficienti%3A%20acquista%20un%20pacchetto",
         status_code=303,
     )
 
@@ -997,11 +998,11 @@ def new_wine_post(
     vintage: str = Form(""),
     lot: str = Form(""),
     volume_ml: str = Form("750"),
-    trade_format_id: int = Form(0),
     alcohol: str = Form(""),
-    qr_duration_years: int = Form(10),
+    qr_duration_years: int = Form(QR_STANDARD_YEARS),
     studio_work_mode: str = Form("self"),
     invite_studio_email: str = Form(""),
+    trade_format_id: int = Form(0),
 ):
     require_csrf_or_same_origin(request)
     user = require_any_role(request, ("winery", "studio", "admin"))
@@ -1027,14 +1028,14 @@ def new_wine_post(
         vol = 750
 
     try:
-        duration_years = int(qr_duration_years or 10)
+        duration_years = int(qr_duration_years or QR_STANDARD_YEARS)
     except Exception:
-        duration_years = 10
+        duration_years = QR_STANDARD_YEARS
 
-    if duration_years not in (10, 25):
-        duration_years = 10
+    if duration_years not in (QR_STANDARD_YEARS, QR_EXTENDED_YEARS):
+        duration_years = QR_STANDARD_YEARS
 
-    credit_cost = 2 if duration_years == 25 else 1
+    credit_cost = credit_cost_for_duration(duration_years)
 
     ts = now()
     from qrfacile_app.annual_packages import anniversary
@@ -1093,7 +1094,7 @@ def new_wine_post(
                     except ValueError as exc:
                         raise HTTPException(422, str(exc)) from exc
 
-            sub_ok, sub_msg = _subscription_gate_for_new_wine(
+            sub_ok, _ = _subscription_gate_for_new_wine(
                 cur,
                 user,
                 owner_user_id,
@@ -1102,10 +1103,7 @@ def new_wine_post(
 
             if not sub_ok:
                 conn.rollback()
-                return RedirectResponse(
-                    url="/app/billing?err=Piano%20scaduto%3A%20rinnova%20per%20creare%20nuovi%20QR%20vino",
-                    status_code=303,
-                )
+                return _insufficient_wine_credits()
 
             cur.execute(
                 """

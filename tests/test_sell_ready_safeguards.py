@@ -150,11 +150,16 @@ def test_terms_revision_preserves_history_and_switches_at_cutover(local_test_dat
             AND effective_at <= %s::timestamptz AND (retired_at IS NULL OR retired_at > %s::timestamptz)"""
         for timestamp, version in [("2026-11-29 23:59:59+01", "2026-10-29"), ("2026-11-30 00:00:00+01", "2026-11-30")]:
             assert conn.execute(active_sql, (timestamp, timestamp)).fetchall() == [(version,)]
+        prior = conn.execute(versions_sql).fetchall()
+        commercial = (ROOT / "sql/2026_terms_commercial_wine.sql").read_text(encoding="utf8")
+        conn.execute(commercial)
+        conn.execute(commercial)
+        assert conn.execute(active_sql, ("2026-12-09 00:00:00+01",)*2).fetchall() == [("2026-12-09",)]
         current = conn.execute(versions_sql).fetchall()
         digest = hashlib.sha256(terms(_request()).body).hexdigest()
         assert sorted(current) == sorted([*prior, (REQUIRED_LEGAL_DOCUMENTS["terms"], digest)])
         assert conn.execute("SELECT * FROM legal_acceptances").fetchall() == [(1,"terms","2026-10-29")]
-        assert b"Versione vigente: 30/11/2026" in terms(_request()).body
+        assert b"Versione vigente: 09/12/2026" in terms(_request()).body
         conn.execute("UPDATE legal_documents SET content_sha256='unexpected' WHERE version='2026-11-30'")
         conn.execute("UPDATE legal_documents SET retired_at=NULL WHERE version='2026-10-29'")
         with pytest.raises(psycopg.errors.RaiseException, match="incompatibile"):

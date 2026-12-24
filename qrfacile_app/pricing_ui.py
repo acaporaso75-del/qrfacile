@@ -40,7 +40,7 @@ def _main_feature(pack: dict) -> str:
     return f"""
     <div class="priceFeature main">
       <span>✓</span>
-      <b>{qty} unità per nuove etichette ogni anno</b>
+      <b>{qty} crediti Wine per nuove etichette</b>
     </div>
 
     <div class="priceFeature">
@@ -111,7 +111,7 @@ def _qr_pack_card(request: Request, key: str, pack: dict) -> str:
       </div>
 
       <div class="priceValue">{price}<small> / pacchetto</small></div>
-      <p><b>Prezzo netto + IVA 22%</b> · solo clienti professionali</p>
+      <p><b>IVA italiana inclusa</b> · solo clienti professionali</p>
 
       <div class="priceFeatures">
         {_main_feature(pack)}
@@ -139,10 +139,26 @@ def _assisted_card(key: str, service: dict, icon: str) -> str:
       <div class="assistIcon">{icon}</div>
       <div class="assistTitle">{label}</div>
       <div class="assistPrice">{price}</div>
-      {f'<div class="assistTax">Prezzo netto + IVA 22%</div>' if amount_cents else ''}
+      {f'<div class="assistTax">Prezzo del servizio</div>' if amount_cents else ''}
       <div class="assistText">{subtitle}</div>
       <a class="assistBtn" href="/register-winery">Scopri di più</a>
     </article>
+    """
+
+
+def _link_pricing_section() -> str:
+    from qrfacile_app.modules import switches
+
+    if not switches.is_enabled("link"):
+        return ""
+    return """
+      <section class="card" style="margin-top:24px">
+        <div class="pricingEyebrow">QRFacile Link · per tutte le attività</div>
+        <h2>QR per link, PDF e mini-pagine</h2>
+        <p>I primi 3 QR sono gratuiti. <b>QR Link 10: € 29 IVA inclusa</b> (10 QR in più, senza abbonamento).
+        Il contenuto si cambia quando vuoi, il QR stampato resta lo stesso.</p>
+        <p><a class="btn btn-primary" href="/register-business">Crea un account QRFacile Link</a></p>
+      </section>
     """
 
 
@@ -168,7 +184,7 @@ def pricing_page(request: Request):
         <h1>Il QR del vino che paghi una volta</h1>
         <p>
           Nessun abbonamento obbligatorio e nessun rinnovo automatico. Acquisti crediti
-          utilizzabili entro 12 mesi; ogni QR creato resta online e modificabile per 10 o
+          senza scadenza; ogni QR creato resta online e modificabile per 10 o
           25 anni, anche senza nuovi acquisti.
         </p>
       </section>
@@ -201,7 +217,7 @@ def pricing_page(request: Request):
         {qr_cards}
       </section>
       <p>10 anni: 1 unità. Conservazione estesa 25 anni: 2 unità.
-      Le unità annuali non utilizzate scadono dopo 12 mesi dall'acquisto, senza proroga al rinnovo.
+      I nuovi crediti Wine non scadono.
       Restano possibili le correzioni dei dati obbligatori delle etichette esistenti.
       I crediti acquistati con le precedenti offerte conservano le condizioni originarie.</p>
       <p><b>Un solo QR per tutta la produzione della referenza:</b> puoi stampare lo stesso QR
@@ -210,6 +226,7 @@ def pricing_page(request: Request):
       <p>Studi grafici, gestione multi-cantina e grandi volumi:
       {quote_request_link()}.</p>
       {paypal_checkout_script()}
+      {_link_pricing_section()}
 
       <section class="assistSection">
         <div class="assistIntro">
@@ -689,7 +706,7 @@ def pricing_page(request: Request):
         title="Prezzi QRFACILE | QR code per etichetta digitale vino",
         subtitle="Prezzi",
         body_html=body,
-        description="QRFACILE Wine B2B: crediti utilizzabili entro 12 mesi, senza abbonamento obbligatorio. QR online e modificabili per 10 o 25 anni. Prezzi IVA esclusa.",
+        description="QRFACILE Wine B2B: crediti senza scadenza, senza abbonamento obbligatorio. QR online e modificabili per 10 o 25 anni. Prezzi Wine IVA inclusa.",
         canonical_path="/pricing",
         structured_data={
             "@context": "https://schema.org",
@@ -702,7 +719,7 @@ def pricing_page(request: Request):
                     "name": pack["label"],
                     "price": f"{int(pack['amount_cents']) / 100:.2f}",
                     "priceCurrency": "EUR",
-                    "priceSpecification": {"@type": "UnitPriceSpecification", "price": f"{int(pack['amount_cents']) / 100:.2f}", "priceCurrency": "EUR", "valueAddedTaxIncluded": False, "billingDuration": "P1Y"},
+                    "priceSpecification": {"@type": "UnitPriceSpecification", "price": f"{int(pack['amount_cents']) / 100:.2f}", "priceCurrency": "EUR", "valueAddedTaxIncluded": True},
                     "url": "https://www.qrfacile.it/pricing",
                 }
                 for _, pack in list_qr_packs()

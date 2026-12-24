@@ -180,6 +180,9 @@ def _role_label(role: str) -> str:
     if role == "admin":
         return "Admin"
 
+    if role == "business":
+        return "Azienda"
+
     return role or "-"
 
 
@@ -218,6 +221,13 @@ def _credit_value(credits: dict | None, key: str) -> str:
     return str(int(credits.get(key, 0) or 0))
 
 
+def _link_home() -> str:
+    """QR Link entry: the module area when switched on, the beta page otherwise."""
+    from qrfacile_app.modules import switches
+
+    return "/app/link" if switches.is_enabled("link") else "/app/new-external"
+
+
 def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
     role = (role or "").lower().strip()
     # Several pages pass None or {} instead of the balance: showing 0 made
@@ -230,9 +240,18 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
         ("/app/dashboard", "📋", "Dashboard", "Etichette e lotti"),
         ("/app/new-wine-master", "🍷", "Nuova etichetta", "Prodotto"),
         ("/app/new-wine", "🍾", "Nuovo lotto", "Usa 1 QR vino"),
-        ("/app/new-external", "🔗", "QR Link", "3 gratuiti"),
+        (_link_home(), "🔗", "QR Link", "3 gratuiti"),
         ("/app/billing", "💳", "Crediti", "Pacchetti"),
     ]
+
+    if role == "business":
+        # QRFacile Link customers: no wine entries at all.
+        nav = [
+            ("/app/start", "🧭", "I miei moduli", "Scegli o attiva un modulo"),
+            ("/app/link", "🔗", "I miei QR", "Link, PDF, mini-pagine"),
+            ("/app/billing", "💳", "Crediti", "Pacchetti QR Link"),
+            ("/app/billing-profile", "🧾", "Dati di fatturazione", "Per la fattura"),
+        ]
 
     if role == "winery":
         nav.append(("/app/winery/logo", "🏷️", "Logo cantina", "Pagina pubblica"))
@@ -261,16 +280,20 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
         for (h, i, t, s) in nav
     ])
 
+    home = "/app/link" if role == "business" else "/app/start"
+    wine_credit = "" if role == "business" else f"""
+          <div class="sidebarCreditItem sidebarCreditWine">
+            <span>QR vino</span>
+            <b>{_credit_value(credits, 'wine')}</b>
+          </div>"""
+
     footer = f"""
     <div class="sidebarFooter">
       <div class="sidebarCreditBox">
         <div class="sidebarCreditTitle">QR disponibili</div>
 
         <div class="sidebarCredits">
-          <div class="sidebarCreditItem sidebarCreditWine">
-            <span>QR vino</span>
-            <b>{_credit_value(credits, 'wine')}</b>
-          </div>
+          {wine_credit}
 
           <div class="sidebarCreditItem sidebarCreditGeneric">
             <span>QR link</span>
@@ -285,7 +308,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
       </div>
 
       <div class="sidebarButtons">
-        <a class="btn" href="/app/start">Menu</a>
+        <a class="btn" href="{home}">Menu</a>
         <a class="btn btn-danger-soft" href="/logout">Logout</a>
       </div>
     </div>
@@ -294,7 +317,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
     return f"""
     <aside class="sidebar">
       <div class="sidebarBrand">
-        <a href="/app/start" style="display:block;text-decoration:none">
+        <a href="{home}" style="display:block;text-decoration:none">
           <img src="/static/qrfacile-wordmark.svg" alt="QRFACILE" style="
             width:100%;
             max-width:220px;

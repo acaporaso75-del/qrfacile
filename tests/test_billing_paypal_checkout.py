@@ -340,26 +340,34 @@ def test_local_order_update_failure_has_readable_redirect(monkeypatch):
     assert any("status='cancelled'" in sql for sql, _params in state["queries"])
 
 
-def test_annual_start_uses_gross_price_and_immutable_snapshot(monkeypatch):
+@pytest.mark.parametrize("pack,units,net,vat,gross", [
+    ("start",20,2377,523,2900), ("pro",60,6475,1425,7900), ("plus",200,16311,3589,19900),
+])
+def test_wine_order_freezes_gross_and_entitlement(monkeypatch,pack,units,net,vat,gross):
     import json
     state = _install_checkout_mocks(monkeypatch, _ProviderResponse(payload={
         "id": "PP-77", "links": [{"rel": "approve", "href": "https://www.sandbox.paypal.com/checkoutnow?token=TEST"}],
     }))
     request = _request("/paypal/start", "POST")
-    response = paypal_ui.paypal_start(request, "annual_start",
+    response = paypal_ui.paypal_start(request, pack,
         csrf_token=csrf_token_for_request(request), fiscal_confirmation="IT_ORDINARY")
     assert response.status_code == 303
-    assert state["posts"][0][1]["json"]["purchase_units"][0]["amount"]["value"] == "120.78"
+    amount = state["posts"][0][1]["json"]["purchase_units"][0]["amount"]
+    assert amount["value"] == f"{gross/100:.2f}"
+    assert amount["breakdown"]["item_total"]["value"] == f"{net/100:.2f}"
+    assert amount["breakdown"]["tax_total"]["value"] == f"{vat/100:.2f}"
     params = next(params for sql, params in state["queries"] if "INSERT INTO orders" in sql)
     snapshot = json.loads(params[-2])
-    assert (snapshot["net_cents"], snapshot["vat_cents"], snapshot["gross_cents"]) == (9900, 2178, 12078)
-    assert snapshot["wine_credits"] == 15
+    assert (snapshot["net_cents"], snapshot["vat_cents"], snapshot["gross_cents"]) == (net,vat,gross)
+    assert snapshot["wine_credits"] == units
+    assert snapshot["annual"] is False and snapshot["period_months"] is None
     assert snapshot["fiscal_confirmation"] == "IT_ORDINARY"
 
 
 @pytest.mark.parametrize("pack,confirmation,country", [
-    ("start", "IT_ORDINARY", "IT"), ("annual_start", "", "IT"),
-    ("annual_start", "IT_ORDINARY", "FR"),
+    ("annual_start", "IT_ORDINARY", "IT"), ("annual_winery", "IT_ORDINARY", "IT"),
+    ("annual_business", "IT_ORDINARY", "IT"), ("start", "", "IT"),
+    ("start", "IT_ORDINARY", "FR"),
 ])
 def test_ineligible_annual_checkout_never_contacts_provider(monkeypatch, pack, confirmation, country):
     state = _install_checkout_mocks(monkeypatch, _ProviderResponse())
@@ -369,7 +377,7 @@ def test_ineligible_annual_checkout_never_contacts_provider(monkeypatch, pack, c
         "province": "BN", "billing_country": country,
     }
     request = _request("/paypal/start", "POST")
-    if country == "FR" and pack == "annual_start" and confirmation == "IT_ORDINARY":
+    if country == "FR" and pack == "start" and confirmation == "IT_ORDINARY":
         response = paypal_ui.paypal_start(request, pack, csrf_token=csrf_token_for_request(request),
                                           fiscal_confirmation=confirmation)
         assert response.status_code == 303
@@ -386,7 +394,7 @@ def test_incomplete_fiscal_profile_never_creates_order_or_contacts_provider(monk
     state = _install_checkout_mocks(monkeypatch, _ProviderResponse())
     state["profile"] = {"name": "Cantina Test", "vat": "12345678903", "billing_country": "IT"}
     request = _request("/paypal/start", "POST")
-    response = paypal_ui.paypal_start(request, "annual_start",
+    response = paypal_ui.paypal_start(request, "start",
                                       csrf_token=csrf_token_for_request(request),
                                       fiscal_confirmation="IT_ORDINARY")
     assert response.status_code == 303
@@ -423,11 +431,11 @@ def test_annual_capture_grants_once_and_paid_replay_has_no_http(monkeypatch):
     assert len([sql for sql, _ in state["queries"] if "annual_purchase" in sql]) == 1
 
 
-def test_studio_annual_purchase_requires_quote_before_db_or_provider(monkeypatch):
+def test_studio_wine_purchase_requires_quote_before_db_or_provider(monkeypatch):
     state = _install_checkout_mocks(monkeypatch, _ProviderResponse())
     monkeypatch.setattr(paypal_ui, "require_any_role", lambda *_: {"id":42, "role":"studio"})
     request = _request("/paypal/start", "POST")
-    response = paypal_ui.paypal_start(request, "annual_start",
+    response = paypal_ui.paypal_start(request, "start",
         csrf_token=csrf_token_for_request(request), fiscal_confirmation="IT_ORDINARY")
     assert response.status_code == 303 and response.headers["location"].startswith("/support")
     assert not state["queries"] and not state["posts"]

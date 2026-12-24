@@ -1,3 +1,4 @@
+from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, QR_PACKS, wine_pack_label
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
@@ -615,19 +616,17 @@ def terms(request: Request):
       <div class="legalCard">
         <h2>4. QR gratuiti, piani e crediti</h2>
         <p>
-          I pacchetti Wine B2B Start (15 unità, 99 € per pacchetto), Cantina (50 unità,
-          179 € per pacchetto) e Business (100 unità, 299 € per pacchetto) sono riservati
-          a clienti professionali.
-          I prezzi sono IVA esclusa; il checkout espone imponibile, IVA e totale prima del pagamento.
+          Alla registrazione sono assegnati """ + str(FREE_WINE_CREDITS_ON_REGISTER) + """ crediti Wine gratuiti.
+          Listino Wine per clienti professionali: """ + ", ".join(wine_pack_label(key) for key in QR_PACKS) + """.
+          Il checkout espone imponibile, IVA ordinaria italiana e totale prima del pagamento.
           Per studi, multi-cantina, clienti esteri e regimi fiscali speciali è disponibile un preventivo.
         </p>
         <p>
-          Ogni acquisto attiva le proprie unità per 12 mesi dalla conferma del pagamento.
-          Il rinnovo è manuale, senza addebiti automatici. Le unità non utilizzate scadono senza riporto;
-          un nuovo acquisto non proroga quelle precedenti. Un QR da 10 anni utilizza 1 unità,
-          un QR da 25 anni ne utilizza 2. La durata decorre dalla creazione del QR.
-          Il mancato rinnovo non disattiva i QR già creati: restano disponibili e correggibili
-          per la durata scelta. I crediti acquistati prima del nuovo listino mantengono le condizioni originarie.
+          I nuovi crediti Wine non scadono. Nessun abbonamento obbligatorio e nessun rinnovo automatico.
+          Un QR da 10 anni richiede un credito, un QR da 25 anni due crediti.
+          L’estensione da 10 a 25 anni richiede un credito aggiuntivo.
+          I QR pubblicati mantengono indirizzo e durata. Gli acquisti precedenti conservano
+          le condizioni originarie e non sono soggetti a nuove scadenze.
           La durata commerciale non sostituisce la valutazione degli obblighi applicabili alla singola etichetta;
           eventuali esigenze di conservazione più lunga devono essere concordate.
         </p>

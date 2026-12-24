@@ -4,7 +4,7 @@ from fastapi import Request
 
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.ui_shell import esc
-from qrfacile_app.pricing_config import get_purchase_pack, euro
+from qrfacile_app.pricing_config import get_purchase_pack, euro, italian_price_breakdown
 
 
 def paypal_checkout_form(
@@ -27,16 +27,15 @@ def paypal_checkout_form(
     style_attr = f' style="{esc(style)}"' if style else ""
     fiscal_html = ''
     product = get_purchase_pack(pack) or {}
-    if product.get('annual'):
-        net = int(product['amount_cents'])
-        tax = (net * 22 + 50) // 100
-        fiscal_html = f'''<p>Imponibile {euro(net)} + IVA ordinaria italiana 22% {euro(tax)}.
-        Totale da pagare: <strong>{euro(net + tax)}</strong>. I crediti sono utilizzabili entro 12 mesi;
+    if product.get('kind') == 'qr_pack':
+        quote = italian_price_breakdown(product['amount_cents'])
+        fiscal_html = f'''<p>Imponibile {euro(quote['net_cents'])} + IVA ordinaria italiana {quote['vat_rate']}% {euro(quote['vat_cents'])}.
+        Totale da pagare: <strong>{euro(quote['gross_cents'])}</strong>. I crediti sono senza scadenza;
         non è un abbonamento e non prevede rinnovo automatico.</p>
         <label><input type="checkbox" name="fiscal_confirmation" value="IT_ORDINARY" required>
         Confermo acquisto professionale con sede fiscale in Italia, regime IVA ordinario
         e accetto il totale e le <a href="/terms" style="text-decoration:underline !important;text-underline-offset:.15em">condizioni di acquisto</a>:
-        unità non utilizzate in scadenza a 12 mesi, senza riporto; i QR creati restano attivi per la durata scelta.
+        i QR creati restano attivi per la durata scelta.
         Lo stesso QR è utilizzabile sulle bottiglie della medesima referenza; vino, annata o lotto differenti richiedono un nuovo QR.
         Per estero o regimi speciali: <a href="/support" style="text-decoration:underline !important;text-underline-offset:.15em">richiedi preventivo</a>.</label>'''
     return f"""

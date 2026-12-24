@@ -9,7 +9,7 @@ from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
 from qrfacile_app.ui_shell import page, top_actions, pill, esc, quote_request_link
-from qrfacile_app.pricing_config import get_purchase_pack, list_billing_packs
+from qrfacile_app.pricing_config import LINK_PACK_KEY, get_purchase_pack, list_billing_packs
 
 router = APIRouter()
 
@@ -210,7 +210,7 @@ def _subscription_box(sub: dict) -> str:
 def _orders(cur, user_id: int) -> list[dict]:
     cur.execute(
         """
-        SELECT id, pack, qty, amount_cents, currency, status, created_at, paid_at
+        SELECT id, pack, commercial_snapshot, qty, amount_cents, currency, status, created_at, paid_at
         FROM orders
         WHERE user_id=%s
         ORDER BY id DESC
@@ -269,12 +269,11 @@ def _reason_label(reason: str) -> str:
 def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: str = "") -> str:
     recommended_pack = (recommended_pack or "").strip().lower()
     is_recommended = bool(recommended_pack and pack_key == recommended_pack)
-    is_default_featured = (not recommended_pack and pack_key == "annual_winery")
-    featured = " featured" if (is_recommended or is_default_featured or pack.get("highlight")) else ""
+    featured = " featured" if (is_recommended or pack.get("highlight")) else ""
 
     if is_recommended:
         badge = "<div class='billingPackBadge'>Consigliato dallo Studio</div>"
-    elif is_default_featured or pack.get("highlight"):
+    elif pack.get("highlight"):
         badge = "<div class='billingPackBadge'>Consigliato</div>"
     else:
         badge = ""
@@ -314,7 +313,7 @@ def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: st
 
 @router.get("/app/billing", response_class=HTMLResponse)
 def billing(request: Request, msg: str = "", err: str = ""):
-    user = require_any_role(request, ("winery", "studio", "admin"))
+    user = require_any_role(request, ("winery", "studio", "admin", "business"))
     role = (user.get("role") or "").lower().strip()
     uid = int(user["id"])
 
@@ -329,15 +328,21 @@ def billing(request: Request, msg: str = "", err: str = ""):
             recommended_pack = _recommended_pack_from_invite(cur, user)
             annual_allowances_html = _annual_allowances(cur, uid)
 
-    actions = (
-        pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green") + " " +
-        top_actions(
-            ("/app/start", "Menu"),
-            ("/app/dashboard", "Dashboard"),
-            ("/pricing", "Prezzi pubblici"),
-            ("/logout", "Logout"),
+    if role == "business":
+        actions = (
+            pill(f"QR Link disponibili: {balances.get('generic', 0)}", "green") + " " +
+            top_actions(("/app/link", "I miei QR"), ("/app/billing-profile", "Dati fattura"), ("/logout", "Logout"))
         )
-    )
+    else:
+        actions = (
+            pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green") + " " +
+            top_actions(
+                ("/app/start", "Menu"),
+                ("/app/dashboard", "Dashboard"),
+                ("/pricing", "Prezzi pubblici"),
+                ("/logout", "Logout"),
+            )
+        )
 
     subscription_html = ""
     if subscription:
@@ -360,7 +365,8 @@ def billing(request: Request, msg: str = "", err: str = ""):
         (k, v)
         for k, v in list_billing_packs()
         if not v.get("hidden_in_billing") and k not in hidden_packs
-        and (not v.get("annual") or user.get("role") == "winery")
+        and (role != "business" or k == LINK_PACK_KEY)
+        and (v.get("kind") != "qr_pack" or user.get("role") == "winery")
     ]
 
     pack_cards = "".join(_pack_card(request, k, v, recommended_pack) for k, v in visible_packs)
@@ -396,8 +402,8 @@ def billing(request: Request, msg: str = "", err: str = ""):
     order_cards = ""
     for o in orders:
         pack_key = (o.get("pack") or "-").strip().lower()
-        data = get_purchase_pack(pack_key)
-        pack_label = data.get("name") if data else pack_key
+        data = o.get("commercial_snapshot") or {}
+        pack_label = data.get("name") or pack_key
         amount = esc(_fmt_money(o.get("amount_cents"), o.get("currency") or "EUR"))
         status = esc(o.get("status") or "-")
         created = esc(_fmt_ts(int(o.get("created_at") or 0)))
@@ -426,7 +432,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
           <div class="billingEyebrow">Crediti QR</div>
           <div class="h1">Billing</div>
           <div class="p">
-            Crediti Wine utilizzabili entro 12 mesi. Prezzi netti + IVA 22%. Nessun abbonamento obbligatorio
+            Nuovi crediti Wine senza scadenza. Prezzi Wine IVA inclusa. Nessun abbonamento obbligatorio
             e nessun rinnovo automatico. I QR già creati restano online per la durata scelta.
           </div>
         </div>
@@ -601,8 +607,8 @@ def request_plan(request: Request, pack: str = Form(...)):
     if data.get("disabled") or int(data.get("amount_cents") or 0) <= 0:
         raise HTTPException(400, "Piano non acquistabile online")
 
-    if data.get('annual'):
-        raise HTTPException(400, 'Usa il checkout annuale con riepilogo IVA o richiedi un preventivo al supporto.')
+    if data.get('kind') == 'qr_pack':
+        raise HTTPException(400, 'Usa il checkout Wine con riepilogo IVA o richiedi un preventivo al supporto.')
 
     uid = int(user["id"])
 

@@ -13,6 +13,7 @@ from passlib.hash import pbkdf2_sha256
 
 from qrfacile_app.db import pg
 from qrfacile_app.auth import COOKIE, SESSION_MAX_AGE_SECONDS
+from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
 from qrfacile_app.services.transactional_email import send_text_email
 from qrfacile_app.ui_shell import page, top_actions, esc
@@ -269,6 +270,24 @@ def _reset_password_body(token: str, err: str = "") -> str:
     """
 
 
+MODULE_HOMES = {"wine": "/app/dashboard", "link": "/app/link"}
+
+
+def default_landing(role: str, last_module: str | None = None) -> str:
+    """First page after login when no safe ``next`` was given.
+
+    The module used last wins; on the very first access a new business
+    account chooses on /app/start, while existing wineries keep landing on
+    their wines.
+    """
+    if (last_module or "") in MODULE_HOMES:
+        return MODULE_HOMES[last_module]
+    role = (role or "").lower().strip()
+    if role == "winery":
+        return "/app/dashboard"
+    return "/app/start"
+
+
 @router.get("/forgot-password", response_class=HTMLResponse)
 def forgot_password_get(request: Request, msg: str = "", err: str = ""):
     actions = top_actions(
@@ -513,7 +532,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
             </div>
 
             <form method="post" action="/login" style="margin-top:28px">
-              <input type="hidden" name="next" value="{esc(next)}">
+              <input type="hidden" name="next" value="__LOGIN_RETURN_PATH__">
               <div style="display:grid;gap:14px">
                 <div>
                   <label for="login-email" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">
@@ -703,7 +722,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
     return HTMLResponse(page(
         title="QRFACILE · Login",
         subtitle="Login",
-        body_html=body,
+        body_html=body.replace("__LOGIN_RETURN_PATH__", esc(safe_local_path(next, fallback="")), 1),
         actions_html=actions,
         msg=msg,
         err=err,
@@ -730,7 +749,9 @@ def login_post(
                 return login_get(request, err="Credenziali non valide", next=next)
 
             cur.execute(
-                """SELECT id, email, pass_hash, role, email_verified, email_verification_required
+                # to_jsonb: works before the vertical-modules migration adds last_module.
+                """SELECT id, email, pass_hash, role, email_verified, email_verification_required,
+                          to_jsonb(users)->>'last_module' AS last_module
                    FROM users WHERE lower(email)=lower(%s) LIMIT 1""",
                 (email,),
             )
@@ -758,13 +779,12 @@ def login_post(
 
     token = _create_session(int(u["id"]))
 
-    next_url = (next or "").strip()
-
     # Sicurezza: accetta solo percorsi interni, niente redirect esterni.
-    if not next_url.startswith("/") or next_url.startswith("//"):
+    next_url = safe_local_path(next, fallback="")
+    if not next_url:
         # Wineries go straight to their wines; the module chooser is for
         # studios and admins (and stays reachable from the "Menu" link).
-        next_url = "/app/dashboard" if (u.get("role") or "").lower().strip() == "winery" else "/app/start"
+        next_url = default_landing(u.get("role") or "", u.get("last_module"))
 
     if (
         (u.get("role") or "").lower().strip() != "admin"

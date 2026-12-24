@@ -3,14 +3,24 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
-from qrfacile_app.marketing_beta import enabled as marketing_enabled
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.business_card_ui import available as cards_available
+from qrfacile_app.marketing_ui import enabled as marketing_enabled
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
 from qrfacile_app.ui_shell import page, top_actions, esc
 from qrfacile_app.ui_layout import pill
+from qrfacile_app.modules import switches
+from qrfacile_app.modules.account import modules_for, remember_module
 
 router = APIRouter()
+
+VERTICALS = (
+    ("menu", "Menù", "Aggiorna la carta e i prezzi senza ristampare il QR.", "🍽️"),
+    ("quiz", "Quiz e formazione", "Crea un quiz e permetti ai partecipanti di verificare le risposte.", "🎓"),
+    ("warehouse", "Magazzino", "Ritrova gli articoli e le ubicazioni con QR privati.", "📦"),
+    ("events", "Eventi", "Pubblica il programma e aggiorna orari e sale.", "📅"),
+)
 
 
 def _balances(cur, user_id: int) -> dict:
@@ -169,7 +179,7 @@ def _tile(
 
 @router.get("/app/start", response_class=HTMLResponse)
 def start(request: Request, msg: str = "", err: str = ""):
-    u = require_any_role(request, ("winery", "studio", "admin"))
+    u = require_any_role(request, ("winery", "studio", "admin", "business"))
     role = (u.get("role") or "").strip().lower()
     uid = int(u["id"])
 
@@ -182,27 +192,64 @@ def start(request: Request, msg: str = "", err: str = ""):
     except Exception:
         pass
 
+    owned = modules_for(u)
+    link_on = switches.is_enabled("link")
+
     actions = ""
-    actions += pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green")
-    actions += " "
+    if owned["wine"]:
+        actions += pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green")
+        actions += " "
     actions += top_actions(
         ("/app/billing", "Crediti"),
-        ("/app/dashboard", "Dashboard"),
+        *((("/app/dashboard", "Dashboard"),) if owned["wine"] else ()),
         ("/logout", "Logout"),
     )
 
     tiles = []
 
-    tiles.append(_tile(
-        "dashboard",
-        "Wine Compliance",
-        "Modulo per etichette digitali vino, compliance, lotti, immagini, pubblicazione ed export QR per la stampa. 10 anni = 1 credito · 25 anni = 2 crediti.",
-        "📋",
-        "Attivo",
-        "Dashboard Wine",
-        "Crediti wine",
-        int(balances.get("wine", 0)),
-    ))
+    if owned["wine"]:
+        tiles.append(_tile(
+            "dashboard",
+            "Wine Compliance",
+            "Modulo per etichette digitali vino, compliance, lotti, immagini, pubblicazione ed export QR per la stampa. 10 anni = 1 credito · 25 anni = 2 crediti.",
+            "📋",
+            "Attivo",
+            "Dashboard Wine",
+            "Crediti wine",
+            int(balances.get("wine", 0)),
+        ))
+    else:
+        tiles.append(_tile(
+            "wine_activate",
+            "Wine · etichette digitali vino",
+            "Valori nutrizionali, ingredienti, allergeni e riciclo in un QR che stampi una volta. 3 QR vino gratuiti per iniziare.",
+            "🍷",
+            "Da attivare",
+            "Attiva Wine",
+        ))
+
+    if link_on:
+        tiles.append(_tile(
+            "link",
+            "QRFacile Link",
+            "Un QR verso sito, PDF, mini-pagina, biglietto da visita, Wi-Fi, recensioni, WhatsApp, galleria o evento. Primi 3 QR gratuiti.",
+            "🔗",
+            "Attivo" if owned["link"] else "Da attivare",
+            "Apri QRFacile Link" if owned["link"] else "Attiva Link",
+            "QR Link",
+            int(balances.get("generic", 0)),
+        ))
+    else:
+        tiles.append(_tile(
+            "qr_link",
+            "QR Link Diretto",
+            "Modulo tecnico per configurare QR dinamici verso link esterni aggiornabili. Primi 3 QR link gratuiti · dal 4° = 1 credito Link.",
+            "🔗",
+            "Beta tecnica",
+            "Configura QR Link",
+            "Crediti Link",
+            int(balances.get("generic", 0)),
+        ))
 
     if marketing_enabled():
         tiles.append(_tile(
@@ -214,56 +261,19 @@ def start(request: Request, msg: str = "", err: str = ""):
             "Gestisci campagne",
         ))
 
-    tiles.append(_tile(
-        "qr_link",
-        "QR Link Diretto",
-        "Modulo tecnico per configurare QR dinamici verso link esterni aggiornabili. Primi 3 QR link gratuiti · dal 4° = 1 credito generic.",
-        "🔗",
-        "Beta tecnica",
-        "Configura QR Link",
-        "Crediti generic",
-        int(balances.get("generic", 0)),
-    ))
+    if cards_available(role):
+        tiles.append(_tile(
+            "vcard", "Biglietti da visita digitali",
+            "Gestisci i collaboratori, personalizza i biglietti e scarica il PDF per la stampa.",
+            "👤", "Beta gratuita", "Gestisci biglietti",
+        ))
 
-    tiles.append(_tile(
-        "vcard",
-        "vCard / Biglietto digitale",
-        "Modulo per contatti digitali, biglietti da visita e profili aggiornabili collegati a QR.",
-        "👤",
-        "In arrivo",
-        "In arrivo",
-        disabled=True,
-    ))
-
-    tiles.append(_tile(
-        "menu",
-        "Menu",
-        "Modulo per menu digitali aggiornabili, liste prodotti, carte stagionali e consultazione rapida.",
-        "🍽️",
-        "In arrivo",
-        "In arrivo",
-        disabled=True,
-    ))
-
-    tiles.append(_tile(
-        "quiz",
-        "Quiz/Formazione",
-        "Modulo per percorsi formativi, quiz, raccolta risposte e contenuti didattici via QR.",
-        "🎓",
-        "In arrivo",
-        "In arrivo",
-        disabled=True,
-    ))
-
-    tiles.append(_tile(
-        "warehouse",
-        "Magazzino",
-        "Modulo per schede operative, prodotti, scaffali, materiali e inventari leggeri.",
-        "📦",
-        "In arrivo",
-        "In arrivo",
-        disabled=True,
-    ))
+    for key, title, subtitle, icon in VERTICALS:
+        live = switches.is_enabled(key)
+        tiles.append(_tile(
+            key, title, subtitle, icon, "Attivo" if live else "In arrivo",
+            "Apri " + title if live else "In arrivo", disabled=not live,
+        ))
 
     profile_tiles = []
 
@@ -332,6 +342,7 @@ def start(request: Request, msg: str = "", err: str = ""):
         "winery": "Cantina",
         "studio": "Studio grafico",
         "admin": "Amministratore",
+        "business": "Azienda",
     }.get(role, role or "-")
 
     body = f"""
@@ -343,96 +354,11 @@ def start(request: Request, msg: str = "", err: str = ""):
         box-shadow:0 24px 80px rgba(2,8,23,.08);
         background:linear-gradient(135deg,rgba(255,255,255,.97),rgba(248,252,250,.94));
       ">
-        <div style="
-          padding:34px 36px;
-          background:
-            radial-gradient(circle at 8% 15%, rgba(167,243,208,.50), transparent 28%),
-            radial-gradient(circle at 92% 12%, rgba(191,219,254,.50), transparent 30%),
-            linear-gradient(135deg,rgba(236,253,245,.82),rgba(239,246,255,.78));
-          border-bottom:1px solid rgba(2,8,23,.07);
-        ">
-          <div style="
-            display:flex;
-            align-items:flex-start;
-            justify-content:space-between;
-            gap:20px;
-            flex-wrap:wrap;
-          ">
-            <div>
-              <div style="
-                display:inline-flex;
-                align-items:center;
-                gap:8px;
-                padding:7px 12px;
-                border-radius:999px;
-                background:rgba(255,255,255,.70);
-                color:#0f766e;
-                font-size:12px;
-                font-weight:900;
-                letter-spacing:.08em;
-                text-transform:uppercase;
-                border:1px solid rgba(2,8,23,.06);
-              ">
-                Area operativa · {esc(role_label)}
-              </div>
-
-              <div class="h1" style="
-                margin-top:14px;
-                font-size:38px;
-                letter-spacing:-.9px;
-                line-height:1.08;
-              ">
-                Centro Moduli QRFACILE
-              </div>
-
-              <div class="p" style="
-                margin-top:10px;
-                max-width:760px;
-                font-size:16px;
-                line-height:1.65;
-              ">
-                scegli il modulo da utilizzare.
-              </div>
-            </div>
-
-            <div style="
-              min-width:220px;
-              background:rgba(255,255,255,.72);
-              border:1px solid rgba(2,8,23,.07);
-              border-radius:22px;
-              padding:18px;
-              box-shadow:0 18px 45px rgba(2,8,23,.06);
-            ">
-              <div style="font-size:12px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:#64748b">
-                Crediti disponibili
-              </div>
-
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;margin-top:12px">
-                <div style="
-                  padding:12px;
-                  border-radius:16px;
-                  background:rgba(236,253,245,.90);
-                  border:1px solid rgba(20,184,166,.14);
-                ">
-                  <div style="font-size:12px;color:#0f766e;font-weight:800">wine</div>
-                  <div style="font-size:26px;font-weight:900;line-height:1">
-                    {int(balances.get('wine', 0))}
-                  </div>
-                </div>
-
-                <div style="
-                  padding:12px;
-                  border-radius:16px;
-                  background:rgba(239,246,255,.90);
-                  border:1px solid rgba(59,130,246,.14);
-                ">
-                  <div style="font-size:12px;color:#1d4ed8;font-weight:800">generic</div>
-                  <div style="font-size:26px;font-weight:900;line-height:1">
-                    {int(balances.get('generic', 0))}
-                  </div>
-                </div>
-              </div>
-            </div>
+        <div class="start-summary">
+          <strong>{esc(role_label)}</strong>
+          <div class="start-balances" aria-label="Crediti disponibili">
+            <span>Wine <b>{int(balances.get('wine', 0))}</b></span>
+            <span>QR Link <b>{int(balances.get('generic', 0))}</b></span>
           </div>
         </div>
 
@@ -458,6 +384,26 @@ def start(request: Request, msg: str = "", err: str = ""):
       </div>
 
       <style>
+        .start-summary, .start-balances {{
+          display:flex;
+          flex-wrap:wrap;
+          align-items:center;
+          gap:10px;
+        }}
+        .start-summary {{
+          justify-content:space-between;
+          padding:16px clamp(12px,4vw,36px);
+          background:linear-gradient(115deg,#ecfdf5,#eff6ff);
+          color:#134e4a;
+        }}
+        .start-balances span {{
+          padding:6px 10px;
+          border-radius:12px;
+          background:#ffffff;
+          font-size:14px;
+        }}
+        .start-balances b {{ margin-left:6px; }}
+        .start-tile:focus-visible {{ outline:3px solid #0f766e;outline-offset:3px; }}
         .start-tile:not(:disabled):hover {{
           transform:translateY(-2px);
           box-shadow:0 26px 65px rgba(2,8,23,.10) !important;
@@ -479,6 +425,8 @@ def start(request: Request, msg: str = "", err: str = ""):
         }}
 
         @media (max-width: 640px) {{
+          form[action="/app/start/select"] {{ padding:12px !important; }}
+          .start-tile {{ padding:14px !important; }}
           section {{
             padding:0 4px !important;
           }}
@@ -489,7 +437,7 @@ def start(request: Request, msg: str = "", err: str = ""):
 
     return HTMLResponse(page(
         title="QRFACILE · Centro Moduli",
-        subtitle="scegli il modulo da utilizzare",
+        subtitle="Scegli il modulo da utilizzare",
         body_html=body,
         actions_html=actions,
         msg=msg,
@@ -500,29 +448,44 @@ def start(request: Request, msg: str = "", err: str = ""):
     ))
 
 
-@router.get("/app/menu")
-def menu_alias():
-    return RedirectResponse("/app/start", status_code=303)
-
-
 @router.post("/app/start/select")
 def select_mode(request: Request, mode: str = Form(...)):
     require_csrf_or_same_origin(request)
-    u = require_any_role(request, ("winery", "studio", "admin"))
+    u = require_any_role(request, ("winery", "studio", "admin", "business"))
     role = (u.get("role") or "").strip().lower()
     mode = (mode or "").strip().lower()
+
+    if mode == "link":
+        remember_module(int(u["id"]), "link")
+        return RedirectResponse("/app/link", status_code=303)
+
+    if mode == "vcard":
+        if cards_available(role):
+            return RedirectResponse("/app/business-cards", status_code=303)
+        return RedirectResponse("/app/start?err=Modulo%20non%20disponibile", status_code=303)
+
+    if mode == "marketing" and marketing_enabled():
+        return RedirectResponse("/app/marketing", status_code=303)
+
+    if mode in {key for key, *_ in VERTICALS} and switches.is_enabled(mode):
+        return RedirectResponse(f"/app/{mode}", status_code=303)
+
+    if mode == "wine_activate":
+        return RedirectResponse("/app/modules/wine/activate", status_code=303)
+
+    if role == "business":
+        # No winery yet: Wine pages need one, so offer the activation instead.
+        return RedirectResponse("/app/start", status_code=303)
 
     if mode in ("admin_stats", "admin_payouts") and role != "admin":
         return RedirectResponse("/app/start?err=Accesso%20admin%20richiesto", status_code=303)
 
     if mode == "dashboard":
+        remember_module(int(u["id"]), "wine")
         return RedirectResponse("/app/dashboard", status_code=303)
 
     if mode == "new_wine":
         return RedirectResponse("/app/new-wine", status_code=303)
-
-    if mode == "marketing" and marketing_enabled():
-        return RedirectResponse("/app/marketing", status_code=303)
 
     if mode == "qr_link":
         return RedirectResponse("/app/new-external", status_code=303)

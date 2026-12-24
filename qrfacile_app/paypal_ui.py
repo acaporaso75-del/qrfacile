@@ -2,6 +2,7 @@
 
 import logging
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -16,10 +17,18 @@ from psycopg.rows import dict_row
 from starlette.background import BackgroundTask
 
 from qrfacile_app.auth_core import require_any_role
-from qrfacile_app.csrf_core import require_csrf
+from qrfacile_app.csrf_core import csrf_token_for_request, require_csrf
 from qrfacile_app.db import pg
-from qrfacile_app.annual_packages import annual_quote, grant_annual_units, load_order_product, validate_capture
+from qrfacile_app.annual_packages import fulfill_legacy_plan, wine_quote, grant_annual_units, load_order_product, validate_capture
 from qrfacile_app.fiscal_profile import normalized_italian_fiscal_profile
+from qrfacile_app.modules.switches import is_enabled
+from qrfacile_app.services.billing_profile import (
+    billing_profile_from_winery,
+    load_billing_profile,
+    normalize_billing_profile,
+)
+from qrfacile_app.services.vat import link_quote
+from qrfacile_app.pricing_config import LINK_PACK_KEY
 from qrfacile_app.services.invoice_handoff import handoff_after_payment
 
 from qrfacile_app.pricing_config import (
@@ -314,6 +323,8 @@ def _fulfill_completed_order(cur, order: dict, capture_id: str, paid_timestamp: 
             "orders",
             order_id,
         )
+    if data.get("legacy_plan_days"):
+        fulfill_legacy_plan(cur, order, paid_timestamp, data["legacy_plan_days"])
     return True
 
 
@@ -500,6 +511,9 @@ async def paypal_webhook(request: Request):
                     try:
                         _, capture_id = _webhook_capture_identity(event, order)
                         _fulfill_completed_order(cur, order, capture_id, now())
+                    except HTTPException:
+                        status = "manual_review"
+                        failure_code = "order_conditions_unavailable"
                     except RuntimeError:
                         status = "manual_review"
                         failure_code = "capture_mismatch"
@@ -557,10 +571,15 @@ def paypal_start(
     csrf_token: str = Form(""),
     fiscal_confirmation: str = Form(""),
 ):
-    user = require_any_role(request, ("winery", "studio", "admin"))
+    user = require_any_role(request, ("winery", "studio", "admin", "business"))
     require_csrf(request, csrf_token)
 
     pack = (pack or "").strip().lower()
+
+    role = (user.get("role") or "").lower().strip()
+    if role == "business" and (pack != LINK_PACK_KEY or not is_enabled("link_sales_it")):
+        # Business customers need the billing profile flow (invoice in Danea).
+        raise HTTPException(403, "Acquisto non ancora disponibile per questo account")
 
     data = get_purchase_pack(pack)
 
@@ -570,11 +589,9 @@ def paypal_start(
     if data.get("disabled") or int(data.get("amount_cents") or 0) <= 0:
         raise HTTPException(400, "Pacchetto non acquistabile online")
 
-    role = (user.get("role") or "").lower().strip()
-
     uid = int(user["id"])
     base = _base_url(request)
-    if data.get('annual') and role != 'winery':
+    if data.get('kind') == 'qr_pack' and role != 'winery':
         return RedirectResponse("/support?subject=Pacchetto%20Studio%20multi-cantina", status_code=303)
 
     with pg() as conn:
@@ -604,9 +621,50 @@ def paypal_start(
 
                 winery_id = int(billing_winery_id)
 
-            snapshot = None
+            snapshot = {
+                "version": "checkout-2026-12-09", "pack": pack, "name": data["name"],
+                "currency": "EUR", "gross_cents": data["amount_cents"], "annual": False,
+                "wine_credits": data["wine_credits"], "generic_credits": data["generic_credits"],
+            }
             total_cents = int(data['amount_cents'])
-            if data.get('annual'):
+            if pack == LINK_PACK_KEY and is_enabled("link_sales_it"):
+                stored = load_billing_profile(cur, uid)
+                if not stored and role == "winery":
+                    # One account, one fiscal identity: reuse the winery's profile.
+                    cur.execute("SELECT to_jsonb(w) AS profile FROM wineries w WHERE owner_user_id=%s LIMIT 1", (uid,))
+                    stored = billing_profile_from_winery((cur.fetchone() or {}).get("profile") or {})
+                try:
+                    if not stored:
+                        raise HTTPException(422, "Profilo di fatturazione mancante")
+                    customer = normalize_billing_profile(stored)
+                except HTTPException:
+                    return RedirectResponse(
+                        "/app/billing-profile?next=/app/billing&err="
+                        + quote_plus("Prima dell'acquisto completa i dati per la fattura."),
+                        status_code=303,
+                    )
+                customer["vies_valid"] = stored.get("vies_valid")
+                try:
+                    quote = link_quote(
+                        profile=customer,
+                        gross_cents=int(data["amount_cents"]),
+                        oss_threshold_exceeded=is_enabled("link_oss_threshold_exceeded"),
+                        foreign_enabled=is_enabled("link_sales_foreign"),
+                    )
+                except HTTPException as exc:
+                    return RedirectResponse(f"/app/billing?err={quote_plus(str(exc.detail))}", status_code=303)
+                snapshot = {
+                    "version": "link-2026-11-22",
+                    "kind": "link",
+                    "pack": pack,
+                    "name": data.get("name") or "QR Link 10",
+                    "generic_credits": int(data.get("generic_credits") or 0),
+                    "wine_credits": 0,
+                    **quote,
+                    "customer": customer,
+                }
+                total_cents = int(snapshot["gross_cents"])
+            if data.get('kind') == 'qr_pack':
                 if fiscal_confirmation != 'IT_ORDINARY':
                     raise HTTPException(422, 'Conferma i dati fiscali e il totale IVA inclusa prima di acquistare.')
                 cur.execute("SELECT to_jsonb(w) AS profile FROM wineries w WHERE id=%s", (winery_id,))
@@ -618,7 +676,7 @@ def paypal_start(
                         f"/app/winery/settings?err={quote_plus(str(exc.detail))}#profilo-fiscale",
                         status_code=303,
                     )
-                snapshot = annual_quote(pack, customer['billing_country'], customer['vat'])
+                snapshot = wine_quote(pack, customer['billing_country'], customer['vat'])
                 snapshot['customer'] = customer
                 snapshot['fiscal_confirmation'] = fiscal_confirmation
                 total_cents = snapshot['gross_cents']
@@ -646,7 +704,7 @@ def paypal_start(
                     pack,
                     total_cents,
                     PAYPAL_MODE,
-                    json.dumps(snapshot) if snapshot else None,
+                    json.dumps(snapshot),
                     now(),
                 ),
             )
@@ -658,7 +716,13 @@ def paypal_start(
     try:
         token = _paypal_token()
         return_url = f"{base}/paypal/return?order_id={order_id}"
-        cancel_url = f"{base}/app/billing?err=Pagamento%20annullato"
+        cancel_url = f"{base}/paypal/cancel?order_id={order_id}&signature={_cancel_signature(request, order_id)}"
+        amount = {"currency_code": "EUR", "value": f"{total_cents / 100:.2f}"}
+        if "net_cents" in snapshot:
+            amount["breakdown"] = {
+                "item_total": {"currency_code": "EUR", "value": f"{snapshot['net_cents'] / 100:.2f}"},
+                "tax_total": {"currency_code": "EUR", "value": f"{snapshot['vat_cents'] / 100:.2f}"},
+            }
         r = _paypal_post(
             f"{PAYPAL_BASE}/v2/checkout/orders",
             headers={
@@ -672,10 +736,7 @@ def paypal_start(
                     "reference_id": str(order_id),
                     "custom_id": str(order_id),
                     "description": f"QRFACILE crediti/servizio {data['name']}",
-                    "amount": {
-                        "currency_code": "EUR",
-                        "value": f"{total_cents / 100:.2f}",
-                    },
+                    "amount": amount,
                 }],
                 "application_context": {
                     "brand_name": "QRFACILE",
@@ -725,6 +786,25 @@ def paypal_start(
         approve_url,
         status_code=303,
     )
+
+
+def _cancel_signature(request: Request, order_id: int) -> str:
+    return hmac.new(csrf_token_for_request(request).encode(), f"cancel:{order_id}".encode(), hashlib.sha256).hexdigest()
+
+
+@router.get("/paypal/cancel")
+def paypal_cancel(request: Request, order_id: int, signature: str):
+    user = require_any_role(request, ("winery", "studio", "admin"))
+    if not hmac.compare_digest(_cancel_signature(request, order_id), signature):
+        raise HTTPException(403, "Conferma di annullamento non valida")
+    with pg() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                UPDATE orders SET status='cancelled' WHERE id=%s AND user_id=%s
+                AND status='pending' AND paid_at IS NULL AND paypal_capture_requested_at IS NULL
+                AND payment_environment=%s
+            """, (order_id, int(user["id"]), PAYPAL_MODE))
+    return RedirectResponse("/app/billing", status_code=303)
 
 
 @router.get("/paypal/return")

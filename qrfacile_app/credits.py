@@ -1,4 +1,5 @@
 import time
+from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER
 from typing import Dict, Optional
 
 CREDIT_WINE = "wine"
@@ -26,7 +27,7 @@ def add_credit(cur, user_id: int, credit_type: str, delta: int, reason: str = ""
       VALUES (%s,%s,%s,%s,%s,%s,%s)
     """, (int(user_id), credit_type, int(delta), reason or None, ref_table or None, ref_id, now_epoch()))
 
-def seed_free_labels_if_needed(cur, user_id: int, wine_credits: int = 5, generic_credits: int = 1, event_credits: int = 0):
+def seed_free_labels_if_needed(cur, user_id: int, wine_credits: int = FREE_WINE_CREDITS_ON_REGISTER, generic_credits: int = 1, event_credits: int = 0):
     cur.execute("SELECT 1 FROM credit_ledger WHERE user_id=%s AND reason='seed' LIMIT 1", (int(user_id),))
     if cur.fetchone():
         return

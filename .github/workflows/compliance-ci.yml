@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, staging, feature/legal-ai-compliance-2026]
   push:
-    branches: [main, staging, feature/legal-ai-compliance-2026]
+    branches: [main, staging, feature/legal-ai-compliance-2026, claude/qrfacile-link-module]
 
 permissions:
   contents: read
@@ -45,6 +45,11 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      - name: Install native dependencies for pinned Pillow source
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
+
       - name: Install application and quality dependencies
         run: |
           python -m pip install --upgrade pip
@@ -75,7 +80,8 @@ jobs:
 
       - name: Audit dependencies for known vulnerabilities
         run: |
-          pip-audit
+          python scripts/verify_pillow_security_build.py
+          pip-audit --vulnerability-service osv --strict
 
       - name: Scan tracked source for secrets
         run: |
@@ -83,7 +89,44 @@ jobs:
 
       - name: Run complete regression suite
         run: |
-          pytest -q
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/claude/qrfacile-link-module ]; then
+            # Inspect only the disposable PostgreSQL service, without logging SQL or credentials.
+            python - <<'PY' &
+          import os
+          import time
+          from urllib.parse import urlsplit
+
+          import psycopg
+
+          time.sleep(55)
+          try:
+              dsn = os.environ.get("QRFACILE_TEST_DATABASE_URL", "")
+              addr = urlsplit(dsn)
+              if addr.hostname not in {"127.0.0.1", "localhost", "::1"} or not addr.path.startswith("/qrfacile_test_"):
+                  print("PostgreSQL wait probe: no eligible local test database", flush=True)
+              else:
+                  with psycopg.connect(
+                      dsn,
+                      autocommit=True,
+                      connect_timeout=3,
+                      options="-c statement_timeout=4000 -c default_transaction_read_only=on",
+                  ) as conn:
+                      rows = conn.execute("""
+                          SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid)
+                          FROM pg_stat_activity
+                          WHERE datname=current_database() AND backend_type='client backend'
+                              AND pid<>pg_backend_pid() ORDER BY pid
+                          """).fetchall()
+                      print("PostgreSQL wait probe (pid, state, wait type, wait, blockers):", rows, flush=True)
+          except (ValueError, psycopg.Error) as exc:
+              print("PostgreSQL wait probe unavailable: " + type(exc).__name__, flush=True)
+          PY
+            link_ci_probe=$!
+            trap 'kill "$link_ci_probe" 2>/dev/null || true; wait "$link_ci_probe" 2>/dev/null || true' EXIT
+            PYTHONUNBUFFERED=1 pytest -vv -o faulthandler_timeout=45 --durations=12
+          else
+            pytest -q
+          fi
 
       - name: Check SQL migrations are transactional
         run: python scripts/check_sql_transactions.py

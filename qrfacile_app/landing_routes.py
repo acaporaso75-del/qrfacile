@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
+from qrfacile_app.modules import switches
 from qrfacile_app.gs1 import enabled as gs1_enabled
 from qrfacile_app.ui_shell import page_public
 
@@ -53,6 +54,12 @@ def _module_chooser(link_on: bool) -> str:
         if link_on
         else _chooser_discovery("/link", "Link")
     )
+    def vertical(key, label, title, description):
+        live = switches.is_enabled(key)
+        footer = (f'<a class="btn btn-primary" href="/app/{key}">Apri {label}</a>'
+                  if live else _chooser_discovery(f"/{key}", label))
+        return _chooser_card(key, title, description, footer, active=live)
+
     cards = [
         _chooser_card("wine", "Ho una cantina",
                       "Etichette digitali del vino, senza canone annuale.",
@@ -63,14 +70,10 @@ def _module_chooser(link_on: bool) -> str:
         _chooser_card("link", "Ho un'attività",
                       "Un QR per il tuo sito, un PDF o i tuoi contatti.",
                       link_footer, active=link_on),
-        _chooser_card("menu", "Ho un ristorante", "Menu digitale aggiornabile in più lingue.",
-                      _chooser_discovery("/menu", "Menu")),
-        _chooser_card("quiz", "Quiz e formazione", "Domande e percorsi da un QR.",
-                      _chooser_discovery("/quiz", "Quiz e formazione")),
-        _chooser_card("warehouse", "Magazzino", "Schede e movimenti di prodotti e materiali.",
-                      _chooser_discovery("/warehouse", "Magazzino")),
-        _chooser_card("events", "Eventi", "Programmi, iscrizioni e votazioni.",
-                      _chooser_discovery("/events", "Eventi")),
+        vertical("menu", "Menu", "Ho un ristorante", "Menù italiano e inglese con prezzi e allergeni."),
+        vertical("quiz", "Quiz e formazione", "Quiz e formazione", "Domande e correzione senza account per gli ospiti."),
+        vertical("warehouse", "Magazzino", "Magazzino", "Schede, giacenze e movimenti privati."),
+        vertical("events", "Eventi", "Eventi", "Programmi, conferme su invito e preferenze."),
     ]
     return f"""
       <section class="moduleChooser" id="scegli" aria-labelledby="scegli-title">
@@ -159,6 +162,7 @@ def _module_chooser(link_on: bool) -> str:
 
 @router.get("/", response_class=HTMLResponse)
 def home(request: Request):
+    link_on = switches.is_enabled("link")
     actions = """
     <a class="btn" href="/pricing">Prezzi</a>
     <a class="btn" href="/login">Accedi</a>
@@ -271,14 +275,12 @@ def home(request: Request):
         """
         body = body.replace("{module_chooser}", hero + "{module_chooser}")
 
-    # QRFacile Link is not released yet: its tile shows "In arrivo".
-    chooser = _module_chooser(False)
+    chooser = _module_chooser(link_on)
     if gs1_enabled(request):
         chooser = chooser.replace('<h1 id="scegli-title">Cosa vuoi fare con il tuo QR?</h1>',
                                   '<h2 id="scegli-title">Cosa vuoi fare con il tuo QR?</h2>')
         chooser = chooser.replace(".chooserHeading h1", ".chooserHeading h2")
     body = body.replace("{module_chooser}", chooser)
-
     from qrfacile_app.marketing_beta import active, hero as marketing_hero
     if active():
         body = marketing_hero() + body.replace("<h1 ", "<h2 ").replace("</h1>", "</h2>")
@@ -394,7 +396,7 @@ def wine_home(request: Request):
           <div class="moduleEyebrow">Piani QRFACILE Wine</div>
           <h2>Paghi i QR quando ti servono, senza canone annuale.</h2>
           <p>
-            Acquisti crediti utilizzabili entro 12 mesi. Nessun abbonamento obbligatorio,
+            Acquisti crediti Wine senza scadenza. Nessun abbonamento obbligatorio,
             nessun rinnovo automatico: ogni QR creato resta online e modificabile per
             i 10 o 25 anni scelti, anche senza altri acquisti.
             Lo stesso QR può essere stampato su tutte le bottiglie della medesima referenza;
@@ -417,7 +419,7 @@ def wine_home(request: Request):
           </div>
           <div class="winePlan">
             <b>Pacchetti crediti</b>
-            <span>Crediti validi 12 mesi per creare nuovi QR; nessun canone sui QR già creati.</span>
+            <span>Crediti senza scadenza per creare nuovi QR; nessun canone sui QR già creati.</span>
           </div>
         </div>
 
@@ -743,8 +745,40 @@ def wine_home(request: Request):
     ))
 
 
+def _link_home_active() -> HTMLResponse:
+    """/link once the QRFacile Link module is switched on."""
+    body = """
+    <section class="card" style="max-width:980px;margin:0 auto">
+      <p class="pill" style="display:inline-block">Attivo</p>
+      <h1 class="h1">QRFacile Link</h1>
+      <p class="p" style="font-size:18px">Un QR che apre quello che vuoi tu: un sito, un PDF o una
+      piccola pagina con i tuoi contatti. Cambi il contenuto quando vuoi, il QR stampato resta lo stesso.</p>
+      <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));margin-top:18px">
+        <div class="note"><b>Link</b><br>Sito, prenotazioni, Instagram, recensioni.</div>
+        <div class="note"><b>PDF</b><br>Menu, listino, catalogo, istruzioni.</div>
+        <div class="note"><b>Mini-pagina</b><br>Logo, testo e pulsanti: chiama, WhatsApp, mappa.</div>
+      </div>
+      <p class="p" style="margin-top:18px">I primi <b>3 QR sono gratuiti</b>. Poi <b>QR Link 10: € 29 IVA inclusa</b>,
+      10 QR in più, senza abbonamento. Statistiche delle scansioni facoltative e senza dati personali.</p>
+      <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:12px">
+        <a class="btn btn-primary" href="/register-business">Crea il tuo account gratuito</a>
+        <a class="btn" href="/login">Accedi</a>
+        <a class="btn" href="/pricing">Prezzi</a>
+      </div>
+    </section>
+    """
+    return HTMLResponse(page_public(
+        title="QRFACILE Link",
+        subtitle="Link",
+        body_html=body,
+        actions_html='<a class="btn" href="/login">Accedi</a> <a class="btn btn-primary" href="/register-business">Registrati</a>',
+    ))
+
+
 @router.get("/link", response_class=HTMLResponse)
 def link_home(request: Request):
+    if switches.is_enabled("link"):
+        return _link_home_active()
     actions = """
     <a class="btn" href="/#moduli">Torna ai moduli</a>
     <a class="btn" href="/login">Accedi</a>
@@ -1218,6 +1252,8 @@ def _coming_soon_module_page(
 
 @router.get("/menu", response_class=HTMLResponse)
 def menu_home(request: Request):
+    if switches.is_enabled("menu"):
+        return RedirectResponse("/app/menu", status_code=303)
     return _coming_soon_module_page(
         title="QRFACILE Menu",
         subtitle="Menu",
@@ -1244,6 +1280,8 @@ def menu_home(request: Request):
 
 @router.get("/quiz", response_class=HTMLResponse)
 def quiz_home(request: Request):
+    if switches.is_enabled("quiz"):
+        return RedirectResponse("/app/quiz", status_code=303)
     return _coming_soon_module_page(
         title="QRFACILE Quiz",
         subtitle="Quiz",
@@ -1270,6 +1308,8 @@ def quiz_home(request: Request):
 
 @router.get("/warehouse", response_class=HTMLResponse)
 def warehouse_home(request: Request):
+    if switches.is_enabled("warehouse"):
+        return RedirectResponse("/app/warehouse", status_code=303)
     return _coming_soon_module_page(
         title="QRFACILE Magazzino",
         subtitle="Magazzino",
@@ -1296,6 +1336,8 @@ def warehouse_home(request: Request):
 
 @router.get("/events", response_class=HTMLResponse)
 def events_home(request: Request):
+    if switches.is_enabled("events"):
+        return RedirectResponse("/app/events", status_code=303)
     return _coming_soon_module_page(
         title="QRFACILE Eventi",
         subtitle="Eventi",
