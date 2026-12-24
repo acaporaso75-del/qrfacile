@@ -279,6 +279,10 @@ def home(request: Request):
         chooser = chooser.replace(".chooserHeading h1", ".chooserHeading h2")
     body = body.replace("{module_chooser}", chooser)
 
+    from qrfacile_app.marketing_beta import active, hero as marketing_hero
+    if active():
+        body = marketing_hero() + body.replace("<h1 ", "<h2 ").replace("</h1>", "</h2>")
+
     return HTMLResponse(page_public(
         title="QRFACILE · Piattaforma QR modulare",
         subtitle="Home",

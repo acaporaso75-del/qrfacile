@@ -3,6 +3,7 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
+from qrfacile_app.marketing_beta import enabled as marketing_enabled
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
@@ -202,6 +203,16 @@ def start(request: Request, msg: str = "", err: str = ""):
         "Crediti wine",
         int(balances.get("wine", 0)),
     ))
+
+    if marketing_enabled():
+        tiles.append(_tile(
+            "marketing",
+            "QRFacile Marketing",
+            "Crea pagine promozionali con buoni digitali, WhatsApp e social. Programma le campagne e consulta le aperture.",
+            "📣",
+            "Beta gratuita",
+            "Gestisci campagne",
+        ))
 
     tiles.append(_tile(
         "qr_link",
@@ -509,6 +520,9 @@ def select_mode(request: Request, mode: str = Form(...)):
 
     if mode == "new_wine":
         return RedirectResponse("/app/new-wine", status_code=303)
+
+    if mode == "marketing" and marketing_enabled():
+        return RedirectResponse("/app/marketing", status_code=303)
 
     if mode == "qr_link":
         return RedirectResponse("/app/new-external", status_code=303)
