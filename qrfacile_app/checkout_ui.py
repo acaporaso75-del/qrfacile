@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from fastapi import Request
 
 from qrfacile_app.csrf_core import csrf_input
@@ -38,6 +40,19 @@ def paypal_checkout_form(
         i QR creati restano attivi per la durata scelta.
         Lo stesso QR è utilizzabile sulle bottiglie della medesima referenza; vino, annata o lotto differenti richiedono un nuovo QR.
         Per estero o regimi speciali: <a href="/support" style="text-decoration:underline !important;text-underline-offset:.15em">richiedi preventivo</a>.</label>'''
+    if pack == "generic_10" and os.getenv("PAYPAL_MODE", "").strip().lower() == "live":
+        quote = italian_price_breakdown(product["amount_cents"])
+        fiscal_html = f'''<p>QR Link 10 · 10 crediti Link per imprese italiane.
+        Totale {euro(quote["gross_cents"])} IVA inclusa, di cui IVA {euro(quote["vat_cents"])}.
+        Acquisto singolo senza rinnovo automatico.</p>
+        <p>Consulta le <a href="/terms">condizioni</a> e
+        <a href="/privacy">l’informativa privacy</a>. Prima di acquistare
+        <a href="/app/link">apri Link e verifica le condizioni del modulo</a>.</p>
+        <label><input type="checkbox" name="fiscal_confirmation" value="IT_ORDINARY" required>
+        Acquisto per la mia impresa con sede fiscale in Italia in regime IVA ordinario.
+        Accetto il prezzo totale e le condizioni di acquisto.</label>'''
+        if not disabled:
+            label = "Ordine con obbligo di pagare · " + euro(quote["gross_cents"])
     return f"""
     <form method="post" action="/paypal/start" data-paypal-checkout{style_attr}>
       {csrf_input(request)}

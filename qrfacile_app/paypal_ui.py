@@ -28,6 +28,7 @@ from qrfacile_app.services.billing_profile import (
     normalize_billing_profile,
 )
 from qrfacile_app.services.vat import link_quote
+from qrfacile_app.legal_core import LINK_LEGAL_DOCUMENTS, has_link_acceptance
 from qrfacile_app.pricing_config import LINK_PACK_KEY
 from qrfacile_app.services.invoice_handoff import handoff_after_payment
 
@@ -563,6 +564,25 @@ async def paypal_webhook(request: Request):
     return response
 
 
+def _live_checkout_gate(cur, pack, uid):
+    """Use current switches in this transaction instead of the UI cache."""
+    if not PAYPAL_WEBHOOK_ID or pack not in ("start", "pro", "plus", LINK_PACK_KEY):
+        raise HTTPException(403, "Acquisto Live non disponibile")
+    if pack == LINK_PACK_KEY:
+        cur.execute("""SELECT count(*) AS n FROM module_switches
+                       WHERE key IN ('link','link_sales_it') AND enabled""")
+        if cur.fetchone()["n"] != 2:
+            raise HTTPException(403, "Vendite Link non attive")
+        if not has_link_acceptance(cur, uid):
+            raise HTTPException(403, "Apri QRFacile Link e accetta le condizioni prima di acquistare")
+
+
+def _check_payment_environment(order):
+    source = order.get("payment_environment")
+    if source != PAYPAL_MODE and not (PAYPAL_MODE == "sandbox" and source in (None, "unknown")):
+        raise HTTPException(409, "Ambiente del pagamento diverso da quello corrente")
+
+
 @router.post("/paypal/start")
 def paypal_start(
     request: Request,
@@ -597,6 +617,10 @@ def paypal_start(
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
 
+            if PAYPAL_MODE == "live":
+                if base != "https://www.qrfacile.it":
+                    raise HTTPException(503, "Indirizzo di ritorno PayPal Live non configurato")
+                _live_checkout_gate(cur, pack, uid)
             winery_id = _billing_winery_id(cur, user)
 
             # Studio: crediti caricati sullo studio
@@ -627,7 +651,7 @@ def paypal_start(
                 "wine_credits": data["wine_credits"], "generic_credits": data["generic_credits"],
             }
             total_cents = int(data['amount_cents'])
-            if pack == LINK_PACK_KEY and is_enabled("link_sales_it"):
+            if pack == LINK_PACK_KEY and (PAYPAL_MODE == "live" or is_enabled("link_sales_it")):
                 stored = load_billing_profile(cur, uid)
                 if not stored and role == "winery":
                     # One account, one fiscal identity: reuse the winery's profile.
@@ -643,6 +667,12 @@ def paypal_start(
                         + quote_plus("Prima dell'acquisto completa i dati per la fattura."),
                         status_code=303,
                     )
+                if PAYPAL_MODE == "live" and customer["country"] != "IT":
+                    raise HTTPException(403, "Vendita online disponibile solo in Italia")
+                if PAYPAL_MODE == "live" and (
+                    customer["customer_type"] != "company" or fiscal_confirmation != "IT_ORDINARY"
+                ):
+                    raise HTTPException(422, "Vendita Link riservata a imprese italiane in regime ordinario")
                 customer["vies_valid"] = stored.get("vies_valid")
                 try:
                     quote = link_quote(
@@ -663,6 +693,9 @@ def paypal_start(
                     **quote,
                     "customer": customer,
                 }
+                if PAYPAL_MODE == "live":
+                    snapshot["fiscal_confirmation"] = fiscal_confirmation
+                    snapshot["legal_versions"] = dict(LINK_LEGAL_DOCUMENTS)
                 total_cents = int(snapshot["gross_cents"])
             if data.get('kind') == 'qr_pack':
                 if fiscal_confirmation != 'IT_ORDINARY':
@@ -794,7 +827,7 @@ def _cancel_signature(request: Request, order_id: int) -> str:
 
 @router.get("/paypal/cancel")
 def paypal_cancel(request: Request, order_id: int, signature: str):
-    user = require_any_role(request, ("winery", "studio", "admin"))
+    user = require_any_role(request, ("winery", "studio", "admin", "business"))
     if not hmac.compare_digest(_cancel_signature(request, order_id), signature):
         raise HTTPException(403, "Conferma di annullamento non valida")
     with pg() as conn:
@@ -818,7 +851,7 @@ def paypal_return(
     order_id è il nostro id interno passato nella return_url.
     """
 
-    user = require_any_role(request, ("winery", "studio", "admin"))
+    user = require_any_role(request, ("winery", "studio", "admin", "business"))
 
     uid = int(user["id"])
 
@@ -876,8 +909,7 @@ def paypal_return(
                     status_code=303,
                 )
 
-            if order.get('payment_environment') not in (None, 'unknown', PAYPAL_MODE):
-                raise HTTPException(409, 'Ambiente del pagamento diverso da quello corrente')
+            _check_payment_environment(order)
             if order["status"] != "pending":
                 raise HTTPException(409, "Ordine non più pagabile")
             load_order_product(order)
