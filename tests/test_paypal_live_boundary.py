@@ -34,6 +34,7 @@ def test_stop_before_provider(monkeypatch, role, enabled, accepted):
 
     monkeypatch.setattr(_LinkCursor, "fetchone", read)
     req = _request("/paypal/start", "POST")
+    req.scope["headers"][0] = (b"host", b"qrfacile.it")
     req.app.state.app_base_url = "https://www.qrfacile.it"
     with pytest.raises(HTTPException) as exc:
         pp.paypal_start(req, "generic_10", billing_winery_id=0, csrf_token=pp.csrf_token_for_request(req))
@@ -100,6 +101,7 @@ def test_link_italy_pilot(monkeypatch, kind, confirmation):
     monkeypatch.setattr(pp, "_paypal_post", simulate)
     monkeypatch.setattr(_LinkCursor, "fetchone", read)
     req = _request("/paypal/start", "POST")
+    req.scope["headers"][0] = (b"host", b"qrfacile.it")
     req.app.state.app_base_url = "https://www.qrfacile.it"
 
     def start():
@@ -111,7 +113,27 @@ def test_link_italy_pilot(monkeypatch, kind, confirmation):
         assert exc.value.status_code == 422 and not state["posts"]
     else:
         assert start().headers["location"].startswith("https://www.paypal.com/")
+        ctx = state["posts"][0]["json"]["application_context"]
+        for key in ("return", "cancel"):
+            assert ctx[key + "_url"].startswith("https://qrfacile.it/paypal/" + key + "?")
         frozen = json.loads(next(v[5] for sql, v in state["queries"] if sql.startswith("INSERT INTO orders")))
         assert frozen["category"] == "it" and frozen["gross_cents"] == 2900
         assert frozen["fiscal_confirmation"] == "IT_ORDINARY"
         assert frozen["legal_versions"] == pp.LINK_LEGAL_DOCUMENTS
+
+
+@pytest.mark.parametrize("host", ["qrfacile.it", "WWW.QRFACILE.IT", "qrfacile.it:443"])
+def test_callback_keeps_login_host(host):
+    req = _request()
+    req.scope["headers"] = [(b"host", host.encode()), (b"x-forwarded-host", b"example.invalid")]
+    assert pp._live_return_origin(req, "https://www.qrfacile.it") == "https://" + host.lower().split(":")[0]
+
+
+@pytest.mark.parametrize("hosts", [[], ["qrfacile.it", "www.qrfacile.it"], ["qrfacile.it:80"],
+                                   ["example.invalid"], ["qrfacile.it.example.invalid"], ["localhost"]])
+def test_callback_rejects_unexpected_host(hosts):
+    req = _request()
+    req.scope["headers"] = [(b"host", host.encode()) for host in hosts]
+    with pytest.raises(HTTPException) as exc:
+        pp._live_return_origin(req, "https://qrfacile.it")
+    assert exc.value.status_code == 400

@@ -564,6 +564,18 @@ async def paypal_webhook(request: Request):
     return response
 
 
+def _live_return_origin(request, configured):
+    # Login cookies are host-only. Never reflect an arbitrary Host or forwarded header.
+    origins = {"qrfacile.it": "https://qrfacile.it", "www.qrfacile.it": "https://www.qrfacile.it"}
+    if configured not in origins.values():
+        raise HTTPException(503, "Indirizzo di ritorno PayPal Live non configurato")
+    hosts = request.headers.getlist("host")
+    host = hosts[0].lower().removesuffix(":443") if len(hosts) == 1 else ""
+    if host not in origins:
+        raise HTTPException(400, "Dominio di pagamento non valido")
+    return origins[host]
+
+
 def _live_checkout_gate(cur, pack, uid):
     """Use current switches in this transaction instead of the UI cache."""
     if not PAYPAL_WEBHOOK_ID or pack not in ("start", "pro", "plus", LINK_PACK_KEY):
@@ -618,8 +630,7 @@ def paypal_start(
         with conn.cursor(row_factory=dict_row) as cur:
 
             if PAYPAL_MODE == "live":
-                if base != "https://www.qrfacile.it":
-                    raise HTTPException(503, "Indirizzo di ritorno PayPal Live non configurato")
+                base = _live_return_origin(request, base)
                 _live_checkout_gate(cur, pack, uid)
             winery_id = _billing_winery_id(cur, user)
 
