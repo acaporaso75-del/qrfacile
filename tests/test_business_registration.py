@@ -153,6 +153,8 @@ def test_business_billing_page_offers_only_link_pack(monkeypatch):
                        "server": ("www.qrfacile.it", 443), "client": ("t", 1),
                        "app": SimpleNamespace(state=SimpleNamespace(app_base_url="https://www.qrfacile.it"))})
     html = billing_ui.billing(request).body.decode()
+    assert 'class="billingTableWrap" role="region" aria-label="Movimenti dei crediti" tabindex="0"' in html
+    assert ".billingTableWrap:focus-visible" in html
     assert 'value="generic_10"' in html
     for wine_pack in ("annual_start", "annual_pro", "start", "pro"):
         assert f'value="{wine_pack}"' not in html

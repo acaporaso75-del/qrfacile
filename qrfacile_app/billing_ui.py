@@ -495,7 +495,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
             <div class="p">Ultimi 100 movimenti credito collegati al tuo account.</div>
           </div>
         </div>
-        <div class="billingTableWrap">
+        <div class="billingTableWrap" role="region" aria-label="Movimenti dei crediti" tabindex="0">
           <table>
             <thead>
               <tr>
@@ -566,6 +566,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
         .billingHistoryCard {{ margin-top:18px; padding:22px; }}
         .billingHistoryHead {{ display:flex; justify-content:space-between; gap:16px; align-items:flex-start; margin-bottom:16px; }}
         .billingTableWrap {{ overflow:auto; border:1px solid rgba(2,8,23,.07); border-radius:20px; }}
+        .billingTableWrap:focus-visible {{ outline:3px solid #075c5b; outline-offset:3px; }}
         .billingTableWrap table {{ width:100%; border-collapse:collapse; min-width:760px; background:#fff; }}
         .billingTableWrap th, .billingTableWrap td {{ padding:12px 13px; border-bottom:1px solid rgba(2,8,23,.07); text-align:left; font-size:13px; }}
         .billingTableWrap th {{ color:#64748b; font-size:11px; font-weight:950; text-transform:uppercase; letter-spacing:.06em; background:rgba(248,250,252,.88); }}
