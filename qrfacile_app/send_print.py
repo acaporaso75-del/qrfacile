@@ -33,7 +33,7 @@ def _sanitize(s: str) -> str:
 
 def _qr_url(request: Request, slug: str) -> str:
     base = request.app.state.app_base_url
-    return f"{base}/r/{slug}"
+    return f"{base}/e/{slug}"
 
 
 def _qr_png(url: str) -> bytes:

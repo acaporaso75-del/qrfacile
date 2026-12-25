@@ -13,6 +13,8 @@ from qrfacile_app.ui_layout import pill
 from qrfacile_app.modules import switches
 from qrfacile_app.modules.account import modules_for, remember_module
 
+from qrfacile_app.start_examples import CSS as EXAMPLE_CSS, example
+
 router = APIRouter()
 
 VERTICALS = (
@@ -132,7 +134,7 @@ def _tile(
     cursor = "not-allowed" if disabled else "pointer"
     opacity = ".74" if disabled else "1"
 
-    return f"""
+    tile = f"""
     <button class="card start-tile" {button_attrs} type="{button_type}" style="
       text-align:left;
       cursor:{cursor};
@@ -175,6 +177,8 @@ def _tile(
       </div>
     </button>
     """
+    demo = "" if disabled else example(mode, title)
+    return f'<div class="qr-choice">{tile}{demo}</div>' if demo else tile
 
 
 @router.get("/app/start", response_class=HTMLResponse)
@@ -384,6 +388,7 @@ def start(request: Request, msg: str = "", err: str = ""):
       </div>
 
       <style>
+        {EXAMPLE_CSS}
         .start-summary, .start-balances {{
           display:flex;
           flex-wrap:wrap;

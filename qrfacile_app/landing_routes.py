@@ -1,3 +1,5 @@
+import os
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -282,7 +284,23 @@ def home(request: Request):
         chooser = chooser.replace(".chooserHeading h1", ".chooserHeading h2")
     body = body.replace("{module_chooser}", chooser)
     from qrfacile_app.marketing_beta import active, hero as marketing_hero
-    if active():
+    gallery_flag = {
+        "staging": "QRFACILE_SHOWCASE",
+        "production": "QRFACILE_PUBLIC_SHOWCASE",
+    }.get(os.getenv("APP_ENV"))
+    if gallery_flag and os.getenv(gallery_flag) == "1":
+        from qrfacile_app.business_card_ui import available
+        from qrfacile_app.marketing_beta import enabled, deadline
+        from qrfacile_app.showcase import gallery
+
+        if link_on and available("winery") and enabled() and all(
+            switches.is_enabled(k) for k in ("menu", "events", "quiz", "warehouse")
+        ):
+            preview = gallery(request.query_params.get("modulo", "wine"), deadline() if active() else "")
+            body = preview + body.replace(chooser, "").replace("<h1 ", "<h2 ").replace("</h1>", "</h2>")
+        elif active():
+            body = marketing_hero() + body.replace("<h1 ", "<h2 ").replace("</h1>", "</h2>")
+    elif active():
         body = marketing_hero() + body.replace("<h1 ", "<h2 ").replace("</h1>", "</h2>")
 
     return HTMLResponse(page_public(
