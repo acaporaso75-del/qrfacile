@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import os
 import secrets
-import smtplib
 import time
-from email.message import EmailMessage
 from urllib.parse import quote_plus
 
+from qrfacile_app.pricing_config import QR_PACKS, HISTORICAL_QR_PACKS, wine_pack_label
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -15,6 +13,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
+from qrfacile_app.services.transactional_email import send_text_email
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
 router = APIRouter()
@@ -41,23 +40,6 @@ def _clean_email(email: str) -> str:
     return "".join((email or "").split()).strip().lower()
 
 
-def _smtp_cfg():
-    host = (os.getenv("SMTP_HOST", "") or "").strip()
-    port = int((os.getenv("SMTP_PORT", "465") or "465").strip())
-    user = (os.getenv("SMTP_USER", "") or "").strip()
-    pwd = (os.getenv("SMTP_PASS", "") or "").strip()
-    from_email = (
-        (os.getenv("SMTP_FROM", "") or "").strip()
-        or (os.getenv("FROM_EMAIL", "") or "").strip()
-        or user
-    )
-
-    if not host or not user or not pwd or not from_email:
-        return None
-
-    return host, port, user, pwd, from_email
-
-
 def _send_winery_invite_email(
     *,
     to_email: str,
@@ -71,12 +53,6 @@ def _send_winery_invite_email(
     Non deve mai bloccare il flusso: se fallisce, l'invito resta creato
     e il link è copiabile dalla pagina Studio.
     """
-    cfg = _smtp_cfg()
-    if not cfg:
-        return False, "SMTP non configurato"
-
-    host, port, user, pwd, from_email = cfg
-
     subject = "Invito QRFACILE per gestire i QR delle etichette vino"
 
     pack_text = ""
@@ -104,26 +80,7 @@ QRFACILE
 Il QR del vino, fatto semplice.
 """
 
-    msg = EmailMessage()
-    msg["From"] = from_email
-    msg["To"] = to_email
-    msg["Subject"] = subject
-    msg.set_content(body)
-
-    try:
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=25) as s:
-                s.login(user, pwd)
-                s.send_message(msg)
-        else:
-            with smtplib.SMTP(host, port, timeout=25) as s:
-                s.starttls()
-                s.login(user, pwd)
-                s.send_message(msg)
-
-        return True, ""
-    except Exception as e:
-        return False, str(e)
+    return send_text_email(to_email=to_email, subject=subject, body=body)
 
 
 def _thumb_for_winery(cur, winery_id: int) -> str:
@@ -157,21 +114,7 @@ def _studio_can_access_winery(cur, studio_user_id: int, winery_id: int) -> dict 
 
 def _pack_label(value: str, compact: bool = False) -> str:
     value = (value or "").strip().lower()
-    if compact:
-        labels = {
-            "annual_start": "Start",
-            "annual_winery": "Cantina",
-            "annual_business": "Business",
-            "unlimited": "Legacy",
-        }
-    else:
-        labels = {
-            "annual_start": "Start · 15 unità/anno · €99 + IVA",
-            "annual_winery": "Cantina · 50 unità/anno · €179 + IVA",
-            "annual_business": "Business · 100 unità/anno · €299 + IVA",
-            "unlimited": "Non disponibile online",
-        }
-    return labels.get(value, "Da valutare" if compact else "-")
+    return wine_pack_label(value, compact) or ("Da valutare" if compact else "-")
 
 
 def _invite_status(invite: dict) -> tuple[str, str]:
@@ -357,7 +300,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
         <tr>
           <td>
             <div class="qrfInviteCopyWrap studioInviteLinkBox">
-              <input class="input qrfInviteCopyInput" readonly value="{esc(invite_url or token)}"
+              <input class="input qrfInviteCopyInput" readonly aria-label="Link di invito da copiare" value="{esc(invite_url or token)}"
                 onclick="this.focus();this.select();this.setSelectionRange(0, 99999);">
               <div class="studioInviteActions">
                 {copy_btn}
@@ -462,17 +405,15 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
 
         <form method="post" action="/studio/invite" style="margin-top:12px">
           <div class="studioInviteForm">
-            <input class="input" name="winery_email" placeholder="Email cantina (es. cantina@...)" required>
-            <select name="mode">
+            <input class="input" name="winery_email" aria-label="Email della cantina da invitare" placeholder="Email cantina (es. cantina@...)" required>
+            <select name="mode" aria-label="Permessi richiesti alla cantina">
               <option value="both">Autorizza vista + modifica</option>
               <option value="view">Solo vista</option>
             </select>
 
-            <select name="recommended_pack">
+            <select name="recommended_pack" aria-label="Pacchetto da suggerire alla cantina">
               <option value="" selected>Da valutare dopo registrazione</option>
-              <option value="annual_start">Suggerisci Start · 15 unità/anno · €99 + IVA</option>
-              <option value="annual_winery">Suggerisci Cantina · 50 unità/anno · €179 + IVA</option>
-              <option value="annual_business">Suggerisci Business · 100 unità/anno · €299 + IVA</option>
+              {''.join(f'<option value="{key}">{esc(wine_pack_label(key))}</option>' for key in QR_PACKS)}
               <option value="unlimited">Suggerisci Non disponibile online</option>
             </select>
 
@@ -605,7 +546,7 @@ def studio_invite(
     mode = (mode or "both").strip().lower()
     recommended_pack = (recommended_pack or "").strip().lower()
 
-    if recommended_pack not in ("", "annual_start", "annual_winery", "annual_business", "unlimited"):
+    if recommended_pack not in ("", *QR_PACKS, "unlimited"):
         recommended_pack = ""
 
     if "@" not in winery_email or "." not in winery_email:
@@ -635,13 +576,7 @@ def studio_invite(
     invite_path = f"/app/invite/winery/accept/{token}"
     invite_url = f"{base_url}{invite_path}" if base_url else invite_path
 
-    pack_labels = {
-        "annual_start": "Start · 15 unità/anno · €99 + IVA",
-        "annual_winery": "Cantina · 50 unità/anno · €179 + IVA",
-        "annual_business": "Business · 100 unità/anno · €299 + IVA",
-        "unlimited": "Non disponibile online",
-    }
-    recommended_label = pack_labels.get(recommended_pack, "-")
+    recommended_label = _pack_label(recommended_pack)
 
     sent, smtp_error = _send_winery_invite_email(
         to_email=winery_email,
@@ -675,7 +610,7 @@ def studio_winery_recommended_pack(
 
     recommended_pack = (recommended_pack or "").strip().lower()
 
-    if recommended_pack not in ("", "annual_start", "annual_winery", "annual_business", "unlimited"):
+    if recommended_pack not in ("", *QR_PACKS, "unlimited"):
         recommended_pack = ""
 
     with pg() as conn:
@@ -817,19 +752,16 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
         </article>
         """
 
-    pack_labels = {
-        "": "Da valutare",
-        "annual_start": "Start · 15 unità/anno · €99 + IVA",
-        "annual_winery": "Cantina · 50 unità/anno · €179 + IVA",
-        "annual_business": "Business · 100 unità/anno · €299 + IVA",
-        "unlimited": "Non disponibile online",
-    }
     current_pack = (perm.get("recommended_pack") or "").strip().lower()
-    if current_pack not in pack_labels:
+    if current_pack and not wine_pack_label(current_pack):
         current_pack = ""
 
     def _sel_pack(v: str) -> str:
         return "selected" if current_pack == v else ""
+
+    options = [(key, _sel_pack(key)) for key in QR_PACKS]
+    if current_pack in HISTORICAL_QR_PACKS:
+        options.append((current_pack, "selected"))
 
     body = f"""
     <section class="studioWineryWorkspace">
@@ -850,7 +782,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
           <div><span>Etichette assegnate</span><b>{label_total}</b></div>
           <div><span>Pubbliche</span><b>{label_public}</b></div>
           <div><span>Bozze</span><b>{label_draft}</b></div>
-          <div><span>Piano</span><b>{esc(pack_labels.get(current_pack, "Da valutare"))}</b></div>
+          <div><span>Piano</span><b>{esc(wine_pack_label(current_pack) or "Da valutare")}</b></div>
         </div>
       </div>
 
@@ -860,16 +792,14 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
             <div class="studioKicker">Piano consigliato</div>
             <div class="h2">Suggerimento commerciale</div>
           </div>
-          {pill(pack_labels.get(current_pack, "Da valutare"), "blue" if current_pack else "muted")}
+          {pill(wine_pack_label(current_pack) or "Da valutare", "blue" if current_pack else "muted")}
         </div>
 
         <form method="post" action="/studio/winery/{int(winery_id)}/recommended-pack" style="margin-top:12px">
           <div class="studioPlanForm">
-            <select name="recommended_pack">
+            <select name="recommended_pack" aria-label="Pacchetto consigliato per la cantina">
               <option value="" {_sel_pack("")}>Da valutare</option>
-              <option value="annual_start" {_sel_pack("annual_start")}>Start · 15 unità/anno · €99 + IVA</option>
-              <option value="annual_winery" {_sel_pack("annual_winery")}>Cantina · 50 unità/anno · €179 + IVA</option>
-              <option value="annual_business" {_sel_pack("annual_business")}>Business · 100 unità/anno · €299 + IVA</option>
+              {''.join(f'<option value="{key}" {selected}>{esc(wine_pack_label(key))}</option>' for key, selected in options)}
               <option value="unlimited" {_sel_pack("unlimited")}>Non disponibile online</option>
             </select>
             <button class="btn btn-primary" type="submit">Salva suggerimento</button>

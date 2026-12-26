@@ -9,7 +9,7 @@ Regola commerciale definitiva:
 - Upgrade da 10 a 25 anni = 1 credito wine aggiuntivo.
 - I crediti servono per creare nuovi QR o fare upgrade.
 - I QR già creati restano online e modificabili per la durata scelta.
-- Pacchetti annuali a rinnovo manuale; unità non usate in scadenza a 12 mesi.
+- Nuovi crediti senza scadenza, abbonamento obbligatorio o rinnovo automatico.
 - Nessuna scadenza retroattiva per i crediti storici.
 
 Importante:
@@ -35,62 +35,32 @@ QR_UPGRADE_10_TO_25_CREDIT_COST = 1
 # PACCHETTI QR VINO
 # =========================================================
 
-HISTORICAL_QR_PACKS = {
-    "start": {
-        "label": "Start",
-        "subtitle": "Per piccole cantine o prime prove operative",
-        "credit_type": "wine",
-        "qty": 20,
-        "amount_cents": 2900,
-        "highlight": False,
-        "features": [
-            "20 crediti QR vino",
-            "20 QR vino da 10 anni oppure 10 QR vino da 25 anni",
-            "Nessun abbonamento obbligatorio",
-            "Export QR pronto per tipografia",
-        ],
-    },
-    "pro": {
-        "label": "Cantina",
-        "subtitle": "Per aziende con più vini e lotti",
-        "credit_type": "wine",
-        "qty": 60,
-        "amount_cents": 7900,
-        "highlight": True,
-        "features": [
-            "60 crediti QR vino",
-            "60 QR vino da 10 anni oppure 30 QR vino da 25 anni",
-            "Ideale per cantine operative",
-            "Gestione lotti, etichette e QR",
-        ],
-    },
-    "plus": {
-        "label": "Business",
-        "subtitle": "Per produzioni importanti e molti lotti",
-        "credit_type": "wine",
-        "qty": 200,
-        "amount_cents": 19900,
-        "highlight": False,
-        "features": [
-            "200 crediti QR vino",
-            "200 QR vino da 10 anni oppure 100 QR vino da 25 anni",
-            "Costo molto competitivo per grandi produzioni",
-            "Adatto a molte referenze e lotti",
-        ],
-    },
+# Catalogo di riferimento dei crediti Wine. Gli ordini nuovi congelano le condizioni.
+QR_PACKS = {
+    key: {
+        "label": label, "subtitle": subtitle, "credit_type": "wine",
+        "qty": qty, "amount_cents": gross, "highlight": key == "pro",
+        "features": ["Nessun abbonamento obbligatorio", "Nessun rinnovo automatico"],
+    }
+    for key, label, subtitle, qty, gross in (
+        ("start", "Start", "Per piccole cantine", 20, 2900),
+        ("pro", "Cantina", "Per aziende con più vini e lotti", 60, 7900),
+        ("plus", "Business", "Per grandi produzioni", 200, 19900),
+    )
 }
 
 
-QR_PACKS = {
+HISTORICAL_QR_PACKS = {
     key: {
         "label": label, "subtitle": "Nuove etichette per la tua cantina",
         "credit_type": "wine", "qty": qty, "amount_cents": cents,
         "annual": True, "highlight": key == "annual_winery",
         "features": [
             f"{qty} unità utilizzabili entro 12 mesi",
-            "Rinnovo manuale, nessun addebito automatico",
-            "QR già creati conservati per 10 o 25 anni",
-            "Prezzi IVA esclusa",
+            "Nessun abbonamento o rinnovo automatico",
+            "QR già creati online per 10 o 25 anni, senza rinnovo",
+            "Lo stesso QR su tutte le bottiglie della referenza",
+            "Prezzo netto + IVA 22%",
         ],
     }
     for key, label, qty, cents in (
@@ -166,6 +136,27 @@ def list_qr_packs() -> list[tuple[str, dict]]:
     return list(QR_PACKS.items())
 
 
+def wine_pack_label(key: str, compact: bool = False) -> str:
+    pack = QR_PACKS.get(key)
+    if pack:
+        if compact:
+            return pack["label"]
+        return f"{pack['label']} · {pack['qty']} crediti · {euro(pack['amount_cents'])} IVA inclusa"
+    if key in HISTORICAL_QR_PACKS:
+        return HISTORICAL_QR_PACKS[key]["label"] + " (offerta annuale storica)"
+    return "Non disponibile online" if key == "unlimited" else ""
+
+
+ITALIAN_VAT_PERCENT = 22
+
+
+def italian_price_breakdown(gross: int) -> dict:
+    divisor = 100 + ITALIAN_VAT_PERCENT
+    net = (gross * 100 + divisor // 2) // divisor
+    return {"net_cents": net, "vat_cents": gross - net, "gross_cents": gross,
+            "vat_rate": str(ITALIAN_VAT_PERCENT)}
+
+
 def list_assisted_services() -> list[tuple[str, dict]]:
     return list(ASSISTED_SERVICES.items())
 
@@ -219,6 +210,9 @@ LEGACY_PACKS = {
         "generic_credits": 10,
         "desc": "10 crediti per QR link esterni/generici.",
         "kind": "generic_credits",
+        # QRFacile Link is sold to everyone, consumers included: the price is
+        # VAT included (net 23.77 + VAT 22% 5.23 in Italy).
+        "prices_include_vat": True,
     },
 
     "assistenza_continuativa": {
@@ -263,7 +257,7 @@ def _qr_pack_payload(key: str, pack: dict) -> dict:
 
     return {
         "name": pack.get("label") or key,
-        "price": euro(pack.get("amount_cents")) + (" / anno · IVA esclusa" if pack.get("annual") else ""),
+        "price": euro(pack.get("amount_cents")) + (" / pacchetto + IVA 22%" if pack.get("annual") else ""),
         "amount_cents": int(pack.get("amount_cents") or 0),
 
         "wine_credits":
@@ -322,6 +316,22 @@ def _assisted_payload(
 # PUBLIC API
 # =========================================================
 
+# Checkout versions predating commercial_snapshot. Match both the identifier and
+# the amount actually agreed. These audited conditions are independent of the sale catalogue.
+HISTORIC_ENTITLEMENTS = {
+    # (pack, EUR cents): (Wine credits, generic credits, historical plan days)
+    ("start", 7900): (20, 0, 365), ("pro", 14900): (60, 0, 365),
+    ("plus", 24900): (150, 0, 365), ("unlimited", 39900): (999999, 0, 365),
+    ("start", 2900): (20, 0, 0), ("pro", 7900): (60, 0, 0),
+    ("plus", 19900): (200, 0, 0), ("cantina", 7900): (60, 0, 0),
+    ("business", 19900): (200, 0, 0), ("generic_10", 2900): (0, 10, 0),
+    ("assistenza_start", 4900): (0, 0, 0), ("assistenza_start", 7900): (0, 0, 0),
+    ("assistenza_completa", 14900): (0, 0, 0), ("assistenza_premium", 29900): (0, 0, 0),
+    ("assistenza_continuativa", 120000): (0, 0, 0),
+    ("assisted_base", 7900): (0, 0, 0), ("assisted_winery", 14900): (0, 0, 0),
+}
+
+
 def get_purchase_pack(pack_key: str) -> dict | None:
     key = (pack_key or "").strip().lower()
 
@@ -379,3 +389,48 @@ def list_billing_packs() -> list[tuple[str, dict]]:
 
     return out
 
+
+
+# =========================================================
+# QRFACILE LINK: VAT INCLUDED, ITALY + FOREIGN CUSTOMERS
+# =========================================================
+
+LINK_PACK_KEY = "generic_10"
+
+# EU-wide yearly threshold (EUR 10,000) for B2C electronic services: under it
+# Italian VAT applies to EU consumers, over it the destination rate (OSS).
+OSS_THRESHOLD_CENTS = 1_000_000
+
+# Standard VAT rates by ISO country code. Validate with accountant before
+# enabling foreign sales: rates change (e.g. FI 25.5 from 9/2024, RO 21 from
+# 8/2025, EE 24 from 7/2025, SK 23 from 2025).
+EU_VAT_RATES: dict[str, str] = {
+    "AT": "20", "BE": "21", "BG": "20", "CY": "19", "CZ": "21", "DE": "19",
+    "DK": "25", "EE": "24", "GR": "24", "ES": "21", "FI": "25.5", "FR": "20",
+    "HR": "25", "HU": "27", "IE": "23", "IT": "22", "LT": "21", "LU": "17",
+    "LV": "21", "MT": "18", "NL": "21", "PL": "23", "PT": "23", "RO": "21",
+    "SE": "25", "SI": "22", "SK": "23",
+}
+
+# Danea Easyfatt VAT codes for foreign sales. Placeholder values: validate
+# with accountant (nature codes and wording of the invoice note).
+FOREIGN_VAT_CODES: dict[str, dict] = {
+    "eu_reverse_charge": {
+        "perc": 0,
+        "class": "Non imponibile",
+        "description": "N2.1 - Non soggetta art. 7-ter DPR 633/72",
+        "note": "Reverse charge - art. 196 Direttiva 2006/112/CE",
+    },
+    "extra_eu": {
+        "perc": 0,
+        "class": "Non imponibile",
+        "description": "N2.1 - Non soggetta art. 7-ter / 7-septies DPR 633/72",
+        "note": "Operazione non soggetta a IVA in Italia (art. 7-ter / 7-septies DPR 633/72)",
+    },
+    "eu_consumer_oss": {
+        "perc": 0,
+        "class": "Escluso",
+        "description": "OSS - IVA del Paese del consumatore",
+        "note": "IVA assolta nel Paese del consumatore tramite regime OSS",
+    },
+}

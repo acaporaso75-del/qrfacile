@@ -1,0 +1,68 @@
+.retro-section { scroll-margin-top: 5rem; }
+.retro-section p, .retro-section li { line-height: 1.55; }
+.retro-section li + li { margin-top: .55rem; }
+.retro-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .85rem; }
+.retro-tile { background: #f5f7f1; color: #23322a; border: 1px solid #d5dfd4; border-radius: 1rem; padding: 1rem; }
+.retro-tile h2, .retro-tile h3 { margin: 0; color: #23322a; }
+.retro-tile p { margin: .45rem 0; color: #23322a; }
+.retro-tile a { color: #184a32; text-decoration: underline; }
+.retro-price { font-size: 1.3rem; font-weight: 750; }
+.retro-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .95fr); gap: clamp(1rem, 3vw, 2.5rem); }
+.retro-controls h1 { font-size: clamp(1.7rem, 3.5vw, 2.7rem); line-height: 1.04; margin: .2em 0; }
+.retro-controls h2 { font-size: 1.15rem; }
+.retro-form { display: grid; gap: .5rem; margin: 1rem 0; }
+.retro-form label { font-weight: 700; }
+.retro-form select { min-width: 0; }
+.retro-form button { justify-self: start; margin-top: .25rem; }
+.retro-visuals { min-width: 0; }
+.retro-visuals figure { margin: 0 0 1.2rem; }
+.retro-scene { position: relative; max-width: 31rem; overflow: hidden; border-radius: 1rem; background: #27382b; }
+.retro-scene > img:first-child { width: 100%; display: block; aspect-ratio: 3 / 4; }
+.retro-scene .retro-overlay { position: absolute; width: 22%; left: 39%; top: 57%; box-shadow: 0 2px 6px #101a12; }
+.retro-flat img { display: block; width: 11rem; max-width: 65%; border: 1px solid #89998e; }
+.retro-visuals figcaption { margin-top: .45rem; }
+@media (max-width: 760px) {
+  .retro-layout { grid-template-columns: 1fr; }
+}
+
+.beverage-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1.2rem, 4vw, 4rem);
+  margin: 0 0 1.5rem;
+  padding: clamp(1.35rem, 4vw, 3.75rem);
+  background: #102921;
+  border-radius: clamp(1.15rem, 3vw, 2rem);
+  color: #f9f4e9;
+}
+.beverage-hero-copy { max-width: 46rem; justify-self: center; }
+.beverage-hero h1 {
+  margin: 0;
+  color: #fffaef;
+  font: 500 clamp(2.55rem, 6vw, 6rem)/.98 Georgia, serif;
+  letter-spacing: -.05em;
+  text-wrap: balance;
+}
+.beverage-hero p { color: #ede8d9; max-width: 56ch; line-height: 1.55; }
+.beverage-hero-actions, .beverage-hero-links, .beverage-hero-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem 1rem;
+  align-items: center;
+}
+.beverage-hero-actions { margin-top: 1.45rem; }
+.beverage-hero-actions .btn { box-shadow: none; }
+.beverage-hero-actions .btn-primary { background: #f3dfb1; color: #15291f; border-color: #f3dfb1; }
+.beverage-hero-links { margin-top: 1.1rem; }
+.beverage-hero-links a, .beverage-hero-categories a { color: #fffaef; text-decoration: underline; text-underline-offset: .2em; }
+.beverage-hero-categories { border-top: 1px solid #6c8372; padding-top: .9rem; margin-top: 1.3rem; }
+.beverage-hero-categories p { flex: 0 0 100%; max-width: none; margin: 0; }
+.beverage-hero-categories a { border: 1px solid #6c8372; padding: .3rem .65rem; border-radius: .55rem; }
+.beverage-hero .beverage-hero-media { justify-self: center; width: min(100%, 24rem); margin: 0; }
+.retro-flat-demo img { width: min(100%, 18rem); max-width: 100%; }
+@media (max-width: 760px) {
+  .beverage-hero { grid-template-columns: 1fr; }
+  .beverage-hero-copy { justify-self: start; }
+  .beverage-hero .beverage-hero-media { width: min(100%, 19rem); }
+}

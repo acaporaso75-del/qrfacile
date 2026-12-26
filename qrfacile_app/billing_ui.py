@@ -8,8 +8,8 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
-from qrfacile_app.ui_shell import page, top_actions, pill, esc
-from qrfacile_app.pricing_config import get_purchase_pack, list_billing_packs
+from qrfacile_app.ui_shell import page, top_actions, pill, esc, quote_request_link
+from qrfacile_app.pricing_config import LINK_PACK_KEY, get_purchase_pack, list_billing_packs
 
 router = APIRouter()
 
@@ -27,6 +27,7 @@ def _cleanup_old_pending_orders(cur, user_id: int):
         WHERE user_id=%s
           AND status='pending'
           AND paid_at IS NULL
+          AND paypal_capture_requested_at IS NULL
           AND created_at < %s
         """,
         (int(user_id), cutoff),
@@ -209,7 +210,7 @@ def _subscription_box(sub: dict) -> str:
 def _orders(cur, user_id: int) -> list[dict]:
     cur.execute(
         """
-        SELECT id, pack, qty, amount_cents, currency, status, created_at, paid_at
+        SELECT id, pack, commercial_snapshot, qty, amount_cents, currency, status, created_at, paid_at
         FROM orders
         WHERE user_id=%s
         ORDER BY id DESC
@@ -268,12 +269,11 @@ def _reason_label(reason: str) -> str:
 def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: str = "") -> str:
     recommended_pack = (recommended_pack or "").strip().lower()
     is_recommended = bool(recommended_pack and pack_key == recommended_pack)
-    is_default_featured = (not recommended_pack and pack_key == "annual_winery")
-    featured = " featured" if (is_recommended or is_default_featured or pack.get("highlight")) else ""
+    featured = " featured" if (is_recommended or pack.get("highlight")) else ""
 
     if is_recommended:
         badge = "<div class='billingPackBadge'>Consigliato dallo Studio</div>"
-    elif is_default_featured or pack.get("highlight"):
+    elif pack.get("highlight"):
         badge = "<div class='billingPackBadge'>Consigliato</div>"
     else:
         badge = ""
@@ -313,7 +313,7 @@ def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: st
 
 @router.get("/app/billing", response_class=HTMLResponse)
 def billing(request: Request, msg: str = "", err: str = ""):
-    user = require_any_role(request, ("winery", "studio", "admin"))
+    user = require_any_role(request, ("winery", "studio", "admin", "business"))
     role = (user.get("role") or "").lower().strip()
     uid = int(user["id"])
 
@@ -328,16 +328,21 @@ def billing(request: Request, msg: str = "", err: str = ""):
             recommended_pack = _recommended_pack_from_invite(cur, user)
             annual_allowances_html = _annual_allowances(cur, uid)
 
-    actions = (
-        pill(f"wine: {balances.get('wine', 0)}", "green") + " " +
-        pill(f"generic: {balances.get('generic', 0)}") + " " +
-        top_actions(
-            ("/app/start", "Menu"),
-            ("/app/dashboard", "Dashboard"),
-            ("/pricing", "Prezzi pubblici"),
-            ("/logout", "Logout"),
+    if role == "business":
+        actions = (
+            pill(f"QR Link disponibili: {balances.get('generic', 0)}", "green") + " " +
+            top_actions(("/app/link", "I miei QR"), ("/app/billing-profile", "Dati fattura"), ("/logout", "Logout"))
         )
-    )
+    else:
+        actions = (
+            pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green") + " " +
+            top_actions(
+                ("/app/start", "Menu"),
+                ("/app/dashboard", "Dashboard"),
+                ("/pricing", "Prezzi pubblici"),
+                ("/logout", "Logout"),
+            )
+        )
 
     subscription_html = ""
     if subscription:
@@ -360,7 +365,8 @@ def billing(request: Request, msg: str = "", err: str = ""):
         (k, v)
         for k, v in list_billing_packs()
         if not v.get("hidden_in_billing") and k not in hidden_packs
-        and (not v.get("annual") or user.get("role") == "winery")
+        and (role != "business" or k == LINK_PACK_KEY)
+        and (v.get("kind") != "qr_pack" or user.get("role") == "winery")
     ]
 
     pack_cards = "".join(_pack_card(request, k, v, recommended_pack) for k, v in visible_packs)
@@ -396,8 +402,8 @@ def billing(request: Request, msg: str = "", err: str = ""):
     order_cards = ""
     for o in orders:
         pack_key = (o.get("pack") or "-").strip().lower()
-        data = get_purchase_pack(pack_key)
-        pack_label = data.get("name") if data else pack_key
+        data = o.get("commercial_snapshot") or {}
+        pack_label = data.get("name") or pack_key
         amount = esc(_fmt_money(o.get("amount_cents"), o.get("currency") or "EUR"))
         status = esc(o.get("status") or "-")
         created = esc(_fmt_ts(int(o.get("created_at") or 0)))
@@ -426,7 +432,8 @@ def billing(request: Request, msg: str = "", err: str = ""):
           <div class="billingEyebrow">Crediti QR</div>
           <div class="h1">Billing</div>
           <div class="p">
-            Pacchetti Wine annuali a rinnovo manuale, IVA esclusa. Nessun addebito automatico. QR già creati conservati per la durata scelta.
+            Nuovi crediti Wine senza scadenza. Prezzi Wine IVA inclusa. Nessun abbonamento obbligatorio
+            e nessun rinnovo automatico. I QR già creati restano online per la durata scelta.
           </div>
         </div>
         <div class="billingHeroCards">
@@ -444,13 +451,14 @@ def billing(request: Request, msg: str = "", err: str = ""):
       </div>
 
       <div class="billingNotice">
-        <b>Regola principale:</b> 1 credito crea un QR vino da 10 anni. 2 crediti creano un QR vino da 25 anni.
+        <b>Paghi il QR una volta:</b> 1 credito crea un QR vino da 10 anni. 2 crediti creano
+        un QR vino da 25 anni. Non serve rinnovare il pacchetto per mantenerlo online.
       </div>
 
       {subscription_html}
       {annual_allowances_html}
       {recommended_box}
-      <p>Studi e gestione multi-cantina: <a href="/support">richiedi un preventivo</a>.</p>
+      <p>Studi e gestione multi-cantina: {quote_request_link()}.</p>
 
       <div class="billingPackGrid">
         {pack_cards}
@@ -464,6 +472,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
             <div class="h2">Come funzionano i crediti</div>
             <div class="billingRules">
               <div><b>Wine credits</b><span>Servono per creare QR vino/lotti: 1 credito = QR da 10 anni, 2 crediti = QR da 25 anni.</span></div>
+              <div><b>Tutte le bottiglie della referenza</b><span>Puoi ristampare lo stesso QR sullo stesso vino, annata e lotto. Per una referenza differente devi creare un nuovo QR.</span></div>
               <div><b>Generic credits</b><span>Servono per QR link esterni o contenuti non vino.</span></div>
               <div><b>Pubblicazione</b><span>La pubblicazione può essere bloccata se mancano dati obbligatori.</span></div>
               <div><b>Pagamento</b><span>Il pagamento online carica automaticamente i crediti acquistati. I servizi assistiti non caricano crediti.</span></div>
@@ -486,7 +495,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
             <div class="p">Ultimi 100 movimenti credito collegati al tuo account.</div>
           </div>
         </div>
-        <div class="billingTableWrap">
+        <div class="billingTableWrap" role="region" aria-label="Movimenti dei crediti" tabindex="0">
           <table>
             <thead>
               <tr>
@@ -557,6 +566,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
         .billingHistoryCard {{ margin-top:18px; padding:22px; }}
         .billingHistoryHead {{ display:flex; justify-content:space-between; gap:16px; align-items:flex-start; margin-bottom:16px; }}
         .billingTableWrap {{ overflow:auto; border:1px solid rgba(2,8,23,.07); border-radius:20px; }}
+        .billingTableWrap:focus-visible {{ outline:3px solid #075c5b; outline-offset:3px; }}
         .billingTableWrap table {{ width:100%; border-collapse:collapse; min-width:760px; background:#fff; }}
         .billingTableWrap th, .billingTableWrap td {{ padding:12px 13px; border-bottom:1px solid rgba(2,8,23,.07); text-align:left; font-size:13px; }}
         .billingTableWrap th {{ color:#64748b; font-size:11px; font-weight:950; text-transform:uppercase; letter-spacing:.06em; background:rgba(248,250,252,.88); }}
@@ -598,8 +608,8 @@ def request_plan(request: Request, pack: str = Form(...)):
     if data.get("disabled") or int(data.get("amount_cents") or 0) <= 0:
         raise HTTPException(400, "Piano non acquistabile online")
 
-    if data.get('annual'):
-        raise HTTPException(400, 'Usa il checkout annuale con riepilogo IVA o richiedi un preventivo al supporto.')
+    if data.get('kind') == 'qr_pack':
+        raise HTTPException(400, 'Usa il checkout Wine con riepilogo IVA o richiedi un preventivo al supporto.')
 
     uid = int(user["id"])
 

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="216" viewBox="0 0 180 216" role="img" aria-labelledby="title">
+  <title id="title">Etichetta senza immagine</title>
+  <rect width="180" height="216" rx="14" fill="#eff6f4"/>
+  <rect x="34" y="24" width="112" height="168" rx="5" fill="#fff" stroke="#bfd8d1" stroke-width="2"/>
+  <g fill="none" stroke="#286354" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M92 75q-1-11 12-17M91 68Q74 73 70 54q19-1 21 14Z"/>
+    <circle cx="80" cy="84" r="9"/><circle cx="100" cy="84" r="9"/>
+    <circle cx="90" cy="101" r="9"/>
+    <path d="M60 136h60M72 148h36" stroke="#9abdb1"/>
+  </g>
+</svg>

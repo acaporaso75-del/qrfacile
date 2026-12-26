@@ -1,6 +1,8 @@
+from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, QR_PACKS, wine_pack_label
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+from qrfacile_app.legal_core import registration_version_label
 from qrfacile_app.ui_shell import page_public
 
 router = APIRouter()
@@ -244,7 +246,7 @@ def legal(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Note legali</div>
-        <div class="legalTitle">Note legali</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Note legali</h1>
         <div class="legalSub">
           Informazioni legali e societarie relative al servizio QRFACILE.
         </div>
@@ -341,14 +343,14 @@ def privacy(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Privacy</div>
-        <div class="legalTitle">Privacy Policy</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Privacy Policy</h1>
         <div class="legalSub">
           Informativa sul trattamento dei dati personali degli utenti della piattaforma QRFACILE.
         </div>
       </div>
 
       <div class="legalNotice">
-        """ + _updated() + """
+        Versione vigente: """ + registration_version_label("privacy") + """
       </div>
 
       <div class="legalCard">
@@ -477,6 +479,7 @@ def privacy(request: Request):
         actions_html=_actions(),
         description="Informativa privacy QRFACILE: dati trattati, finalità, basi giuridiche, conservazione e diritti degli interessati.",
         canonical_path="/privacy",
+        structured_data=[],  # The published consent revision pins the complete HTML.
     ))
 
 
@@ -486,7 +489,7 @@ def cookies(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Cookie</div>
-        <div class="legalTitle">Cookie Policy</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Cookie Policy</h1>
         <div class="legalSub">
           Informativa sull’utilizzo di cookie e strumenti tecnici nella piattaforma QRFACILE.
         </div>
@@ -574,14 +577,14 @@ def terms(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Termini</div>
-        <div class="legalTitle">Termini di servizio</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Termini di servizio</h1>
         <div class="legalSub">
           Condizioni generali di utilizzo della piattaforma QRFACILE.
         </div>
       </div>
 
       <div class="legalNotice">
-        """ + _updated() + """
+        Versione vigente: """ + registration_version_label("terms") + """
       </div>
 
       <div class="legalCard">
@@ -613,20 +616,26 @@ def terms(request: Request):
       <div class="legalCard">
         <h2>4. QR gratuiti, piani e crediti</h2>
         <p>
-          I pacchetti Wine B2B Start (15 unità, 99 €/anno), Cantina (50 unità, 179 €/anno)
-          e Business (100 unità, 299 €/anno) sono riservati a clienti professionali.
-          I prezzi sono IVA esclusa; il checkout espone imponibile, IVA e totale prima del pagamento.
+          Alla registrazione sono assegnati """ + str(FREE_WINE_CREDITS_ON_REGISTER) + """ crediti Wine gratuiti.
+          Listino Wine per clienti professionali: """ + ", ".join(wine_pack_label(key) for key in QR_PACKS) + """.
+          Il checkout espone imponibile, IVA ordinaria italiana e totale prima del pagamento.
           Per studi, multi-cantina, clienti esteri e regimi fiscali speciali è disponibile un preventivo.
         </p>
         <p>
-          Ogni acquisto attiva le proprie unità per 12 mesi dalla conferma del pagamento.
-          Il rinnovo è manuale, senza addebiti automatici. Le unità non utilizzate scadono senza riporto;
-          un nuovo acquisto non proroga quelle precedenti. Un QR da 10 anni utilizza 1 unità,
-          un QR da 25 anni ne utilizza 2. La durata decorre dalla creazione del QR.
-          Il mancato rinnovo non disattiva i QR già creati: restano disponibili e correggibili
-          per la durata scelta. I crediti acquistati prima del nuovo listino mantengono le condizioni originarie.
+          I nuovi crediti Wine non scadono. Nessun abbonamento obbligatorio e nessun rinnovo automatico.
+          Un QR da 10 anni richiede un credito, un QR da 25 anni due crediti.
+          L’estensione da 10 a 25 anni richiede un credito aggiuntivo.
+          I QR pubblicati mantengono indirizzo e durata. Gli acquisti precedenti conservano
+          le condizioni originarie e non sono soggetti a nuove scadenze.
           La durata commerciale non sostituisce la valutazione degli obblighi applicabili alla singola etichetta;
           eventuali esigenze di conservazione più lunga devono essere concordate.
+        </p>
+        <p>
+          Ogni QR identifica una singola referenza, definita almeno da vino, annata e lotto dichiarati.
+          Il medesimo QR può essere stampato senza limiti di copie sulle bottiglie appartenenti a quella
+          referenza. L’utilizzo su un vino, un’annata o un lotto differente richiede la creazione di un
+          nuovo QR e il consumo delle relative unità. Restano consentite le correzioni dei dati della
+          medesima referenza, nel rispetto degli obblighi applicabili e della tracciabilità delle modifiche.
         </p>
         <p>
           Le condizioni economiche, i limiti dei piani, il numero di QR inclusi, eventuali funzionalità premium
@@ -767,6 +776,7 @@ def terms(request: Request):
         actions_html=_actions(),
         description="Termini di servizio QRFACILE per cantine, studi grafici e operatori professionali.",
         canonical_path="/terms",
+        structured_data=[],  # The published consent revision pins the complete HTML.
     ))
 
 @router.get("/trust", response_class=HTMLResponse)
@@ -775,7 +785,7 @@ def trust(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Affidabilità</div>
-        <div class="legalTitle">Affidabilità e continuità del servizio</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Affidabilità e continuità del servizio</h1>
         <div class="legalSub">
           Informazioni operative sulle misure organizzative e tecniche adottate per proteggere
           il lavoro delle cantine e preservare nel tempo la consultabilità dei QR stampati.
@@ -884,7 +894,7 @@ def support(request: Request):
     <section class="legalWrap">
       <div class="legalHero">
         <div class="legalEyebrow">QRFACILE · Supporto</div>
-        <div class="legalTitle">Supporto e assistenza</div>
+        <h1 class="legalTitle" style="margin-bottom:0">Supporto e assistenza</h1>
         <div class="legalSub">
           Canali e modalità di supporto per cantine, studi grafici e utenti della piattaforma QRFACILE.
         </div>

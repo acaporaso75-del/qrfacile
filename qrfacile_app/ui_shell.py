@@ -47,6 +47,11 @@ def top_actions(*links: tuple[str, str]) -> str:
     return " ".join(out)
 
 
+def quote_request_link() -> str:
+    # Keep the inline link identifiable even with a previously cached app.css.
+    return '<a href="/support" style="text-decoration:underline !important;text-underline-offset:.15em">richiedi un preventivo</a>'
+
+
 def _brand_logo_html(size: int = 44) -> str:
     return f"""
       <img src="/static/qrfacile.svg" alt="QRFACILE" style="
@@ -175,21 +180,78 @@ def _role_label(role: str) -> str:
     if role == "admin":
         return "Admin"
 
+    if role == "business":
+        return "Azienda"
+
     return role or "-"
+
+
+def _credits_for_email(user_email: str) -> dict | None:
+    """Real balances for pages that did not load them; None when unavailable."""
+    if not (user_email or "").strip():
+        return None
+    try:
+        from psycopg.rows import dict_row
+
+        from qrfacile_app.db import pg
+
+        with pg() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    SELECT l.credit_type, COALESCE(SUM(l.delta),0) AS bal
+                    FROM available_credit_ledger l
+                    JOIN users u ON u.id = l.user_id
+                    WHERE lower(u.email) = lower(%s)
+                    GROUP BY l.credit_type
+                    """,
+                    (user_email.strip(),),
+                )
+                out = {"wine": 0, "generic": 0}
+                for row in cur.fetchall() or []:
+                    out[str(row.get("credit_type") or "").strip().lower()] = int(row.get("bal") or 0)
+                return out
+    except Exception:
+        return None
+
+
+def _credit_value(credits: dict | None, key: str) -> str:
+    if not credits:
+        return "—"
+    return str(int(credits.get(key, 0) or 0))
+
+
+def _link_home() -> str:
+    """QR Link entry: the module area when switched on, the beta page otherwise."""
+    from qrfacile_app.modules import switches
+
+    return "/app/link" if switches.is_enabled("link") else "/app/new-external"
 
 
 def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
     role = (role or "").lower().strip()
-    credits = credits or {"wine": 0, "generic": 0}
+    # Several pages pass None or {} instead of the balance: showing 0 made
+    # customers think their QR credits were gone. Load the real value instead.
+    if not credits:
+        credits = _credits_for_email(user_email)
 
     nav = [
         ("/app/start", "🏠", "Menu", "Area operativa"),
         ("/app/dashboard", "📋", "Dashboard", "Etichette e lotti"),
         ("/app/new-wine-master", "🍷", "Nuova etichetta", "Prodotto"),
-        ("/app/new-wine", "🍾", "Nuovo lotto", "Scala 1 wine"),
-        ("/app/new-external", "🔗", "QR Link", "3 gratis + generic"),
+        ("/app/new-wine", "🍾", "Nuovo lotto", "Usa 1 QR vino"),
+        (_link_home(), "🔗", "QR Link", "3 gratuiti"),
         ("/app/billing", "💳", "Crediti", "Pacchetti"),
     ]
+
+    if role == "business":
+        # QRFacile Link customers: no wine entries at all.
+        nav = [
+            ("/app/start", "🧭", "I miei moduli", "Scegli o attiva un modulo"),
+            ("/app/link", "🔗", "I miei QR", "Link, PDF, mini-pagine"),
+            ("/app/billing", "💳", "Crediti", "Pacchetti QR Link"),
+            ("/app/billing-profile", "🧾", "Dati di fatturazione", "Per la fattura"),
+        ]
 
     if role == "winery":
         nav.append(("/app/winery/logo", "🏷️", "Logo cantina", "Pagina pubblica"))
@@ -218,20 +280,24 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
         for (h, i, t, s) in nav
     ])
 
+    home = "/app/link" if role == "business" else "/app/start"
+    wine_credit = "" if role == "business" else f"""
+          <div class="sidebarCreditItem sidebarCreditWine">
+            <span>QR vino</span>
+            <b>{_credit_value(credits, 'wine')}</b>
+          </div>"""
+
     footer = f"""
     <div class="sidebarFooter">
       <div class="sidebarCreditBox">
-        <div class="sidebarCreditTitle">Crediti</div>
+        <div class="sidebarCreditTitle">QR disponibili</div>
 
         <div class="sidebarCredits">
-          <div class="sidebarCreditItem sidebarCreditWine">
-            <span>wine</span>
-            <b>{int(credits.get('wine', 0))}</b>
-          </div>
+          {wine_credit}
 
           <div class="sidebarCreditItem sidebarCreditGeneric">
-            <span>generic</span>
-            <b>{int(credits.get('generic', 0))}</b>
+            <span>QR link</span>
+            <b>{_credit_value(credits, 'generic')}</b>
           </div>
         </div>
       </div>
@@ -242,7 +308,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
       </div>
 
       <div class="sidebarButtons">
-        <a class="btn" href="/app/start">Menu</a>
+        <a class="btn" href="{home}">Menu</a>
         <a class="btn btn-danger-soft" href="/logout">Logout</a>
       </div>
     </div>
@@ -251,7 +317,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
     return f"""
     <aside class="sidebar">
       <div class="sidebarBrand">
-        <a href="/app/start" style="display:block;text-decoration:none">
+        <a href="{home}" style="display:block;text-decoration:none">
           <img src="/static/qrfacile-wordmark.svg" alt="QRFACILE" style="
             width:100%;
             max-width:220px;
@@ -366,6 +432,8 @@ def page_public(
     canonical_path: str = "",
     robots: str = "index,follow",
     structured_data: dict | list[dict] | None = None,
+    *,
+    wide_layout: bool = False,
 ) -> str:
     if not actions_html:
         actions_html = (
@@ -375,6 +443,7 @@ def page_public(
         )
 
     header = _public_topbar(actions_html=actions_html)
+    wrap_class = "publicWrap publicWrapWide" if wide_layout else "publicWrap"
 
     description = (
         description.strip()
@@ -396,6 +465,14 @@ def page_public(
         else ""
     )
     structured_html = ""
+    if structured_data is None and canonical_url:
+        structured_data = {
+            "@context": "https://schema.org",
+            "@type": "WebPage",
+            "url": canonical_url,
+            "name": title,
+            "description": description,
+        }
     if structured_data:
         payloads = structured_data if isinstance(structured_data, list) else [structured_data]
         structured_html = "\n".join(
@@ -429,7 +506,7 @@ def page_public(
 </head>
 <body>
 <a class="skipLink" href="#main-content">Vai al contenuto principale</a>
-<div class="publicWrap">
+<div class="{wrap_class}">
   {header}
 
   <main class="publicMain" id="main-content" tabindex="-1">

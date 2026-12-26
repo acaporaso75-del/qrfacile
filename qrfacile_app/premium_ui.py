@@ -2,12 +2,14 @@ import time
 import secrets
 from typing import Set
 
+from qrfacile_app.pricing_config import credit_cost_for_duration, QR_STANDARD_YEARS, QR_EXTENDED_YEARS
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
-from psycopg.errors import UniqueViolation
+from psycopg.errors import CheckViolation, UniqueViolation
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
+from qrfacile_app.gs1 import digital_link, enabled as gs1_enabled
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.util import new_slug
 from qrfacile_app.auth_core import (
@@ -171,19 +173,21 @@ def _studio_assignment_box(
             </span>
           </label>
           <div class="newWineWorkNested">
-            <label>Email Studio Grafico</label>
-            <input class="input" name="invite_studio_email" type="email" placeholder="studio@example.com">
+            <label for="f-invite_studio_email">Email Studio Grafico</label>
+            <input id="f-invite_studio_email" class="input" name="invite_studio_email" type="email" placeholder="studio@example.com">
           </div>
         """
 
+    # Most wineries work alone: keep the studio options folded away.
     return f"""
-    <div class="newWineSectionTitle" style="margin-top:24px">
+    <details class="newWineStudioDetails">
+    <summary class="newWineSectionTitle" style="margin-top:24px;cursor:pointer">
       <span>{int(section_no)}</span>
       <div>
-        <b>Chi lavora su questa etichetta?</b>
-        <small>{esc(context)}</small>
+        <b>Lavori con uno studio grafico? (facoltativo)</b>
+        <small>Se fai tutto tu, salta questo passaggio. {esc(context)}</small>
       </div>
-    </div>
+    </summary>
 
     <div class="newWineWorkBox">
       <label class="newWineWorkOption">
@@ -202,8 +206,8 @@ def _studio_assignment_box(
         </span>
       </label>
       <div class="newWineWorkNested">
-        <label>Studio collegato</label>
-        <select name="assigned_studio_user_id" {connected_disabled}>
+        <label for="f-assigned_studio_user_id">Studio collegato</label>
+        <select id="f-assigned_studio_user_id" name="assigned_studio_user_id" {connected_disabled}>
           {''.join(opts)}
         </select>
         <div class="note" style="margin-top:10px">
@@ -213,6 +217,7 @@ def _studio_assignment_box(
 
       {invite_html}
     </div>
+    </details>
     """
 
 
@@ -393,6 +398,7 @@ def new_wine_get(
 
     selected_winery = None
     wine_masters = []
+    trade_formats = []
     studios = []
     balances = {"wine": 0, "generic": 0}
 
@@ -421,6 +427,13 @@ def new_wine_get(
                 except Exception:
                     wine_masters = []
 
+                if gs1_enabled(request):
+                    cur.execute('''
+                        SELECT f.id, f.wine_master_id, f.volume_ml, f.gtin, m.name
+                        FROM wine_trade_formats f JOIN wines_master m ON m.id=f.wine_master_id
+                        WHERE m.winery_id=%s ORDER BY m.name, f.volume_ml
+                    ''', (int(winery_id),))
+                    trade_formats = cur.fetchall()
                 studios = _connected_studios(cur, int(winery_id))
 
             cur.execute(
@@ -449,9 +462,26 @@ def new_wine_get(
 
     selected_master_id = int(wine_master_id or 0)
     master_ids = {int(wm["id"]) for wm in (wine_masters or [])}
+    if not selected_master_id and len(master_ids) == 1:
+        # A winery with a single wine should not have to pick it from a list.
+        selected_master_id = next(iter(master_ids))
     keep_master_selection = selected_master_id in master_ids
+    format_picker = ""
+    if gs1_enabled(request) and sel_wid:
+        format_options = "".join(
+            f'<option value="{f["id"]}" data-master="{f["wine_master_id"]}" data-volume="{f["volume_ml"]}">'
+            f'{esc(f["name"])} · {f["volume_ml"]} ml{(" · " + esc(f["gtin"])) if f["gtin"] else ""}</option>'
+            for f in trade_formats
+        )
+        format_picker = f"""
+          <div>
+            <label for="wine-format">Formato salvato</label>
+            <select id="wine-format" name="trade_format_id"><option value="0">Inserimento manuale</option>{format_options}</select>
+            <p><a href="/app/wine-formats?winery_id={sel_wid}&amp;wine_master_id={selected_master_id}">Gestisci formati ed EAN</a></p>
+          </div>
+        """
     master_placeholder_selected = "" if keep_master_selection else "selected"
-    master_opts = [f"<option value='0' {master_placeholder_selected}>— Seleziona etichetta esistente —</option>"]
+    master_opts = [f"<option value='0' {master_placeholder_selected}>— Scegli il vino —</option>"]
 
     for wm in (wine_masters or []):
         mid = int(wm["id"])
@@ -473,8 +503,8 @@ def new_wine_get(
         """
     else:
         winery_field_html = f"""
-            <label>Cantina</label>
-            <select name="winery_id" required onchange="newWineReloadForWinery(this)">
+            <label for="f-winery_id">Cantina</label>
+            <select id="f-winery_id" name="winery_id" required onchange="newWineReloadForWinery(this)">
               {''.join(opts)}
             </select>
             <div class="note" style="margin-top:10px">
@@ -490,8 +520,7 @@ def new_wine_get(
         winery_hint = "La cantina è già preselezionata. Scegli una etichetta/prodotto esistente a cui collegare il lotto."
 
     actions = (
-        pill(f"wine: {balances.get('wine', 0)}", "green") + " " +
-        pill(f"generic: {balances.get('generic', 0)}") + " " +
+        pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green") + " " +
         top_actions(
             ("/app/start", "Menu"),
             ("/app/dashboard", "Dashboard"),
@@ -540,16 +569,17 @@ def new_wine_get(
           <div class="newWineEyebrow">Lotti QR</div>
           <div class="h1">{subtitle}</div>
           <div class="p">
-            Crea un lotto collegandolo a una etichetta/prodotto esistente.
-            La creazione genera il QR definitivo e scala <b>1 credito wine</b> per QR 10 anni oppure <b>2 crediti wine</b> per QR 25 anni.
+            Il lotto è la singola produzione del vino (annata e codice lotto).
+            Creandolo ottieni subito il QR definitivo: usa <b>1 dei tuoi QR vino</b>
+            (2 se scegli la durata di 25 anni).
           </div>
           {msg_html}
         </div>
 
         <div class="newWineHeroCard">
-          <div class="newWineHeroCardTitle">Crediti richiesti</div>
-          <div class="newWineCreditValue">1/2</div>
-          <div class="newWineHeroCardText">1 credito per 10 anni · 2 crediti per 25 anni</div>
+          <div class="newWineHeroCardTitle">QR vino disponibili</div>
+          <div class="newWineCreditValue">{int((balances or {}).get("wine", 0) or 0)}</div>
+          <div class="newWineHeroCardText">Questo lotto ne usa 1 (2 per la durata di 25 anni)</div>
         </div>
       </div>
 
@@ -570,14 +600,13 @@ def new_wine_get(
           </div>
 
           <div>
-            <label>Etichetta esistente</label>
-            <select name="wine_master_id">
+            <label for="wine-master-id">Vino</label>
+            <select id="wine-master-id" name="wine_master_id">
               {''.join(master_opts)}
             </select>
             <div class="note" style="margin-top:10px">
-              Se scegli un’etichetta esistente, i dati disponibili verranno copiati nel nuovo lotto. Potrai modificarli prima di salvare.
-              Se non esiste ancora, creala da
-              <a class="dashboardInlineLink" href="/app/new-wine-master">Nuova etichetta</a>.
+              I dati del vino scelto vengono copiati nel lotto. Il vino non è nell’elenco?
+              <a class="dashboardInlineLink" href="/app/new-wine-master">Aggiungilo qui</a>.
             </div>
           </div>
         </div>
@@ -586,41 +615,39 @@ def new_wine_get(
           <span>2</span>
           <div>
             <b>Dati lotto</b>
-            <small>Compila i dati principali. Potrai completare compliance e immagini dopo la creazione.</small>
+            <small>Compila i dati principali. Potrai completare i dati obbligatori e le immagini dopo la creazione.</small>
           </div>
         </div>
 
         <div class="newWineGrid3">
-          <div style="grid-column:1 / -1">
-            <label>Etichetta selezionata</label>
-            <input class="input" name="wine_name" placeholder="Scegli prima un’etichetta dall’elenco" readonly>
+          <input type="hidden" name="wine_name">
+          {format_picker}
+
+          <div>
+            <label for="f-vintage">Annata (se dichiarata in etichetta)</label>
+            <input id="f-vintage" class="input" name="vintage" placeholder="2023">
           </div>
 
           <div>
-            <label>Annata (se dichiarata in etichetta)</label>
-            <input class="input" name="vintage" placeholder="2023">
+            <label for="f-lot">Codice lotto</label>
+            <input id="f-lot" class="input" name="lot" placeholder="L001/7">
           </div>
 
           <div>
-            <label>Codice lotto</label>
-            <input class="input" name="lot" placeholder="L001/7">
+            <label for="wine-volume-ml">Volume ml</label>
+            <input class="input" id="wine-volume-ml" name="volume_ml" value="750" inputmode="numeric">
           </div>
 
           <div>
-            <label>Volume ml</label>
-            <input class="input" name="volume_ml" value="750" inputmode="numeric">
+            <label for="f-alcohol">Grado alcolico (% vol)</label>
+            <input id="f-alcohol" class="input" name="alcohol" placeholder="13.5">
           </div>
 
           <div>
-            <label>Grado alcolico (% vol)</label>
-            <input class="input" name="alcohol" placeholder="13.5">
-          </div>
-
-          <div>
-            <label>Durata QR vino</label>
-            <select name="qr_duration_years">
-              <option value="10" selected>10 anni · 1 credito wine</option>
-              <option value="25">25 anni · 2 crediti wine</option>
+            <label for="wine-qr-duration">Durata QR vino</label>
+            <select id="wine-qr-duration" name="qr_duration_years">
+              <option value="10" selected>10 anni · usa 1 QR vino</option>
+              <option value="25">25 anni · usa 2 QR vino</option>
             </select>
             <div class="note" style="margin-top:10px">
               Puoi creare un QR standard da 10 anni oppure un QR esteso da 25 anni.
@@ -638,7 +665,7 @@ def new_wine_get(
 
         <div class="note" style="margin-top:16px">
           Dopo la creazione entrerai nella scheda del lotto, dove potrai caricare immagini,
-          completare i dati obbligatori, gestire la compliance ed esportare il QR.
+          completare i dati obbligatori ed esportare il QR.
         </div>
       </form>
 
@@ -860,6 +887,23 @@ def new_wine_get(
       </style>
 
       <script>
+        const tradeFormat = document.getElementById("wine-format");
+        if (tradeFormat) {{
+          const master = document.getElementById("wine-master-id");
+          const volume = document.getElementById("wine-volume-ml");
+          function syncFormat() {{
+            for (const option of tradeFormat.options) {{
+              option.disabled = option.hidden = Boolean(option.dataset.master && option.dataset.master !== master.value);
+            }}
+            if (tradeFormat.selectedOptions[0]?.disabled) tradeFormat.value = "0";
+            const selectedVolume = tradeFormat.selectedOptions[0]?.dataset.volume;
+            volume.readOnly = Boolean(selectedVolume);
+            if (selectedVolume) volume.value = selectedVolume;
+          }}
+          master.addEventListener("change", syncFormat);
+          tradeFormat.addEventListener("change", syncFormat);
+          syncFormat();
+        }}
         function newWineReloadForWinery(selectEl) {{
           var wineryId = selectEl && selectEl.value ? selectEl.value : "0";
           if (!wineryId || wineryId === "0") return;
@@ -938,6 +982,13 @@ def _subscription_gate_for_new_wine(cur, user: dict, owner_user_id: int, winery_
 
 
 
+def _insufficient_wine_credits() -> RedirectResponse:
+    return RedirectResponse(
+        url="/app/billing?err=Crediti%20wine%20insufficienti%3A%20acquista%20un%20pacchetto",
+        status_code=303,
+    )
+
+
 @router.post("/app/new-wine")
 def new_wine_post(
     request: Request,
@@ -948,9 +999,10 @@ def new_wine_post(
     lot: str = Form(""),
     volume_ml: str = Form("750"),
     alcohol: str = Form(""),
-    qr_duration_years: int = Form(10),
+    qr_duration_years: int = Form(QR_STANDARD_YEARS),
     studio_work_mode: str = Form("self"),
     invite_studio_email: str = Form(""),
+    trade_format_id: int = Form(0),
 ):
     require_csrf_or_same_origin(request)
     user = require_any_role(request, ("winery", "studio", "admin"))
@@ -976,14 +1028,14 @@ def new_wine_post(
         vol = 750
 
     try:
-        duration_years = int(qr_duration_years or 10)
+        duration_years = int(qr_duration_years or QR_STANDARD_YEARS)
     except Exception:
-        duration_years = 10
+        duration_years = QR_STANDARD_YEARS
 
-    if duration_years not in (10, 25):
-        duration_years = 10
+    if duration_years not in (QR_STANDARD_YEARS, QR_EXTENDED_YEARS):
+        duration_years = QR_STANDARD_YEARS
 
-    credit_cost = 2 if duration_years == 25 else 1
+    credit_cost = credit_cost_for_duration(duration_years)
 
     ts = now()
     from qrfacile_app.annual_packages import anniversary
@@ -1023,7 +1075,26 @@ def new_wine_post(
                     status_code=303,
                 )
 
-            sub_ok, sub_msg = _subscription_gate_for_new_wine(
+            gs1_code = None
+            if type(trade_format_id) is int and trade_format_id:
+                if not gs1_enabled(request):
+                    raise HTTPException(422, "Formato non disponibile")
+                cur.execute('''
+                    SELECT volume_ml, gtin FROM wine_trade_formats
+                    WHERE id=%s AND wine_master_id=%s FOR SHARE
+                ''', (trade_format_id, wine_master_id))
+                trade_format = cur.fetchone()
+                if not trade_format:
+                    raise HTTPException(422, "Il formato non appartiene al vino selezionato.")
+                vol = trade_format["volume_ml"]
+                gs1_code = trade_format["gtin"]
+                if gs1_code:
+                    try:
+                        digital_link("https://qrfacile.it", gs1_code, lot)
+                    except ValueError as exc:
+                        raise HTTPException(422, str(exc)) from exc
+
+            sub_ok, _ = _subscription_gate_for_new_wine(
                 cur,
                 user,
                 owner_user_id,
@@ -1032,10 +1103,7 @@ def new_wine_post(
 
             if not sub_ok:
                 conn.rollback()
-                return RedirectResponse(
-                    url="/app/billing?err=Piano%20scaduto%3A%20rinnova%20per%20creare%20nuovi%20QR%20vino",
-                    status_code=303,
-                )
+                return _insufficient_wine_credits()
 
             cur.execute(
                 """
@@ -1049,10 +1117,7 @@ def new_wine_post(
 
             if balance_wine < credit_cost:
                 conn.rollback()
-                return RedirectResponse(
-                    url="/app/billing?err=Crediti%20wine%20insufficienti%3A%20acquista%20o%20rinnova%20un%20piano",
-                    status_code=303,
-                )
+                return _insufficient_wine_credits()
 
             slug = new_slug()
             public_path = f"/e/{slug}"
@@ -1152,16 +1217,30 @@ def new_wine_post(
                     )
                 raise
             wine_id = int(cur.fetchone()["id"])
+            if gs1_code:
+                cur.execute("""
+                    INSERT INTO wine_gs1_lots(wine_id, gtin, lot) VALUES (%s,%s,%s)
+                    ON CONFLICT (gtin, lot) DO NOTHING RETURNING wine_id
+                """, (wine_id, gs1_code, lot))
+                if not cur.fetchone():
+                    conn.rollback()
+                    raise HTTPException(409, "Esiste già un lotto con questo GTIN e codice.")
 
-            cur.execute(
-                """
-                INSERT INTO credit_ledger
-                  (user_id, credit_type, delta, reason, ref_table, ref_id, created_at)
-                VALUES
-                  (%s, 'wine', %s, 'wine_lot_create', 'qr_wines', %s, %s)
-                """,
-                (owner_user_id, -credit_cost, wine_id, ts),
-            )
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO credit_ledger
+                      (user_id, credit_type, delta, reason, ref_table, ref_id, created_at)
+                    VALUES
+                      (%s, 'wine', %s, 'wine_lot_create', 'qr_wines', %s, %s)
+                    """,
+                    (owner_user_id, -credit_cost, wine_id, ts),
+                )
+            except CheckViolation as exc:
+                if exc.diag.message_primary != "Insufficient available wine units":
+                    raise
+                conn.rollback()
+                return _insufficient_wine_credits()
 
             if (studio_work_mode or "").strip().lower() == "invite":
                 _create_studio_invite_for_context(
@@ -1297,8 +1376,7 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
         subtitle = f"Etichetta per {esc(selected_wine.get('wine_name') or '')}"
 
     actions = (
-        pill(f"wine: {balances.get('wine', 0)}", "green") + " " +
-        pill(f"generic: {balances.get('generic', 0)}") + " " +
+        pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green") + " " +
         top_actions(
             ("/app/start", "Menu"),
             ("/app/dashboard", "Dashboard"),
@@ -1355,8 +1433,8 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
           </div>
         </div>
 
-        <label>Lotto</label>
-        <select name="wine_id" required>
+        <label for="f-wine_id">Lotto</label>
+        <select id="f-wine_id" name="wine_id" required>
           {''.join(options) if options else "<option value=''>Nessun lotto disponibile</option>"}
         </select>
 
@@ -1370,16 +1448,16 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
 
         <div class="newWineGrid3">
           <div>
-            <label>Tipo etichetta</label>
-            <select name="label_type">
+            <label for="f-label_type">Tipo etichetta</label>
+            <select id="f-label_type" name="label_type">
               <option value="front">Fronte</option>
               <option value="back">Retro</option>
             </select>
           </div>
 
           <div>
-            <label>Lingua</label>
-            <select name="language">
+            <label for="f-language">Lingua</label>
+            <select id="f-language" name="language">
               <option value="it">Italiano</option>
               <option value="en">English</option>
               <option value="de">Deutsch</option>
@@ -1389,8 +1467,8 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
           </div>
 
           <div>
-            <label>Nome interno opzionale</label>
-            <input class="input" name="title_override" placeholder="es. Back export UK">
+            <label for="f-title_override">Nome interno opzionale</label>
+            <input id="f-title_override" class="input" name="title_override" placeholder="es. Back export UK">
           </div>
         </div>
 

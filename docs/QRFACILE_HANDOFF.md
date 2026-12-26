@@ -56,10 +56,19 @@ credenziali, token o segreti.
 
 - Host applicativo: `192.168.1.139`.
 - Directory: `/opt/qrfacile-staging`.
-- Servizio: `qrfacile-staging.service`, verificato `active` il 2026-08-07.
+- Servizio: `qrfacile-staging.service`, verificato `active` il 2026-11-21;
+  ultimo deploy UX v3 riuscito 2026-11-21 21:32 CET.
 - Runtime: Gunicorn con worker Uvicorn, porta `8001` in ascolto.
-- Commit distribuito: detached HEAD pulito a
-  `2f29c3c0edb58873de1b374d386d42cc89bdc961`.
+- Commit distribuito: detached HEAD a
+  `0afb234327b66ad3a91e47402c9ba26a88f0aede`.
+- Backup fresco verificato:
+  `/opt/qrfacile-backups/staging/20261121_213218_staging_10fda8c56e6a`.
+- Backup DB pre-migrazione verificato:
+  `/opt/qrfacile-backups/staging/20261121_202909_pre_ux2_a49bed3a9179`.
+- Rollback dedicato conservato:
+  `/opt/qrfacile-staging.rollback-20261121_213218-10fda8c56e6a`.
+- Readback completo:
+  `docs/STAGING_DEPLOY_READBACK_2026-11-21.md`.
 - Database: PostgreSQL su `192.168.1.143:5432`, database
   `qrfacile_staging_db`, utente `qrfacile_staging_user`.
 - Percorsi configurati e verificati in precedenza: `APP_ROOT` sotto
@@ -67,7 +76,42 @@ credenziali, token o segreti.
   correnti del file `.env` non sono riportati né copiati.
 - PayPal: staging verificato in modalità Sandbox. La CSP live espone
   `form-action 'self' https://www.sandbox.paypal.com`; un click reale da Billing
-  ha raggiunto la pagina di accesso Sandbox. Nessun pagamento completato.
+  ha raggiunto la pagina di accesso Sandbox. Un solo ordine di collaudo è
+  rimasto `pending`; nessun login PayPal, approvazione, capture o pagamento.
+- SMTP reale: messaggi Cantina e Studio ricevuti sulla casella controllata;
+  verifica email e login riusciti sullo SHA installato. Il readback DB della
+  Cantina ID 428 conferma il flag intero di verifica positivo e il timestamp
+  valorizzato. Nessun
+  account è stato marcato verificato via SQL.
+- Collaudo Fase E: PASS sui nove punti; vino 623 pubblicato in staging, pagina
+  pubblica IT/EN e export PNG/SVG/PDF verificati, credito 3 → 2.
+- Collaudo UX v2: account `qa-ux2-*` verificato via email, nuovo vino 625
+  pubblicato solo su staging, checklist primo vino, saldo 3 → 2, calcolatore
+  312 kJ / 75 kcal, preset imballaggi, IT/EN, PDF A4 e QR decodificato: PASS.
+  Evidenza: `docs/UX_REVIEW_2026-11-21_v2.md`.
+- Collaudo UX v3: account `qa-ux3-*` verificato via email, vino QA pubblicato
+  solo su staging, stato vuoto e bozza guidata coerenti, saldo 3 → 2,
+  calcolatore 312 kJ / 75 kcal, schede dati obbligatori, preset imballaggi,
+  dashboard completa dopo la pubblicazione, IT/EN, PDF A4 e QR decodificato:
+  **PASS**. Evidenza: `docs/UX_REVIEW_2026-11-21_v3.md`.
+- Deploy script: clone e checkout come proprietario del repository verificati
+  sull'host. Il remote `origin` installato è autoreferenziale e il file non
+  aveva il bit eseguibile; sono stati usati fetch URL esplicito e invocazione
+  con `bash`, senza cambiare configurazione o permessi.
+- Danea: migrazione e destinatari staging configurati. Il 2026-11-21 un account
+  `qa-danea-*` è stato verificato via email, il profilo fiscale fittizio è stato
+  salvato e un solo ordine Start ha raggiunto PayPal Sandbox con totale
+  € 120,78. Il titolare non era al PC e la prova si è fermata prima della
+  conferma: capture, email, `.DefXml`, UI Admin, idempotenza e import Easyfatt
+  restano `NOT_VERIFIED`. Evidenza:
+  `docs/DANEA_HANDOFF_ACCEPTANCE_2026-11-21.md`.
+  Stato corrente: **sospeso, pagamento Sandbox da completare con il titolare
+  al PC**; nessun pagamento reale eseguito.
+- Alert operativo staging: `QRFACILE_OPERATIONAL_ALERT_TO` configurato senza
+  esporne il valore; `.env` `0600`, backup verificato
+  `/opt/qrfacile-backups/staging/20261121_224437_pre_operational_alert_0afb234327b6`;
+  restart e health `OK`. Un singolo alert sintetico aggregato è stato inviato;
+  ricezione confermata dal titolare nella chat QRFacile il 2026-11-21: **PASS**.
 - Origin pubblico dedicato, DNS e reverse proxy staging: `NOT_VERIFIED`; il
   collaudo attuale usa `http://192.168.1.139:8001`.
 - Database privilege isolation: la revoca esplicita di `CONNECT` dall'utente

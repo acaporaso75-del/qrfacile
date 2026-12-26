@@ -1,0 +1,17 @@
+.vertical{max-width:980px;margin-inline:auto;overflow-wrap:anywhere;--accent:#116654}
+.vertical .back-modules{display:inline-block;margin:4px 0 16px;color:#0c6151;font-weight:650}
+.vertical .card{padding:clamp(16px,3vw,32px);border:1px solid #dfe9e8;border-radius:20px;box-shadow:0 6px 24px #063a3810}
+.vertical .card+.card{margin-top:20px}
+.vertical :is(input:not([type=hidden],[type=radio],[type=checkbox]),textarea,select){width:100%;min-height:44px;background:white;color:#142d34;max-width:100%;padding:10px 12px;border:1px solid #859ea2;border-radius:9px;font:inherit;box-sizing:border-box}
+.vertical label{display:block;color:#193c43;line-height:1.55;font-weight:600;margin:8px 0 4px}
+.vertical :is(input,textarea,select,summary,a,button):focus-visible{outline:3px solid #0d7669;outline-offset:3px}
+.vertical details{margin-block:10px;background:#fff;border:1px solid #dae7e3;border-radius:14px;padding:4px 16px 8px;min-width:0}
+.vertical summary{cursor:pointer;line-height:1.45;padding:12px 0;font-weight:700;color:#104338}
+.vertical details[open]>summary{color:var(--accent)}
+.vertical fieldset{margin:0;padding:16px;min-width:0;border:1px solid #d0e1dc;background:#f6faf8;border-radius:16px}
+.vertical legend{font-weight:750;color:#164b46;padding:0 8px}
+.vertical .vertical-form{display:grid;gap:12px}
+.vertical ul{list-style:none;padding:0}
+.vertical li{padding:12px 0;border-bottom:1px solid #dbe7e2;line-height:1.5}
+.vertical .btn{min-height:44px;white-space:normal;max-width:100%}
+@media(max-width:600px){.vertical .card{padding:14px}.vertical fieldset,.vertical details{padding:8px}.vertical .btn{width:100%;box-sizing:border-box}.vertical .row{flex-wrap:wrap}}

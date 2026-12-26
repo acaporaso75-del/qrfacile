@@ -1,5 +1,7 @@
 import io
 import os
+from contextlib import ExitStack
+from uuid import uuid4
 from PIL import Image, ImageOps
 
 from qrfacile_app.services.storage import get_uploads_dir
@@ -11,23 +13,29 @@ MAX_ORIGINAL_BYTES = MAX_ORIGINAL_MB * 1024 * 1024
 OPT_MAX_W = 1600
 THUMB_W = 420
 
+class LabelImageInputError(ValueError):
+    """Messaggio di validazione che la pagina può mostrare alla cantina."""
+
+
 def _safe_mkdir(path: str):
     os.makedirs(path, exist_ok=True)
 
 def _to_rgb(img: Image.Image) -> Image.Image:
     # Forza orientamento EXIF e converte a RGB per JPG
     img = ImageOps.exif_transpose(img)
-    if img.mode in ("RGBA", "P"):
-        img = img.convert("RGB")
-    if img.mode != "RGB":
-        img = img.convert("RGB")
-    return img
+    if "A" in img.getbands() or "transparency" in img.info:
+        if img.mode != "RGBA":
+            img = img.convert("RGBA")
+        background = Image.new("RGB", img.size, "white")
+        background.paste(img, mask=img)
+        return background
+    return img if img.mode == "RGB" else img.convert("RGB")
 
 def _resize_to_width(img: Image.Image, width: int) -> Image.Image:
     if img.width <= width:
         return img
     ratio = width / float(img.width)
-    h = int(img.height * ratio)
+    h = max(1, int(img.height * ratio))
     return img.resize((width, h), Image.LANCZOS)
 
 def process_label_image(upload_file, winery_id: int, label_id: int) -> dict:
@@ -38,41 +46,52 @@ def process_label_image(upload_file, winery_id: int, label_id: int) -> dict:
       - thumb.webp (piccola, veloce)
     Ritorna path relativi a /uploads.
     """
-    # Leggi bytes
-    data = upload_file.file.read()
+    size = getattr(upload_file, "size", None)
+    if size is not None and size > MAX_ORIGINAL_BYTES:
+        raise LabelImageInputError(f"File troppo grande (max {MAX_ORIGINAL_MB}MB)")
+    data = upload_file.file.read(MAX_ORIGINAL_BYTES + 1)
     if not data:
-        raise ValueError("File vuoto")
+        raise LabelImageInputError("File vuoto")
     if len(data) > MAX_ORIGINAL_BYTES:
-        raise ValueError(f"File troppo grande (max {MAX_ORIGINAL_MB}MB)")
+        raise LabelImageInputError(f"File troppo grande (max {MAX_ORIGINAL_MB}MB)")
 
-    # Apri immagine
     try:
         img = Image.open(io.BytesIO(data))
-    except Exception:
-        raise ValueError("Formato immagine non valido (usa JPG/PNG/WebP)")
+    except Exception as exc:
+        raise LabelImageInputError("Formato immagine non valido (usa JPG/PNG/WebP)") from exc
+
+    # Pillow può leggere l'intestazione anche quando i pixel sono incompleti.
+    with img:
+        try:
+            img_rgb = _to_rgb(img)
+        except (OSError, ValueError, SyntaxError) as exc:
+            raise LabelImageInputError(
+                "Immagine incompleta o danneggiata. Riprova con il file originale."
+            ) from exc
 
     uploads_dir = get_uploads_dir()
     base_rel = f"labels/{int(winery_id)}/{int(label_id)}"
     base_abs = uploads_dir / base_rel
     _safe_mkdir(base_abs)
 
-    # ORIGINAL
-    img_rgb = _to_rgb(img)
-    original_rel = f"{base_rel}/original.jpg"
-    original_abs = uploads_dir / original_rel
-    img_rgb.save(original_abs, format="JPEG", quality=92, optimize=True, progressive=True)
-
-    # OPTIMIZED
-    opt = _resize_to_width(img_rgb, OPT_MAX_W)
-    optimized_rel = f"{base_rel}/optimized.jpg"
-    optimized_abs = uploads_dir / optimized_rel
-    opt.save(optimized_abs, format="JPEG", quality=88, optimize=True, progressive=True)
-
-    # THUMB (WEBP)
-    thumb = _resize_to_width(img_rgb, THUMB_W)
-    thumb_rel = f"{base_rel}/thumb.webp"
-    thumb_abs = uploads_dir / thumb_rel
-    thumb.save(thumb_abs, format="WEBP", quality=82, method=6)
+    # Keep the published generation readable while all three new files are written.
+    version = uuid4().hex
+    original_rel = f"{base_rel}/{version}-original.jpg"
+    optimized_rel = f"{base_rel}/{version}-optimized.jpg"
+    thumb_rel = f"{base_rel}/{version}-thumb.webp"
+    with ExitStack() as cleanup:
+        for relative, image, fmt, options in (
+            (original_rel, img_rgb, "JPEG", {"quality": 92, "optimize": True, "progressive": True}),
+            (optimized_rel, _resize_to_width(img_rgb, OPT_MAX_W), "JPEG", {"quality": 88, "optimize": True, "progressive": True}),
+            (thumb_rel, _resize_to_width(img_rgb, THUMB_W), "WEBP", {"quality": 82, "method": 6}),
+        ):
+            path = uploads_dir / relative
+            with path.open("xb") as handle:
+                cleanup.callback(path.unlink, missing_ok=True)
+                image.save(handle, format=fmt, **options)
+                handle.flush()
+                os.fsync(handle.fileno())
+        cleanup.pop_all()
 
     return {
         "label_img_original": original_rel,

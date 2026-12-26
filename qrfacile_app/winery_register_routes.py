@@ -1,13 +1,14 @@
 import time
 from urllib.parse import quote_plus
 
+from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, wine_pack_label
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 from passlib.hash import pbkdf2_sha256
 
 from qrfacile_app.db import pg
-from qrfacile_app.legal_core import record_registration_acceptances
+from qrfacile_app.legal_core import REQUIRED_LEGAL_DOCUMENTS, record_registration_acceptances, registration_version_label
 from qrfacile_app.fiscal_profile import normalized_italian_fiscal_profile
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
 from qrfacile_app.services.email_verification import create_verification
@@ -72,6 +73,23 @@ def _invite_is_valid(inv: dict) -> tuple[bool, str]:
         return False, "Invito non valido (studio mancante)"
 
     return True, ""
+
+
+FISCAL_REGISTRATION_FIELDS = ("vat", "sdi", "pec", "billing_address", "city", "billing_cap", "province")
+
+
+def registration_fiscal_fields(*, name: str, billing_country: str = "IT", **fields: str) -> dict:
+    """Fiscal data is optional at sign-up and enforced again at checkout.
+
+    All fields empty: the account is created with an empty billing profile and
+    the paid checkout redirects to the settings page to complete it. Any field
+    filled: the whole profile is validated now, so stored data is coherent.
+    """
+    values = {key: (fields.get(key) or "").strip() for key in FISCAL_REGISTRATION_FIELDS}
+    country = (billing_country or "IT").strip().upper() or "IT"
+    if not any(values.values()):
+        return {"name": name.strip(), **values, "billing_country": country}
+    return normalized_italian_fiscal_profile({"name": name, **values, "billing_country": country})
 
 
 def _input(name: str, type_: str, placeholder: str, value: str = "", required: bool = False) -> str:
@@ -158,14 +176,8 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
 
                         perms_txt = ", ".join(perms) if perms else "-"
 
-                        pack_labels = {
-                            "annual_start": "Start · 15 unità/anno · €99 + IVA",
-                            "annual_winery": "Cantina · 50 unità/anno · €179 + IVA",
-                            "annual_business": "Business · 100 unità/anno · €299 + IVA",
-                            "unlimited": "Non disponibile online",
-                        }
                         recommended_pack = (inv.get("recommended_pack") or "").strip().lower()
-                        recommended_txt = pack_labels.get(recommended_pack, "")
+                        recommended_txt = wine_pack_label(recommended_pack)
 
                         recommended_html = ""
                         if recommended_txt:
@@ -227,13 +239,13 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                 Account Cantina
               </div>
 
-              <div class="h1" style="margin-top:14px;font-size:36px;letter-spacing:-.8px">
+              <h1 class="h1" style="margin:14px 0 0;font-size:36px;font-weight:inherit;letter-spacing:-.8px">
                 Registrazione Cantina
-              </div>
+              </h1>
 
               <div class="p" style="font-size:16px;margin-top:10px;line-height:1.6">
-                Crea l’account della cantina per gestire lotti, etichette digitali,
-                QR dinamici, dati fiscali ed esportazioni.
+                Bastano email, password e nome della cantina: in un minuto hai
+                3 QR vino gratuiti per provare. I dati di fatturazione servono solo per acquistare.
               </div>
             </div>
 
@@ -267,77 +279,75 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                 </div>
               </div>
 
-              <div class="grid2 register-form-grid" style="margin-top:14px">
-                <div>
-                  <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">P.IVA</label>
-                  {_input("vat", "text", "IT12345678901", "", True)}
-                </div>
-
-                <div>
-                  <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">SDI</label>
-                  {_input("sdi", "text", "XXXXXXX", "", True)}
-                </div>
-              </div>
-
-              <fieldset style="margin-top:20px;padding:16px;border:1px solid rgba(15,23,42,.14);border-radius:14px">
+              <fieldset style="margin-top:18px;padding:16px;border:1px solid rgba(15,23,42,.14);border-radius:14px">
                 <legend style="font-weight:800;padding:0 6px">Condizioni e privacy</legend>
                 <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45">
-                  <input type="checkbox" name="terms_accepted" value="yes" required style="margin-top:4px">
-                  <span>Ho letto e accetto i <a href="/terms" target="_blank" rel="noopener">Termini di servizio</a> (versione 25/10/2026).</span>
+                  <input type="checkbox" name="terms_accepted" value="{REQUIRED_LEGAL_DOCUMENTS['terms']}" required style="margin-top:4px">
+                  <span>Ho letto e accetto i <a href="/terms" target="_blank" rel="noopener" style="text-decoration:underline !important;text-underline-offset:.15em">Termini di servizio</a> (versione {registration_version_label("terms")}).</span>
                 </label>
                 <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45;margin-top:10px">
-                  <input type="checkbox" name="privacy_acknowledged" value="yes" required style="margin-top:4px">
-                  <span>Dichiaro di aver letto l’<a href="/privacy" target="_blank" rel="noopener">informativa privacy</a> (versione 25/10/2026). Non è un consenso marketing.</span>
+                  <input type="checkbox" name="privacy_acknowledged" value="{REQUIRED_LEGAL_DOCUMENTS['privacy']}" required style="margin-top:4px">
+                  <span>Dichiaro di aver letto l’<a href="/privacy" target="_blank" rel="noopener" style="text-decoration:underline !important;text-underline-offset:.15em">informativa privacy</a> (versione {registration_version_label("privacy")}). Non è un consenso marketing.</span>
                 </label>
               </fieldset>
 
+              <details class="register-fiscal" style="margin-top:16px;padding:14px 16px;border:1px dashed rgba(15,23,42,.18);border-radius:14px;background:rgba(255,255,255,.6)">
+                <summary style="cursor:pointer;font-weight:800;color:#334155">
+                  Dati di fatturazione (facoltativi ora)
+                </summary>
+                <p class="p" style="margin:8px 0 0;font-size:14px;line-height:1.5">
+                  Servono solo quando acquisti crediti: puoi inserirli adesso oppure
+                  più tardi da Impostazioni cantina. I 3 QR gratuiti non li richiedono.
+                </p>
               <div class="grid2 register-form-grid" style="margin-top:14px">
                 <div>
-                  <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">PEC opzionale</label>
+                  <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">P.IVA</label>
+                  {_input("vat", "text", "IT12345678901")}
+                </div>
+
+                <div>
+                  <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Codice SDI</label>
+                  {_input("sdi", "text", "XXXXXXX")}
+                </div>
+              </div>
+
+                <div class="grid2 register-form-grid" style="margin-top:14px">
+                <div>
+                  <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">PEC (in alternativa allo SDI)</label>
                   {_input("pec", "text", "pec@cantinapec.it")}
                 </div>
 
                 <div>
-                  <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Telefono opzionale</label>
+                  <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Telefono</label>
                   {_input("phone", "text", "+39 0824 ...")}
                 </div>
               </div>
 
-              <div class="grid2 register-form-grid" style="margin-top:14px">
-                <div>
-                  <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Referente</label>
-                  {_input("contact_name", "text", "Nome Cognome", "", True)}
-                </div>
-
-                <div>
-                  <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Cellulare referente</label>
-                  {_input("contact_phone", "text", "+39 333 ...", "", True)}
-                </div>
-              </div>
-
-              <div class="grid2 register-form-grid" style="margin-top:14px">
+                <div class="grid2 register-form-grid" style="margin-top:14px">
                 <div>
                   <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Indirizzo di fatturazione</label>
-                  {_input("billing_address", "text", "Via..., n°", "", True)}
+                  {_input("billing_address", "text", "Via..., n°")}
                 </div>
 
                 <div>
                   <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Città</label>
-                  {_input("city", "text", "Benevento", "", True)}
+                  {_input("city", "text", "Benevento")}
                 </div>
               </div>
 
-              <div class="grid2 register-form-grid" style="margin-top:14px">
+                <div class="grid2 register-form-grid" style="margin-top:14px">
                 <div>
                   <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">CAP</label>
-                  {_input("billing_cap", "text", "82100", "", True)}
+                  {_input("billing_cap", "text", "82100")}
                 </div>
 
                 <div>
                   <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Provincia</label>
-                  {_input("province", "text", "BN", "", True)}
+                  {_input("province", "text", "BN")}
                 </div>
               </div>
+              </details>
+
               <input type="hidden" name="billing_country" value="IT">
 
               <div class="register-actions" style="
@@ -476,16 +486,16 @@ def register_winery_post(
     password: str = Form(...),
     password_confirm: str = Form(...),
     name: str = Form(...),
-    vat: str = Form(...),
-    sdi: str = Form(...),
+    vat: str = Form(""),
+    sdi: str = Form(""),
     pec: str = Form(""),
     phone: str = Form(""),
-    contact_name: str = Form(...),
-    contact_phone: str = Form(...),
-    billing_address: str = Form(...),
-    city: str = Form(...),
-    billing_cap: str = Form(...),
-    province: str = Form(...),
+    contact_name: str = Form(""),
+    contact_phone: str = Form(""),
+    billing_address: str = Form(""),
+    city: str = Form(""),
+    billing_cap: str = Form(""),
+    province: str = Form(""),
     billing_country: str = Form("IT"),
     terms_accepted: str = Form(""),
     privacy_acknowledged: str = Form(""),
@@ -505,24 +515,34 @@ def register_winery_post(
     if password != (password_confirm or ""):
         return RedirectResponse("/register-winery?err=Le%20password%20non%20coincidono", status_code=303)
 
-    if terms_accepted != "yes" or privacy_acknowledged != "yes":
+    if not terms_accepted or not privacy_acknowledged:
         return RedirectResponse(
             "/register-winery?err=Devi%20accettare%20i%20Termini%20e%20confermare%20la%20Privacy",
             status_code=303,
         )
+    if (terms_accepted, privacy_acknowledged) != (REQUIRED_LEGAL_DOCUMENTS["terms"], REQUIRED_LEGAL_DOCUMENTS["privacy"]):
+        message = quote_plus("I documenti sono stati aggiornati. Rileggi le versioni indicate e conferma di nuovo.")
+        return RedirectResponse(
+            f"/register-winery?err={message}&invite={quote_plus(invite)}&next={quote_plus(next)}",
+            status_code=303,
+        )
+
+    name = (name or "").strip()
+    if not name:
+        return RedirectResponse("/register-winery?err=Indica%20il%20nome%20della%20cantina", status_code=303)
 
     try:
-        fiscal = normalized_italian_fiscal_profile({
-            "name": name,
-            "vat": vat,
-            "sdi": sdi,
-            "pec": pec,
-            "billing_address": billing_address,
-            "city": city,
-            "billing_cap": billing_cap,
-            "province": province,
-            "billing_country": billing_country,
-        })
+        fiscal = registration_fiscal_fields(
+            name=name,
+            vat=vat,
+            sdi=sdi,
+            pec=pec,
+            billing_address=billing_address,
+            city=city,
+            billing_cap=billing_cap,
+            province=province,
+            billing_country=billing_country,
+        )
     except HTTPException as exc:
         message = quote_plus(str(exc.detail))
         return RedirectResponse(f"/register-winery?err={message}", status_code=303)
@@ -596,9 +616,9 @@ def register_winery_post(
                 INSERT INTO credit_ledger
                   (user_id, credit_type, delta, reason, ref_table, ref_id, created_at)
                 VALUES
-                  (%s, 'wine', 3, 'seed', 'users', %s, %s)
+                  (%s, 'wine', %s, 'seed', 'users', %s, %s)
                 """,
-                (user_id, user_id, now()),
+                (user_id, FREE_WINE_CREDITS_ON_REGISTER, user_id, now()),
             )
 
             if inv:

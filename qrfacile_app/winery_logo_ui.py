@@ -123,8 +123,7 @@ def winery_logo_page(request: Request, msg: str = "", err: str = ""):
         """
 
     actions = (
-        pill(f"wine: {balances.get('wine', 0)}", "green") + " " +
-        pill(f"generic: {balances.get('generic', 0)}") + " " +
+        pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green") + " " +
         top_actions(
             ("/app/dashboard", "Dashboard"),
             ("/app/start", "Menu"),
@@ -178,7 +177,7 @@ def winery_logo_page(request: Request, msg: str = "", err: str = ""):
                 class="logoUploadForm">
             <div>
               <label>File logo</label>
-              <input class="input" type="file" name="logo" accept="image/png,image/jpeg,image/webp" required>
+              <input aria-label="File logo" class="input" type="file" name="logo" accept="image/png,image/jpeg,image/webp" required>
             </div>
 
             <button class="btn btn-primary" type="submit">Salva logo</button>

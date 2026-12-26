@@ -1,8 +1,6 @@
 import io
-import os
 import re
 import zipfile
-import smtplib
 from email.utils import parseaddr
 from email.message import EmailMessage
 from threading import Lock
@@ -30,6 +28,7 @@ except Exception:
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
+from qrfacile_app.services.transactional_email import send_email_message
 from qrfacile_app.ui_shell import page, top_actions, esc
 from qrfacile_app.audit import audit_log
 
@@ -209,7 +208,7 @@ def _safe_filename(s: str) -> str:
 def _wine(cur, wine_id: int):
     cur.execute("""
       SELECT qw.id AS wine_id, qw.winery_id, qw.wine_name, qw.vintage, qw.lot,
-             qi.slug, w.name AS winery_name
+             qw.alcohol, qw.volume_ml, qi.slug, w.name AS winery_name
       FROM qr_wines qw
       JOIN qr_items qi ON qi.id=qw.qr_item_id
       JOIN wineries w ON w.id=qw.winery_id
@@ -324,27 +323,12 @@ def _build_zip_bundle(url: str, base_name: str) -> bytes:
 
 
 def _smtp_send_zip(to_email: str, subject: str, body: str, zip_bytes: bytes, zip_name: str):
-    host = os.getenv("SMTP_HOST", "").strip()
-    port = int(os.getenv("SMTP_PORT", "465").strip() or "465")
-    user = os.getenv("SMTP_USER", "").strip()
-    pw = os.getenv("SMTP_PASS", "").strip()
-    from_email = (os.getenv("FROM_EMAIL", "") or user).strip()
-
-    if not host or not from_email:
-        raise HTTPException(500, "SMTP non configurato (SMTP_HOST/FROM_EMAIL)")
-    if not user or not pw:
-        raise HTTPException(500, "SMTP non configurato (SMTP_USER/SMTP_PASS)")
-
     msg = EmailMessage()
-    msg["From"] = from_email
     msg["To"] = to_email
     msg["Subject"] = subject
     msg.set_content(body)
     msg.add_attachment(zip_bytes, maintype="application", subtype="zip", filename=zip_name)
-
-    with smtplib.SMTP_SSL(host, port) as s:
-        s.login(user, pw)
-        s.send_message(msg)
+    return send_email_message(msg)
 
 
 # -------------------------
@@ -405,8 +389,8 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
           <div class="exportEyebrow">Export tipografico</div>
           <div class="h1">QR pronto per stampa</div>
           <div class="p">
-            Genera file professionali per retro-etichetta, cartone, fiera o tipografia.
-            PNG alta risoluzione, SVG vettoriale, PDF e ZIP completo.
+            Scarica il QR da stampare sull’etichetta del vino. Il QR non cambia mai:
+            puoi stamparlo anche prima di pubblicare la pagina.
           </div>
 
           <div class="exportMeta">
@@ -416,7 +400,7 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
           </div>
 
           <div class="exportUrlBox">
-            <div>URL contenuto nel QR</div>
+            <div>Indirizzo che si apre inquadrando il QR</div>
             <code>{esc(url)}</code>
           </div>
 
@@ -444,8 +428,8 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         <div class="exportStep done">
           <span>1</span>
           <div>
-            <b>Compliance</b>
-            <small>Dati completati o verificati</small>
+            <b>Dati del vino</b>
+            <small>Completati o verificati</small>
           </div>
         </div>
 
@@ -453,7 +437,7 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
           <span>2</span>
           <div>
             <b>Export</b>
-            <small>Scegli formato e preset</small>
+            <small>Scarica il PDF</small>
           </div>
         </div>
 
@@ -466,6 +450,18 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         </div>
       </div>
 
+      <div class="card exportSimple">
+        <div class="h2">Il file da dare alla tipografia</div>
+        <p class="p">Un PDF con il QR alla misura giusta per la retro-etichetta (25 mm). Mandalo alla
+        tipografia o al grafico: va bene così, non serve scegliere altro.</p>
+        <div class="exportSimpleActions">
+          <a class="btn btn-primary exportSimpleMain" href="/app/wine/{int(wine_id)}/export/file?preset=a4_pdf&name={esc(base_name)}">Scarica PDF per la tipografia</a>
+          <a class="btn" href="#invio-tipografia">Invialo per email alla tipografia</a>
+        </div>
+      </div>
+
+      <details class="exportAdvanced">
+        <summary>Opzioni avanzate per lo studio grafico (PNG, SVG, ZIP, altre misure)</summary>
       <div class="exportGrid">
         <div class="card exportPanel">
           <div class="exportPanelHead">
@@ -479,12 +475,12 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
           <form method="get" action="/app/wine/{int(wine_id)}/export" class="exportForm">
             <div>
               <label>Preset tipografico</label>
-              <select name="preset" required>{preset_options}</select>
+              <select aria-label="Preset tipografico" name="preset" required>{preset_options}</select>
             </div>
 
             <div>
               <label>Nome file</label>
-              <input class="input" name="name" value="{esc(base_name)}">
+              <input aria-label="Nome file" class="input" name="name" value="{esc(base_name)}">
             </div>
 
             <button class="btn btn-primary" type="submit">Aggiorna preview</button>
@@ -521,12 +517,13 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
           </div>
         </div>
       </div>
+      </details>
 
-      <div class="card exportPanel" style="margin-top:18px">
+      <div class="card exportPanel" id="invio-tipografia" style="margin-top:18px">
         <div class="exportPanelHead">
           <div>
             <div class="exportSmallLabel">Invio tipografia</div>
-            <div class="h2">Invia pacchetto ZIP via email</div>
+            <div class="h2">Invia i file del QR per email</div>
           </div>
           <span class="exportIcon">✉️</span>
         </div>
@@ -534,10 +531,10 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         <form action="/app/wine/{int(wine_id)}/export/send?name={esc(base_name)}" class="exportSendForm" data-package-send-form>
           <div>
             <label>Email destinatario</label>
-            <input class="input" name="to_email" type="email" required autocomplete="email" placeholder="tipografia@example.com">
+            <input aria-label="Email destinatario" class="input" name="to_email" type="email" required autocomplete="email" placeholder="tipografia@example.com">
           </div>
 
-          <button class="btn btn-primary" type="submit" data-package-send-button>Invia pacchetti</button>
+          <button class="btn btn-primary" type="submit" data-package-send-button>Invia alla tipografia</button>
         </form>
         <div class="exportHint" data-package-send-message role="status" aria-live="polite"></div>
 
@@ -547,6 +544,11 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
       </div>
 
       <style>
+        .exportSimple {{ margin-top:18px; border:2px solid #14b8a6; }}
+        .exportSimpleActions {{ display:flex; gap:12px; flex-wrap:wrap; margin-top:14px; }}
+        .exportSimpleMain {{ font-size:17px; padding:15px 20px; }}
+        .exportAdvanced {{ margin-top:18px; }}
+        .exportAdvanced > summary {{ cursor:pointer; font-weight:800; color:#334155; padding:10px 0; }}
         .exportWrap {{
           max-width:1180px;
           margin:0 auto;
@@ -1040,15 +1042,12 @@ Slug: {w.get('slug')}
 Grazie.
 """
 
-    try:
-        _smtp_send_zip(to_email, subject, body, zip_bytes, zip_name)
-    except smtplib.SMTPRecipientsRefused:
+    sent, send_error = _smtp_send_zip(to_email, subject, body, zip_bytes, zip_name)
+    if not sent:
         with _send_guard:
             _recent_sends.pop(duplicate_key, None)
-        return _send_error("Destinatario non trovato", 404)
-    except Exception:
-        with _send_guard:
-            _recent_sends.pop(duplicate_key, None)
+        if send_error == "smtp_recipient_refused":
+            return _send_error("Destinatario non trovato", 404)
         return _send_error("Invio non riuscito. Riprova.", 503)
 
     audit_log(u, "export_send_email", "wine", int(wine_id),

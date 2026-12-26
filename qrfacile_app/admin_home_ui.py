@@ -183,6 +183,10 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
     actions = top_actions(
         ("/app/start", "Menu"),
         ("/app/dashboard", "Dashboard"),
+        ("/admin/paypal-webhooks", "Eventi PayPal"),
+        ("/admin/invoices", "Fatturazione"),
+        ("/admin/modules", "Moduli"),
+        ("/admin/abuse-reports", "Segnalazioni"),
         ("/logout", "Logout"),
     )
 

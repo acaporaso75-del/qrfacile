@@ -20,7 +20,7 @@ from qrfacile_app.premium_ui import _subscription_gate_for_new_wine
 ])
 def test_annual_catalogue_and_italian_quote(pack, units, net, gross):
     product = get_purchase_pack(pack)
-    assert product["annual"] and not product["subscription"]
+    assert product["disabled"] and product["annual"] and not product["subscription"]
     assert product["wine_credits"] == units
     quote = annual_quote(pack, "IT", "IT12345678903")
     assert quote["net_cents"] == net
@@ -28,14 +28,14 @@ def test_annual_catalogue_and_italian_quote(pack, units, net, gross):
     assert quote["vat_cents"] == gross-net
     assert quote["period_months"] == 12 and quote["renewal"] == "manual"
     assert quote["vat_number"] == "12345678903"
-    assert "IVA esclusa" in product["price"]
+    assert "+ IVA 22%" in product["price"]
 
 
-def test_old_products_are_not_on_sale_but_original_entitlements_are_retained():
-    assert {key for key, _ in list_qr_packs()} == {"annual_start", "annual_winery", "annual_business"}
+def test_current_catalogue_and_original_entitlements():
+    assert {key for key, _ in list_qr_packs()} == {"start", "pro", "plus"}
     for key, units, amount in [("start",20,2900),("pro",60,7900),("plus",200,19900)]:
         product = load_order_product({"pack": key, "amount_cents": amount})
-        assert product["disabled"] and product["wine_credits"] == units
+        assert product["wine_credits"] == units
         assert product["amount_cents"] == amount and not product["annual"]
 
 
@@ -98,18 +98,41 @@ def test_valid_capture():
     assert validate_capture(_capture(), {"paypal_order_id":"PP-TEST","amount_cents":12078,"currency":"EUR"}) == "CAP-TEST"
 
 
-def test_rendered_pricing_discloses_annual_tax_and_duration_terms():
+def test_rendered_pricing_discloses_one_time_tax_and_duration_terms():
     from starlette.requests import Request
     from qrfacile_app.pricing_ui import pricing_page
     request = Request({"type":"http", "method":"GET", "path":"/pricing", "headers":[], "query_string":b""})
-    html = pricing_page(request).body.decode()
+    html = " ".join(pricing_page(request).body.decode().split())
     for key in ("annual_start", "annual_winery", "annual_business"):
-        assert f'name="pack" value="{key}"' in html
-    for key in ("start", "pro", "plus"):
         assert f'name="pack" value="{key}"' not in html
-    for text in ("120,78", "218,38", "364,78", "IVA esclusa", "senza addebiti automatici", "25 anni"):
+    for key in ("start", "pro", "plus"):
+        assert f'name="pack" value="{key}"' in html
+    for text in (
+        "23,77", "5,23", "64,75", "14,25", "163,11", "35,89",
+        "Nessun abbonamento obbligatorio", "nessun rinnovo automatico",
+        "anche senza nuovi acquisti", "/ pacchetto",
+        "Un solo QR per tutta la produzione della referenza",
+        "un lotto differente richiede un nuovo QR", "25 anni",
+    ):
         assert text in html
+    assert html.count("IVA italiana inclusa") == 3
     assert html.count('name="fiscal_confirmation"') == 3
+
+
+def test_public_offer_leads_with_no_mandatory_subscription():
+    from starlette.requests import Request
+    from qrfacile_app.landing_routes import home, wine_home
+
+    request = Request({"type":"http", "method":"GET", "path":"/", "headers":[], "query_string":b""})
+    home_html = home(request).body.decode()
+    wine_html = wine_home(request).body.decode()
+
+    assert "Etichette digitali del vino, senza canone annuale." in home_html
+    assert "Nessun abbonamento obbligatorio" in wine_html
+    assert "nessun rinnovo automatico" in wine_html
+    assert "anche senza altri acquisti" in wine_html
+    assert "tutte le bottiglie della medesima referenza" in wine_html
+    assert "un lotto differente richiede un nuovo QR" in wine_html
 
 
 def test_expired_legacy_subscription_does_not_block_available_units():
@@ -129,3 +152,14 @@ def test_all_balance_reads_use_expiry_aware_view():
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 assert not re.search(r"SUM\(delta\)[^;]*?FROM\s+credit_ledger", node.value, re.I), path
+
+
+def test_legacy_entitlements_resolve_by_original_amount():
+    for key, cents, units, days in [
+        ("plus",24900,150,365), ("plus",19900,200,0), ("unlimited",39900,999999,365),
+        ("assistenza_premium",29900,0,0), ("business",19900,200,0),
+    ]:
+        product = load_order_product({"pack":key, "amount_cents":cents})
+        assert (product["wine_credits"], product["legacy_plan_days"]) == (units,days)
+    with pytest.raises(HTTPException):
+        load_order_product({"pack":"plus", "amount_cents":1})

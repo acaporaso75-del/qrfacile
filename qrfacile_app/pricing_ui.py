@@ -4,7 +4,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
-from qrfacile_app.ui_shell import page_public, esc
+from qrfacile_app.ui_shell import page_public, esc, quote_request_link
 from qrfacile_app.pricing_config import (
     FREE_WINE_CREDITS_ON_REGISTER,
     QR_STANDARD_YEARS,
@@ -40,7 +40,7 @@ def _main_feature(pack: dict) -> str:
     return f"""
     <div class="priceFeature main">
       <span>✓</span>
-      <b>{qty} unità per nuove etichette ogni anno</b>
+      <b>{qty} crediti Wine per nuove etichette</b>
     </div>
 
     <div class="priceFeature">
@@ -110,8 +110,8 @@ def _qr_pack_card(request: Request, key: str, pack: dict) -> str:
         </div>
       </div>
 
-      <div class="priceValue">{price}<small> / anno</small></div>
-      <p>IVA esclusa · solo clienti professionali</p>
+      <div class="priceValue">{price}<small> / pacchetto</small></div>
+      <p><b>IVA italiana inclusa</b> · solo clienti professionali</p>
 
       <div class="priceFeatures">
         {_main_feature(pack)}
@@ -139,9 +139,26 @@ def _assisted_card(key: str, service: dict, icon: str) -> str:
       <div class="assistIcon">{icon}</div>
       <div class="assistTitle">{label}</div>
       <div class="assistPrice">{price}</div>
+      {f'<div class="assistTax">Prezzo del servizio</div>' if amount_cents else ''}
       <div class="assistText">{subtitle}</div>
       <a class="assistBtn" href="/register-winery">Scopri di più</a>
     </article>
+    """
+
+
+def _link_pricing_section() -> str:
+    from qrfacile_app.modules import switches
+
+    if not switches.is_enabled("link"):
+        return ""
+    return """
+      <section class="card" style="margin-top:24px">
+        <div class="pricingEyebrow">QRFacile Link · per tutte le attività</div>
+        <h2>QR per link, PDF e mini-pagine</h2>
+        <p>I primi 3 QR sono gratuiti. <b>QR Link 10: € 29 IVA inclusa</b> (10 QR in più, senza abbonamento).
+        Il contenuto si cambia quando vuoi, il QR stampato resta lo stesso.</p>
+        <p><a class="btn btn-primary" href="/register-business">Crea un account QRFacile Link</a></p>
+      </section>
     """
 
 
@@ -164,10 +181,11 @@ def pricing_page(request: Request):
 
       <section class="pricingHero">
         <div class="pricingEyebrow">Prezzi QRFACILE</div>
-        <h1>Pacchetti annuali Wine per la tua cantina</h1>
+        <h1>Il QR del vino che paghi una volta</h1>
         <p>
-          Acquisti nuove etichette per 12 mesi, con rinnovo manuale e senza addebiti automatici.
-          I QR già creati restano consultabili per la durata scelta, anche senza rinnovo.
+          Nessun abbonamento obbligatorio e nessun rinnovo automatico. Acquisti crediti
+          senza scadenza; ogni QR creato resta online e modificabile per 10 o
+          25 anni, anche senza nuovi acquisti.
         </p>
       </section>
 
@@ -199,12 +217,16 @@ def pricing_page(request: Request):
         {qr_cards}
       </section>
       <p>10 anni: 1 unità. Conservazione estesa 25 anni: 2 unità.
-      Le unità annuali non utilizzate scadono dopo 12 mesi dall'acquisto, senza proroga al rinnovo.
+      I nuovi crediti Wine non scadono.
       Restano possibili le correzioni dei dati obbligatori delle etichette esistenti.
       I crediti acquistati con le precedenti offerte conservano le condizioni originarie.</p>
+      <p><b>Un solo QR per tutta la produzione della referenza:</b> puoi stampare lo stesso QR
+      su tutte le bottiglie dello stesso vino, annata e lotto. Un vino, un’annata o un lotto
+      differente richiede un nuovo QR e il relativo credito.</p>
       <p>Studi grafici, gestione multi-cantina e grandi volumi:
-      <a href="/support">richiedi un preventivo</a>.</p>
+      {quote_request_link()}.</p>
       {paypal_checkout_script()}
+      {_link_pricing_section()}
 
       <section class="assistSection">
         <div class="assistIntro">
@@ -266,7 +288,7 @@ def pricing_page(request: Request):
       }}
 
       .pricingEyebrow {{
-        color:#0f9f8f;
+        color:#0b685f;
         font-weight:950;
         text-transform:uppercase;
         letter-spacing:.08em;
@@ -335,7 +357,7 @@ def pricing_page(request: Request):
         justify-content:center;
         padding:13px 24px;
         border-radius:14px;
-        background:linear-gradient(135deg,#0f9f8f,#0f766e);
+        background:linear-gradient(135deg,#0f766e,#0b625b);
         color:white;
         font-weight:950;
         text-decoration:none;
@@ -407,7 +429,7 @@ def pricing_page(request: Request):
         transform:translateX(-50%);
         padding:8px 18px;
         border-radius:999px;
-        background:linear-gradient(135deg,#0f9f8f,#0f766e);
+        background:linear-gradient(135deg,#0f766e,#0b625b);
         color:white;
         font-size:13px;
         font-weight:950;
@@ -423,7 +445,7 @@ def pricing_page(request: Request):
 
       .priceSubtitle {{
         margin-top:8px;
-        color:#64748b;
+        color:#475569;
         font-size:14px;
         line-height:1.4;
         font-weight:750;
@@ -467,7 +489,7 @@ def pricing_page(request: Request):
         display:flex;
         align-items:center;
         justify-content:center;
-        background:#0f9f8f;
+        background:#0f766e;
         color:white;
         font-size:13px;
         font-weight:950;
@@ -494,7 +516,7 @@ def pricing_page(request: Request):
       }}
 
       .priceBtn.primary {{
-        background:linear-gradient(135deg,#0f9f8f,#0f766e);
+        background:linear-gradient(135deg,#0f766e,#0b625b);
         color:white;
         box-shadow:0 16px 34px rgba(15,118,110,.22);
       }}
@@ -522,7 +544,7 @@ def pricing_page(request: Request):
       }}
 
       .assistIntro p {{
-        color:#64748b;
+        color:#475569;
         font-weight:750;
         line-height:1.55;
       }}
@@ -570,6 +592,13 @@ def pricing_page(request: Request):
         color:#0f9f8f;
         font-size:34px;
         font-weight:950;
+      }}
+
+      .assistTax {{
+        margin-top:4px;
+        color:#475569;
+        font-size:13px;
+        font-weight:850;
       }}
 
       .assistText {{
@@ -626,7 +655,7 @@ def pricing_page(request: Request):
       .securityNote {{
         margin:26px auto 0;
         max-width:760px;
-        color:#64748b;
+        color:#475569;
         font-weight:800;
         border-top:1px solid rgba(15,23,42,.08);
         padding-top:20px;
@@ -677,7 +706,7 @@ def pricing_page(request: Request):
         title="Prezzi QRFACILE | QR code per etichetta digitale vino",
         subtitle="Prezzi",
         body_html=body,
-        description="QRFACILE Wine B2B: Start 99€, Cantina 179€, Business 299€ all'anno, IVA esclusa. Etichette conservate per 10 o 25 anni, rinnovo manuale.",
+        description="QRFACILE Wine B2B: crediti senza scadenza, senza abbonamento obbligatorio. QR online e modificabili per 10 o 25 anni. Prezzi Wine IVA inclusa.",
         canonical_path="/pricing",
         structured_data={
             "@context": "https://schema.org",
@@ -690,7 +719,7 @@ def pricing_page(request: Request):
                     "name": pack["label"],
                     "price": f"{int(pack['amount_cents']) / 100:.2f}",
                     "priceCurrency": "EUR",
-                    "priceSpecification": {"@type": "UnitPriceSpecification", "price": f"{int(pack['amount_cents']) / 100:.2f}", "priceCurrency": "EUR", "valueAddedTaxIncluded": False, "billingDuration": "P1Y"},
+                    "priceSpecification": {"@type": "UnitPriceSpecification", "price": f"{int(pack['amount_cents']) / 100:.2f}", "priceCurrency": "EUR", "valueAddedTaxIncluded": True},
                     "url": "https://www.qrfacile.it/pricing",
                 }
                 for _, pack in list_qr_packs()

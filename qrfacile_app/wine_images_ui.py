@@ -14,7 +14,7 @@ from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
-from qrfacile_app.guided_flow import render_guided_stepper
+from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
 from qrfacile_app.services.storage import get_uploads_dir, verify_saved_asset, versioned_upload_url
 
 router = APIRouter()
@@ -252,11 +252,13 @@ def _image_card(wine_id: int, kind: str, asset: dict) -> str:
     tech_rows = ""
     if original or optimized or thumb:
         tech_rows = f"""
+        <details class="imagesTechDetails"><summary>Dettagli tecnici (per l’assistenza)</summary>
         <div class="imagesTech">
           <div><span>Originale</span><b>{esc(original or "-")}</b></div>
           <div><span>Ottimizzata</span><b>{esc(optimized or "-")}</b></div>
-          <div><span>Thumbnail</span><b>{esc(thumb or "-")}</b></div>
+          <div><span>Anteprima</span><b>{esc(thumb or "-")}</b></div>
         </div>
+        </details>
         """
 
     delete_form = ""
@@ -288,8 +290,8 @@ def _image_card(wine_id: int, kind: str, asset: dict) -> str:
         <input type="hidden" name="kind" value="{esc(kind)}">
 
         <div>
-          <label>Carica nuova immagine</label>
-          <input class="input" type="file" name="image" accept="image/png,image/jpeg,image/webp" required>
+          <label for="image-upload-{esc(kind)}">Carica nuova immagine ({esc(title)})</label>
+          <input class="input" id="image-upload-{esc(kind)}" type="file" name="image" accept="image/png,image/jpeg,image/webp" required>
         </div>
 
         <button class="btn" type="submit">Carica e mostra anteprima</button>
@@ -328,10 +330,9 @@ def images_page(request: Request, wine_id: int, msg: str = ""):
             back = _asset(cur, int(wine_id), "back")
 
     actions = (
-        pill(f"wine: {balances.get('wine', 0)}", "green") + " " +
-        pill(f"generic: {balances.get('generic', 0)}") + " " +
+        pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green") + " " +
         top_actions(
-            (f"/app/wine/{int(wine_id)}", "Overview"),
+            (f"/app/wine/{int(wine_id)}", "Scheda vino"),
             ("/app/dashboard", "Dashboard"),
             ("/logout", "Logout"),
         )
@@ -380,17 +381,17 @@ def images_page(request: Request, wine_id: int, msg: str = ""):
           <div class="imagesRules">
             <div><b>JPG / PNG / WebP</b><span>Formati accettati</span></div>
             <div><b>Max 5MB</b><span>Limite per file</span></div>
-            <div><b>Anti-bomb</b><span>Controllo immagine reale</span></div>
+            <div><b>Controllo automatico</b><span>Verifichiamo che il file sia una vera immagine</span></div>
           </div>
         </div>
       </div>
 
-      {render_guided_stepper(int(wine_id), "images", {"wine"})}
+      {render_guided_stepper(int(wine_id), "images", completed_steps(int(wine_id)))}
 
       <div class="imagesTabs">
         <a class="imagesTab" href="/app/wine/{int(wine_id)}">Overview</a>
         <a class="imagesTab active" href="/app/wine/{int(wine_id)}/images">Immagini</a>
-        <a class="imagesTab" href="/app/wine/{int(wine_id)}/compliance">Compliance</a>
+        <a class="imagesTab" href="/app/wine/{int(wine_id)}/compliance">Dati obbligatori</a>
         <a class="imagesTab" href="/app/wine/{int(wine_id)}/export">Export</a>
       </div>
 
@@ -403,7 +404,7 @@ def images_page(request: Request, wine_id: int, msg: str = ""):
 
         <a href="/app/wine/{int(wine_id)}/compliance">
           <span>2</span>
-          <b>Compliance</b>
+          <b>Dati obbligatori</b>
           <small>Compila dati obbligatori</small>
         </a>
 

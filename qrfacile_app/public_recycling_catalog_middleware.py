@@ -10,6 +10,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from qrfacile_app.services.recycling_catalog import CATALOG_SOURCE, CATALOG_VERSION, RECYCLING_CATALOG
 
 PUBLIC_LABEL_PATH = re.compile(r"^/(?:e|preview)/[^/]+/?$")
+GS1_LABEL_PATH = re.compile(r"^/01/[0-9]{14}/10/.+$")
 
 
 class PublicRecyclingCatalogMiddleware(BaseHTTPMiddleware):
@@ -20,7 +21,7 @@ class PublicRecyclingCatalogMiddleware(BaseHTTPMiddleware):
         content_type = response.headers.get("content-type", "").lower()
         if (
             request.method != "GET"
-            or not PUBLIC_LABEL_PATH.match(request.url.path)
+            or not (PUBLIC_LABEL_PATH.match(request.url.path) or GS1_LABEL_PATH.match(request.url.path))
             or response.status_code != 200
             or "text/html" not in content_type
         ):
@@ -53,18 +54,16 @@ def _public_recycling_widget() -> str:
 <script>
 (function(){{
   const catalog={catalog_json};
-  const normalize=value=>String(value||'').trim().toLowerCase().replace(/\\s+/g,' ');
-  const byCode=new Map(catalog.filter(item=>item.code).map(item=>[normalize(item.code),item]));
+  const compact=value=>String(value||'').replace(/\\s+/g,'').toUpperCase();
+  const byCode=new Map(catalog.filter(item=>item.code).map(item=>[compact(item.code),item]));
   const cards=document.querySelectorAll('.recycleItem');
   cards.forEach(card=>{{
     const codeNode=card.querySelector('.materialCode');
     const productNode=card.querySelector('.recycleProduct');
     const rawCode=codeNode ? String(codeNode.textContent||'').split(',')[0].trim() : '';
-    const item=byCode.get(normalize(rawCode));
-    const badge=document.createElement('span');
-    badge.className='qrfPublicRecycleBadge '+(item?'known':'custom');
-    badge.textContent=item?'Codice verificato nel catalogo':'Codice personalizzato da verificare';
-    card.appendChild(badge);
+    const item=byCode.get(compact(rawCode));
+    // Catalog checks are guidance for the winery editor, not for consumers:
+    // the public page never shows "to verify" warnings.
     if(item && item.collection){{
       const collection=document.createElement('div');
       collection.className='qrfPublicRecycleCollection';

@@ -1,12 +1,15 @@
 import time
+from urllib.parse import quote
+from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Request, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
-from qrfacile_app.services.recycling_catalog import normalize_recycling_items
+from qrfacile_app.historic_paths import historic_redirect
+from qrfacile_app.services.recycling_catalog import canonical_recycling_code, normalize_recycling_items
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 from qrfacile_app import ui
@@ -42,6 +45,8 @@ LOCALES = {
         "no_data": "Nessun dato inserito",
         "active_page": "Pagina attiva",
         "in_completion": "In completamento",
+        "being_updated_title": "Informazioni in aggiornamento",
+        "being_updated_text": "Alcune informazioni di questa etichetta sono in aggiornamento da parte del produttore.",
         "mandatory_data_incomplete": "Dati obbligatori non ancora completi",
         "technical_verification": "Questa pagina è raggiungibile per verifica tecnica. Risultano ancora da completare:",
         "digital_product_info": "Informazioni digitali del prodotto. Pagina destinata alla consultazione dei dati obbligatori del vino.",
@@ -84,6 +89,8 @@ LOCALES = {
         "no_data": "No data entered",
         "active_page": "Active page",
         "in_completion": "In completion",
+        "being_updated_title": "Information being updated",
+        "being_updated_text": "Some information on this label is being updated by the producer.",
         "mandatory_data_incomplete": "Mandatory data not yet complete",
         "technical_verification": "This page is reachable for technical verification. The following data still needs to be completed:",
         "digital_product_info": "Digital product information. Page intended for consultation of mandatory wine data.",
@@ -355,8 +362,20 @@ def _fmt(x):
     return "—" if x is None or x == "" else str(x)
 
 
-def _num(x):
-    return ui.esc(_fmt(x))
+def _num(x, locale: str = "it"):
+    """Readable nutrition value: 0.000 -> 0, 2.600 -> 2,6 (IT) / 2.6 (EN)."""
+    if x is None or x == "":
+        return ui.esc(_fmt(x))
+    try:
+        value = Decimal(str(x))
+    except (InvalidOperation, ValueError):
+        return ui.esc(_fmt(x))
+    text = format(value.quantize(Decimal("0.01")).normalize(), "f")
+    if text in {"-0", ""}:
+        text = "0"
+    if locale == "it":
+        text = text.replace(".", ",")
+    return ui.esc(text)
 
 
 COMP_ICON = {
@@ -509,6 +528,7 @@ def _render_label_page(
     *,
     preview: bool,
     wine_id: int | None = None,
+    public_path: str | None = None,
 ):
     slug = (slug or "").strip()
     locale = choose_language(request)
@@ -545,6 +565,20 @@ def _render_label_page(
             else:
                 cur.execute(select_sql + " WHERE qi.slug=%s LIMIT 1", (slug,))
             row = cur.fetchone()
+
+            if not row and not preview and slug:
+                # QR Link codes created by the beta were printed as /e/<slug>:
+                # forward them to their module (/d/) instead of a 404.
+                cur.execute(
+                    "SELECT 1 FROM qr_items WHERE slug=%s AND qr_type='external' LIMIT 1",
+                    (slug,),
+                )
+                if cur.fetchone():
+                    return RedirectResponse(f"/d/{quote(slug, safe='')}", status_code=301)
+
+                historic = historic_redirect(cur, "e", slug, request.query_params.get("lang"))
+                if historic is not None:
+                    return historic
 
             if not row:
                 raise HTTPException(404, "QR not found")
@@ -698,7 +732,14 @@ def _render_label_page(
         "meta": {"extra_ingredients": extra_ing},
     }
     compliance_report = run_explainable_wine_compliance(compliance_payload)
-    if not preview and not _public_gate_allows(status, public_missing, compliance_report):
+    # Continuity for printed QR codes: a page that is published (status
+    # "attiva") is already on bottles, so it is never replaced by an error or
+    # by "Etichetta non ancora pubblicata" when data is missing or the
+    # publication rules became stricter. It shows the data it has plus a
+    # neutral notice; the winery sees what is missing in its dashboard. New
+    # publications still have to pass the full gate in secure_publish_ui.
+    continuity_notice = not preview and not _public_gate_allows(status, public_missing, compliance_report)
+    if continuity_notice and status != "attiva":
         return _not_published_page(slug)
 
     if is_draft:
@@ -757,7 +798,7 @@ def _render_label_page(
             continue
 
         product = (r.get("product") or "").strip()
-        code = (r.get("code") or "").strip()
+        code = canonical_recycling_code(r.get("code"))
         extra = (r.get("extra_code") or "").strip()
         note = (r.get("note") or "").strip()
         codes = ", ".join([c for c in [code, extra] if c])
@@ -790,13 +831,13 @@ def _render_label_page(
 
     recycle_html = "".join(rec_cards) if rec_cards else f"<span class='empty'>{ui.esc(tr(locale, 'no_data'))}</span>"
 
-    n_energy = f"{_num(nut.get('energy_kj'))} kJ / {_num(nut.get('energy_kcal'))} kcal"
-    n_fat = _num(nut.get("fat"))
-    n_sat = _num(nut.get("saturates"))
-    n_carbs = _num(nut.get("carbs"))
-    n_sug = _num(nut.get("sugars"))
-    n_prot = _num(nut.get("protein"))
-    n_salt = _num(nut.get("salt"))
+    n_energy = f"{_num(nut.get('energy_kj'), locale)} kJ / {_num(nut.get('energy_kcal'), locale)} kcal"
+    n_fat = _num(nut.get("fat"), locale)
+    n_sat = _num(nut.get("saturates"), locale)
+    n_carbs = _num(nut.get("carbs"), locale)
+    n_sug = _num(nut.get("sugars"), locale)
+    n_prot = _num(nut.get("protein"), locale)
+    n_salt = _num(nut.get("salt"), locale)
 
     warning_html = ""
     qr_definitive_notice = ""
@@ -820,7 +861,17 @@ def _render_label_page(
           <div class="warningText">Anteprima disponibile dopo il salvataggio. Il QR definitivo non è stato ancora creato.</div></div>
         </section>"""
 
-    if preview and is_incomplete:
+    if continuity_notice:
+        warning_html = f"""
+        <section class="warningBox continuityNotice" role="note">
+          <div class="warningIcon">i</div>
+          <div>
+            <div class="warningTitle">{ui.esc(tr(locale, "being_updated_title"))}</div>
+            <div class="warningText">{ui.esc(tr(locale, "being_updated_text"))}</div>
+          </div>
+        </section>
+        """
+    elif preview and is_incomplete:
         warning_html = f"""
         <section class="warningBox">
           <div class="warningIcon">!</div>
@@ -843,7 +894,7 @@ def _render_label_page(
 
     lang_links = []
 
-    preview_path = f"/app/wine/{int(row['wine_id'])}/preview" if preview else f"/e/{ui.esc(slug)}"
+    preview_path = f"/app/wine/{int(row['wine_id'])}/preview" if preview else (public_path or f"/e/{ui.esc(slug)}")
     for lang_code in SUPPORTED_LOCALES:
         active = " active" if lang_code == locale else ""
         lang_links.append(

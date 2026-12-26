@@ -1,0 +1,49 @@
+body.mk-site{margin:0;background:#f4f3ef;padding:clamp(12px,4vw,48px) 12px;color:#192f34}
+.mk,.mk-poster{font:16px/1.53 system-ui,sans-serif;overflow-wrap:anywhere;letter-spacing:normal;color:#143532}
+.mk *,.mk-poster *{box-sizing:border-box}
+.mk [hidden],.mk-poster [hidden]{display:none!important}
+.mk{max-width:1160px;margin:auto;padding:16px 0}
+.mk h1,.mk h2,.mk p,.mk-poster h1,.mk-poster p{margin:0 0 12px;line-height:1.35}
+.mk h2{font-size:20px}
+.mk .mk-bar,.mk .mk-buttons,.mk-links{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mk .mk-bar{justify-content:space-between;margin:0 0 18px}
+.mk .mk-btn,.mk-poster .mk-cta,.mk-poster button,.mk-links a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 16px;font:inherit;font-weight:650;line-height:1.3;border-radius:12px;border:1px solid #c9d9d4;background:white;color:#134e49;text-decoration:none;cursor:pointer;max-width:100%}
+.mk .mk-main{background:#116457;color:white;border-color:#116457}
+.mk .mk-pane{background:white;border:1px solid #dce5e2;padding:clamp(14px,2.4vw,24px);border-radius:18px;margin:0 0 16px;min-width:0}
+.mk .mk-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px}
+.mk .mk-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.mk label{display:block;font-weight:600;font-size:14px;margin:0 0 12px}
+.mk label input:not([type=checkbox]),.mk select,.mk textarea{display:block;width:100%;min-width:0;max-width:100%;font:400 16px/1.4 system-ui;background:#f8faf9;padding:10px;border:1px solid #b7cbc4;border-radius:9px;color:#142927;min-height:46px;margin:5px 0}
+.mk label input[type=color]{height:46px;padding:4px}
+.mk .mk-hint{font-size:14px;color:#526962}
+.mk .mk-tag,.mk .mk-flag{border-radius:99px;background:#daf4e9;color:#115043;font-size:13px;font-weight:700;display:inline-block;padding:6px 12px}
+.mk .mk-warn{background:#fff1df;color:#833e18}
+.mk .mk-trend{display:flex;align-items:end;gap:3px;height:92px;margin:12px 0}
+.mk .mk-trend span{flex:1;background:#198575;border-radius:4px 4px 0 0;min-height:2px}
+.mk-poster{width:100%;margin:auto;max-width:550px;background:white;border-radius:24px;overflow:hidden;box-shadow:0 10px 34px #233c3414;text-align:left}
+.mk-poster .mk-cover{display:block;width:100%;max-height:360px;object-fit:cover}
+.mk-poster .mk-pad{padding:clamp(22px,5vw,36px)}
+.mk-poster .mk-brand{font-size:13px;font-weight:750;letter-spacing:.13em;text-transform:uppercase;display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.mk-poster .mk-brand img{max-width:112px;max-height:64px;border-radius:6px}
+.mk-poster h1{font-size:clamp(29px,5vw,41px);line-height:1.12;letter-spacing:-.03em;color:inherit;margin:0 0 16px}
+.mk-poster p{white-space:pre-line;font-size:16px;line-height:1.55;color:inherit}
+.mk-poster .mk-cta{width:100%;background:var(--accent);color:var(--ink);border:0;min-height:52px;margin:10px 0}
+.mk-poster .mk-ticket{margin:22px 0 14px;padding:18px;text-align:center;background:#fff;color:#152924;border:2px dashed var(--accent);border-radius:14px}
+.mk-poster .mk-ticket strong{display:block;font-size:24px;line-height:1.2;letter-spacing:.04em;margin:8px 0 13px}
+.mk-poster .mk-ticket p{font-size:14px}
+.mk-poster .mk-links{margin-top:16px}
+.mk-poster .mk-links a{font-size:15px}
+.mk-poster .mk-wa{width:100%;background:#eef8ec;color:#115043}
+.mk-poster.atelier{background:#fffcf3;border-top:8px solid var(--accent)}
+.mk-poster.atelier h1{font-family:Georgia,serif;font-weight:500;font-style:italic}
+.mk-poster.atelier .mk-cta{border-radius:40px}
+.mk-poster.pop{background:var(--accent);color:var(--ink);text-align:center}
+.mk-poster.pop .mk-brand,.mk-poster.pop .mk-links{justify-content:center}
+.mk-poster.pop .mk-cta{background:var(--ink);color:var(--accent);border-radius:4px}
+.mk-poster.pop h1{font-weight:900;text-transform:uppercase}
+.mk-poster.minimal{border-radius:0}
+.mk-poster.minimal .mk-brand{padding-bottom:14px;border-bottom:3px solid var(--accent)}
+.mk-poster.minimal h1{font-weight:450}
+.mk-poster.minimal .mk-cta{border-radius:0}
+@media(max-width:850px){.mk .mk-grid{grid-template-columns:minmax(0,1fr);gap:10px}}
+@media(max-width:510px){.mk .mk-two{grid-template-columns:minmax(0,1fr);gap:0}.mk .mk-btn{font-size:14px}}

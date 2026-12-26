@@ -1,12 +1,9 @@
 # /opt/qrfacile/qrfacile_app/auth_routes.py
 import time
 import secrets
-import os
-import smtplib
 import hashlib
 import logging
 from urllib.parse import quote
-from email.message import EmailMessage
 
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -16,7 +13,9 @@ from passlib.hash import pbkdf2_sha256
 
 from qrfacile_app.db import pg
 from qrfacile_app.auth import COOKIE, SESSION_MAX_AGE_SECONDS
+from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
+from qrfacile_app.services.transactional_email import send_text_email
 from qrfacile_app.ui_shell import page, top_actions, esc
 
 router = APIRouter()
@@ -148,40 +147,15 @@ def _base_url(request: Request) -> str:
     return base
 
 
-def _smtp_cfg():
-    host = (os.getenv("SMTP_HOST", "") or "").strip()
-    port = int((os.getenv("SMTP_PORT", "465") or "465").strip())
-    user = (os.getenv("SMTP_USER", "") or "").strip()
-    pwd = (os.getenv("SMTP_PASS", "") or "").strip()
-    from_email = (
-        (os.getenv("SMTP_FROM", "") or "").strip()
-        or (os.getenv("FROM_EMAIL", "") or "").strip()
-        or user
-    )
-
-    if not host or not user or not pwd or not from_email:
-        return None
-
-    return host, port, user, pwd, from_email
-
-
 def _token_hash(token: str) -> str:
     return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
 
 
 def _send_password_reset_email(*, to_email: str, reset_link: str) -> tuple[bool, str]:
-    cfg = _smtp_cfg()
-    if not cfg:
-        return False, "SMTP non configurato"
-
-    host, port, user, pwd, from_email = cfg
-
-    msg = EmailMessage()
-    msg["From"] = from_email
-    msg["To"] = to_email
-    msg["Subject"] = "Recupero password QRFACILE"
-    msg.set_content(
-        f"""Buongiorno,
+    return send_text_email(
+        to_email=to_email,
+        subject="Recupero password QRFACILE",
+        body=f"""Buongiorno,
 
 abbiamo ricevuto una richiesta di reimpostazione password per il tuo account QRFACILE.
 
@@ -192,22 +166,8 @@ Per scegliere una nuova password apri questo link entro 60 minuti:
 Se non hai richiesto tu il recupero password, ignora questa email.
 
 QRFACILE
-"""
+""",
     )
-
-    try:
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=25) as s:
-                s.login(user, pwd)
-                s.send_message(msg)
-        else:
-            with smtplib.SMTP(host, port, timeout=25) as s:
-                s.starttls()
-                s.login(user, pwd)
-                s.send_message(msg)
-        return True, ""
-    except Exception as e:
-        return False, str(e)
 
 
 def _reset_request_ip(request: Request) -> str:
@@ -256,7 +216,7 @@ def _forgot_password_body(msg: str = "", err: str = "") -> str:
     return f"""
     <section style="max-width:760px;margin:34px auto 0;padding:0 20px">
       <div class="card" style="padding:28px">
-        <div class="h1">Recupero password</div>
+        <h1 class="h1">Recupero password</h1>
         <div class="p" style="margin-top:10px;line-height:1.6">
           Inserisci l'email del tuo account QRFACILE. Se l'account esiste, riceverai un link valido per 60 minuti.
         </div>
@@ -308,6 +268,24 @@ def _reset_password_body(token: str, err: str = "") -> str:
       </div>
     </section>
     """
+
+
+MODULE_HOMES = {"wine": "/app/dashboard", "link": "/app/link"}
+
+
+def default_landing(role: str, last_module: str | None = None) -> str:
+    """First page after login when no safe ``next`` was given.
+
+    The module used last wins; on the very first access a new business
+    account chooses on /app/start, while existing wineries keep landing on
+    their wines.
+    """
+    if (last_module or "") in MODULE_HOMES:
+        return MODULE_HOMES[last_module]
+    role = (role or "").lower().strip()
+    if role == "winery":
+        return "/app/dashboard"
+    return "/app/start"
 
 
 @router.get("/forgot-password", response_class=HTMLResponse)
@@ -512,7 +490,9 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
     if expired == "1":
         msg = "Sessione scaduta, effettua di nuovo l’accesso."
     elif created == "1":
-        msg = "Registrazione completata. Ora puoi accedere."
+        msg = ("Account creato. Ti abbiamo inviato un’email: apri il link per attivare "
+               "l’account, poi accedi qui. Non la trovi? Controlla anche nella cartella Spam; "
+               "dopo l’accesso potrai chiederne un’altra.")
     elif reset == "1":
         msg = "Password aggiornata. Ora puoi accedere."
 
@@ -541,9 +521,9 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
 
           <div style="padding:42px 42px 38px">
             <div style="text-align:left">
-              <div class="h1" style="margin:0;font-size:36px;letter-spacing:-.8px">
+              <h1 class="h1" style="margin:0;font-size:36px;letter-spacing:-.8px">
                 Accedi a QRFACILE
-              </div>
+              </h1>
 
               <div class="p" style="font-size:16px;margin-top:12px;line-height:1.6">
                 Gestisci etichette digitali vino, QR code, lotti, crediti ed esportazioni
@@ -552,7 +532,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
             </div>
 
             <form method="post" action="/login" style="margin-top:28px">
-              <input type="hidden" name="next" value="{esc(next)}">
+              <input type="hidden" name="next" value="__LOGIN_RETURN_PATH__">
               <div style="display:grid;gap:14px">
                 <div>
                   <label for="login-email" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">
@@ -708,7 +688,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
           }
 
           .login-grid {
-            grid-template-columns: 1fr !important;
+            grid-template-columns: minmax(0, 1fr) !important;
           }
 
           .login-grid aside {
@@ -727,6 +707,10 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
         }
 
         @media (max-width: 520px) {
+          .login-grid form > div {
+            grid-template-columns: minmax(0, 1fr);
+          }
+
           .login-register-grid a {
             white-space:normal !important;
           }
@@ -738,7 +722,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
     return HTMLResponse(page(
         title="QRFACILE · Login",
         subtitle="Login",
-        body_html=body,
+        body_html=body.replace("__LOGIN_RETURN_PATH__", esc(safe_local_path(next, fallback="")), 1),
         actions_html=actions,
         msg=msg,
         err=err,
@@ -765,7 +749,9 @@ def login_post(
                 return login_get(request, err="Credenziali non valide", next=next)
 
             cur.execute(
-                """SELECT id, email, pass_hash, role, email_verified, email_verification_required
+                # to_jsonb: works before the vertical-modules migration adds last_module.
+                """SELECT id, email, pass_hash, role, email_verified, email_verification_required,
+                          to_jsonb(users)->>'last_module' AS last_module
                    FROM users WHERE lower(email)=lower(%s) LIMIT 1""",
                 (email,),
             )
@@ -793,11 +779,12 @@ def login_post(
 
     token = _create_session(int(u["id"]))
 
-    next_url = (next or "").strip()
-
     # Sicurezza: accetta solo percorsi interni, niente redirect esterni.
-    if not next_url.startswith("/") or next_url.startswith("//"):
-        next_url = "/app/start"
+    next_url = safe_local_path(next, fallback="")
+    if not next_url:
+        # Wineries go straight to their wines; the module chooser is for
+        # studios and admins (and stays reachable from the "Menu" link).
+        next_url = default_landing(u.get("role") or "", u.get("last_module"))
 
     if (
         (u.get("role") or "").lower().strip() != "admin"

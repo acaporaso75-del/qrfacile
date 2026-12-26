@@ -19,6 +19,17 @@ def test_login_fields_have_explicit_accessible_labels():
     assert 'id="login-password" name="password"' in body
 
 
+def test_login_form_keeps_the_escaped_internal_return_path():
+    scan = "/app/warehouse/qr/ITEMDEMO"
+    page = auth_routes.login_get(_request(), next=f'{scan}?from=qr&note="scaffale"').body.decode("utf-8")
+    assert f'name="next" value="{scan}?from=qr&amp;note=&quot;scaffale&quot;"' in page
+
+
+def test_login_form_does_not_keep_an_external_return_path():
+    page = auth_routes.login_get(_request(), next="https://elsewhere.example.test/").body.decode("utf-8")
+    assert 'name="next" value=""' in page
+
+
 def test_password_recovery_fields_have_explicit_accessible_labels():
     forgot = auth_routes._forgot_password_body()
     reset = auth_routes._reset_password_body("opaque-token")
