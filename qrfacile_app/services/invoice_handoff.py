@@ -322,13 +322,6 @@ def send_invoice_handoff(order_id: int, *, force: bool = False) -> str:
     recipients = load_recipients()
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            # pg() opens a dedicated session and closes it on exit. Only delivery
-            # and manual reconciliation use this key. Payment handlers never wait
-            # for SMTP. The session lock survives commit and dies on disconnect.
-            cur.execute("SELECT pg_try_advisory_lock(hashtextextended('qrf:invoice:' || %s::text, 0)) AS acquired",
-                        (int(order_id),))
-            if not cur.fetchone()["acquired"]:
-                return "smtp_delivery_uncertain"
             cur.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE", (int(order_id),))
             order = cur.fetchone()
             if not order:
@@ -339,6 +332,13 @@ def send_invoice_handoff(order_id: int, *, force: bool = False) -> str:
             if order.get("invoice_handoff_sent_at") and not force:
                 conn.commit()
                 return "already_sent"
+            # pg() opens a dedicated session and closes it on exit. Only delivery
+            # and manual reconciliation use this key. Payment handlers never wait
+            # for SMTP. The session lock survives commit and dies on disconnect.
+            cur.execute("SELECT pg_try_advisory_lock(hashtextextended('qrf:invoice:' || %s::text, 0)) AS acquired",
+                        (int(order_id),))
+            if not cur.fetchone()["acquired"]:
+                return "smtp_delivery_uncertain"
             try:
                 if recipients is None:
                     raise InvoiceHandoffError("recipients_not_configured")
