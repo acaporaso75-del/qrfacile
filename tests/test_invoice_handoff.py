@@ -192,7 +192,16 @@ def test_handoff_is_sent_once_and_failures_are_recorded(monkeypatch):
     monkeypatch.setattr(ih, "send_email_message", lambda message, **kw: (False, "smtp_delivery_failed"))
     assert ih.send_invoice_handoff(order_id) == "smtp_delivery_failed"
 
-    monkeypatch.setattr(ih, "send_email_message", lambda message, **kw: (sent.append(message) or True, ""))
+    def deliver_without_row_lock(message, **kw):
+        # A concurrent webhook can lock the order while SMTP is in progress.
+        with psycopg.connect(url) as other:
+            other.execute("SELECT id FROM orders WHERE id=%s FOR UPDATE NOWAIT", (order_id,))
+        assert ih.send_invoice_handoff(order_id, force=True) == "smtp_delivery_uncertain"
+        assert not ih.reconcile_invoice_handoff(order_id, 2, False, 5)
+        sent.append(message)
+        return True, ""
+
+    monkeypatch.setattr(ih, "send_email_message", deliver_without_row_lock)
     assert ih.send_invoice_handoff(order_id) == "sent"
     assert ih.send_invoice_handoff(order_id) == "already_sent"
     assert ih.handoff_after_payment(order_id) == "already_sent"

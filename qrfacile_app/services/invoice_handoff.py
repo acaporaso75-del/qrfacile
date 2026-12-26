@@ -322,6 +322,13 @@ def send_invoice_handoff(order_id: int, *, force: bool = False) -> str:
     recipients = load_recipients()
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            # pg() opens a dedicated session and closes it on exit. Only delivery
+            # and manual reconciliation use this key. Payment handlers never wait
+            # for SMTP. The session lock survives commit and dies on disconnect.
+            cur.execute("SELECT pg_try_advisory_lock(hashtextextended('qrf:invoice:' || %s::text, 0)) AS acquired",
+                        (int(order_id),))
+            if not cur.fetchone()["acquired"]:
+                return "smtp_delivery_uncertain"
             cur.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE", (int(order_id),))
             order = cur.fetchone()
             if not order:
@@ -348,12 +355,7 @@ def send_invoice_handoff(order_id: int, *, force: bool = False) -> str:
                            RETURNING invoice_handoff_attempts""", (order_id,))
             attempt = cur.fetchone()["invoice_handoff_attempts"]
             conn.commit()
-            # Serialize reconciliation with the actual send, and fence a superseded attempt.
-            cur.execute("""SELECT id FROM orders WHERE id=%s AND invoice_handoff_attempts=%s
-                           AND invoice_handoff_last_error='smtp_delivery_uncertain' FOR UPDATE""",
-                        (order_id, attempt))
-            if not cur.fetchone():
-                return "attempt_superseded"
+            # No open transaction or order row lock during network I/O.
             sent, error = send_email_message(message, distinguish_uncertain=True)
             stored_error = "smtp_not_delivered" if error == "smtp_delivery_failed" else error
             cur.execute(
@@ -361,10 +363,13 @@ def send_invoice_handoff(order_id: int, *, force: bool = False) -> str:
                 UPDATE orders
                 SET invoice_handoff_sent_at = CASE WHEN %s THEN now() ELSE invoice_handoff_sent_at END,
                     invoice_handoff_last_error = %s
-                WHERE id = %s
+                WHERE id = %s AND invoice_handoff_attempts = %s
+                  AND invoice_handoff_last_error = 'smtp_delivery_uncertain'
                 """,
-                (sent, None if sent else stored_error or "smtp_delivery_uncertain", int(order_id)),
+                (sent, None if sent else stored_error or "smtp_delivery_uncertain", int(order_id), attempt),
             )
+            if cur.rowcount != 1:
+                return "attempt_superseded"
         conn.commit()
     return "sent" if sent else error or "smtp_delivery_uncertain"
 
@@ -372,6 +377,10 @@ def send_invoice_handoff(order_id: int, *, force: bool = False) -> str:
 def reconcile_invoice_handoff(order_id: int, attempt: int, delivered: bool, admin_id: int) -> bool:
     with pg() as conn:
         with conn.cursor() as cur:
+            cur.execute("SELECT 1 WHERE pg_try_advisory_xact_lock(hashtextextended('qrf:invoice:' || %s::text, 0))",
+                        (int(order_id),))
+            if not cur.fetchone():
+                return False
             cur.execute("""UPDATE orders SET
                            invoice_handoff_sent_at=CASE WHEN %s THEN now() ELSE invoice_handoff_sent_at END,
                            invoice_handoff_last_error=%s
