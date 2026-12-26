@@ -262,17 +262,17 @@ def build_easyfatt_xml(data: Mapping[str, Any]) -> bytes:
 def build_summary(data: Mapping[str, Any]) -> tuple[str, str]:
     customer = data["customer"]
     test = data["environment"] != "live"
-    prefix = "[TEST SANDBOX - NON FATTURARE] " if test else ""
-    subject = f"{prefix}Fattura da emettere - QRFACILE ordine {data['order_id']} - {customer['name']}"
-    lines = []
+    label = "[TEST SANDBOX - NON FATTURARE] Prova" if test else "Fattura da emettere"
+    subject = f"{label} - QRFACILE ordine {data['order_id']} - {customer['name']}"
     if test:
-        lines += [
-            "ATTENZIONE: pagamento di prova (ambiente PayPal non Live).",
-            "NON emettere fattura e non importare il file in Danea.",
-            "",
+        lines = [
+            "Pagamento simulato. Nessun incasso reale.",
+            "NON emettere fattura, non importare in Danea e non inviare allo SDI.",
         ]
+    else:
+        lines = ["Pagamento ricevuto su QRFACILE: emettere la fattura elettronica."]
+    total_label = "Totale simulato" if test else "Totale incassato"
     lines += [
-        "Pagamento ricevuto su QRFACILE: emettere la fattura elettronica.",
         "",
         f"Ordine QRFACILE: {data['order_id']}",
         f"Data pagamento: {data['paid_label']} (Europe/Rome)",
@@ -291,12 +291,17 @@ def build_summary(data: Mapping[str, Any]) -> tuple[str, str]:
         f"  Imponibile: {_euro(data['net_cents'])}",
         f"  IVA {data['vat_rate']}%: {_euro(data['vat_cents'])}",
         *([f"  Nota IVA: {data['exemption_note']}"] if data.get("exemption_note") else []),
-        f"  Totale incassato: {_euro(data['gross_cents'])}",
+        f"  {total_label}: {_euro(data['gross_cents'])}",
         "",
-        "In allegato il file Easyfatt-Xml: in Danea Easyfatt usa",
-        "Utilità > Importa documenti Easyfatt-Xml, controlla il documento",
-        "e invialo allo SDI come di consueto.",
     ]
+    if test:
+        lines.append("Allegato di prova senza valore fiscale. Nessuna azione richiesta.")
+    else:
+        lines += [
+            "In allegato il file Easyfatt-Xml: in Danea Easyfatt usa",
+            "Utilità > Importa documenti Easyfatt-Xml, controlla il documento",
+            "e invialo allo SDI come di consueto.",
+        ]
     return subject, "\n".join(lines) + "\n"
 
 
@@ -308,11 +313,12 @@ def build_message(data: Mapping[str, Any], to: str, cc: list[str]) -> EmailMessa
         message["Cc"] = ", ".join(cc)
     message["Subject"] = subject
     message.set_content(body)
+    prefix = "" if data["environment"] == "live" else "TEST-NON-IMPORTARE-"
     message.add_attachment(
         build_easyfatt_xml(data),
         maintype="application",
         subtype="xml",
-        filename=f"qrfacile-ordine-{data['order_id']}.DefXml",
+        filename=f"{prefix}qrfacile-ordine-{data['order_id']}.DefXml",
     )
     return message
 

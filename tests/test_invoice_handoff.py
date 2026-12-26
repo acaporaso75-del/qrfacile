@@ -290,3 +290,20 @@ def test_admin_page_lists_paid_orders_with_download_and_resend(monkeypatch):
     assert "Invio e-mail non riuscito" in html
     assert "/admin/invoices/78/easyfatt.DefXml" not in html
     assert "fattura manuale" in html
+
+
+def test_sandbox_message_never_requests_fiscal_actions():
+    data = ih.invoice_data(_order(payment_environment="sandbox"))
+    email = ih.build_message(data, "qa@example.invalid", [])
+    body = email.get_body().get_content()
+    assert "Fattura da emettere" not in email["Subject"]
+    assert "Totale simulato: € 120,78" in body
+    assert "NON emettere fattura" in body and "non inviare allo SDI" in body
+    for instruction in ("emettere la fattura elettronica", "Importa documenti", "invialo allo SDI", "Totale incassato"):
+        assert instruction not in body
+    attachment, = email.iter_attachments()
+    assert attachment.get_filename() == "TEST-NON-IMPORTARE-qrfacile-ordine-77.DefXml"
+    assert attachment.get_payload(decode=True) == ih.build_easyfatt_xml(data)
+    subject, body = ih.build_summary(ih.invoice_data(_order()))
+    assert subject.startswith("Fattura da emettere")
+    assert "Importa documenti" in body and "invialo allo SDI" in body
