@@ -204,6 +204,14 @@ def palette(style, custom):
     ).hex()
 
 
+def resume_link(key):
+    if not enabled() or key not in SAMPLES:
+        return ""
+    return (f'<p><a class="btn" href="/app/ai/{key}?resume=1" '
+            'style="display:inline-block;padding:12px 16px;background:#10564e;color:white;border-radius:12px">'
+            'Riprendi la grafica AI →</a></p>')
+
+
 def design_link(key):
     if not enabled() or key not in SAMPLES:
         return ""

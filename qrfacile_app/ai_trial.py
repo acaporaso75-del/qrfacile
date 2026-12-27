@@ -159,10 +159,16 @@ def edit(request, key, head, cur, i, error=""):
             f'<option value="{k}" {"selected" if k == kind else ""}>{KINDS[k]}</option>'
             for k in ALLOWED[key]
         )
+        if production():
+            choices = '<option value="">Nessuna azione</option>' + choices
         actions = f"""<h2>Azione del pulsante</h2><label>Tipo<select name="kind">{choices}</select></label>
 <label>Testo del pulsante<input name="label" required maxlength="54" placeholder="Scopri di più" value="{h(label)}"></label>
 <label>Destinazione<input name="target" required maxlength="500" value="{h(value)}" placeholder="https://…"></label>
 <small>Inserisci un indirizzo HTTPS, un’email o un numero con prefisso +39 secondo il tipo scelto. La prova apre davvero il collegamento.</small>"""
+        if production():
+            actions = ('<details><summary>Prova un pulsante nella bozza (facoltativo)</summary>'
+                       '<p>La pagina pubblica conserva le azioni del modulo.</p>'
+                       + actions.replace(' required ', ' ') + '</details>')
     elif key == "quiz":
         actions = (
             '<label>Risposta corretta<select name="answer">'
@@ -176,7 +182,7 @@ def edit(request, key, head, cur, i, error=""):
         actions = "<p>Scheda informativa senza azioni commerciali. Verifica i dati prima della prova.</p>"
     return shell(
         key,
-        "2 di 4 · Personalizza",
+        "Personalizza la grafica" if production() else "2 di 4 · Personalizza",
         f"""<p>Grafica {h(cur["proposals"][i])} · {h(d["company"])}</p>
 <section class="panel"><strong role="alert">{h(error)}</strong>
 <form method="post" enctype="multipart/form-data" action="{path(key)}">{hidden(request, head)}<input type="hidden" name="choice" value="{i}">
@@ -185,7 +191,7 @@ def edit(request, key, head, cur, i, error=""):
 <label>Nuova foto facoltativa<input type="file" name="photo" accept="image/png,image/jpeg,image/webp"></label>
 <label>Colore<input type="color" name="color" value="{d["accent"] or "#19675c"}"></label>
 <label><input name="auto" type="checkbox" value="1" {"checked" if not d["accent"] else ""}> Mantieni la palette proposta</label>
-{actions}<button class="primary">Salva e prova la pagina →</button></form></section>""",
+{actions}<button class="primary">{"Continua al QR →" if production() else "Salva e prova la pagina →"}</button></form></section>""",
     )
 
 
@@ -202,7 +208,8 @@ def wizard(request: Request, key: str, choice: int = -1):
         if available():
             panel=controls(request,conn,key,uid,head,cur)
             if production():
-                return shell(key,"Conferma grafica",panel)
+                return shell(key, "Conferma grafica", (display(key, cur) if d.get("actions") else "") + '<p>Anteprima dello stile. Testi e azioni della pagina si modificano nel modulo.</p>'
+                             + f'<a class="btn" href="{ROOT}/{key}#proposte">Cambia grafica</a>' + panel)
         else:
             panel=""
         active = trial(conn, uid, key, d)
@@ -277,7 +284,7 @@ def customize(
             if answer not in ("A", "B"):
                 raise HTTPException(422)
             d["answer"] = answer
-        if ALLOWED[key]:
+        if ALLOWED[key] and (not production() or kind or target or label):
             try:
                 if not label.strip() or len(label) > 54:
                     raise ValueError

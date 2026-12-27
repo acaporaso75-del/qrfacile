@@ -165,7 +165,7 @@ def compose(key, d, i, brand, art, rows):
     elif key in ("link", "marketing"):
         button = ("Esplora", "Scopri di più", "Contattaci")[i]
     if button:
-        button = f'<span class="cta">{button} <b>↗</b></span>'
+        button = f'<a class="cta" href="/app/ai/{key}/prova?choice={i}">Personalizza · {button} →</a>'
     if d.get("guided"):
         button = ""
         if d.get("message"):

@@ -42,8 +42,9 @@ def box(request, sku):
     return f'<article><h3>{plan.name}</h3><b>{price(plan.cents)}</b> / {plan.unit}{extra}<p><a href="{ROOT}?sku={sku}#riepilogo">Vedi dettagli →</a></p></article>'
 
 
-def action(request, sku, text):
-    return f'<form method="post" action="{ROOT}">{csrf_input(request)}<input type="hidden" name="sku" value="{sku}"><input type="hidden" name="token" value="{secrets.token_hex(16)}"><button>{text}</button></form>'
+def action(request, sku, text, module=""):
+    back = f'<input type="hidden" name="ai_module" value="{escape(module)}">' if module else ""
+    return f'<form method="post" action="{ROOT}">{csrf_input(request)}<input type="hidden" name="sku" value="{sku}"><input type="hidden" name="token" value="{secrets.token_hex(16)}">{back}<button>{text}</button></form>'
 
 
 @router.get(ROOT)
@@ -123,6 +124,7 @@ def activate(
     sku: str = Form(...),
     token: str = Form(...),
     csrf_token: str = Form(...),
+    ai_module: str = Form(""),
 ):
     uid = owner(request)
     require_csrf(request, csrf_token)
@@ -130,4 +132,7 @@ def activate(
         raise HTTPException(422)
     with pg() as conn:
         grant(conn, uid, sku, token)
+    from .ai_design import SAMPLES, enabled as ai_enabled
+    if sku == "trial" and ai_module in SAMPLES and ai_enabled():
+        return RedirectResponse(f"/app/ai/{ai_module}/prova#grafica", 303, headers=PRIVATE)
     return RedirectResponse(ROOT, 303, headers=PRIVATE)

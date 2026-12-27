@@ -26,6 +26,7 @@ def gallery(selected, beta_end):
     if selected not in MODULES:
         selected = "wine"
     controls, panels, rules = [], [], []
+    from .ai_design import enabled as ai_enabled
     for key, (label, heading, desc, cta, path, note) in MODULES.items():
         ink, paper, drawing, name, rows, hint = WINE if key == "wine" else EXAMPLES[key]
         if key == "marketing" and beta_end:
@@ -50,6 +51,7 @@ def gallery(selected, beta_end):
           <div class="q8copy"><small>QRFacile · {label}</small><h2>{heading}</h2><p>{desc}</p></div>
           <div class="q8art"><div class="q8mock">{art}<small>Esempio · {label}</small><h3>{escape(name)}</h3>{lines}</div></div>
           <div class="q8go"><p><b>Per iniziare</b> · {escape(hint)}</p>
+          {('<a href="/ai-demo/' + key + '">Prova le tre grafiche AI →</a>') if ai_enabled() else ''}
           <a href="{path}">{cta} →</a>{secondary}
           <small>{note}</small></div></article>""")
     return f"""<section class="q8" id="scegli" aria-labelledby="scegli-title">

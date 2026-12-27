@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from qrfacile_app.ai_design import design_link
+from qrfacile_app.ai_design import design_link, resume_link
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.marketing_image import MAX_IMAGE, image_data
 from qrfacile_app.marketing_beta import enabled, active, deadline
@@ -265,6 +265,8 @@ def editor(request, user, row=None, error="", values=None):
     <aside>{review}<div class="mk-pane"><h2>Prima di pubblicare</h2><p>Apri l’anteprima per provare il modello. Nessuna visita di anteprima viene conteggiata.</p>
     <p class="mk-hint">La bozza resta privata. Pubblica per aggiornare la pagina collegata al QR. Una campagna sospesa resta in pausa finché non la riattivi.</p>
     <button class="mk-btn" form="mk-edit" name="intent" value="preview" formtarget="_blank">Prova la pagina ↗</button></div></aside></div>"""
+    if row and row["published"] and not row["paused"]:
+        html += resume_link("marketing")
     return admin(user, html)
 
 
