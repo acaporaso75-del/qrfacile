@@ -693,7 +693,7 @@ def paypal_start(
                     customer = normalize_billing_profile(stored)
                 except HTTPException:
                     return RedirectResponse(
-                        "/app/billing-profile?next=/app/billing&err="
+                        (f"/app/billing-profile?next=%2Fapp%2Fpiani%3Fsku%3D{sku}&err=" if sku else "/app/billing-profile?next=/app/billing&err=")
                         + quote_plus("Prima dell'acquisto completa i dati per la fattura."),
                         status_code=303,
                     )
@@ -856,6 +856,14 @@ def paypal_start(
     )
 
 
+def _receipt_url(order, *, duplicate=False):
+    if pass_checkout.sku_for(order.get("pack")):
+        return f"/app/piani?ordine={int(order['id'])}#ricevuta"
+    if duplicate:
+        return "/app/billing?msg=Pagamento%20già%20registrato"
+    return "/app/billing?msg=Pagamento%20completato%2C%20crediti%20caricati"
+
+
 def _cancel_signature(request: Request, order_id: int) -> str:
     return hmac.new(csrf_token_for_request(request).encode(), f"cancel:{order_id}".encode(), hashlib.sha256).hexdigest()
 
@@ -940,7 +948,7 @@ def paypal_return(
             if (order.get("status") or "").lower() == "paid":
 
                 return RedirectResponse(
-                    "/app/billing?msg=Pagamento%20già%20registrato",
+                    _receipt_url(order, duplicate=True),
                     status_code=303,
                 )
 
@@ -1017,7 +1025,7 @@ def paypal_return(
                 conn.commit()
 
                 return RedirectResponse(
-                    "/app/billing?msg=Pagamento%20già%20registrato",
+                    _receipt_url(locked_order, duplicate=True),
                     status_code=303,
                 )
 
@@ -1026,7 +1034,7 @@ def paypal_return(
             conn.commit()
 
     return RedirectResponse(
-        "/app/billing?msg=Pagamento%20completato%2C%20crediti%20caricati",
+        _receipt_url(locked_order),
         status_code=303,
         background=BackgroundTask(handoff_after_payment, int(locked_order["id"])),
     )

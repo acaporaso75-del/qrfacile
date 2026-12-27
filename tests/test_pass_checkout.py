@@ -108,5 +108,17 @@ def test_resubmission():
 
 def test_sandbox_checkout_cannot_grant_simulation(sandbox):
     from qrfacile_app.module_plans import grant
+
     with pytest.raises(HTTPException):
-        grant(None,5,"professional","a"*32)
+        grant(None, 5, "professional", "a" * 32)
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_pass_receipt_preserves_credit_checkout(duplicate):
+    assert (
+        paypal_ui._receipt_url(order_for("ai"), duplicate=duplicate)
+        == "/app/piani?ordine=41#ricevuta"
+    )
+    assert paypal_ui._receipt_url({"pack": "start"}, duplicate=duplicate).startswith(
+        "/app/billing?"
+    )
