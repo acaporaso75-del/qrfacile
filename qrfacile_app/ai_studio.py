@@ -162,6 +162,19 @@ select{max-width:100%;font:inherit;padding:9px;border-radius:8px}
 """
 
 
+CSS += """
+.phone details.example{display:block;color:#123831;background:#fff;margin:12px 0;padding:10px;border:1px solid #7c9d97;text-align:left}
+.phone .example summary,.phone .example a{min-height:44px;padding:10px 4px;cursor:pointer;font:600 16px/1.5 system-ui;color:#104842}
+.phone .example a{display:block;text-decoration:underline}
+.phone .example p{color:#123831;font:16px/1.45 system-ui}
+main,.panel,form,.phone{min-width:0;overflow-wrap:anywhere}
+main select,main input,main button,main textarea{max-width:100%;font-size:16px}
+main select,main summary{min-height:44px}
+main .panel a.btn,main a.primary{display:block;text-align:center;margin:10px 0}
+@media(max-width:540px){main button{width:100%}main .actions{display:grid;grid-template-columns:100%}}
+"""
+
+
 def guard(key):
     if not enabled() or key not in SAMPLES:
         raise HTTPException(404)
@@ -241,6 +254,38 @@ def artwork(d, key, demo, i=0):
  </svg></div>"""
 
 
+def demo_controls(key, i):
+    """Only fictional examples here. No account data or side effects."""
+    if key == "quiz":
+        return "".join(
+            f'<details class="example"><summary>{choice}</summary>{answer}</details>'
+            for choice, answer in (("A · Marte", "Esatto! Gli ossidi di ferro gli danno il colore rosso."),
+                                   ("B · Venere", "Riprova. Cerca il pianeta ricco di ossidi di ferro."))
+        )
+    label, content = {
+        "wine": ("Ingredienti e valori nutrizionali", "Esempio · Uva, conservante: solfiti. Energia per 100 ml: 310 kJ / 74 kcal."),
+        "link": ("Sfoglia il catalogo", "Poltrona Alba · Bouclé, 82 cm<br>Divano Sera · Lino, 215 cm<br>Tavolo Luna · Rovere, 160 cm"),
+        "marketing": ("Mostra il buono", "<b>MODA15</b> · 15% sul primo acquisto. Esempio senza valore commerciale."),
+        "vcard": ("Apri il contatto", 'Luca Ferri · Studio Ferri<br><a href="/ai-demo/vcard/esempio.vcf" download>Scarica contatto di esempio</a>'),
+        "menu": ("Scopri gli altri gusti", "Limone · 3,50 €<br>Cioccolato · 4 € · Latte<br>Nocciola · 4 € · Latte, nocciole"),
+        "events": ("Programma completo", "19:30 · Ingresso<br>20:30 · Trio Aurora<br>22:00 · Jam session<br>23:30 · Chiusura"),
+        "warehouse": ("Apri scheda di esempio", "Articolo DF-160 · B / 03 · 24 pezzi. Solo dati fittizi. Accesso reale riservato."),
+    }[key]
+    return (f'<details class="example"><summary>{label}</summary><p>{content}</p>'
+            f'<a href="{ROOT}/{key}?choose={i}">Usa questo stile →</a></details>')
+
+
+@router.get("/ai-demo/vcard/esempio.vcf")
+def example_contact():
+    guard("vcard")
+    from fastapi.responses import Response
+    return Response(
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Ferri;Luca;;;\r\nFN:Luca Ferri (esempio)\r\n"
+        "ORG:Studio Ferri\r\nEMAIL:luca@example.invalid\r\nEND:VCARD\r\n",
+        media_type="text/vcard", headers={"Content-Disposition": 'attachment; filename="esempio.vcf"'},
+    )
+
+
 def phone(key, d, style, i, demo=False):
     ink, light = palette(style, d["accent"])
     accent = d["accent"] or light
@@ -268,17 +313,7 @@ def phone(key, d, style, i, demo=False):
         for n in ("1", "2")
     )
     if demo:
-        caption = {
-            "link": "Sfoglia il catalogo →",
-            "vcard": "Salva in rubrica",
-            "quiz": "Conferma risposta",
-            "menu": "Scopri gli altri gusti",
-            "marketing": "Mostra il buono",
-            "events": "Programma completo",
-            "warehouse": "Scheda riservata",
-            "wine": "Ingredienti e valori nutrizionali",
-        }[key]
-        rows += f'<span class="hint">{caption}</span>'
+        rows += demo_controls(key, i)
     body = (
         art + f'<div class="pad">{brand}{title}{rows}</div>',
         f'<div class="pad">{brand}{title}</div>{art}<div class="pad">{rows}</div>',
@@ -295,7 +330,7 @@ def cards(key, d, styles, revision=None):
         action = (
             f'<a class="btn" href="{ROOT}/{key}?choose={i}#choice">Scegli questa grafica →</a>'
             if revision
-            else f'<a class="btn" href="{ROOT}/{key}">Personalizza</a>'
+            else f'<a class="btn" href="{ROOT}/{key}?choose={i}">Personalizza · {LAYOUTS[i]}</a>'
         )
         out.append(
             f'<section class="concept"><small>0{i + 1} · {LAYOUTS[i]}</small><h2>{h(style)}</h2>{phone(key, d, style, i, revision is None)}{action}</section>'
@@ -313,7 +348,7 @@ def demo(key: str):
     guard(key)
     return page(
         key,
-        '<strong>Esempio con dati fittizi e pulsanti illustrativi</strong> · <a href="/app/ai/'
+        '<strong>Tocca i pulsanti per provare gli esempi. Scegli Personalizza per iniziare.</strong> · <a href="/app/ai/'
         + key
         + '">Accedi per creare la tua bozza</a><p>'
         + NOTES.get(key, "")
@@ -348,7 +383,7 @@ def hidden(request, head):
     )
 
 
-def editor(request, key, d, head):
+def editor(request, key, d, head, layout=-1):
     fields = []
     for name, label, length in zip(FIELDS, LABELS, LIMITS):
         value = h(d[name])
@@ -358,6 +393,8 @@ def editor(request, key, d, head):
             else f'<input required name="{name}" aria-label="{h(label)}" maxlength="{length}" value="{value}">'
         )
         fields.append(f"<label>{label}{control}</label>")
+    if production() and layout in range(3):
+        fields[2:] = [f'<input type="hidden" name="{name}" value="{h(d[name] or sample(key)[name])}">' for name in FIELDS[2:]]
     files = ""
     for name, title in (("logo", "Logo aziendale"), ("photo", "Immagine della pagina")):
         remove = (
@@ -367,17 +404,17 @@ def editor(request, key, d, head):
         )
         files += f'<div><label>{title}<input type="file" name="{name}" accept="image/png,image/jpeg,image/webp"></label>{remove}</div>'
     return f"""<form method="post" action="{ROOT}/{key}/generate" enctype="multipart/form-data">
- {hidden(request, head)}<p>Nome, descrizione, colore e logo vengono proposti anche negli altri moduli del tuo account. Le bozze salvate conservano la propria versione.</p>
+ {hidden(request, head)}<input type="hidden" name="layout" value="{layout}"><p>Nome, descrizione, colore e logo vengono proposti anche negli altri moduli del tuo account. Le bozze salvate conservano la propria versione.</p>
  {fields[0]}{fields[1]}<label>Colore aziendale<input type="color" name="color" value="{d["accent"] or "#19675c"}"></label>
  <label><input name="auto" type="checkbox" value="1" {"checked" if not d["accent"] else ""}> Usa i colori dell’AI. Deseleziona per usare il colore aziendale</label>
- <p>PNG, JPEG o WebP fino a 10 MB per immagine, 25 megapixel e 12.000 pixel per lato. Ridimensionamento automatico. Usa materiale di prova.</p><div class="grid">{files}</div>
+ <p>PNG, JPEG o WebP fino a 10 MB per immagine, 25 megapixel e 12.000 pixel per lato. Ridimensionamento automatico.</p><div class="grid">{files}</div>
  <label><input type="checkbox" name="cover" value="1" {"checked" if d.get("cover", True) else ""}> Suggerisci una copertina di settore se manca la foto</label>
  <label>Settore per grafica e testi <select name="sector">{options(d)}</select></label>
  <small>La foto caricata ha la precedenza. Se il settore è incerto usiamo una grafica astratta. Testi e pulsanti suggeriti sono solo anteprime.</small>
- <h3>Contenuti · {SAMPLES[key][0]}</h3><p>Modifica i dati di esempio prima di salvare. {NOTES.get(key, "")}</p>
+ {"<p>Completerai i dati reali nel modulo. I contenuti di esempio servono solo per la bozza.</p>" if production() and layout in range(3) else "<h3>Contenuti · " + SAMPLES[key][0] + "</h3><p>Modifica i dati di esempio prima di salvare. " + NOTES.get(key, "") + "</p>"}
  {fields[2]}<div class="grid">{"".join(fields[3:])}</div>
  <p><small>Il modello MiniLM analizza la descrizione in locale. Salviamo dati, proposte e decisioni nello storico privato per la revisione. Non inserire dati personali o riservati.</small></p>
- <button>Salva e genera tre proposte</button></form>"""
+ <button>{"Salva e continua con " + LAYOUTS[layout] if layout in range(3) else "Salva e genera tre proposte"}</button></form>"""
 
 
 @router.get(ROOT + "/media/{digest}")
@@ -398,7 +435,7 @@ def media(request: Request, digest: str):
 
 
 @router.get(ROOT + "/{key}")
-def studio(request: Request, key: str, choose: int = -1):
+def studio(request: Request, key: str, choose: int = -1, resume: int = 0):
     uid = owner(request, key)
     with pg() as conn:
         head, current = state(conn, uid, key)
@@ -407,6 +444,12 @@ def studio(request: Request, key: str, choose: int = -1):
             (uid, key),
         ).fetchall()
     active = current and current["action"] != "cancel"
+    if resume == 1 and active and current["selected"] is not None and current["prompt"].get("guided"):
+        return RedirectResponse(f"{ROOT}/{key}/prova#grafica", 303, headers=PRIVATE)
+    if choose != -1 and choose not in range(3):
+        raise HTTPException(422)
+    if active and choose in range(3) and (not production() or "topic" in current["prompt"]):
+        return RedirectResponse(f"{ROOT}/{key}/prova?choice={choose}", 303, headers=PRIVATE)
     d = sample(key)
     if active:
         d.update(current["prompt"])
@@ -415,6 +458,10 @@ def studio(request: Request, key: str, choose: int = -1):
     if head:
         for name in ("company", "brief", "accent", "logo"):
             d[name] = head["prompt"][name]
+    if choose in range(3):
+        return page(key, f'<h2>Stile {LAYOUTS[choose]} · I tuoi dati</h2>'
+                    '<p>La disposizione resta quella scelta. Colori e immagini si adattano alla tua attività.</p>'
+                    + editor(request, key, d, head, choose))
     body = f"<details {'' if active else 'open'}><summary>Identità aziendale e contenuti</summary>{editor(request, key, d, head)}</details>"
 
     def action(intent, label, value=0):
@@ -436,10 +483,7 @@ def studio(request: Request, key: str, choose: int = -1):
             body += f'<p><a class="btn primary" href="{ROOT}/{key}/prova{resume}">Continua con {h(current["proposals"][chosen])} →</a></p>'
             body += f'<p class="ok" role="status">Proposta {chosen + 1} salvata come bozza preferita. Nessun pagamento o pubblicazione.</p>'
         styles = current["proposals"]
-        if choose in (0, 1, 2):
-            body += f"""<section class="panel" id="choice"><h2>Anteprima · {styles[choose]}</h2>{phone(key, current["prompt"], styles[choose], choose)}<p>Continua per modificare contenuti e provare la pagina prima di generare il QR.</p>
-   <div class="actions"><a class="btn primary" href="{ROOT}/{key}/prova?choice={choose}">Personalizza e continua →</a><a href="{ROOT}/{key}">Torna alle tre grafiche</a></div></section>"""
-        body += '<h2 id="proposte">1 di 4 · Scegli la grafica</h2>' + cards(
+        body += '<h2 id="proposte">Scegli la grafica</h2>' + cards(
             key, current["prompt"], styles, rev(current)
         )
         body += '<div class="actions">' + action("cancel", "Ritira la bozza") + "</div>"
@@ -541,6 +585,7 @@ def generate(
     remove_photo: str = Form(""),
     cover: str = Form(""),
     sector: str = Form("auto"),
+    layout: int = Form(-1),
 ):
     uid = owner(request, key)
     require_csrf(request, csrf_token)
@@ -553,6 +598,8 @@ def generate(
         d[name] = s.strip()
     if not re.fullmatch("#[0-9a-fA-F]{6}", color):
         raise HTTPException(422, "Colore non valido")
+    if production() and layout in range(3) and d["title"] == sample(key)["title"]:
+        d["title"] = d["company"][:LIMITS[2]]
     d["cover"] = cover == "1"
     d["accent"] = "" if auto else color
     assets = {}
@@ -603,4 +650,13 @@ def generate(
             and current["prompt"].get("project")
         ):
             d["project"] = current["prompt"]["project"]
-        return save(conn, uid, key, d, styles, "generate")
+        if layout == -1:
+            return save(conn, uid, key, d, styles, "generate")
+        if layout not in range(3):
+            raise HTTPException(422)
+        if production():
+            d.update(guided=True, actions=[], answer="A", message="")
+            save(conn, uid, key, d, styles, "approve_preview", layout)
+            return RedirectResponse(f"{ROOT}/{key}/prova", 303, headers=PRIVATE)
+        save(conn, uid, key, d, styles, "generate")
+        return RedirectResponse(f"{ROOT}/{key}/prova?choice={layout}", 303, headers=PRIVATE)

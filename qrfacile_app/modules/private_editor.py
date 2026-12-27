@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.rows import dict_row
 
-from qrfacile_app.ai_design import design_link
+from qrfacile_app.ai_design import design_link, resume_link
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import CSRF_FIELD, csrf_input, require_csrf
 from qrfacile_app.db import pg
@@ -124,6 +124,8 @@ class PrivateEditor:
         if (self.detail_actions is not None and draft_id is not None and not error and valid_module_slug(slug)
                 and self.content.is_complete(content or {})):
             detail = self.detail_actions(request, draft_id, slug, published)
+            if published:
+                detail += resume_link(self.drafts.module)
             if published and self.drafts.module == "events" and (content or {}).get("invites"):
                 detail += f'<a class="btn" href="{action}/invites">Inviti, conferme e preferenze</a>'
         body = f"""

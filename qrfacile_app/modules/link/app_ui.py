@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.rows import dict_row
 from starlette.datastructures import FormData
 
-from qrfacile_app.ai_design import design_link
+from qrfacile_app.ai_design import design_link, resume_link
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.db import pg
@@ -200,6 +200,7 @@ def link_list(request: Request, msg: str = "", err: str = ""):
 
 @router.get("/app/link/new", response_class=HTMLResponse)
 def link_new_get(request: Request, err: str = ""):
+    preferred = "minipage" if getattr(request, "query_params", {}).get("kind") == "minipage" else "link"
     user = _user(request)
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -208,7 +209,7 @@ def link_new_get(request: Request, err: str = ""):
     options = "".join(
         f"""
         <div style="display:flex;gap:10px;align-items:flex-start;margin-top:8px">
-          <input type="radio" id="kind-{key}" name="kind" value="{key}"{' checked' if key == 'link' else ''}>
+          <input type="radio" id="kind-{key}" name="kind" value="{key}"{' checked' if key == preferred else ''}>
           <label for="kind-{key}"><b>{esc(ctype.label)}</b> · {esc(TYPE_HELP.get(key, ''))}</label>
         </div>
         """
@@ -449,6 +450,8 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
     {stats_html}
     <p style="margin-top:14px"><a href="/app/link">Torna ai miei QR</a></p>
     """
+    if current == "minipage":
+        body += resume_link("link")
     return _render(request, user, "QR Link", body, msg, err)
 
 

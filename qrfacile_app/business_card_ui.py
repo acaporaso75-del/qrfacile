@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.datastructures import UploadFile
 
-from qrfacile_app.ai_design import design_link
+from qrfacile_app.ai_design import design_link, resume_link
 from qrfacile_app.business_card import (
     FIELDS,
     MAX_IMAGE,
@@ -371,6 +371,7 @@ def editor(
         body += link(f"/app/business-cards/{slug}/preview", "Anteprima bozza")
         if published and not shared:
             if not suspended:
+                body += resume_link("vcard")
                 body += link(action + "/social", "SmartCard Social", True)
                 body += link(f"/c/{slug}", "Apri pubblicazione")
                 body += "<p>PDF della versione pubblicata · 85 × 55 mm con 3 mm di abbondanza. Controlla i dati prima della stampa.</p>"

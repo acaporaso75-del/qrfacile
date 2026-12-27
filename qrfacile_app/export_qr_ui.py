@@ -886,6 +886,8 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
     </section>
     """
 
+    from .ai_design import resume_link
+    body = resume_link("wine") + body
     return HTMLResponse(page(
         title="QRFACILE · Export",
         subtitle="Export lotto",

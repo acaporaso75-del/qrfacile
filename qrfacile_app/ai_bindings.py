@@ -127,6 +127,58 @@ def decorate(response, key, slug):
     return response
 
 
+def qr_path(conn, key, uid, slug):
+    # Reuse the owner's existing exporter; never mint a second slug.
+    from urllib.parse import quote
+    if key in ("vcard", "marketing"):
+        root = "business-cards" if key == "vcard" else "marketing"
+        return f"/app/{root}/{quote(slug, safe='')}/qr.png"
+    if key == "wine":
+        row = conn.execute(
+            """SELECT v.id FROM qr_wines v JOIN qr_items q ON q.id=v.qr_item_id
+               JOIN wineries w ON w.id=v.winery_id WHERE w.owner_user_id=%s AND q.slug=%s""",
+            (uid, slug),
+        ).fetchone()
+        return f"/app/wine/{row['id']}/export" if row else None
+    row = conn.execute(
+        "SELECT id FROM qr_items WHERE owner_user_id=%s AND slug=%s AND module=%s",
+        (uid, slug, key),
+    ).fetchone()
+    return f"/app/{key}/{row['id']}/qr.png" if row else None
+
+
+def steps(request, conn, key, uid):
+    from .module_plan_ui import action
+    create = {
+        "wine": ("/app/new-wine", "Crea il lotto Wine", "Per il lotto servono i crediti Wine. Se è il primo vino, crea prima la sua etichetta."),
+        "link": ("/app/link/new?kind=minipage", "Crea una mini pagina", "Se richiesto, accetta le condizioni di Link, poi scegli Mini pagina."),
+        "vcard": ("/app/business-cards/new", "Crea il biglietto", "Salva i dati e pubblica il biglietto."),
+        "marketing": ("/app/marketing/new", "Crea la campagna", "Compila e pubblica la campagna."),
+        "menu": ("/app/menu/new", "Crea il menù", "Salva i piatti e pubblica il menù."),
+        "events": ("/app/events/new", "Crea l’evento", "Salva e pubblica il programma."),
+        "quiz": ("/app/quiz/new", "Crea il quiz", "Salva le domande e pubblica il quiz."),
+        "warehouse": ("/app/warehouse/new", "Crea la scheda interna", "Salva la scheda e prepara il QR interno. Resta riservato."),
+    }
+    path, label, tip = create[key]
+    result = ""
+    if production():
+        passes = conn.execute(
+            "SELECT sku, starts_at<=now() AND (ends_at IS NULL OR ends_at>now()) AS active FROM module_passes WHERE owner_id=%s",
+            (uid,),
+        ).fetchall()
+        if not any(r["active"] for r in passes):
+            if not any(r["sku"] == "trial" for r in passes):
+                result = ('<p>Per applicare la grafica attiva la prova. Nessuna carta, nessun rinnovo automatico. Crediti Wine separati.</p>'
+                          + action(request, "trial", "Avvia 90 giorni gratis e continua", key))
+            else:
+                result = '<p>La prova è terminata. <a href="/app/piani">Consulta i piani</a></p>'
+    if key == "wine":
+        result += '<a class="btn" href="/app/new-wine-master">Crea la prima etichetta</a>'
+    return result, f"""<p>{tip}</p><a class="btn primary" href="{path}">{label} →</a>
+        <p>Dopo la pubblicazione, tocca «Riprendi la grafica AI» accanto al QR e conferma lo stile.</p>
+        <a class="btn" href="/app/ai/{key}/prova#grafica">Aggiorna elenco QR</a>"""
+
+
 def controls(request, conn, key, uid, head, design):
     from .ai_studio import hidden, ROOT
 
@@ -142,27 +194,33 @@ def controls(request, conn, key, uid, head, design):
         "warehouse": "La pagina rimane riservata al personale autorizzato.",
     }.get(key, "")
     result = (
-        f'<section id="grafica" class="panel"><h2>Applica a una pagina esistente</h2><p>{note} I contenuti e il QR originali restano invariati. Viene applicata solo la grafica qui sotto. Una scelta AI per nuova grafica e pagina.</p>'
+        f'<section id="grafica" class="panel"><h2>Scegli una pagina o crea il QR</h2><p>{note} I contenuti e il QR originali restano invariati. Viene applicata solo la grafica qui sotto. Una scelta AI per nuova grafica e pagina.</p>'
         + render(conn, key, uid, design)
     )
+    plan, guide = steps(request, conn, key, uid)
+    result += plan
+    if not rows:
+        result += guide
     for r in rows:
         result += f"""<form method="post" action="{ROOT}/{key}/grafica">{hidden(request, head)}
         <input type="hidden" name="slug" value="{escape(r["slug"])}">
         <input type="hidden" name="previous" value="{r["design_id"] or 0}">
         <p>{escape(r["title"] or SAMPLES[key][0])} · {escape(r["slug"])}</p>"""
         if r["design_id"] == design["id"]:
-            result += "<strong>Grafica applicata</strong>"
-        else:
-            result += '<button name="intent" value="apply">Conferma grafica su questa pagina</button>'
+            result += "<strong>Grafica applicata · QR invariato</strong>"
+            url = qr_path(conn, key, uid, r["slug"])
+            if url:
+                label = "Apri esportazione QR Wine" if key == "wine" else "Scarica QR " + ("interno " if key == "warehouse" else "") + "PNG"
+                result += f'<a class="btn primary" href="{escape(url)}">{label}</a>'
+        elif not plan:
+            result += '<button name="intent" value="apply">Applica grafica · 1 conferma AI</button>'
         if r["design_id"]:
             result += '<button name="intent" value="remove">Ripristina grafica originale</button>'
         result += "</form>"
     return (
         result
         + (
-            ""
-            if rows
-            else "<p>Nessuna pagina compatibile attiva. Pubblica prima la pagina nel suo modulo.</p>"
+            guide if rows else ""
         )
         + "</section>"
     )
