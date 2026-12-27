@@ -416,6 +416,10 @@ def home(request: Request):
     </section>
     """
 
+    from qrfacile_app import smartcard_trial
+    if smartcard_trial.enabled():
+        body = smartcard_trial.hero() + body
+
     return HTMLResponse(page_public(
         title="QRFACILE · Piattaforma QR modulare",
         subtitle="Home",
