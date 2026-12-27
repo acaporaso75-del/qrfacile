@@ -30,6 +30,7 @@ from qrfacile_app.services.billing_profile import (
 from qrfacile_app.services.vat import link_quote
 from qrfacile_app.legal_core import LINK_LEGAL_DOCUMENTS, has_link_acceptance
 from qrfacile_app.pricing_config import LINK_PACK_KEY
+from qrfacile_app import pass_checkout
 from qrfacile_app.services.invoice_handoff import handoff_after_payment
 
 from qrfacile_app.pricing_config import (
@@ -295,6 +296,9 @@ def _fulfill_completed_order(cur, order: dict, capture_id: str, paid_timestamp: 
     if getattr(cur, "rowcount", 1) != 1:
         raise RuntimeError("Ordine PayPal non aggiornato in modo atomico")
 
+    if data.get("kind")=="module_pass" or pass_checkout.sku_for(order.get("pack")):
+        pass_checkout.fulfill(cur,order,data,paid_timestamp)
+        return True
     if data.get("annual"):
         grant_annual_units(
             cur,
@@ -578,6 +582,10 @@ def _live_return_origin(request, configured):
 
 def _live_checkout_gate(cur, pack, uid):
     """Use current switches in this transaction instead of the UI cache."""
+    if PAYPAL_WEBHOOK_ID and pass_checkout.sku_for(pack) and pass_checkout.checkout_enabled("live"):
+        if pack == "pass_link":
+            _live_checkout_gate(cur, LINK_PACK_KEY, uid)
+        return
     if not PAYPAL_WEBHOOK_ID or pack not in ("start", "pro", "plus", LINK_PACK_KEY):
         raise HTTPException(403, "Acquisto Live non disponibile")
     if pack == LINK_PACK_KEY:
@@ -602,6 +610,7 @@ def paypal_start(
     billing_winery_id: int = Form(0),
     csrf_token: str = Form(""),
     fiscal_confirmation: str = Form(""),
+    request_key: str = Form(""),
 ):
     user = require_any_role(request, ("winery", "studio", "admin", "business"))
     require_csrf(request, csrf_token)
@@ -609,11 +618,14 @@ def paypal_start(
     pack = (pack or "").strip().lower()
 
     role = (user.get("role") or "").lower().strip()
-    if role == "business" and (pack != LINK_PACK_KEY or not is_enabled("link_sales_it")):
+    sku=pass_checkout.sku_for(pack)
+    if sku and not pass_checkout.checkout_enabled(PAYPAL_MODE):
+        raise HTTPException(403,"Piani non acquistabili in questo ambiente")
+    if not sku and role == "business" and (pack != LINK_PACK_KEY or not is_enabled("link_sales_it")):
         # Business customers need the billing profile flow (invoice in Danea).
         raise HTTPException(403, "Acquisto non ancora disponibile per questo account")
 
-    data = get_purchase_pack(pack)
+    data = pass_checkout.product(sku) if sku else get_purchase_pack(pack)
 
     if not data:
         raise HTTPException(400, "Pacchetto non valido")
@@ -662,7 +674,7 @@ def paypal_start(
                 "wine_credits": data["wine_credits"], "generic_credits": data["generic_credits"],
             }
             total_cents = int(data['amount_cents'])
-            if pack == LINK_PACK_KEY and (PAYPAL_MODE == "live" or is_enabled("link_sales_it")):
+            if sku or pack == LINK_PACK_KEY and (PAYPAL_MODE == "live" or is_enabled("link_sales_it")):
                 stored = load_billing_profile(cur, uid)
                 if not stored and role == "winery":
                     # One account, one fiscal identity: reuse the winery's profile.
@@ -680,10 +692,10 @@ def paypal_start(
                     )
                 if PAYPAL_MODE == "live" and customer["country"] != "IT":
                     raise HTTPException(403, "Vendita online disponibile solo in Italia")
-                if PAYPAL_MODE == "live" and (
+                if (sku or PAYPAL_MODE == "live") and (
                     customer["customer_type"] != "company" or fiscal_confirmation != "IT_ORDINARY"
                 ):
-                    raise HTTPException(422, "Vendita Link riservata a imprese italiane in regime ordinario")
+                    raise HTTPException(422, "Vendita riservata a imprese italiane in regime ordinario")
                 customer["vies_valid"] = stored.get("vies_valid")
                 try:
                     quote = link_quote(
@@ -707,6 +719,11 @@ def paypal_start(
                 if PAYPAL_MODE == "live":
                     snapshot["fiscal_confirmation"] = fiscal_confirmation
                     snapshot["legal_versions"] = dict(LINK_LEGAL_DOCUMENTS)
+                if sku:
+                    snapshot=pass_checkout.freeze(sku,quote,customer)
+                    if sku == "link" and PAYPAL_MODE == "live":
+                        snapshot["legal_versions"] = dict(LINK_LEGAL_DOCUMENTS)
+                    pass_checkout.reserve(cur,uid,request_key)
                 total_cents = int(snapshot["gross_cents"])
             if data.get('kind') == 'qr_pack':
                 if fiscal_confirmation != 'IT_ORDINARY':
@@ -923,7 +940,9 @@ def paypal_return(
             _check_payment_environment(order)
             if order["status"] != "pending":
                 raise HTTPException(409, "Ordine non più pagabile")
-            load_order_product(order)
+            terms=load_order_product(order)
+            if pass_checkout.sku_for(order.get("pack")):
+                pass_checkout.validate(order,terms)
             try:
                 token_api = _paypal_token()
             except (HTTPException, requests.RequestException, RuntimeError, ValueError) as exc:

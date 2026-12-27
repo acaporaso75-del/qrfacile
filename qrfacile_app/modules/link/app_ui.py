@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.rows import dict_row
 from starlette.datastructures import FormData
 
+from qrfacile_app.ai_design import design_link
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.db import pg
@@ -144,7 +145,7 @@ def link_list(request: Request, msg: str = "", err: str = ""):
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             if not _accepted(cur, user):
-                return _render(request, user, "I miei QR", _acceptance_form(request), msg, err)
+                return _render(request, user, "I miei QR", design_link("link") + _acceptance_form(request), msg, err)
             cur.execute(
                 """
                 SELECT q.id, q.title, q.status, q.payload, to_jsonb(q)->>'stats_level' AS stats_level,
@@ -170,7 +171,7 @@ def link_list(request: Request, msg: str = "", err: str = ""):
           <p class="muted">I primi 3 QR sono gratuiti.</p>
         </section>
         """
-        return _render(request, user, "I miei QR", body, msg, err)
+        return _render(request, user, "I miei QR", design_link("link") + body, msg, err)
     items = []
     for row in rows:
         payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
@@ -194,7 +195,7 @@ def link_list(request: Request, msg: str = "", err: str = ""):
     <p><a class="btn btn-primary" href="/app/link/new">Crea un QR</a></p>
     <ul style="padding:0;margin:0">{''.join(items)}</ul>
     """
-    return _render(request, user, "I miei QR", body, msg, err)
+    return _render(request, user, "I miei QR", design_link("link") + body, msg, err)
 
 
 @router.get("/app/link/new", response_class=HTMLResponse)
@@ -252,6 +253,10 @@ def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link
                 (uid,),
             )
             paid = int((cur.fetchone() or {}).get("c") or 0) >= FREE_LINK_QR
+            from qrfacile_app.module_plans import allocate
+            slug = new_slug()
+            if paid and allocate(conn, uid, "link", slug, legacy_link=True):
+                paid = False
             if paid:
                 cur.execute(
                     """SELECT COALESCE(SUM(delta),0) AS balance FROM available_credit_ledger
@@ -261,7 +266,6 @@ def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link
                 if int((cur.fetchone() or {}).get("balance") or 0) < 1:
                     conn.rollback()
                     return _go("/app/billing", err="Hai usato i 3 QR gratuiti: acquista un pacchetto QR Link per continuare.")
-            slug = new_slug()
             cur.execute(
                 """
                 INSERT INTO qr_items (owner_user_id, winery_id, qr_type, module, stats_level, status, slug, title,

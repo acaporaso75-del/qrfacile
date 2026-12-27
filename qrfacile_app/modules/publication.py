@@ -29,6 +29,8 @@ async def publish_draft(
         if not valid_module_slug(slug):
             raise HTTPException(422, "L'indirizzo del QR della bozza non è disponibile.")
         if row["status"] == "bozza":
+            from qrfacile_app.module_plans import allocate
+            allocate(conn, owner_id, drafts.module, slug)
             if not drafts.mark_published(cur, owner_id, draft_id):
                 raise HTTPException(409, "La bozza è cambiata. Riaprila e riprova.")
             conn.commit()

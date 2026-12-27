@@ -15,7 +15,22 @@ from qrfacile_app.modules.account import modules_for, remember_module
 
 from qrfacile_app.start_examples import CSS as EXAMPLE_CSS, example
 
+from qrfacile_app.ai_design import SAMPLES, enabled as ai_enabled
+
 router = APIRouter()
+from qrfacile_app.module_plans import enabled as plans_enabled
+if plans_enabled():
+    from qrfacile_app.module_plan_ui import router as plans_router
+    router.include_router(plans_router)
+
+if ai_enabled():
+    from qrfacile_app.ai_studio import router as ai_router
+
+    from qrfacile_app.ai_trial import router as trial_router
+
+    router.include_router(ai_router)
+    router.include_router(trial_router)
+
 
 VERTICALS = (
     ("menu", "Menù", "Aggiorna la carta e i prezzi senza ristampare il QR.", "🍽️"),
@@ -178,6 +193,9 @@ def _tile(
     </button>
     """
     demo = "" if disabled else example(mode, title)
+    ai_key = {"dashboard": "wine", "wine_activate": "wine", "qr_link": "link"}.get(mode, mode)
+    if ai_enabled() and not disabled and ai_key in SAMPLES:
+        demo += f'<a style="display:block;padding:12px;color:#075b54;font-weight:700" href="/app/ai/{ai_key}">Personalizza con AI →</a>'
     return f'<div class="qr-choice">{tile}{demo}</div>' if demo else tile
 
 
@@ -366,6 +384,8 @@ def start(request: Request, msg: str = "", err: str = ""):
           </div>
         </div>
 
+        {'<a style="display:block;padding:16px 22px;background:#113c39;color:white" href="/ai-demo/link"><b>QRFacile AI</b> · Guarda tre stili per ogni modulo →</a>' if ai_enabled() else ''}
+        {'<a style="display:block;padding:18px 22px;background:#ffdc76;color:#103c3b;font-weight:700" href="/app/piani">Piani e prezzi · Prova 90 giorni gratis →</a>' if plans_enabled() else ''}
         <form method="post" action="/app/start/select" style="padding:30px 36px 34px">
           <div class="start-grid" style="
             display:grid;

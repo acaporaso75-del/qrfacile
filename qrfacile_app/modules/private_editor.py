@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.rows import dict_row
 
+from qrfacile_app.ai_design import design_link
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import CSRF_FIELD, csrf_input, require_csrf
 from qrfacile_app.db import pg
@@ -149,7 +150,7 @@ class PrivateEditor:
         )
         listing = f'<ul style="overflow-wrap:anywhere">{links}</ul>' if links else f"<p>{esc(self.copy.empty)}</p>"
         title = self.copy.collection
-        return self.render(user, title, f'<section class="card"><h2 class="h2">{esc(title)}</h2>'
+        return self.render(user, title, design_link(self.drafts.module) + f'<section class="card"><h2 class="h2">{esc(title)}</h2>'
                            f'{listing}<a class="btn btn-primary" href="{self.root}/new">'
                            f'{esc(self.copy.create)}</a></section>')
 

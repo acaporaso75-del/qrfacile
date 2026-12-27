@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from psycopg.rows import dict_row
 
+from qrfacile_app.ai_design import design_link
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
 from qrfacile_app.ui_shell import page, top_actions, esc
@@ -767,7 +768,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                     return HTMLResponse(page(
                         title="QRFACILE · Dashboard",
                         subtitle="Dashboard",
-                        body_html=body_html,
+                        body_html=design_link("wine") + body_html,
                         actions_html=actions,
                         role=role,
                         user_email=user.get("email", ""),
@@ -855,7 +856,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                     return HTMLResponse(page(
                         title="QRFACILE · Dashboard Studio",
                         subtitle="Dashboard Studio",
-                        body_html=body_html,
+                        body_html=design_link("wine") + body_html,
                         actions_html=actions,
                         role=role,
                         user_email=user.get("email", ""),
@@ -888,7 +889,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 return HTMLResponse(page(
                     title="QRFACILE · Dashboard",
                     subtitle="Dashboard",
-                    body_html=body_html,
+                    body_html=design_link("wine") + body_html,
                     actions_html=actions,
                     role=role,
                     user_email=user.get("email", ""),
@@ -2043,7 +2044,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
     return HTMLResponse(page(
         title="QRFACILE · Dashboard",
         subtitle="Dashboard",
-        body_html=body,
+        body_html=design_link("wine") + body,
         actions_html=actions,
         role=role,
         user_email=user.get("email", ""),

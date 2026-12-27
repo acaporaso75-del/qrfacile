@@ -1,0 +1,126 @@
+"""One-off purchases and free trial."""
+
+import os
+from .pass_checkout import checkout_enabled
+from .module_plans import preview
+
+import secrets
+from html import escape
+
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from .auth_core import require_any_role
+from .csrf_core import csrf_input, require_csrf
+from .db import pg
+from .module_plans import BUNDLES, CATALOG, ROME, TRIAL, enabled, grant
+
+router = APIRouter()
+ROOT = "/app/piani"
+PRIVATE = {"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex"}
+
+
+def owner(request):
+    if not enabled():
+        raise HTTPException(404)
+    return int(
+        require_any_role(request, ("admin", "winery", "business", "studio"))["id"]
+    )
+
+
+def price(cents):
+    return f"{cents // 100},{cents % 100:02d} €"
+
+
+def box(request, sku):
+    plan = CATALOG[sku]
+    extra = (
+        f"<p>{plan.qr} QR · {plan.ai} grafiche AI · {plan.team} collaboratori. Modifiche ordinarie incluse.</p>"
+        if sku in BUNDLES
+        else ""
+    )
+    return f'<article><h3>{plan.name}</h3><b>{price(plan.cents)}</b> / {plan.unit}{extra}<p><a href="{ROOT}?sku={sku}#riepilogo">Vedi dettagli →</a></p></article>'
+
+
+def action(request, sku, text):
+    return f'<form method="post" action="{ROOT}">{csrf_input(request)}<input type="hidden" name="sku" value="{sku}"><input type="hidden" name="token" value="{secrets.token_hex(16)}"><button>{text}</button></form>'
+
+
+@router.get(ROOT)
+def catalog(request: Request, sku: str = ""):
+    uid = owner(request)
+    with pg() as conn:
+        rows = conn.execute(
+            """SELECT p.*,now() AS ts,
+        (SELECT COUNT(*) FROM module_allocations WHERE pass_id=p.id AND kind<>'ai') AS qr
+        FROM module_passes p WHERE owner_id=%s ORDER BY id DESC""",
+            (uid,),
+        ).fetchall()
+    plan = CATALOG[TRIAL]
+    trial = next((r for r in rows if r["sku"] == "trial"), None)
+    if trial:
+        end = trial["ends_at"].astimezone(ROME).strftime("%d/%m/%Y alle %H:%M")
+        cta = (
+            (
+                "Prova attiva fino al "
+                if trial["ts"] < trial["ends_at"]
+                else "Prova terminata il "
+            )
+            + end
+            + f" · ora italiana · {trial['qr']}/{plan.qr} QR"
+        )
+    else:
+        cta = action(request, "trial", "Avvia 90 giorni gratis")
+    sandbox = preview()
+    details = ""
+    if sku:
+        if sku not in CATALOG:
+            raise HTTPException(404)
+        item = CATALOG[sku]
+        choice = "Acquisti temporaneamente non disponibili."
+        if checkout_enabled(os.getenv("PAYPAL_MODE")):
+            choice = f"""<form method="post" action="/paypal/start">{csrf_input(request)}
+            <input type="hidden" name="pack" value="pass_{sku}">
+            <input type="hidden" name="request_key" value="{secrets.token_hex(16)}">
+            <p><a href="/app/billing-profile">Controlla i dati di fatturazione</a></p>
+            <label><input required type="checkbox" name="fiscal_confirmation" value="IT_ORDINARY">
+            Confermo di acquistare per un’impresa italiana in regime ordinario.</label>
+            <p><button>Paga {price(item.cents)} con PayPal {"Sandbox" if sandbox else ""}</button></p></form>"""
+        elif sandbox:
+            choice = action(request, sku, "Conferma simulazione · 0 €")
+        details = f'<section id="riepilogo"><h2>{item.name} · {price(item.cents)}</h2><p>Prezzo per {item.unit}. Pagamento singolo, nessun rinnovo automatico.</p>{choice}</section>'
+    history = ""
+    for r in rows:
+        if r["sku"] == "trial":
+            continue
+        end = r["ends_at"]
+        until = end.astimezone(ROME).strftime("%d/%m/%Y %H:%M") if end else "una tantum"
+        history += f"<p>{escape(CATALOG[r['sku']].name)} · {price(r['amount_cents'])} · {until}</p>"
+    return HTMLResponse(
+        f"""<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>QRFacile · Piani e prezzi</title>
+<style>*{{box-sizing:border-box}}body{{margin:0;background:#f4f6f3;color:#12383a;font:16px/1.5 system-ui}}main{{max-width:980px;margin:auto;padding:20px}}section,article{{background:white;padding:22px;border-radius:20px;margin-top:12px}}section:first-of-type{{background:#103c3b;color:white}}button{{font:inherit;font-weight:700;background:#ffdc76;color:#16322d;border:0;border-radius:30px;padding:13px 20px;cursor:pointer}}a{{color:#055b51;font-weight:700}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr));gap:12px}}b{{font-size:24px}}h1,h2,h3{{line-height:1.15}}h3{{margin-top:0}}article p:last-child{{margin-bottom:0}}</style>
+<main><a href="/app/start">← Centro Moduli</a><p>{"STAGING PRIVATO · NESSUN ADDEBITO" if sandbox else "PIANI E PREZZI"}</p>
+<section><h1>90 giorni per provare QRFacile</h1><p>Una sola prova per account, dal clic di attivazione. {plan.qr} QR, {plan.team} collaboratori e {plan.ai} grafiche AI al mese. Nessuna carta, nessun rinnovo automatico.</p><strong>{cta}</strong></section>
+<p>Alla scadenza scegli se continuare. I QR esistenti conservano la durata prevista. Wine mantiene i propri crediti da 10 e 25 anni. Le tre anteprime AI sono gratuite. La grafica si conteggia alla conferma.</p>
+{details}<h2>Piani mensili</h2><div class="grid">{"".join(box(request, k) for k in BUNDLES)}</div>
+<h2>Singoli servizi</h2><div class="grid">{"".join(box(request, k) for k in CATALOG if k not in BUNDLES)}</div>
+<p>Prezzi in euro, IVA inclusa. Il rinnovo richiede una nuova scelta.</p>
+<h2>{"Simulazioni di acquisto" if sandbox else "I tuoi acquisti"}</h2>{history or "Nessun acquisto."}</main></html>""",
+        headers=PRIVATE,
+    )
+
+
+@router.post(ROOT)
+def activate(
+    request: Request,
+    sku: str = Form(...),
+    token: str = Form(...),
+    csrf_token: str = Form(...),
+):
+    uid = owner(request)
+    require_csrf(request, csrf_token)
+    if len(token) != 32 or not token.isalnum():
+        raise HTTPException(422)
+    with pg() as conn:
+        grant(conn, uid, sku, token)
+    return RedirectResponse(ROOT, 303, headers=PRIVATE)

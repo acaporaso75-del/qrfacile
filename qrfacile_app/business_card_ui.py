@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.datastructures import UploadFile
 
+from qrfacile_app.ai_design import design_link
 from qrfacile_app.business_card import (
     FIELDS,
     MAX_IMAGE,
@@ -159,6 +160,7 @@ def index(request: Request):
         cur.execute(sql + " ORDER BY updated_at DESC", args)
         rows = cur.fetchall()
     body = "<header><h1>Biglietti da visita digitali</h1><p>Un QR per persona. Aggiorna i dati anche dopo la stampa.</p></header>"
+    body += design_link("vcard")
     body += link("/app/start", "Centro moduli") + link(
         "/app/business-cards/new", "Nuovo biglietto", True
     )
@@ -432,6 +434,9 @@ async def save(request: Request, slug: str):
     with db() as conn, conn.cursor() as cur:
         if slug == "new":
             slug = secrets.token_hex(12)
+            if intent=="publish":
+                from qrfacile_app.module_plans import allocate
+                allocate(conn, uid, "vcard", slug)
             cur.execute(
                 "INSERT INTO business_cards (slug,owner_user_id,draft,published,published_at) VALUES (%s,%s,%s::jsonb,%s::jsonb,CASE WHEN %s THEN now() END)",
                 (
@@ -457,6 +462,9 @@ async def save(request: Request, slug: str):
                 (intent == "unpublish", slug, uid, rev),
             )
         elif intent == "publish":
+            if not old.get("published"):
+                from qrfacile_app.module_plans import allocate
+                allocate(conn, uid, "vcard", slug)
             cur.execute(
                 "UPDATE business_cards SET draft=%s::jsonb,published=%s::jsonb,published_at=now(),suspended_at=NULL,revision=revision+1,updated_at=now() WHERE slug=%s AND owner_user_id=%s AND revision=%s",
                 (json.dumps(d), json.dumps(d), slug, uid, rev),

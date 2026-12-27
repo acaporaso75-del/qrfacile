@@ -16,6 +16,7 @@ from psycopg.types.json import Jsonb
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
+from qrfacile_app.ai_design import design_link
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.marketing_image import MAX_IMAGE, image_data
 from qrfacile_app.marketing_beta import enabled, active, deadline
@@ -173,6 +174,7 @@ def index(request: Request):
         body += f"<p>Beta gratuita fino al {deadline()}, ora italiana. Nessun rinnovo automatico.</p>"
     else:
         body = "<h2>Beta conclusa</h2><p>Nessun addebito. Puoi consultare o sospendere le campagne pubblicate.</p>"
+    body += design_link("marketing")
     if not rows and active():
         body += (
             '<div class="mk-pane"><h2>Da un QR alla tua prossima offerta</h2><p>Scegli un modello, aggiungi un messaggio e decidi quando renderlo visibile.</p>'
@@ -322,6 +324,9 @@ def persist(request, slug, user, form, files):
             )
             if saved.rowcount != 1:
                 raise HTTPException(409)
+        if intent=="publish" and not (row and row.get("published")):
+            from qrfacile_app.module_plans import allocate
+            allocate(db, uid, "marketing", slug)
     return RedirectResponse(ROOT + "/" + slug, status_code=303)
 
 
