@@ -101,3 +101,35 @@ def test_social_start(live, expired, active, count, pending, ok):
     else:
         with pytest.raises(HTTPException):
             sales.check_start(cur, 1, "social1", "live")
+
+
+@pytest.mark.parametrize(
+    "sku,total", [("social1", "9.90"), ("social5", "39.90"), ("social10", "69.90")]
+)
+def test_smartcard_danea_is_distinct_from_credits(sku, total):
+    from xml.etree import ElementTree as ET
+    from qrfacile_app.services.invoice_handoff import build_easyfatt_xml, invoice_data
+
+    plan = sales.PLANS[sku]
+    customer = dict(name="Prova", customer_type="company", country="IT")
+    quote = link_quote(
+        profile=customer,
+        gross_cents=plan.cents,
+        oss_threshold_exceeded=False,
+        foreign_enabled=False,
+    )
+    snap = pc.freeze(sku, quote, customer)
+    order = dict(
+        id=19,
+        status="paid",
+        payment_environment="sandbox",
+        paid_at=1800000000,
+        amount_cents=plan.cents,
+        commercial_snapshot=snap,
+    )
+    doc = ET.fromstring(build_easyfatt_xml(invoice_data(order))).find(
+        "./Documents/Document"
+    )
+    assert doc.findtext("Rows/Row/Code") == "QRFACILE-SC-" + str(plan.team)
+    assert plan.name in doc.findtext("Rows/Row/Description")
+    assert doc.findtext("Total") == total

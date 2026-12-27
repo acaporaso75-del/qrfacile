@@ -113,3 +113,10 @@ def test_current_unapproved_template_is_blocked_without_exposing_values():
     )
     assert errors
     assert all("@" not in error for error in errors)
+
+
+def test_final_decision_must_reference_the_same_pr_as_the_candidate():
+    wrong = _complete_document().replace("PR: `#12`", "PR: `#19`")
+    assert check_production_approvals.validate_approvals(wrong, expected_release=SHA, expected_pr=19)
+    right = wrong.replace("La PR #12 ", "La PR #19 ")
+    assert not check_production_approvals.validate_approvals(right, expected_release=SHA, expected_pr=19)

@@ -217,7 +217,8 @@ def validate_approvals(
 
     final_section = re.search(r"^## 5\. Conferma tecnica finale\s*$([\s\S]*)", text, re.MULTILINE)
     final_text = final_section.group(1) if final_section else ""
-    for label in FINAL_CHECKS:
+    for template in FINAL_CHECKS:
+        label = template.replace("PR #12 ", f"PR #{expected_pr} ")
         if not _checked_line(final_text, label):
             errors.append(f"conferma finale non selezionata: {label}")
     outcome_line = next(

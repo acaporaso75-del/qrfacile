@@ -148,7 +148,13 @@ def _link_invoice_data(order, snapshot, customer, paid, net, vat, gross) -> dict
         f"QRFacile Link - pacchetto {snapshot.get('name') or order.get('pack')}: {credits} QR "
         f"(ordine n. {int(order['id'])})"
     )
-    if snapshot.get("kind")=="module_pass":
+    row_code = "QRFACILE-LINK"
+    if snapshot.get("kind") == "module_pass":
+        row_code = {
+            "social1": "QRFACILE-SC-1",
+            "social5": "QRFACILE-SC-5",
+            "social10": "QRFACILE-SC-10",
+        }.get(snapshot.get("sku"), row_code)
         description=f"QRFacile {snapshot['name']} (ordine n. {int(order['id'])})"
     if note:
         description += f" - {note}"
@@ -171,7 +177,7 @@ def _link_invoice_data(order, snapshot, customer, paid, net, vat, gross) -> dict
             "country": country,
         },
         "description": description,
-        "row_code": "QRFACILE-LINK",
+        "row_code": row_code,
         "net_cents": net,
         "vat_cents": vat,
         "gross_cents": gross,
