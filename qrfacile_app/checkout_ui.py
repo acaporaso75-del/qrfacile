@@ -53,13 +53,22 @@ def paypal_checkout_form(
         Accetto il prezzo totale e le condizioni di acquisto.</label>'''
         if not disabled:
             label = "Ordine con obbligo di pagare · " + euro(quote["gross_cents"])
+    accessible = ""
+    if not disabled and (product.get("kind") == "qr_pack" or pack == "generic_10"):
+        wine = product.get("wine_credits")
+        credits = f"{wine} crediti Wine" if wine else f"{product['generic_credits']} crediti Link"
+        total = euro(product["amount_cents"])
+        details = f"{label} · {product['name']} · {credits}"
+        if total not in label:
+            details += f" · Totale {total}"
+        accessible = f' aria-label="{esc(details)}"'
     return f"""
     <form method="post" action="/paypal/start" data-paypal-checkout{style_attr}>
       {csrf_input(request)}
       <input type="hidden" name="pack" value="{esc(pack)}">
       {winery_input}
       {fiscal_html}
-      <button class="{esc(button_class)}" type="submit" data-paypal-submit{disabled_attr}>
+      <button class="{esc(button_class)}" type="submit" data-paypal-submit{disabled_attr}{accessible}>
         {esc(label)}
       </button>
       <div class="checkoutStatus" data-paypal-status role="status" aria-live="polite" hidden></div>

@@ -526,3 +526,19 @@ def test_capture_wrong_gross_amount_never_marks_paid_or_grants(monkeypatch):
     assert response.status_code == 303
     assert "err=" in response.headers["location"]
     assert not any("status='paid'" in sql or "INSERT INTO credit_ledger" in sql for sql, _ in state["queries"])
+
+
+@pytest.mark.parametrize("mode", ["sandbox", "live"])
+def test_credit_checkout_has_distinct_spoken_totals(monkeypatch, mode):
+    monkeypatch.setenv("PAYPAL_MODE", mode)
+    for pack, credits, total in (
+        ("start", "20 crediti Wine", "29€"),
+        ("pro", "60 crediti Wine", "79€"),
+        ("plus", "200 crediti Wine", "199€"),
+        ("generic_10", "10 crediti Link", "29€"),
+    ):
+        parser = _FormParser()
+        parser.feed(paypal_checkout_form(_request(), pack=pack))
+        label = parser.buttons[0]["aria-label"]
+        assert credits in label and label.count(total) == 1
+        assert label.startswith("Ordine con obbligo" if mode == "live" and pack == "generic_10" else "Acquista ora")

@@ -365,7 +365,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
       <div class="studioHero card">
         <div>
           <div class="studioKicker">Console partner</div>
-          <div class="h1">Area Studio</div>
+          <h1 class="h1">Area Studio</h1>
           <div class="p">
             Gestisci cantine, inviti e workspace operativi da un’unica console.
           </div>
@@ -768,7 +768,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
       <div class="card studioWineryHero">
         <div>
           <div class="studioKicker">Workspace cantina</div>
-          <div class="h1">{esc(perm.get('name') or 'Cantina')}</div>
+          <h1 class="h1">{esc(perm.get('name') or 'Cantina')}</h1>
           <div class="studioPerms mono">
             view={perm.get('can_view')} · edit={perm.get('can_edit')} · create={perm.get('can_create')}
           </div>
