@@ -1880,7 +1880,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
         .dashboardCompliance small {{
           display:block;
           margin-top:3px;
-          color:#64748b;
+          color:#475569;
           font-size:11px;
           font-weight:800;
           line-height:1.35;

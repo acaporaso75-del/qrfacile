@@ -445,7 +445,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
           </div>
           <a class="btn btn-primary" href="#studio-invite-form">Nuovo invito</a>
         </div>
-        <div style="margin-top:12px;overflow:auto">
+        <div role="region" aria-label="Inviti alle cantine" tabindex="0" style="margin-top:12px;overflow:auto">
           <table class="studioInviteTable">
             <thead>
               <tr>

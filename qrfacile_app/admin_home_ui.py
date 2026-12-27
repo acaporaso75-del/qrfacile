@@ -292,7 +292,7 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
       </div>
 
       <form method="get" action="/admin" style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
-        <input class="input" name="q" value="{esc(q)}" placeholder="Cerca cantina per nome o ID..." style="min-width:320px">
+        <input class="input" name="q" value="{esc(q)}" placeholder="Cerca cantina per nome o ID..." aria-label="Cerca cantina per nome o ID" style="min-width:0;width:min(320px,100%);max-width:100%;box-sizing:border-box">
         <button class="btn btn-primary" type="submit">Cerca</button>
         <a class="btn" href="/admin">Reset</a>
       </form>
@@ -300,7 +300,7 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
     """
 
     body = f"""
-    <div class="h1" style="margin-top:14px">Admin Console</div>
+    <h1 class="h1" style="margin:14px 0 0">Admin Console</h1>
     <div class="p">Controllo sistema · statistiche · contesto cantina.</div>
 
     {kpi_html}
