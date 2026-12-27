@@ -466,7 +466,7 @@ def _next_step(rows: list[dict], role: str) -> tuple[str, str, str]:
     return ("Nuovo lotto", "Aggiungi un nuovo lotto quando hai una nuova etichetta da preparare.", "/app/new-wine")
 
 
-def _first_wine_checklist(rows: list[dict], master_count: int, role: str) -> str:
+def _first_wine_checklist(rows: list[dict], master_count: int, role: str, *, full: bool = False) -> str:
     """Step-by-step guide shown until the first wine page is published."""
     if role not in ("winery", "admin") or any(_lot_flags(r)["published"] for r in rows):
         return ""
@@ -492,11 +492,12 @@ def _first_wine_checklist(rows: list[dict], master_count: int, role: str) -> str
         cls = "firstWineStep" + (" done" if done else "") + (" current" if i == current else "")
         title = f'<a href="{_h(href)}">{_h(label)}</a>' if reachable and not done else _h(label)
         items.append(f'<li class="{cls}"><span>{"✓" if done else i + 1}</span><div><b>{title}</b><small>{state}</small></div></li>')
+    heading = "h2" if full else "h1"
     cta_label, _cta_done, cta_href = steps[current]
     return f"""
     <section class="card firstWine" aria-labelledby="first-wine-title">
       <div class="dashboardSectionKicker">Il tuo primo vino</div>
-      <div class="h2" id="first-wine-title">Segui questi passi, uno alla volta</div>
+      <{heading} class="h2" style="margin:0" id="first-wine-title">Segui questi passi, uno alla volta</{heading}>
       <div class="p">Ogni passo si salva da solo: puoi interrompere e riprendere quando vuoi.</div>
       <ol class="firstWineSteps">{''.join(items)}</ol>
       <a class="btn btn-primary firstWineCta" href="{_h(cta_href)}">Continua: {_h(cta_label)}</a>
@@ -1172,7 +1173,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
 
     counts = _dashboard_counts(rows)
     onboarding_html = _onboarding_html(rows, role)
-    first_wine_html = "" if q else _first_wine_checklist(rows, master_count, role)
+    first_wine_html = "" if q else _first_wine_checklist(rows, master_count, role, full=view == "full")
 
     # First-wine mode: until the first page is published a winery sees only
     # the step-by-step checklist (and its draft), not three overlapping
@@ -1185,7 +1186,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
 
           <div class="dashboardHeroTop">
             <div>
-              <div class="h1">Etichette e lotti</div>
+              <h1 class="h1" style="margin:0">Etichette e lotti</h1>
               <div class="p">
                 Crea prima l’etichetta/prodotto, poi aggiungi i lotti collegati, verifica i dati obbligatori e pubblica solo quando tutto è pronto.
               </div>

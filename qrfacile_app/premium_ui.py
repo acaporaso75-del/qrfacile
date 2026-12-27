@@ -567,7 +567,7 @@ def new_wine_get(
       <div class="newWineHero">
         <div>
           <div class="newWineEyebrow">Lotti QR</div>
-          <div class="h1">{subtitle}</div>
+          <h1 class="h1" style="margin:0">{subtitle}</h1>
           <div class="p">
             Il lotto è la singola produzione del vino (annata e codice lotto).
             Creandolo ottieni subito il QR definitivo: usa <b>1 dei tuoi QR vino</b>

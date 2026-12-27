@@ -119,6 +119,9 @@ def test_first_wine_checklist_guides_until_first_publication():
     from qrfacile_app.dashboard_ui import _first_wine_checklist
 
     empty = _first_wine_checklist([], 0, "winery")
+    assert "<h1 " in empty
+    full = _first_wine_checklist([], 0, "winery", full=True)
+    assert "<h2 " in full and "<h1 " not in full
     assert "Il tuo primo vino" in empty
     assert "Continua: Dai un nome al tuo vino" in empty and 'href="/app/new-wine-master"' in empty
 

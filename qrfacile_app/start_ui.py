@@ -376,6 +376,7 @@ def start(request: Request, msg: str = "", err: str = ""):
         box-shadow:0 24px 80px rgba(2,8,23,.08);
         background:linear-gradient(135deg,rgba(255,255,255,.97),rgba(248,252,250,.94));
       ">
+        <h1 class="h1" style="margin:16px 22px">Centro Moduli</h1>
         <div class="start-summary">
           <strong>{esc(role_label)}</strong>
           <div class="start-balances" aria-label="Crediti disponibili">

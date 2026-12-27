@@ -430,7 +430,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
       <div class="billingHero">
         <div>
           <div class="billingEyebrow">Crediti QR</div>
-          <div class="h1">Billing</div>
+          <h1 class="h1" style="margin:0">Billing</h1>
           <div class="p">
             Nuovi crediti Wine senza scadenza. Prezzi Wine IVA inclusa. Nessun abbonamento obbligatorio
             e nessun rinnovo automatico. I QR già creati restano online per la durata scelta.

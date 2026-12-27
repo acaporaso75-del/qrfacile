@@ -394,7 +394,7 @@ def reset_password_get(request: Request, token: str = ""):
         body = f"""
         <section style="max-width:760px;margin:34px auto 0;padding:0 20px">
           <div class="card" style="padding:28px">
-            <div class="h1">Link non valido</div>
+            <h1 class="h1" style="margin:0">Link non valido</h1>
             <div class="note note-err" style="margin-top:16px">{esc(err)}</div>
             <div class="row" style="margin-top:18px;gap:10px;flex-wrap:wrap">
               <a class="btn btn-primary" href="/forgot-password">Richiedi nuovo link</a>
