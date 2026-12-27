@@ -3,6 +3,7 @@
 import hmac
 from starlette.background import BackgroundTask
 from . import business_card_social as social
+from . import smartcard_trial as trial
 from .smartcard_ui import router as social_router
 import io
 import json
@@ -165,6 +166,8 @@ def index(request: Request):
     body += link("/app/start", "Centro moduli") + link(
         "/app/business-cards/new", "Nuovo biglietto", True
     )
+    if trial.enabled():
+        body += trial.panel(request,uid)
     if customers():
         body += '<section class="card"><strong>Beta gratuita</strong><p>Nessun addebito e nessun consumo di crediti.</p>'
         if request.state._auth_user["role"] != "admin":

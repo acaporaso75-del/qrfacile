@@ -3,9 +3,10 @@
 from html import escape
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from . import business_card_social as art
+from . import smartcard_trial as trial
 from .business_card import document
 
 router = APIRouter()
@@ -19,6 +20,7 @@ def published(request, slug):
     row = cards.card_row(slug, uid)
     if row["owner_user_id"] != uid or not row["published"] or row["suspended_at"]:
         raise HTTPException(404)
+    trial.require(uid)
     return row["published"], cards.public_url(request, slug)
 
 
@@ -116,7 +118,15 @@ main{max-width:1120px;padding:24px}body{background:#f5f5ef;color:#143633}
 def dashboard(request: Request, slug: str, style: str = "", side: str = "left"):
     from . import business_card_ui as cards
 
-    data, url = published(request, slug)
+    try:
+        data, url = published(request, slug)
+    except HTTPException as error:
+        if error.status_code != 403 or not trial.enabled():
+            raise
+        from .business_card_ui import owner
+
+        owner(request)
+        return RedirectResponse("/app/business-cards#smartcard", status_code=303)
     style = style or art.theme(data)
     if side not in ("left", "right") or style not in art.THEMES:
         raise HTTPException(404)
@@ -188,3 +198,17 @@ def dashboard(request: Request, slug: str, style: str = "", side: str = "left"):
     <p><b>Email</b> · Importa la firma HTML oppure inserisci il PNG e collega l’immagine al biglietto. Lascia anche il link in chiaro.</p></details>
     </section></div><script src="/static/smartcard-social.js" defer></script>"""
     return HTMLResponse(document("SmartCard Social", html), headers=cards.PRIVATE)
+
+
+@router.post("/app/business-cards/social/trial/start")
+async def start_trial(request: Request):
+    from . import business_card_ui as cards
+
+    if not trial.enabled():
+        raise HTTPException(404)
+    uid = cards.owner(request)
+    cards.require_csrf(request, (await request.form()).get("csrf_token") or "")
+    trial.status(uid, activate=True)
+    return RedirectResponse(
+        "/app/business-cards#smartcard", status_code=303, headers=cards.PRIVATE
+    )
