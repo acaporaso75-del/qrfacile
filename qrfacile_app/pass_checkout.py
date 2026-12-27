@@ -4,8 +4,10 @@ import os
 import re
 from datetime import datetime, timezone
 from fastapi import HTTPException
+from . import smartcard_sales as social
 from .module_plans import CATALOG, expiry, production, preview, serialize
 
+PRODUCTS = {**CATALOG, **social.PLANS}
 VERSION = "plans-2026-12-27"
 PREFIX = "pass_"
 
@@ -15,7 +17,7 @@ def sku_for(pack):
         pack[len(PREFIX) :]
         if isinstance(pack, str)
         and pack.startswith(PREFIX)
-        and pack[len(PREFIX) :] in CATALOG
+        and pack[len(PREFIX) :] in PRODUCTS
         else None
     )
 
@@ -28,7 +30,7 @@ def checkout_enabled(mode):
 
 
 def product(sku):
-    plan = CATALOG[sku]
+    plan = PRODUCTS[sku]
     return {
         "name": plan.name + " · " + plan.unit,
         "amount_cents": plan.cents,
@@ -39,7 +41,7 @@ def product(sku):
 
 
 def freeze(sku, quote, customer):
-    plan = CATALOG[sku]
+    plan = PRODUCTS[sku]
     if (
         customer.get("country") != "IT"
         or customer.get("customer_type") != "company"
@@ -72,7 +74,7 @@ def validate(order, snapshot):
         or order.get("currency") != "EUR"
         or order.get("qty") != 1
         or order.get("payment_environment") not in ("live", "sandbox")
-        or order["amount_cents"] != CATALOG[sku].cents
+        or order["amount_cents"] != PRODUCTS[sku].cents
         or snapshot.get("kind") != "module_pass"
         or snapshot.get("version") != VERSION
         or snapshot.get("sku") != sku
@@ -86,7 +88,7 @@ def validate(order, snapshot):
         or snapshot.get("pack") != order["pack"]
         or snapshot.get("fiscal_confirmation") != "IT_ORDINARY"
         or any(
-            snapshot.get(k) != getattr(CATALOG[sku], k)
+            snapshot.get(k) != getattr(PRODUCTS[sku], k)
             for k in ("months", "qr", "team", "ai")
         )
     ):
@@ -120,6 +122,10 @@ def fulfill(cur, order, snapshot, paid_timestamp):
     sku = validate(order, snapshot)
     uid = order["user_id"]
     env = order["payment_environment"]
+    if sku in social.PLANS:
+        if env != os.getenv("PAYPAL_MODE") or not (social.enabled(env) or sandbox_receiver()):
+            raise HTTPException(409, "Ambiente SmartCard incoerente")
+        return social.grant(cur, order, sku, paid_timestamp)
     if env != os.getenv("PAYPAL_MODE") or not (
         (env == "live" and production())
         or (env == "sandbox" and (preview() or sandbox_receiver()))

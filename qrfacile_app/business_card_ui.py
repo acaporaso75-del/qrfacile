@@ -1,6 +1,10 @@
 """Owner-managed team cards; public pages use a published snapshot."""
 
 import hmac
+from starlette.background import BackgroundTask
+from . import business_card_social as social
+from . import smartcard_trial as trial
+from .smartcard_ui import router as social_router
 import io
 import json
 import os
@@ -164,6 +168,8 @@ def index(request: Request):
     body += link("/app/start", "Centro moduli") + link(
         "/app/business-cards/new", "Nuovo biglietto", True
     )
+    if trial.enabled():
+        body += trial.panel(request,uid)
     if customers():
         body += '<section class="card"><strong>Beta gratuita</strong><p>Nessun addebito e nessun consumo di crediti.</p>'
         if request.state._auth_user["role"] != "admin":
@@ -178,6 +184,8 @@ def index(request: Request):
         name = escape(r["first_name"] + " " + r["last_name"])
         body += f'<section class="card"><h2>{name}</h2><p>{status}</p>'
         body += link(path, "Gestisci" if mine else "Modifica bozza condivisa")
+        if mine and r["live"] and not r["suspended_at"]:
+            body += link(path + "/social", "SmartCard Social", True)
         if mine and customers():
             body += link(
                 path + "/colleague", "Aggiungi collaboratore con lo stesso stile"
@@ -363,6 +371,7 @@ def editor(
         body += link(f"/app/business-cards/{slug}/preview", "Anteprima bozza")
         if published and not shared:
             if not suspended:
+                body += link(action + "/social", "SmartCard Social", True)
                 body += link(f"/c/{slug}", "Apri pubblicazione")
                 body += "<p>PDF della versione pubblicata · 85 × 55 mm con 3 mm di abbondanza. Controlla i dati prima della stampa.</p>"
                 body += link(action + "/stampa.pdf?preview=1", "Anteprima PDF") + link(
@@ -478,7 +487,13 @@ async def save(request: Request, slug: str):
             raise HTTPException(
                 409, "Il biglietto è stato modificato: ricarica la pagina"
             )
-    return RedirectResponse("/app/business-cards/" + slug, status_code=303)
+    task = None
+    if intent in ("publish", "resume"):
+        snapshot = d if intent == "publish" else old["published"]
+        url = _social_origin(request, slug)
+        if url:
+            task = BackgroundTask(social.warm, snapshot, url)
+    return RedirectResponse("/app/business-cards/" + slug, status_code=303, background=task)
 
 
 @router.get("/app/business-cards/{slug}/preview")
@@ -533,7 +548,7 @@ def qr_export(request: Request, slug: str, kind: str):
 
 
 @router.get("/c/{slug}", response_class=HTMLResponse)
-def public_card(slug: str, lang: str = "it"):
+def public_card(slug: str, lang: str = "it", request: Request = None):
     guard()
     row = card_row(slug)
     path = f"/c/{slug}"
@@ -545,7 +560,7 @@ def public_card(slug: str, lang: str = "it"):
             lang=lang,
             page_url=path,
             share=True,
-        ),
+        ).replace("</head>", _social_metadata(request, row["published"], slug) + "</head>", 1),
         headers=PRIVATE,
     ),"vcard",slug)
 
@@ -595,3 +610,21 @@ def print_card(request: Request, slug: str, preview: bool = False):
             "Content-Disposition": disposition + "; filename=QRFacile-" + slug + ".pdf",
         },
     )
+
+
+def _social_origin(request, slug):
+    # A missing optional export configuration must never break a printed QR.
+    if request is None:
+        return None
+    try:
+        return public_url(request, slug)
+    except HTTPException:
+        return None
+
+
+def _social_metadata(request, data, slug):
+    url = _social_origin(request, slug)
+    return social.og(data, url) if url else ""
+
+
+router.include_router(social_router)

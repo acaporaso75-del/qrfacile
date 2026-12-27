@@ -31,7 +31,7 @@ from qrfacile_app.services.billing_profile import (
 from qrfacile_app.services.vat import link_quote
 from qrfacile_app.legal_core import LINK_LEGAL_DOCUMENTS, has_link_acceptance
 from qrfacile_app.pricing_config import LINK_PACK_KEY
-from qrfacile_app import pass_checkout
+from qrfacile_app import pass_checkout, smartcard_sales
 from qrfacile_app.services.invoice_handoff import handoff_after_payment
 
 from qrfacile_app.pricing_config import (
@@ -589,6 +589,10 @@ def _live_return_origin(request, configured):
 
 def _live_checkout_gate(cur, pack, uid):
     """Use current switches in this transaction instead of the UI cache."""
+    if pass_checkout.sku_for(pack) in smartcard_sales.PLANS:
+        if not PAYPAL_WEBHOOK_ID or not smartcard_sales.enabled("live"):
+            raise HTTPException(403, "Vendite SmartCard non attive")
+        return
     if PAYPAL_WEBHOOK_ID and pass_checkout.sku_for(pack) and pass_checkout.checkout_enabled("live"):
         if pack == "pass_link":
             _live_checkout_gate(cur, LINK_PACK_KEY, uid)
@@ -626,7 +630,12 @@ def paypal_start(
 
     role = (user.get("role") or "").lower().strip()
     sku=pass_checkout.sku_for(pack)
-    if sku and not pass_checkout.checkout_enabled(PAYPAL_MODE):
+    social = sku in smartcard_sales.PLANS
+    if social:
+        from .business_card_ui import owner
+        if not smartcard_sales.enabled(PAYPAL_MODE) or owner(request) != int(user["id"]):
+            raise HTTPException(403)
+    elif sku and not pass_checkout.checkout_enabled(PAYPAL_MODE):
         raise HTTPException(403,"Piani non acquistabili in questo ambiente")
     if not sku and role == "business" and (pack != LINK_PACK_KEY or not is_enabled("link_sales_it")):
         # Business customers need the billing profile flow (invoice in Danea).
@@ -693,7 +702,7 @@ def paypal_start(
                     customer = normalize_billing_profile(stored)
                 except HTTPException:
                     return RedirectResponse(
-                        (f"/app/billing-profile?next=%2Fapp%2Fpiani%3Fsku%3D{sku}&err=" if sku else "/app/billing-profile?next=/app/billing&err=")
+                        ("/app/billing-profile?next=%2Fapp%2Fbusiness-cards&err=" if social else f"/app/billing-profile?next=%2Fapp%2Fpiani%3Fsku%3D{sku}&err=" if sku else "/app/billing-profile?next=/app/billing&err=")
                         + quote_plus("Prima dell'acquisto completa i dati per la fattura."),
                         status_code=303,
                     )
@@ -730,6 +739,8 @@ def paypal_start(
                     snapshot=pass_checkout.freeze(sku,quote,customer)
                     if sku == "link" and PAYPAL_MODE == "live":
                         snapshot["legal_versions"] = dict(LINK_LEGAL_DOCUMENTS)
+                    if social:
+                        smartcard_sales.check_start(cur, uid, sku, PAYPAL_MODE)
                     pass_checkout.reserve(cur,uid,request_key)
                 total_cents = int(snapshot["gross_cents"])
             if data.get('kind') == 'qr_pack':
@@ -857,6 +868,8 @@ def paypal_start(
 
 
 def _receipt_url(order, *, duplicate=False):
+    if pass_checkout.sku_for(order.get("pack")) in smartcard_sales.PLANS:
+        return "/app/business-cards#smartcard"
     if pass_checkout.sku_for(order.get("pack")):
         return f"/app/piani?ordine={int(order['id'])}#ricevuta"
     if duplicate:
@@ -957,7 +970,11 @@ def paypal_return(
                 raise HTTPException(409, "Ordine non più pagabile")
             terms=load_order_product(order)
             if pass_checkout.sku_for(order.get("pack")):
-                pass_checkout.validate(order,terms)
+                sku = pass_checkout.validate(order,terms)
+                if sku in smartcard_sales.PLANS and order.get("paypal_capture_requested_at") is None:
+                    if now() - int(order["created_at"]) >= 21600:
+                        raise HTTPException(409, "Riapri il riepilogo SmartCard.")
+                    smartcard_sales.check_start(cur, uid, sku, PAYPAL_MODE, order["id"])
             try:
                 token_api = _paypal_token()
             except (HTTPException, requests.RequestException, RuntimeError, ValueError) as exc:

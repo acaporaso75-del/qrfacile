@@ -302,6 +302,9 @@ def home(request: Request):
             body = marketing_hero() + body.replace("<h1 ", "<h2 ").replace("</h1>", "</h2>")
     elif active():
         body = marketing_hero() + body.replace("<h1 ", "<h2 ").replace("</h1>", "</h2>")
+    from qrfacile_app import smartcard_trial
+    if smartcard_trial.enabled():
+        body = smartcard_trial.hero() + body.replace("<h1", "<h2").replace("</h1>", "</h2>")
 
     return HTMLResponse(page_public(
         title="QRFACILE · Piattaforma QR modulare",
