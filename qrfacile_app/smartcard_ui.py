@@ -1,11 +1,12 @@
 """SmartCard Social. All private routes share the card's print permissions."""
 
 from html import escape
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
+
 from . import business_card_social as art
 from .business_card import document
-
 
 router = APIRouter()
 ROOT = "/app/business-cards/{slug}/social"
@@ -39,15 +40,29 @@ def og_image(request: Request, slug: str, stamp: str):
 
 @router.get(ROOT + "/{style}/{file}")
 def download(
-    request: Request, slug: str, style: str, file: str, v: str = "", save: bool = False
+    request: Request,
+    slug: str,
+    style: str,
+    file: str,
+    v: str = "",
+    save: bool = False,
+    side: str = "left",
 ):
     from . import business_card_ui as cards
 
     data, url = published(request, slug)
-    if style not in art.THEMES or v != art.version(data, url):
+    if (
+        side not in ("left", "right")
+        or style not in art.THEMES
+        or v != art.version(data, url)
+    ):
         raise HTTPException(404)
     if file == "kit.zip":
-        payload, mime = art.archive(data, url, style), "application/zip"
+        payload, mime = art.archive(data, url, style, side), "application/zip"
+    elif file == "profilo-discreto.png":
+        payload, mime = art.portrait(data, url, side).png, "image/png"
+        if not payload:
+            raise HTTPException(404)
     elif file == "firma.html":
         payload, mime = art.signature(data, url, style), "text/html"
     elif file.endswith(".png") and file[:-4] in art.FORMATS:
@@ -87,18 +102,23 @@ main{max-width:1120px;padding:24px}body{background:#f5f5ef;color:#143633}
 .sc-panel small{display:block;font-size:13px;font-weight:400}
 .sc-panel hr{margin:24px 0;border:none;border-top:1px solid #dce5df}
 .sc-panel summary{cursor:pointer;font-weight:700;padding:10px 0}
+.sc-portrait{display:flex;gap:14px;align-items:end;margin:16px 0}
+.sc-portrait img{border-radius:50%;height:auto}
+.sc-portrait img:first-child{width:min(284px,calc(100% - 62px))}
+#scan-file{max-width:100%;padding:8px 0}
+#ritratto strong{display:block;color:#175951;margin:12px 0}
 #feedback{color:#175951;font-weight:bold}
 @media(max-width:740px){main{padding:14px}.sc-wrap{grid-template-columns:100%;gap:14px}.sc-panel{padding:15px}.sc-preview img{max-height:380px}.sc-list button{font-size:12px;overflow-wrap:anywhere}.sc-list small{font-size:11px}}
 """
 
 
 @router.get(ROOT)
-def dashboard(request: Request, slug: str, style: str = ""):
+def dashboard(request: Request, slug: str, style: str = "", side: str = "left"):
     from . import business_card_ui as cards
 
     data, url = published(request, slug)
     style = style or art.theme(data)
-    if style not in art.THEMES:
+    if side not in ("left", "right") or style not in art.THEMES:
         raise HTTPException(404)
     back = "/app/business-cards/" + slug
     base = f"{back}/social/{style}/"
@@ -107,14 +127,31 @@ def dashboard(request: Request, slug: str, style: str = ""):
     def src(k):
         return base + k + ".png?v=" + stamp
 
+    side_param = "&amp;side=right" if side == "right" else ""
     options = "".join(
-        f'<a href="?style={k}" class="{"chosen" if k == style else ""}" aria-current="{"true" if k == style else "false"}">{v}</a>'
+        f'<a href="?style={k}{side_param}" class="{"chosen" if k == style else ""}" aria-current="{"true" if k == style else "false"}">{v}</a>'
         for k, v in art.THEMES.items()
     )
     buttons = "".join(
         f'<button type="button" data-kind="{k}" aria-pressed="{"true" if k == "post" else "false"}"><img src="{src(k)}" alt="">{label}<small>{w} × {height}</small></button>'
         for k, (label, w, height) in art.FORMATS.items()
     )
+    avatar = art.portrait(data, url, side)
+    photo = f"{base}profilo-discreto.png?v={stamp}&amp;side={side}"
+    controls = ""
+    if data.get("photo"):
+        controls = (
+            '<div class="sc-row">'
+            + "".join(
+                f'<a class="{"chosen" if side == key else ""}" href="?style={style}&amp;side={key}#ritratto">{label}</a>'
+                for key, label in (("left", "QR a sinistra"), ("right", "QR a destra"))
+            )
+            + "</div>"
+        )
+    preview = ""
+    if avatar.png:
+        preview = f"""<div class="sc-portrait"><img src="{photo}" alt="Foto profilo ingrandita con QR"><img width="48" src="{photo}" alt="Miniatura"></div>
+        <div class="sc-row"><a class="download" href="{photo}&amp;save=1" download>Scarica foto · 1080 × 1080</a></div>"""
     name = escape(art.identity(data))
     html = f"""<style>{CSS}</style><header class="sc-head"><a href="{back}">← Gestisci biglietto</a>
     <h1>SmartCard Social</h1><div class="sc-tag">SCHEDA PUBBLICATA</div><div class="sc-name">{name}</div></header>
@@ -125,14 +162,22 @@ def dashboard(request: Request, slug: str, style: str = ""):
     <div class="sc-row"><a class="download" id="single" download href="{src("post")}&amp;save=1">Scarica PNG</a>
     <a download href="{base}firma.html?v={stamp}">Firma HTML</a></div>
     <small>Il profilo mostra il ritaglio circolare. Il file scaricato è quadrato. I colori e il modello predefinito si modificano nel biglietto.</small></section>
-    <section class="sc-panel"><h2>Condividi il tuo contatto</h2>
+    <section class="sc-panel" id="ritratto"><h2>Foto profilo con QR discreto</h2>
+    <p>Un’unica foto per LinkedIn, WhatsApp, Instagram e Facebook.</p>
+    {preview}{controls}<strong>{avatar.message}</strong>
+    <small>Simulazione locale. Controlla che il volto sia libero. Dopo il caricamento apri la foto ingrandita e scansiona uno screenshot dalla galleria. La compressione può cambiare e le miniature possono essere illeggibili.</small>
+    <details id="scan-photo" hidden><summary>Verifica la foto dopo il caricamento</summary>
+    <label>Seleziona uno screenshot del profilo ingrandito. Rimane sul dispositivo.
+    <input type="file" accept="image/png,image/jpeg,image/webp" id="scan-file"></label>
+    <p role="status" id="scan-result"></p></details>
+    <hr><h2>Condividi il tuo contatto</h2>
     <div id="copy">{escape(art.caption(data, url))}</div>
     <div class="sc-row"><button type="button" class="chosen" id="share">Condividi</button>
     <button type="button" id="copyLink">Copia link</button><button type="button" id="copyText">Copia testo</button></div>
     <div id="feedback" role="status"></div>
     <a id="contact" href="{escape(url)}">Apri il biglietto</a><hr>
     <h2>Scarica immagini</h2><p>Il kit contiene cinque formati, firma email, testo e link permanente.</p>
-    <div class="sc-row"><a class="download" download href="{base}kit.zip?v={stamp}">Scarica tutto · ZIP</a></div>
+    <div class="sc-row"><a class="download" download href="{base}kit.zip?v={stamp}&amp;side={side}">Scarica tutto · ZIP</a></div>
     <small>Alla pubblicazione aggiorniamo il kit. Le immagini già condivise restano statiche. I social possono conservare una vecchia anteprima del link.</small><hr>
     <details open><summary>Come usarlo sui social</summary>
     <p>Accompagna sempre l’immagine con il link. Lo zoom non lo rende cliccabile.</p>

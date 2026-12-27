@@ -274,10 +274,17 @@ def asset(data, url, style, kind):
     return _cached(payload, url, style, kind)
 
 
+def portrait(data, url, side="left"):
+    from .social_avatar import build
+
+    return build(data.get("photo") or "", url, side)
+
+
 def warm(data, url):
     try:
         for kind in FORMATS:
             asset(data, url, theme(data), kind)
+        portrait(data, url)
     except Exception:
         logging.getLogger(__name__).exception("Social preview unavailable")
 
@@ -287,7 +294,7 @@ def signature(data, url, style):
     return f'<!doctype html><meta charset="utf-8"><a href="{escape(url)}"><img src="data:image/png;base64,{src}" width="480" alt="{escape(identity(data))}" style="width:100%;max-width:480px;height:auto"></a><br><a href="{escape(url)}">Salva il contatto · {escape(url)}</a>'
 
 
-def archive(data, url, style):
+def archive(data, url, style, side="left"):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
 
@@ -299,6 +306,15 @@ def archive(data, url, style):
 
         for k in FORMATS:
             entry(k + ".png", asset(data, url, style, k))
+        avatar = portrait(data, url, side)
+        if avatar.png:
+            entry("profilo-discreto.png", avatar.png)
+            entry(
+                "verifica-profilo.txt",
+                avatar.message
+                + "\nSimulazione locale. Verifica anche la foto dopo il caricamento.\n"
+                + url,
+            )
         entry("firma.html", signature(data, url, style))
         entry("testo.txt", caption(data, url))
         entry("link.txt", url)

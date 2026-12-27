@@ -5,9 +5,14 @@ from zipfile import ZipFile
 import pytest
 from fastapi import HTTPException
 from PIL import Image
+
 from qrfacile_app import (
     business_card_social as art,
+)
+from qrfacile_app import (
     business_card_ui as cards,
+)
+from qrfacile_app import (
     smartcard_ui as ui,
 )
 from qrfacile_app.business_card import clean_profile
@@ -15,14 +20,14 @@ from qrfacile_app.business_card import clean_profile
 SLUG = "a" * 24
 URL = "https://qrfacile.it/c/" + SLUG
 DATA = clean_profile(
-    dict(
-        first_name="Ada",
-        last_name="D'Èlia",
-        job_title="Designer",
-        company="Prova <Studio>",
-        accent="#00fffa",
-        direct_email="unused@example.org",
-    )
+    {
+        "first_name": "Ada",
+        "last_name": "D'Èlia",
+        "job_title": "Designer",
+        "company": "Prova <Studio>",
+        "accent": "#00fffa",
+        "direct_email": "unused@example.org",
+    }
 )
 REQUEST = SimpleNamespace(
     app=SimpleNamespace(state=SimpleNamespace(app_base_url="https://qrfacile.it"))
@@ -31,13 +36,13 @@ REQUEST = SimpleNamespace(
 
 @pytest.fixture
 def live(monkeypatch):
-    row = dict(
-        slug=SLUG,
-        owner_user_id=7,
-        published=DATA,
-        draft=dict(DATA, first_name="NONPUBBLICO"),
-        suspended_at=None,
-    )
+    row = {
+        "slug": SLUG,
+        "owner_user_id": 7,
+        "published": DATA,
+        "draft": dict(DATA, first_name="NONPUBBLICO"),
+        "suspended_at": None,
+    }
     monkeypatch.setattr(cards, "card_row", lambda *a: row)
     monkeypatch.setattr(cards, "owner", lambda _: 7)
     monkeypatch.setenv("QRFACILE_VCARD_PILOT", "1")
@@ -143,3 +148,58 @@ def test_social_dashboard(live):
         term in html
         for term in ("facebook.com/", "api.whatsapp", "linkedin.com/", "instagram.com/")
     )
+
+
+def synthetic_photo():
+    import base64
+
+    buf = BytesIO()
+    Image.linear_gradient("L").convert("RGB").save(buf, "WEBP")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_discreet_avatar(live, side):
+    from qrfacile_app import social_avatar as avatar
+
+    data = live["published"] = dict(DATA, photo=synthetic_photo())
+    v = art.version(data, URL)
+    html = ui.dashboard(REQUEST, SLUG, side=side).body.decode()
+    assert "QR verificato" in html and f"side={side}" in html
+    response = ui.download(
+        REQUEST, SLUG, "studio", "profilo-discreto.png", v, side=side
+    )
+    assert response.headers["cache-control"] == "no-store"
+    with Image.open(BytesIO(response.body)) as im:
+        assert im.size == (1080, 1080) and not im.info
+        assert avatar.matches(im, URL)
+        assert not avatar.matches(im, URL + "x")
+    assert avatar.verified(response.body, URL)
+    with ZipFile(BytesIO(art.archive(data, URL, "studio", side))) as z:
+        assert z.read("profilo-discreto.png") == response.body
+        assert URL.encode() in z.read("verifica-profilo.txt")
+    live["published"] = dict(data, job_title="CEO")
+    with pytest.raises(HTTPException):
+        ui.download(REQUEST, SLUG, "studio", "profilo-discreto.png", v)
+    assert art.portrait(live["published"], URL, side).png == response.body
+
+
+def test_discreet_avatar_no_draft_or_failed_download(live, monkeypatch):
+    from qrfacile_app import social_avatar as avatar
+
+    live["draft"]["photo"] = synthetic_photo()
+    assert "Aggiungi una foto" in ui.dashboard(REQUEST, SLUG).body.decode()
+    assert not art.portrait(dict(DATA, photo="bad"), URL).png
+    data = live["published"] = dict(DATA, photo=synthetic_photo())
+    monkeypatch.setattr(avatar, "verified", lambda *_: False)
+    avatar.build.cache_clear()
+    try:
+        assert "Scansione non affidabile" in ui.dashboard(REQUEST, SLUG).body.decode()
+        with pytest.raises(HTTPException):
+            ui.download(
+                REQUEST, SLUG, "studio", "profilo-discreto.png", art.version(data, URL)
+            )
+        with ZipFile(BytesIO(art.archive(data, URL, "studio"))) as z:
+            assert "profilo-discreto.png" not in z.namelist()
+    finally:
+        avatar.build.cache_clear()
