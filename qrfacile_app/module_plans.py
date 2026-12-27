@@ -102,7 +102,10 @@ def serialize(cur, uid):
 def grant(conn, uid, sku, token):
     if (
         not enabled()
-        or (sku != "trial" and not preview())
+        or (
+            sku != "trial"
+            and (not preview() or os.getenv("QRFACILE_PASS_CHECKOUT") == "1")
+        )
         or sku not in (*CATALOG, "trial")
     ):
         raise HTTPException(404)

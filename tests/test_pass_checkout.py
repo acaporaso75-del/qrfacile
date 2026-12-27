@@ -104,3 +104,9 @@ def test_resubmission():
     pc.reserve(cur, 5, "e" * 32)
     with pytest.raises(HTTPException):
         pc.reserve(cur, 5, "e" * 32)
+
+
+def test_sandbox_checkout_cannot_grant_simulation(sandbox):
+    from qrfacile_app.module_plans import grant
+    with pytest.raises(HTTPException):
+        grant(None,5,"professional","a"*32)

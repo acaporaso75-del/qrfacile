@@ -563,3 +563,38 @@ def test_admin_review_is_admin_only_post_and_audited():
     assert '_RESOLUTIONS = {"resolved_external", "false_positive"}' in source
     assert "La revisione non esegue rimborsi" in source
     assert '("/admin/paypal-webhooks", "Eventi PayPal")' in admin_home
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("valid", [False, True])
+def test_module_pass_webhook_atomicity(webhook_postgres,monkeypatch,valid):
+    from qrfacile_app import pass_checkout as pc
+    from qrfacile_app.services.vat import link_quote
+    conn=webhook_postgres
+    monkeypatch.setenv("QRFACILE_PASS_RECEIVER","1")
+    monkeypatch.setenv("APP_ENV","staging")
+    monkeypatch.setenv("PAYPAL_MODE","sandbox")
+    assert pc.sandbox_receiver()
+    assert not pc.checkout_enabled("sandbox")
+    # Only the test-database name differs from the internal receiver.
+    monkeypatch.setattr(pc,"serialize",lambda cur,uid:None)
+    customer=dict(country="IT",customer_type="company")
+    quote=link_quote(profile=customer,gross_cents=490,oss_threshold_exceeded=False,foreign_enabled=False)
+    snap=pc.freeze("link",quote,customer)
+    if not valid:
+        snap["wine_credits"]=200
+    conn.execute("ALTER TABLE orders ADD COLUMN qty int DEFAULT 1")
+    conn.execute("""CREATE TEMP TABLE module_passes(owner_id bigint,sku text,source text,request_key text unique,
+       amount_cents int,starts_at timestamptz,ends_at timestamptz)""")
+    conn.execute("""INSERT INTO orders (id,user_id,pack,status,payment_environment,paypal_order_id,
+                 amount_cents,currency,commercial_snapshot)
+                 VALUES (77,21,'pass_link','pending','sandbox','PP-77',490,'EUR',%s)""",(Jsonb(snap),))
+    conn.commit()
+    monkeypatch.setattr(paypal_ui,"handoff_after_payment",lambda _:None)
+    for eid in ['WH-A','WH-A','WH-B']:
+        event=_event(amount='4.90')
+        event['id']=eid
+        assert _post_webhook(event,_headers()).status_code==200
+    assert conn.execute("select status from orders").fetchone()==('paid' if valid else 'pending',)
+    assert conn.execute("select count(*) from module_passes").fetchone()==(int(valid),)
+    assert conn.execute("select count(*) from credit_ledger").fetchone()==(0,)

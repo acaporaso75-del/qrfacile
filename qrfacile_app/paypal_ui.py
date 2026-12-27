@@ -1,6 +1,7 @@
 # /opt/qrfacile/qrfacile_app/paypal_ui.py
 
 import logging
+from contextlib import nullcontext
 import hashlib
 import hmac
 import json
@@ -515,7 +516,13 @@ async def paypal_webhook(request: Request):
                     order_id = int(order["id"])
                     try:
                         _, capture_id = _webhook_capture_identity(event, order)
-                        _fulfill_completed_order(cur, order, capture_id, now())
+                        # Keep the event for manual review but roll back a failed pass grant.
+                        service_order = (
+                            pass_checkout.sku_for(order.get("pack"))
+                            or (order.get("commercial_snapshot") or {}).get("kind") == "module_pass"
+                        )
+                        with conn.transaction() if service_order else nullcontext():
+                            _fulfill_completed_order(cur, order, capture_id, now())
                     except HTTPException:
                         status = "manual_review"
                         failure_code = "order_conditions_unavailable"

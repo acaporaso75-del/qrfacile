@@ -107,12 +107,22 @@ def reserve(cur, uid, token):
         )
 
 
+def sandbox_receiver():
+    # The signed webhook listener uses the shared staging origin. It cannot start sales.
+    return (
+        os.getenv("QRFACILE_PASS_RECEIVER") == "1"
+        and os.getenv("APP_ENV") == "staging"
+        and os.getenv("PAYPAL_MODE") == "sandbox"
+    )
+
+
 def fulfill(cur, order, snapshot, paid_timestamp):
     sku = validate(order, snapshot)
     uid = order["user_id"]
     env = order["payment_environment"]
     if env != os.getenv("PAYPAL_MODE") or not (
-        (env == "live" and production()) or (env == "sandbox" and preview())
+        (env == "live" and production())
+        or (env == "sandbox" and (preview() or sandbox_receiver()))
     ):
         raise HTTPException(409, "Ambiente del servizio incoerente")
     serialize(cur, uid)
