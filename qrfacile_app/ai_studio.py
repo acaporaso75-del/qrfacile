@@ -1,6 +1,7 @@
 """Private AI design sandbox. Writes only the dedicated staging design tables."""
 
 import base64
+from .module_plans import production
 import hashlib
 import re
 from functools import lru_cache
@@ -184,9 +185,9 @@ def page(key, body, demo=False):
     return HTMLResponse(
         f"""<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>QRFacile AI · {SAMPLES[key][0]}</title><style>{CSS}</style><main>
  <header><b>QRFacile <span>AI</span></b><a href="/app/start">Centro Moduli</a></header>
- <section class="lead"><div class="tag">Staging privato · Nessun addebito</div><h1>{SAMPLES[key][0]} su misura</h1>
+ <section class="lead"><div class="tag">{"Anteprima gratuita" if production() else "Staging privato · Nessun addebito"}</div><h1>{SAMPLES[key][0]} su misura</h1>
  <p>L’AI locale interpreta il tuo stile e propone tre grafiche. I dati della pagina li decidi tu.</p>
- <small>Scegli una grafica, personalizza la pagina e prova il tuo QR privato. Nessun costo.</small></section>
+ <small>{"Scegli lo stile da applicare a una pagina attiva. Le conferme utilizzano le grafiche AI del piano." if production() else "Scegli una grafica, personalizza la pagina e prova il tuo QR privato. Nessun costo."}</small></section>
  <nav aria-label="Moduli">{nav}</nav>{body}</main></html>""",
         headers=PRIVATE,
     )
@@ -375,7 +376,7 @@ def editor(request, key, d, head):
  <small>La foto caricata ha la precedenza. Se il settore è incerto usiamo una grafica astratta. Testi e pulsanti suggeriti sono solo anteprime.</small>
  <h3>Contenuti · {SAMPLES[key][0]}</h3><p>Modifica i dati di esempio prima di salvare. {NOTES.get(key, "")}</p>
  {fields[2]}<div class="grid">{"".join(fields[3:])}</div>
- <p><small>Solo staging. Il modello MiniLM analizza la descrizione in locale. Salviamo dati, proposte e decisioni nello storico privato per la revisione. Non inserire dati personali o riservati.</small></p>
+ <p><small>Il modello MiniLM analizza la descrizione in locale. Salviamo dati, proposte e decisioni nello storico privato per la revisione. Non inserire dati personali o riservati.</small></p>
  <button>Salva e genera tre proposte</button></form>"""
 
 
@@ -423,7 +424,7 @@ def studio(request: Request, key: str, choose: int = -1):
         if "topic" in current["prompt"]:
             body += f"<p>Settore · {h(SECTORS[current['prompt']['topic']][0])} — Seleziona la grafica e configura la pagina.</p>"
         chosen = current["selected"]
-        if current["prompt"].get("project"):
+        if not production() and current["prompt"].get("project"):
             from .ai_trial import trial
 
             with pg() as read:
@@ -501,7 +502,7 @@ def review(
             raise HTTPException(400)
         if not current or current["action"] == "cancel":
             raise HTTPException(404)
-        if intent == "cancel" and current["prompt"].get("project"):
+        if not production() and intent == "cancel" and current["prompt"].get("project"):
             conn.execute(
                 "UPDATE ai_studio_trials SET active=false WHERE owner_id=%s AND module=%s AND project=%s",
                 (uid, key, current["prompt"]["project"]),

@@ -182,6 +182,10 @@ def sample(key):
 
 
 def enabled():
+    from .module_plans import production
+    if production():
+        return (os.getenv("QRFACILE_AI_RELEASE")=="1" and os.getenv("QRFACILE_AI_BINDINGS")=="1"
+          and os.getenv("PAYPAL_MODE")=="live" and bool(os.getenv("QR_AI_MODEL")))
     return (
         os.getenv("APP_ENV") == "staging"
         and os.getenv("PAYPAL_MODE") == "sandbox"

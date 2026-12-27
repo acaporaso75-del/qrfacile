@@ -1,0 +1,236 @@
+"""Explicit visual editions for already published resources. No routing changes."""
+
+import logging
+import os
+import re
+from html import escape
+from fastapi import HTTPException, Request, Form
+from fastapi.responses import RedirectResponse, HTMLResponse
+from .ai_design import SAMPLES, enabled, palette
+from .db import pg
+from .module_plans import allocate, production, preview
+
+
+def available():
+    return (
+        enabled()
+        and os.getenv("QRFACILE_AI_BINDINGS") == "1"
+        and (production() or preview())
+    )
+
+
+def targets(key):
+    # All predicates are fixed server-side. Recheck the live owner at read time too.
+    if key == "wine":
+        return """SELECT q.slug,w.owner_user_id AS uid,v.wine_name AS title
+        FROM qr_items q JOIN qr_wines v ON v.qr_item_id=q.id JOIN wineries w ON w.id=v.winery_id
+        WHERE q.status='attiva' AND (SELECT count(*) FROM qr_wines w2 WHERE w2.qr_item_id=q.id)=1"""
+    if key == "vcard":
+        return """SELECT slug,owner_user_id AS uid,published->>'first_name' AS title FROM business_cards
+        WHERE published IS NOT NULL AND suspended_at IS NULL"""
+    if key == "marketing":
+        return """SELECT slug,owner_id AS uid,published->>'title' AS title FROM marketing_campaigns
+        WHERE published IS NOT NULL AND NOT paused"""
+    if key not in ("link", "menu", "events", "quiz", "warehouse"):
+        raise HTTPException(404)
+    clause = (
+        "qr_type='external' AND payload->>'type'='minipage'"
+        if key == "link"
+        else "qr_type=module"
+    )
+    return f"SELECT slug,owner_user_id AS uid,title FROM qr_items WHERE status='attiva' AND module='{key}' AND {clause}"
+
+
+def banner(key, design, assets):
+    d = design["prompt"]
+    i = design["selected"]
+    ink, light = palette(design["proposals"][i], d.get("accent", ""))
+    if key == "wine":
+        return f'<div aria-hidden="true" style="border-top:{(4, 7, 5)[i]}px {("solid", "double", "dashed")[i]} {ink}"></div>'
+
+    def image(name, style):
+        value = assets.get(d.get(name))
+        if not value or not re.fullmatch("[A-Za-z0-9+/]+={0,2}", value):
+            return ""
+        return f'<img alt="" style="{style}" src="data:image/webp;base64,{value}">'
+
+    logo = image(
+        "logo",
+        "width:54px;height:54px;object-fit:contain;background:white;padding:5px;border-radius:12px",
+    )
+    photo = image(
+        "photo",
+        "width:100%;max-height:180px;object-fit:cover;display:block"
+        if i != 2
+        else "height:104px;width:104px;border-radius:50%;object-fit:cover;margin:0 auto 15px;display:block",
+    )
+    text = escape(d["company"])
+    brand = f'<div style="display:flex;align-items:center;justify-content:{"center" if i == 2 else "flex-start"};gap:12px;padding:16px">{logo}<strong style="color:inherit;overflow-wrap:anywhere">{text}</strong></div>'
+    body = brand + photo if i == 1 else photo + brand
+    return f'<div style="max-width:740px;margin:12px auto;overflow:hidden;border-radius:16px;background:{ink if i == 1 else light};color:{light if i == 1 else ink};font:600 19px/1.35 system-ui">{body}</div>'
+
+
+def render(conn, key, uid, design):
+    d = design["prompt"]
+    if d.get("variations") and d.get("cover"):
+        d = dict(d, photo=d["variations"][design["selected"]])
+        design = dict(design, prompt=d)
+    assets = {}
+    if key != "wine":
+        for name in ("logo", "photo"):
+            if d.get(name):
+                row = conn.execute(
+                    "SELECT webp FROM ai_studio_assets WHERE owner_id=%s AND digest=%s",
+                    (uid, d[name]),
+                ).fetchone()
+                if not row:
+                    raise HTTPException(409, "Immagine non disponibile")
+                assets[d[name]] = row["webp"]
+    return banner(key, design, assets)
+
+
+def decorate(response, key, slug):
+    if (
+        not available()
+        or not isinstance(response, HTMLResponse)
+        or response.status_code != 200
+    ):
+        return response
+    try:
+        with pg() as conn:
+            conn.execute("SET LOCAL statement_timeout = '800ms'")
+            row = conn.execute(
+                f"""SELECT d.owner_id,d.prompt,d.proposals,d.selected FROM ai_page_bindings b
+            JOIN ({targets(key)}) t ON t.uid=b.owner_id AND t.slug=b.slug
+            JOIN ai_studio_designs d ON d.id=b.design_id AND d.owner_id=b.owner_id AND d.module=b.module
+            WHERE b.module=%s AND b.slug=%s AND d.action='approve_preview'""",
+                (key, slug),
+            ).fetchone()
+            if not row:
+                return response
+            mark = render(conn, key, row["owner_id"], row)
+        html = response.body.decode()
+        match = re.search(r"<body\b[^>]*>", html, re.I)
+        if not match:
+            return response
+        pos = match.end()
+        response.body = (html[:pos] + mark + html[pos:]).encode()
+        response.headers["content-length"] = str(len(response.body))
+        response.headers["cache-control"] = "private, no-store"
+        for k in ("etag", "last-modified"):
+            if k in response.headers:
+                del response.headers[k]
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "Visual edition unavailable for module %s", key
+        )
+    return response
+
+
+def controls(request, conn, key, uid, head, design):
+    from .ai_studio import hidden, ROOT
+
+    rows = conn.execute(
+        f"""SELECT t.slug,t.title,b.design_id FROM ({targets(key)}) t
+        LEFT JOIN ai_page_bindings b ON b.owner_id=t.uid AND b.slug=t.slug AND b.module=%s
+        WHERE t.uid=%s AND t.slug IS NOT NULL ORDER BY t.title,t.slug""",
+        (key, uid),
+    ).fetchall()
+    note = {
+        "wine": "Solo fascia cromatica. Nessun messaggio commerciale o immagine.",
+        "link": "Sono disponibili solo le mini pagine. I reindirizzamenti e i file restano invariati.",
+        "warehouse": "La pagina rimane riservata al personale autorizzato.",
+    }.get(key, "")
+    result = (
+        f'<section id="grafica" class="panel"><h2>Applica a una pagina esistente</h2><p>{note} I contenuti e il QR originali restano invariati. Viene applicata solo la grafica qui sotto. Una scelta AI per nuova grafica e pagina.</p>'
+        + render(conn, key, uid, design)
+    )
+    for r in rows:
+        result += f"""<form method="post" action="{ROOT}/{key}/grafica">{hidden(request, head)}
+        <input type="hidden" name="slug" value="{escape(r["slug"])}">
+        <input type="hidden" name="previous" value="{r["design_id"] or 0}">
+        <p>{escape(r["title"] or SAMPLES[key][0])} · {escape(r["slug"])}</p>"""
+        if r["design_id"] == design["id"]:
+            result += "<strong>Grafica applicata</strong>"
+        else:
+            result += '<button name="intent" value="apply">Conferma grafica su questa pagina</button>'
+        if r["design_id"]:
+            result += '<button name="intent" value="remove">Ripristina grafica originale</button>'
+        result += "</form>"
+    return (
+        result
+        + (
+            ""
+            if rows
+            else "<p>Nessuna pagina compatibile attiva. Pubblica prima la pagina nel suo modulo.</p>"
+        )
+        + "</section>"
+    )
+
+
+def assign(conn, uid, key, slug, previous, design, intent):
+    if not conn.execute(
+        f"SELECT 1 FROM ({targets(key)}) t WHERE t.uid=%s AND t.slug=%s FOR SHARE",
+        (uid, slug),
+    ).fetchone():
+        raise HTTPException(404)
+    old = conn.execute(
+        "SELECT owner_id,design_id FROM ai_page_bindings WHERE module=%s AND slug=%s FOR UPDATE",
+        (key, slug),
+    ).fetchone()
+    if old and old["owner_id"] != uid:
+        raise HTTPException(409)
+    if (old["design_id"] if old else 0) != previous:
+        raise HTTPException(409, "La grafica è cambiata. Ricarica la pagina.")
+    if intent == "remove":
+        conn.execute(
+            "DELETE FROM ai_page_bindings WHERE module=%s AND slug=%s AND owner_id=%s",
+            (key, slug, uid),
+        )
+    elif intent == "apply":
+        if previous == design["id"]:
+            return
+        import hashlib
+
+        style = hashlib.sha256(render(conn, key, uid, design).encode()).hexdigest()
+        if not allocate(conn, uid, "ai", f"page:{key}:{slug}:{style}"):
+            raise HTTPException(
+                403, "Avvia la prova gratuita prima di applicare la grafica."
+            )
+        result = conn.execute(
+            """INSERT INTO ai_page_bindings(module,slug,owner_id,design_id) VALUES(%s,%s,%s,%s)
+          ON CONFLICT(module,slug) DO UPDATE SET design_id=EXCLUDED.design_id
+          WHERE ai_page_bindings.owner_id=EXCLUDED.owner_id RETURNING design_id""",
+            (key, slug, uid, design["id"]),
+        ).fetchone()
+        if not result:
+            raise HTTPException(409)
+    else:
+        raise HTTPException(422)
+
+
+def bind(
+    request: Request,
+    key: str,
+    version: int = Form(...),
+    slug: str = Form(...),
+    previous: int = Form(...),
+    intent: str = Form(...),
+    csrf_token: str = Form(...),
+):
+    from .ai_studio import owner, lock, require_csrf, ROOT
+
+    if not available():
+        raise HTTPException(404)
+    uid = owner(request, key)
+    require_csrf(request, csrf_token)
+    with pg() as conn:
+        _, design = lock(conn, uid, key, version)
+        if (
+            not design
+            or design["selected"] is None
+            or not design["prompt"].get("guided")
+        ):
+            raise HTTPException(409)
+        assign(conn, uid, key, slug, previous, design, intent)
+    return RedirectResponse(f"{ROOT}/{key}/prova#grafica", 303)

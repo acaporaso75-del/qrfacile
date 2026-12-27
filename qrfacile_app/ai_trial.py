@@ -34,6 +34,9 @@ from .ai_studio import (
 )
 
 router = APIRouter()
+from .ai_bindings import bind, available, controls
+from .module_plans import production
+router.add_api_route(ROOT + "/{key}/grafica",bind,methods=["POST"])
 from .module_plans import private_origin
 KINDS = {
     "site": "Sito HTTPS",
@@ -100,7 +103,7 @@ def shell(key, title, body):
     return HTMLResponse(
         f"""<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{h(title)}</title>
 <style>{CSS}main{{max-width:570px;overflow-wrap:anywhere}}.panel form>*{{margin:14px 0}}.cta{{text-decoration:none}}.code{{display:block;width:min(100%,320px);margin:auto}}.btn,button{{display:inline-block;text-align:center}}input[type=file]{{max-width:100%}}.primary{{width:100%}}</style>
-<main><header><a href="{ROOT}/{key}">← {SAMPLES[key][0]}</a><strong>Prova privata · 0 €</strong></header>
+<main><header><a href="{ROOT}/{key}">← {SAMPLES[key][0]}</a><strong>{"Grafica della pagina" if production() else "Prova privata · 0 €"}</strong></header>
 <h1>{h(title)}</h1>{body}</main></html>""",
         headers=HEADERS,
     )
@@ -196,6 +199,12 @@ def wizard(request: Request, key: str, choice: int = -1):
         d = cur["prompt"]
         if cur["selected"] is None or not d.get("guided"):
             return RedirectResponse(ROOT + "/" + key, 303, headers=HEADERS)
+        if available():
+            panel=controls(request,conn,key,uid,head,cur)
+            if production():
+                return shell(key,"Conferma grafica",panel)
+        else:
+            panel=""
         active = trial(conn, uid, key, d)
     dest = ""
     if d.get("actions"):
@@ -209,7 +218,7 @@ def wizard(request: Request, key: str, choice: int = -1):
         f"""<p>Controlla i dati e prova il pulsante, se presente. Nessuna pubblicazione.</p>
 {display(key, cur)}{dest}<a href="{path(key)}?choice={cur["selected"]}">Modifica la pagina</a>
 <section class="panel"><form method="post" action="{path(key)}/conferma">{hidden(request, head)}
-<button class="primary">{label}</button></form></section>""",
+<button class="primary">{label}</button></form></section>{panel}""",
     )
 
 
@@ -315,6 +324,8 @@ def customize(
 def confirm(
     request: Request, key: str, version: int = Form(...), csrf_token: str = Form(...)
 ):
+    if production():
+        raise HTTPException(404)
     uid = owner(request, key)
     require_csrf(request, csrf_token)
     with pg() as conn:
@@ -351,6 +362,8 @@ def url(key, slug):
 
 @router.get(ROOT + "/{key}/prova/qr")
 def show(request: Request, key: str, fmt: str = ""):
+    if production():
+        raise HTTPException(404)
     uid = owner(request, key)
     with pg() as conn:
         head, cur = load(conn, uid, key)
@@ -393,6 +406,8 @@ def show(request: Request, key: str, fmt: str = ""):
 def stop(
     request: Request, key: str, version: int = Form(...), csrf_token: str = Form(...)
 ):
+    if production():
+        raise HTTPException(404)
     uid = owner(request, key)
     require_csrf(request, csrf_token)
     with pg() as conn:
@@ -408,6 +423,8 @@ def stop(
 
 @router.get("/prova-ai/{key}/{slug}")
 def resolve(request: Request, key: str, slug: str):
+    if production():
+        raise HTTPException(404)
     uid = owner(request, key)
     with pg() as conn:
         cur = conn.execute(

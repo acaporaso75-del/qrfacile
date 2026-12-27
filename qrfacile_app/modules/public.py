@@ -211,7 +211,8 @@ def resolve_module_qr(
         return not_found(report_slug)
     if legacy_link:
         _record(request, int(row["id"]), row.get("stats_level") or "none")
-    return response
+    from qrfacile_app.ai_bindings import decorate
+    return decorate(response,module,slug)
 
 
 @router.get("/d/{slug}")

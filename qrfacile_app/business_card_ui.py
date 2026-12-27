@@ -537,7 +537,8 @@ def public_card(slug: str, lang: str = "it"):
     guard()
     row = card_row(slug)
     path = f"/c/{slug}"
-    return HTMLResponse(
+    from qrfacile_app.ai_bindings import decorate
+    return decorate(HTMLResponse(
         render_profile(
             row["published"],
             path + "/contact.vcf",
@@ -546,7 +547,7 @@ def public_card(slug: str, lang: str = "it"):
             share=True,
         ),
         headers=PRIVATE,
-    )
+    ),"vcard",slug)
 
 
 def card_vcf(data):

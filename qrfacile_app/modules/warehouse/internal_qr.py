@@ -33,4 +33,5 @@ def open_internal_qr(request: Request, slug: str) -> Response:
     content = DRAFTS.content(row)
     if not ITEM.is_complete(content):
         raise _unavailable()
-    return ITEM.internal_response(content, return_href=ROOT, item_id=row.get("id"))
+    from qrfacile_app.ai_bindings import decorate
+    return decorate(ITEM.internal_response(content, return_href=ROOT, item_id=row.get("id")),"warehouse",slug)

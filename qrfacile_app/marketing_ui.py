@@ -465,4 +465,5 @@ def public(slug: str):
             ON CONFLICT(campaign,day) DO UPDATE SET openings=marketing_days.openings+1""",
             (slug, now.astimezone(ROME).date()),
         )
-    return landing(row["published"])
+    from qrfacile_app.ai_bindings import decorate
+    return decorate(landing(row["published"]),"marketing",slug)

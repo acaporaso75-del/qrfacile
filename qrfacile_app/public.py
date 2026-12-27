@@ -1738,7 +1738,9 @@ body {{
     headers = {}
     if preview:
         headers = _preview_response_headers()
-    return HTMLResponse(html, headers=headers)
+    from qrfacile_app.ai_bindings import decorate
+    response=HTMLResponse(html, headers=headers)
+    return response if preview else decorate(response,"wine",slug)
 
 
 @router.get("/e/{slug}", response_class=HTMLResponse)
