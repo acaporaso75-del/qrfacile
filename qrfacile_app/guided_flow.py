@@ -52,7 +52,7 @@ def publication_problems(report: dict, missing: list[str]) -> list[dict]:
     for field in missing:
         step, label = _missing_field(field)
         problems.append({"step": step, "label": label, "detail": ""})
-    for item in _other_results(report, problems, "ERROR"):
+    for item in other_results(report, problems, "ERROR"):
         if item.get("blocking"):
             problems.append({
                 "step": _result_step(item),
@@ -70,11 +70,12 @@ def publication_warnings(report: dict, problems: list[dict]) -> list[dict]:
             "label": str(item.get("title") or ""),
             "detail": str(item.get("remediation") or item.get("explanation") or ""),
         }
-        for item in _other_results(report, problems, "WARNING")
+        for item in other_results(report, problems, "WARNING")
     ]
 
 
-def _other_results(report: dict, problems: list[dict], status: str) -> list[dict]:
+def other_results(report: dict, problems: list[dict], status: str) -> list[dict]:
+    """Engine results of one status that do not repeat a field already listed."""
     steps = {problem["step"] for problem in problems}
     return [
         item for item in report.get("results") or []
