@@ -12,8 +12,10 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from test_tenant_isolation import DDL
 
-from qrfacile_app import csrf_core, guided_flow
+from qrfacile_app import csrf_core, guided_flow, wine_hub_ui
 
+LABELS_FOR_WINE = wine_hub_ui._labels_for_wine
+MANAGEMENT_MAP = wine_hub_ui._label_management_map
 PAGES = ("wine_flow_ui", "wine_hub_ui", "secure_publish_ui")
 CAN_PUBLISH = "puoi pubblicare"
 MACROS = "fat,saturates,carbs,sugars,protein,salt"
@@ -214,3 +216,24 @@ def test_steps_follow_the_guide_and_name_the_current_one():
     assert re.search(r'href="/app/wine/71/review"[^>]*aria-current="step"', html)
     new_lot = guided_flow.render_guided_stepper(0, "wine")
     assert 'href="#"' not in new_lot and new_lot.count("<a ") == 1
+
+
+def test_studio_sees_only_its_own_name_in_the_hub(site, monkeypatch):
+    monkeypatch.setattr(wine_hub_ui, "_labels_for_wine", LABELS_FOR_WINE)
+    monkeypatch.setattr(wine_hub_ui, "_label_management_map", MANAGEMENT_MAP)
+    site.db.execute("""ALTER TABLE users ADD email text;
+        INSERT INTO users(id,email) VALUES (3,'mio@example.invalid'),(4,'altro@example.invalid'),(6,'terzo@example.invalid');
+        CREATE TEMP TABLE studios(user_id int,company_name text);
+        INSERT INTO studios VALUES (3,'Studio Mio'),(4,'Studio Altro');
+        CREATE TEMP TABLE label_collaborators(wine_label_id int,collaborator_user_id int,can_view bool,active bool);
+        INSERT INTO label_collaborators VALUES (91,3,true,true),(91,4,true,true),(91,6,true,true);
+        UPDATE users SET admin_active_winery_id=11 WHERE id=5""")
+    others = ("Studio Altro", "altro@example.invalid", "terzo@example.invalid")
+    for actor in ({"id": 1, "role": "winery"}, {"id": 5, "role": "admin"}):
+        site.user.update(actor)
+        page = site.get("/app/wine/71")
+        assert "Studio Mio" in page and "Studio Altro" in page and "terzo@example.invalid" in page
+    site.user.update({"id": 3, "role": "studio"})
+    page = site.get("/app/wine/71")
+    assert "Studio assegnato: Studio Mio" in page
+    assert not [name for name in others if name in page]
