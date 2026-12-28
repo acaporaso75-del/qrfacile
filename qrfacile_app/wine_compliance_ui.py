@@ -1013,6 +1013,10 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         const fields=Array.from(form.elements).filter(node=>node.name&&node.matches('input:not([type=hidden]),select,textarea'));
         const serverValue=node=>node.matches('select')
           ? (Array.from(node.options).find(option=>option.defaultSelected)||node.options[0]).value : node.defaultValue;
+        // "0,5", "0.5" and "0.50" are the same nutrition value: how it is written is not a change.
+        const plain=(name,value)=>nutrition.includes(name)&&/^\\s*\\d+([.,]\\d+)?\\s*$/.test(value||'')
+          ? String(Number(value.replace(',','.'))) : value;
+        const same=(name,left,right)=>plain(name,left)===plain(name,right);
         const labelOf=node=>node.getAttribute('aria-label')||(node.labels&&node.labels[0]?node.labels[0].textContent.replace('*','').trim():node.name);
         const read=()=>{{try {{return JSON.parse(sessionStorage.getItem(storageKey))||{{}}}} catch (_) {{return {{}}}}}};
         const write=data=>{{
@@ -1028,7 +1032,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         const conflicts={{}};
         const current=()=>{{
           const values={{}};
-          fields.forEach(node=>{{if(node.value!==serverValue(node)) values[node.name]={{base:serverValue(node),value:node.value}}}});
+          fields.forEach(node=>{{if(!same(node.name,node.value,serverValue(node))) values[node.name]={{base:serverValue(node),value:node.value}}}});
           return values;
         }};
         const pending=()=>Object.keys(current()).length>0||Object.keys(conflicts).length>0;
@@ -1067,9 +1071,9 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
           const server=serverValue(node);
           const kept=(draft.values||{{}})[node.name];
           const old=(draft.conflicts||{{}})[node.name];
-          if(old!==undefined&&old!==server) conflicts[node.name]=old;
-          if(!kept||kept.value===server) return;
-          if(server===kept.base) node.value=kept.value;
+          if(old!==undefined&&!same(node.name,old,server)) conflicts[node.name]=old;
+          if(!kept||same(node.name,kept.value,server)) return;
+          if(same(node.name,server,kept.base)) node.value=kept.value;
           else if(draft.adding&&node.name==='extra_ingredients'&&(!kept.base||server.startsWith(kept.base+', '))) {{
             // This page has just added an ingredient on the server: keep both texts.
             const added=server.slice(kept.base.length).replace(/^,\\s*/,'');

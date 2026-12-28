@@ -426,9 +426,6 @@ def _primary_lot_cta(r: dict, role: str) -> str:
     if is_published and slug:
         return f'<a class="btn btn-primary" href="/e/{slug}" target="_blank">Apri pagina pubblica</a>'
 
-    if is_published and _can_export(r, role):
-        return f'<a class="btn btn-primary" href="/app/wine/{wine_id}?tab=export">Apri pagina pubblica</a>'
-
     if role in ("winery", "admin"):
         return f"""
         <form method="post" action="/app/wine/{wine_id}/publish" class="dashboardInlineForm">
@@ -436,10 +433,8 @@ def _primary_lot_cta(r: dict, role: str) -> str:
         </form>
         """
 
-    if not _can_export(r, role):
-        return f'<a class="btn btn-primary" href="/app/wine/{wine_id}/review">Controllo finale</a>'
-
-    return f'<a class="btn btn-primary" href="/app/wine/{wine_id}?tab=export">Pubblica pagina ufficiale</a>'
+    # A studio never publishes: it checks the page and the winery does the rest.
+    return f'<a class="btn btn-primary" href="/app/wine/{wine_id}/review">Controllo finale</a>'
 
 
 def _next_step(rows: list[dict], role: str) -> tuple[str, str, str]:
@@ -463,7 +458,7 @@ def _next_step(rows: list[dict], role: str) -> tuple[str, str, str]:
             wine_id = int(r["wine_id"])
             name = (r.get("wine_name") or "lotto").strip()
             if role in ("winery", "admin"):
-                return ("Pubblica pagina ufficiale", f"{name} è completo: puoi procedere alla pubblicazione.", f"/app/wine/{wine_id}?tab=export")
+                return ("Pubblica pagina ufficiale", f"{name} è completo: puoi procedere alla pubblicazione.", f"/app/wine/{wine_id}/review")
             return ("Anteprima", f"{name} è completo: controlla l’anteprima prima della consegna.", f"/app/wine/{wine_id}/review")
 
     first = rows[0]
@@ -613,7 +608,7 @@ def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | 
     if vintage:
         vintage_html = f"<span class='dashboardMetaPill'>Annata {vintage}</span>"
 
-    preview_link = f"/preview/{slug_safe}" if slug_safe else "#"
+    preview_link = f'<a class="btn" href="/preview/{slug_safe}" target="_blank">Preview tecnica</a>' if slug_safe else ""
     primary_cta = _primary_lot_cta(r, role)
     worker_html = _worker_summary_html(r, role)
     export_links = f"<span>{EXPORT_NOTE}</span>"
@@ -622,7 +617,7 @@ def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | 
             <a class="dashboardInlineLink" href="/app/wine/{wine_id}?tab=export">
               Esportazione QR
             </a>
-            <a class="dashboardInlineLink" href="/app/wine/{wine_id}?tab=export">
+            <a class="dashboardInlineLink" href="/app/wine/{wine_id}">
               Pubblicazione e QR
             </a>"""
     management_controls = _inline_management_controls(r, role, labels_by_wine or {}, studios_by_winery or {})
@@ -668,7 +663,7 @@ def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | 
 
               <div class="dashboardWineActions">
                 <a class="btn" href="/app/wine/{wine_id}?tab=images">Immagini</a>
-                <a class="btn" href="{preview_link}" target="_blank">Preview tecnica</a>
+                {preview_link}
                 {primary_cta}
               </div>
             </div>
@@ -960,42 +955,23 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 like = f"%{q.lower()}%"
                 params.extend([like, like, like])
 
-            invite_cols = set() if role == "studio" else _columns(cur, "studio_invites")
+            invite_cols = set() if role == "studio" else _columns(cur, "invites")
             only_studio_id = uid if role == "studio" else None
-            has_source_wine = "source_wine_id" in invite_cols
-            has_source_label = "source_label_id" in invite_cols
 
             pending_select = "0::int AS pending_invite_count"
             pending_join = ""
             pending_exists = "FALSE"
-            if has_source_wine or has_source_label:
-                pending_parts = []
-                if has_source_wine:
-                    pending_parts.append("si.source_wine_id = qw.id")
-                if has_source_label:
-                    pending_parts.append("si.source_label_id IN (SELECT wl_p.id FROM wine_labels wl_p WHERE wl_p.wine_id = qw.id)")
-                pending_condition = " OR ".join(pending_parts)
+            if {"label_id", "wine_id", "status"} <= invite_cols:
+                pending = """
+                  FROM invites i
+                  WHERE i.winery_id = qw.winery_id
+                    AND i.status = 'pending' AND i.expires_at > now()
+                    AND (i.wine_id = qw.id
+                         OR i.label_id IN (SELECT wl_p.id FROM wine_labels wl_p WHERE wl_p.wine_id = qw.id))
+                """
                 pending_select = "COALESCE(pinv.pending_invite_count, 0) AS pending_invite_count"
-                pending_join = f"""
-                LEFT JOIN LATERAL (
-                  SELECT COUNT(*)::int AS pending_invite_count
-                  FROM studio_invites si
-                  WHERE si.winery_id = qw.winery_id
-                    AND si.used_at IS NULL
-                    AND (si.expires_at IS NULL OR si.expires_at >= EXTRACT(EPOCH FROM now())::bigint)
-                    AND ({pending_condition})
-                ) pinv ON TRUE
-                """
-                pending_exists = f"""
-                EXISTS (
-                  SELECT 1
-                  FROM studio_invites si
-                  WHERE si.winery_id = qw.winery_id
-                    AND si.used_at IS NULL
-                    AND (si.expires_at IS NULL OR si.expires_at >= EXTRACT(EPOCH FROM now())::bigint)
-                    AND ({pending_condition})
-                )
-                """
+                pending_join = "LEFT JOIN LATERAL (SELECT COUNT(*)::int AS pending_invite_count" + pending + ") pinv ON TRUE"
+                pending_exists = "EXISTS (SELECT 1" + pending + ")"
 
             assigned_exists = """
             EXISTS (
