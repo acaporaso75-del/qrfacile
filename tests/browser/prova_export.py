@@ -15,7 +15,7 @@ from strumenti import crediti, leggi_file, scarica, vino
 
 pytestmark = pytest.mark.area("export")
 FORMATI = {
-    "label_std": (".png", 20, 300), "label_pro": (".png", 25, 600), "carton": (".png", 30, 300), "fair": (".png", 40, 300),
+    "label_std": (".png", 22, 300), "label_pro": (".png", 25, 600), "carton": (".png", 30, 300), "fair": (".png", 40, 300),
     "vector_svg": (".svg", None, None), "square_pdf": (".pdf", 25, None), "a4_pdf": ("_A4.pdf", 210, None),
 }
 
@@ -50,6 +50,7 @@ def prova_formato_di_stampa(nav, db, cantina, vino_completo, formato):
         elif nome.endswith(".png"):
             with Image.open(io.BytesIO(dati)) as immagine:
                 attesi = misura / 25.4 * punti
+                assert f"{misura}mm" in page.locator(f"option[value={formato}]").inner_text()
                 assert abs(immagine.width - attesi) <= 2, f"{immagine.width} px: a {punti} dpi sono {immagine.width / punti * 25.4:.1f} mm, non {misura}"
 
 
