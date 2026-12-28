@@ -85,6 +85,8 @@ def test_verified_indexnow_batch(monkeypatch):
 
     def read(origin, url, timeout):
         assert origin == ORIGIN
+        if url == "/sitemap.xml":
+            return seo_ui.sitemap_xml().body.decode(), {}
         return (key, {}) if url == f"/{key}.txt" else render(url)
 
     def send(request, timeout):

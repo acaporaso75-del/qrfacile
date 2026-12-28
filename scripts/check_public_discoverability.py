@@ -97,8 +97,8 @@ def verify_llms(body: str) -> list[str]:
 # These published consent documents pin the complete response, including the head.
 # Exempt only these exact snapshots from the JSON-LD requirement.
 CONSENT_HTML = {
-    "/privacy": "55b28e347929a648a772ad091fe722cc92af71a84772326bb992d3f4fbffc84e",
-    "/terms": "40f5ebde7c695d1b14c564a50d39511e0aa1fbdcc4d724bdfbcde5933b37047b",
+    "/privacy": "55b28e347929a648a772ad091fe722cc92af71a84772326bb992d3f4fbffc84e",  # pragma: allowlist secret (public HTML SHA-256)
+    "/terms": "40f5ebde7c695d1b14c564a50d39511e0aa1fbdcc4d724bdfbcde5933b37047b",  # pragma: allowlist secret (public HTML SHA-256)
 }
 
 
