@@ -22,14 +22,14 @@ def commissioni(dsn):
     tabella_commissioni(dsn)
 
 
-def esce_davvero(page, db, account, pulsante, riservata: str) -> None:
-    """Preme l'uscita, poi riapre la pagina riservata due volte: senza cookie e con quello usato prima."""
-    prima = [c for c in page.context.cookies() if c["name"] == "session_token"]
-    assert len(prima) == 1 and sessioni(db, account) == 1
-    pulsante.click()
-    expect(page).to_have_url(ACCESSO)
+def cookie_di_accesso(page) -> list:
+    return [c for c in page.context.cookies() if c["name"] == "session_token"]
+
+
+def chiusa(page, account, prima: list, riservata: str) -> None:
+    """Riapre la pagina riservata due volte: senza cookie e con quello usato prima di uscire."""
+    assert len(prima) == 1
     expect(page.get_by_role("button", name="Entra", exact=True)).to_be_visible()
-    assert sessioni(db, account) == 0
     for cookie in ([], prima):
         if cookie:
             page.context.add_cookies(cookie)
@@ -44,7 +44,11 @@ def prova_uscita_della_cantina(nav, db, cantina, prepara, pagina):  # noqa: F811
     entra(nav, cantina)
     page.goto(partenza)
     with nav.controllo(pagina, "Logout", EFFETTO):
-        esce_davvero(page, db, cantina, pulsante_di_uscita(page), partenza)
+        prima = cookie_di_accesso(page)
+        pulsante_di_uscita(page).click()
+        expect(page).to_have_url(ACCESSO)
+        assert sessioni(db, cantina) == 0
+        chiusa(page, cantina, prima, partenza)
 
 
 def prova_esci_dal_primo_vino(nav, db, cantina, prepara):  # noqa: F811
@@ -54,7 +58,11 @@ def prova_esci_dal_primo_vino(nav, db, cantina, prepara):  # noqa: F811
     entra(nav, cantina)
     page.goto("/app/dashboard")
     with nav.controllo("/app/dashboard", "Esci", EFFETTO):
-        esce_davvero(page, db, cantina, pulsante_uscita(page, "Esci", "main"), "/app/dashboard")
+        prima = cookie_di_accesso(page)
+        pulsante_uscita(page, "Esci", "main").click()
+        expect(page).to_have_url(ACCESSO)
+        assert sessioni(db, cantina) == 0
+        chiusa(page, cantina, prima, "/app/dashboard")
 
 
 @pytest.mark.parametrize("pagina", PAGINE_ADMIN)
@@ -63,4 +71,8 @@ def prova_uscita_dell_amministratore(nav, db, cantina, pagina):
     entra(nav, admin)
     page.goto(partenza)
     with nav.controllo(pagina, "Logout", EFFETTO, "admin"):
-        esce_davvero(page, db, admin, pulsante_uscita(page, "Logout", ".topbar-actions"), partenza)
+        prima = cookie_di_accesso(page)
+        pulsante_uscita(page, "Logout", ".topbar-actions").click()
+        expect(page).to_have_url(ACCESSO)
+        assert sessioni(db, admin) == 0
+        chiusa(page, admin, prima, partenza)

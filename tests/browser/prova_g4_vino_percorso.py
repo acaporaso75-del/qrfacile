@@ -15,11 +15,6 @@ CRUSCOTTO, SCHEDA_VINO, FINALE, INVIO = "/app/dashboard", "/app/wine/…", "/app
 DA_COMPLETARE = ("ingredienti", "nutrizione", "imballaggi", "foto")
 
 
-def arrivata(page, href: str, testo: str) -> None:
-    expect(page).to_have_url(arrivo(BASE + href))
-    aperta(page, href, testo)
-
-
 @pytest.mark.parametrize("passo", list(PASSI))
 def prova_continua_dal_cruscotto(nav, cantina, al_passo, passo):  # noqa: F811
     dati, page = al_passo(passo), nav.page
@@ -29,7 +24,8 @@ def prova_continua_dal_cruscotto(nav, cantina, al_passo, passo):  # noqa: F811
     page.goto(CRUSCOTTO)
     with nav.controllo(CRUSCOTTO, f"Continua: {etichetta}", f"si apre {BASE}{href} con il passo da fare"):
         page.get_by_role("link", name=f"Continua: {etichetta}", exact=True).click()
-        arrivata(page, href, testo)
+        expect(page).to_have_url(arrivo(BASE + href))
+        aperta(page, href, testo)
 
 
 @pytest.mark.parametrize("passo,pulsante,pagina", [
@@ -43,7 +39,8 @@ def prova_pulsante_nella_scheda_del_cruscotto(nav, db, cantina, al_passo, passo,
     page.goto(CRUSCOTTO)
     with nav.controllo(CRUSCOTTO, pulsante, f"dalla scheda del vino si apre {BASE}{href}"):
         page.locator(f"#wine-{dati['w']}").get_by_role("link", name=pulsante, exact=True).click()
-        arrivata(page, href, PASSI[passo][2])
+        expect(page).to_have_url(arrivo(BASE + href))
+        aperta(page, href, PASSI[passo][2])
         assert vino(db, dati["w"])["status"] == "bozza"
 
 
@@ -56,7 +53,8 @@ def prova_continua_dalla_scheda_del_vino(nav, cantina, al_passo, passo):  # noqa
     page.goto(f"/app/wine/{dati['w']}")
     with nav.controllo(SCHEDA_VINO, "Continua compilazione", f"si apre {BASE}{href}, il primo dato che manca"):
         page.get_by_role("link", name="Continua compilazione", exact=True).first.click()
-        arrivata(page, href, testo)
+        expect(page).to_have_url(arrivo(BASE + href))
+        aperta(page, href, testo)
 
 
 @pytest.mark.parametrize("stato", list(RIGHE))
@@ -67,7 +65,8 @@ def prova_completa_i_dati_dal_controllo_finale(nav, cantina, al_passo, stato):  
     page.goto(f"/app/wine/{dati['w']}/review")
     with nav.controllo(FINALE, "Completa i dati", f"si apre {BASE}{href}, il primo dato che manca"):
         page.get_by_role("link", name="Completa i dati", exact=True).first.click()
-        arrivata(page, href, testo)
+        expect(page).to_have_url(arrivo(BASE + href))
+        aperta(page, href, testo)
 
 
 @pytest.mark.parametrize("da,testo", [("/app/labels/search", RICERCA), ("/app/wine/{w}", SCHEDA)], ids=["ricerca", "vino"])
@@ -80,7 +79,8 @@ def prova_ritorni_dalla_tipografia(nav, posta, cantina, prepara, da, testo):  # 
     with nav.controllo(INVIO, "Indietro", f"prima dell'invio si torna a {BASE}{da} e nessuna email parte"):
         page.get_by_label("Email tipografia").fill(email)
         page.locator(".topbar-actions").get_by_role("link", name="Indietro", exact=True).click()
-        arrivata(page, da, testo)
+        expect(page).to_have_url(arrivo(BASE + da))
+        aperta(page, da, testo)
         assert posta.per(email) == []
     page.goto(casa)
     page.get_by_label("Email tipografia").fill(email)
@@ -88,5 +88,6 @@ def prova_ritorni_dalla_tipografia(nav, posta, cantina, prepara, da, testo):  # 
     expect(page.get_by_role("status")).to_contain_text("Email inviata alla tipografia")
     with nav.controllo(INVIO, "Torna indietro", f"dopo l'invio si torna a {BASE}{da} con una sola email spedita"):
         page.get_by_role("link", name="Torna indietro", exact=True).click()
-        arrivata(page, da, testo)
+        expect(page).to_have_url(arrivo(BASE + da))
+        aperta(page, da, testo)
         assert len(posta.attendi(email)) == 1
