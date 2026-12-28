@@ -24,6 +24,7 @@ from qrfacile_app.auth_core import (
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 from qrfacile_app.guided_flow import render_guided_stepper
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
+from qrfacile_app.services.invitations import assign_wine_invitees
 
 router = APIRouter()
 
@@ -1928,6 +1929,7 @@ def new_label_create(
                 ),
             )
             label_id = int(cur.fetchone()["id"])
+            assign_wine_invitees(cur, wine_id=int(wine["wine_id"]), label_id=label_id)
 
             # Assegnazione studio semplificata:
             # - se crea uno studio, assegniamo lo studio stesso;
