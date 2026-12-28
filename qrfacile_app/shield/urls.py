@@ -179,6 +179,15 @@ def check(
                 (qr, tenant),
             )
             emit(cur, "QR_BLOCKED", "CONFIRMED", "SUSPENDED", tenant, qr, actor=actor)
+            emit(
+                cur,
+                "DOMAIN_REPUTATION_ALERT",
+                "PUBLISHED_THREAT",
+                "SUSPENDED",
+                tenant,
+                qr,
+                actor=actor,
+            )
         return mode() == "MONITOR"
     if qr and version and mode() == "ENFORCE":
         if operation == "RECHECK":
@@ -196,7 +205,7 @@ def check(
                 tenant,
                 qr,
                 actor,
-                target,
+                "" if urlsplit(target).query or urlsplit(target).fragment else target,
                 fingerprint,
                 digest("host:" + urlsplit(target).hostname),
                 operation,

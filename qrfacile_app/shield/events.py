@@ -33,9 +33,12 @@ LEVELS.update(
 
 
 def emit(cur, kind, reason, action, tenant=0, qr=None, file=None, actor=None):
-    key = digest(
-        str((tenant, qr, file, kind, reason, action, actor, int(time.time() // 900)))
-    )
+    # Operational alarms are per outage window, not per incoming file.
+    subject = (tenant, qr, file, actor)
+    if kind in {"CLAMAV_OFFLINE", "SIGNATURES_OUTDATED", "REPUTATION_SERVICE_DOWN"}:
+        subject = (0, None, None, None)
+        tenant, qr, file, actor = subject
+    key = digest(str((subject, kind, reason, action, int(time.time() // 900))))
     cur.execute(
         """INSERT INTO shield_events(id,tenant,qr,file_id,kind,severity,reason,action,actor,dedup)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)

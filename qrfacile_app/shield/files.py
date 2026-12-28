@@ -105,7 +105,10 @@ def private_path(tenant, ref):
         or root.resolve() != root
     ):
         raise OSError("PRIVATE_STORAGE")
+    from ..runtime_config import get_runtime_config
+
     for public in (
+        get_runtime_config(validate=False).static_dir.resolve(),
         get_uploads_dir().resolve(),
         Path("static").resolve(),
         Path(__file__).resolve().parents[2],
