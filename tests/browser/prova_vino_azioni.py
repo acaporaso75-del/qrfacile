@@ -124,10 +124,13 @@ def prova_scelta_del_modulo(nav, cantina, modulo, arrivo, testo):
 
 
 @pytest.mark.parametrize("modulo,arrivo,testo", [
-    ("studio_area", "/studio", "Gestisci cantine, inviti e workspace"), ("studio_comm", "/studio/commissions", "commission"),
+    ("studio_area", "/studio", "Gestisci cantine, inviti e workspace"), ("studio_comm", "/studio/commissions", "Riepilogo Commissioni"),
 ])
-def prova_scelta_dello_studio(nav, nuovo_studio, modulo, arrivo, testo):
+def prova_scelta_dello_studio(nav, db, nuovo_studio, modulo, arrivo, testo):
     page = nav.page
+    # La tabella delle commissioni non e' nelle migrazioni del repository: qui ha le colonne che l'app legge.
+    db.execute("""CREATE TABLE IF NOT EXISTS commission_ledger (
+        id BIGSERIAL PRIMARY KEY, studio_user_id BIGINT NOT NULL REFERENCES users(id), amount_eur NUMERIC NOT NULL, status TEXT NOT NULL)""")
     entra(nav, nuovo_studio())
     page.goto("/app/start")
     riquadro = page.locator(f"button[name=mode][value={modulo}]")

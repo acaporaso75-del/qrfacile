@@ -186,7 +186,6 @@ def label_hub(request: Request, label_id: int):
     pub = bool(label.get("public_enabled"))
 
     badge_status = pill("Attiva", "green") if pub else pill("Bozza", "warn")
-    pub_url = f"/e/{slug}" if slug else "#"
 
     # =========================
     # STUDIO BOX
@@ -279,7 +278,7 @@ def label_hub(request: Request, label_id: int):
     # ======================
     # BODY
     # ======================
-    open_public_btn = f"<a class='btn btn-primary' target='_blank' href='{pub_url}'>Apri pubblica</a>" if pub else ""
+    open_public_btn = f"<a class='btn btn-primary' target='_blank' href='/e/{slug}'>Apri pubblica</a>" if pub and slug else ""
 
     studio_context_banner = ""
     if role == "studio":

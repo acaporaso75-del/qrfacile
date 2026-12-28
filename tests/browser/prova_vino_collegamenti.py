@@ -239,15 +239,13 @@ def prova_senza_codice_pagina_nessun_pulsante_vuoto(nav, db, cantina, prepara): 
 def prova_link_del_controllo_finale(nav, db, cantina, prepara):  # noqa: F811
     """Ogni riga dell'elenco porta alla sezione che la corregge."""
     dati, page = prepara("completo"), nav.page
-    db.execute("DELETE FROM wine_ingredients WHERE wine_id=%s", (dati["w"],))
-    db.execute("INSERT INTO wine_ingredients (wine_id, ingredient_id) SELECT %s, id FROM ingredients_master WHERE name='Anidride solforosa'", (dati["w"],))
-    db.execute("DELETE FROM wine_allergens WHERE wine_id=%s", (dati["w"],))
-    db.execute("INSERT INTO wine_allergens (wine_id, custom_text) VALUES (%s,'Latte')", (dati["w"],))
+    db.execute("UPDATE wine_recycle_items SET code='PAP 22' WHERE wine_id=%s", (dati["w"],))  # vetro con il codice della carta
+    db.execute("UPDATE wine_nutrition SET energy_kcal=82 WHERE wine_id=%s", (dati["w"],))  # poco coerente con 312 kJ
     entra(nav, cantina)
     page.goto(f"/app/wine/{dati['w']}/review")
     righe = page.locator("main .card ul a")
     voci = [(r.inner_text(), r.get_attribute("href")) for r in righe.all()]
-    assert any(" — " in testo for testo, _ in voci), f"nessuna riga con spiegazione: {voci}"
+    assert len(voci) == 2 and all(" — " in testo for testo, _ in voci), voci
     with Errori() as errori:
         for elemento, href in voci:
             with errori.voce(elemento), nav.controllo("/app/wine/…/review", elemento, f"si apre {href}"):

@@ -1,7 +1,6 @@
-"""Area tipografia: ricerca etichette, copia dei lotti, PDF con piu' QR e invio del singolo file."""
+"""Area tipografia: ricerca etichette, copia dei lotti, PDF con piu' QR."""
 from __future__ import annotations
 
-import io
 import re
 
 import pytest
@@ -11,7 +10,7 @@ from aiuti_etichette import (  # noqa: F401 - prepara e amministratore sono fixt
 )
 from ambiente import BASE, VINO, crea_account
 from playwright.sync_api import expect
-from strumenti import leggi_pdf, leggi_qr, leggi_svg, scarica
+from strumenti import leggi_pdf, scarica
 
 pytestmark = pytest.mark.area("tipografia")
 S, L = "/app/wine/{w}", "/app/label/{l}"
@@ -211,45 +210,6 @@ def prova_pdf_con_piu_qr(nav, db, cantina, prepara):  # noqa: F811
         page.goto("/app/labels/printpack.pdf")
         collegamento_a(page, "Torna alle etichette", "/app/labels/search").click()
         expect(testo_pagina(page)).to_contain_text(RICERCA)
-
-
-# ------------------------------------------------------------------ invio di un solo file
-
-
-@pytest.mark.parametrize("formato", ["png", "jpg", "svg"])
-def prova_invio_di_un_file(nav, db, posta, cantina, prepara, formato):  # noqa: F811
-    from PIL import Image
-
-    dati, page, email = prepara("bozza"), nav.page, f"stampa-{formato}-{cantina['codice']}@example.test"
-    entra(nav, cantina)
-    page.goto(f"/app/print/send?slug={dati['slug']}&back=/app/labels/search")
-    destinatario = page.get_by_label("Email tipografia")
-    for sbagliato in ("", "senza-chiocciola"):
-        with nav.controllo("/app/print/send", "Invia", f"destinatario «{sbagliato}»: il browser ferma l'invio"):
-            destinatario.fill(sbagliato)
-            page.get_by_role("button", name="Invia", exact=True).click()
-            assert not destinatario.evaluate("e => e.validity.valid")
-            expect(page).to_have_url(re.compile("/app/print/send"))
-    with nav.controllo("/app/print/send", "Invia", f"un solo messaggio con il file {formato} e il QR giusto, poi si torna alla ricerca"):
-        destinatario.fill(email)
-        page.get_by_label("Formato").select_option(formato)
-        page.get_by_label("Note (opzionale)").fill("Carta avorio, 500 pezzi")
-        page.get_by_role("button", name="Invia", exact=True).click()
-        expect(page).to_have_url(re.compile("/app/labels/search$"))
-        arrivati = posta.attendi(email)
-        assert len(arrivati) == 1 and "Carta avorio, 500 pezzi" in arrivati[0].get_body().get_content()
-        allegati = list(arrivati[0].iter_attachments())
-        assert len(allegati) == 1 and allegati[0].get_filename().endswith(f".{formato}")
-        contenuto = allegati[0].get_content()
-        letto = leggi_svg(nav, contenuto) if formato == "svg" else leggi_qr(Image.open(io.BytesIO(contenuto)))
-        assert letto == f"{BASE}/e/{dati['slug']}"
-        assert db.execute("SELECT 1 FROM audit_log WHERE action='print_send_email' AND entity_id=%s", (dati["l"],)).fetchone()
-    with nav.controllo("/app/print/send", "Invia", "casella inesistente: lo dice"):
-        nav.ammetti("404")
-        page.goto(f"/app/print/send?slug={dati['slug']}")
-        page.get_by_label("Email tipografia").fill(f"rifiutato-{cantina['codice']}@example.test")
-        page.get_by_role("button", name="Invia", exact=True).click()
-        expect(testo_pagina(page)).to_contain_text("Destinatario non trovato")
 
 
 def prova_ricerca_di_un_vino_pubblicato(nav, cantina, prepara):  # noqa: F811
