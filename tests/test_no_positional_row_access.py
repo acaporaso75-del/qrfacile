@@ -2,7 +2,8 @@
 
 Il controllo segue, dentro ogni funzione, i nomi che ricevono fetchone()/fetchall().
 Non segnala le liste (`rows[0]`), né le funzioni che gestiscono da sole le due forme
-(`isinstance(row, dict)`) o che chiedono `tuple_row` in modo esplicito.
+(`isinstance(row, dict)`) o che chiedono `tuple_row` in modo esplicito. Una funzione che
+apre da sé un file SQLite riceve vere tuple: è esclusa solo se non usa anche pg().
 """
 from __future__ import annotations
 
@@ -37,6 +38,9 @@ def offenders(source: str) -> list[int]:
     for scope in [tree, *(n for n in ast.walk(tree) if isinstance(n, FUNCTIONS))]:
         nodes = list(_own_nodes(scope))
         if any(isinstance(n, ast.Name) and n.id == "tuple_row" for n in nodes):
+            continue
+        calls = {ast.unparse(n.func) for n in nodes if isinstance(n, ast.Call)}
+        if "sqlite3.connect" in calls and not any(c.split(".")[-1] == "pg" for c in calls):
             continue
         guarded = {n.args[0].id for n in nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                    and n.func.id == "isinstance" and len(n.args) == 2 and isinstance(n.args[0], ast.Name)
@@ -107,6 +111,12 @@ def test_detects_positional_access(body):
 ])
 def test_ignores_correct_code(body):
     assert offenders(f"def f(cur):\n    {body}\n") == []
+
+
+def test_sqlite_rows_are_tuples_but_pg_is_still_checked():
+    sqlite = "def f():\n    with sqlite3.connect(p) as db: a, b = db.execute(q).fetchone()\n"
+    assert offenders(sqlite) == []
+    assert offenders(sqlite + "    with pg() as c: return c.execute(q).fetchone()[0]\n") == [2, 3]
 
 
 def test_application_reads_rows_by_name():

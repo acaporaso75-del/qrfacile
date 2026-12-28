@@ -1,3 +1,4 @@
+import errno
 import re
 from urllib.parse import parse_qs, unquote
 
@@ -9,7 +10,7 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
-from qrfacile_app.services.collaboration_access import require_label_permission
+from qrfacile_app.services.collaboration_access import require_label_permission, require_studio_wine_assignment
 from qrfacile_app.services.storage import asset_absolute_path
 
 router = APIRouter()
@@ -91,7 +92,8 @@ def _private_asset(request: Request, relative: str) -> bool:
             return False
         if row["winery_id"] is None:
             raise HTTPException(403, "Accesso negato")
-        require_any_role(request, roles, winery_id=int(row["winery_id"]), need="view")
+        user = require_any_role(request, roles, winery_id=int(row["winery_id"]), need="view")
+        require_studio_wine_assignment(user, int(parts[1]), "view")
         return True
     except HTTPException as exc:
         if exc.status_code == 303:
@@ -115,7 +117,13 @@ def _serve_upload(path: str, *, versioned: bool = False):
         abs_path = asset_absolute_path(path)
     except ValueError:
         raise HTTPException(400, "Percorso file non valido")
-    if not abs_path.is_file():
+    try:
+        exists = abs_path.is_file()
+    except OSError as exc:
+        if exc.errno != errno.ENAMETOOLONG:
+            raise
+        exists = False
+    if not exists:
         raise HTTPException(404, "Immagine non disponibile")
     return FileResponse(str(abs_path), headers={"Cache-Control": _cache_control(versioned),"X-Content-Type-Options":"nosniff"})
 
