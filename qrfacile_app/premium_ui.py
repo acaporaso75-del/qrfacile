@@ -298,9 +298,12 @@ def _auto_assign_single_connected_studio(cur, label_id: int, winery_id: int) -> 
 
 
 
-def _assign_connected_studio_to_label(cur, label_id: int, winery_id: int, studio_user_id: int) -> bool:
+def _assign_connected_studio_to_label(
+    cur, label_id: int, winery_id: int, studio_user_id: int, *, creator: bool = False,
+) -> bool:
     """
     Assegna uno studio collegato a una etichetta specifica.
+    Con creator=True vale anche per il collaboratore interno che l'ha appena creata.
 
     Regola:
     - lo studio resta studio;
@@ -315,10 +318,10 @@ def _assign_connected_studio_to_label(cur, label_id: int, winery_id: int, studio
         JOIN users u ON u.id = sc.studio_user_id
         WHERE sc.winery_id=%s
           AND sc.studio_user_id=%s
-          AND lower(u.role)='studio'
+          AND lower(u.role) = ANY(%s)
         LIMIT 1
         """,
-        (int(winery_id), int(studio_user_id)),
+        (int(winery_id), int(studio_user_id), ["studio", "collaborator"] if creator else ["studio"]),
     )
     sc = cur.fetchone()
 
@@ -1112,6 +1115,10 @@ def new_wine_post(
         need="create",
     )
 
+    invite_studio = str(studio_work_mode or "").strip().lower() == "invite"
+    if invite_studio and (user.get("role") or "").lower().strip() == "studio":
+        raise HTTPException(403, "Solo la cantina può invitare uno studio.")
+
     wine_master_id = int(wine_master_id or 0)
 
     vintage = (vintage or "").strip()[:20] or None
@@ -1373,7 +1380,7 @@ def new_wine_post(
                 conn.rollback()
                 return no_credits(balance_wine - credit_cost)
 
-            if (studio_work_mode or "").strip().lower() == "invite":
+            if invite_studio:
                 _create_studio_invite_for_context(
                     cur,
                     winery_id=int(winery_id),
@@ -1391,11 +1398,27 @@ def new_wine_post(
 # NEW LABEL
 # ============================================================
 
-# Wines on which a studio may add a label: those still without labels, or those
-# where it already has an active assignment with edit permission.
-_STUDIO_LABEL_FILTER = """
+# Who may create but not edit can still finish a wine started by itself: it made
+# the first label and that assignment is still active. When the winery grants
+# editing in general, a read-only assignment is its choice and stays read-only.
+_STARTED_BY_USER = """
+  EXISTS (
+     SELECT 1
+     FROM wine_labels wl
+     JOIN label_collaborators lc
+       ON lc.wine_label_id=wl.id AND lc.collaborator_user_id=wl.created_by_user_id
+     JOIN studio_clients sc ON sc.studio_user_id=lc.collaborator_user_id AND sc.winery_id=wl.winery_id
+     WHERE wl.id=(SELECT MIN(first.id) FROM wine_labels first WHERE first.wine_id=qw.id)
+       AND wl.created_by_user_id=%s AND lc.active=TRUE AND lc.can_view=TRUE
+       AND sc.can_view=TRUE AND sc.can_create=TRUE AND sc.can_edit=FALSE)
+"""
+
+# Wines on which a studio may add a label: those still without labels, those where
+# it already has an active assignment with edit permission, those it started.
+_STUDIO_LABEL_FILTER = f"""
   AND (%s <> 'studio'
        OR NOT EXISTS (SELECT 1 FROM wine_labels wl WHERE wl.wine_id=qw.id)
+       OR {_STARTED_BY_USER}
        OR EXISTS (
           SELECT 1
           FROM wine_labels wl
@@ -1412,7 +1435,13 @@ def _require_label_assignment(cur, user: dict, wine_id: int) -> None:
     if (user.get("role") or "").lower().strip() != "studio":
         return
     cur.execute("SELECT 1 FROM wine_labels WHERE wine_id=%s LIMIT 1", (int(wine_id),))
-    if cur.fetchone():
+    if not cur.fetchone():
+        return
+    cur.execute(
+        f"SELECT 1 FROM qr_wines qw WHERE qw.id=%s AND {_STARTED_BY_USER}",
+        (int(wine_id), int(user["id"])),
+    )
+    if not cur.fetchone():
         require_studio_wine_assignment(user, int(wine_id), "edit")
 
 
@@ -1504,7 +1533,7 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
                     ORDER BY lower(qw.wine_name), qw.id DESC
                     LIMIT 400
                     """,
-                    (filter_winery, role, uid),
+                    (filter_winery, role, uid, uid),
                 )
             else:
                 cur.execute(
@@ -1517,7 +1546,7 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
                     ORDER BY w.name, lower(qw.wine_name), qw.id DESC
                     LIMIT 400
                     """,
-                    (allowed, role, uid),
+                    (allowed, role, uid, uid),
                 )
 
             wines = cur.fetchall() or []
@@ -1954,6 +1983,7 @@ def new_label_create(
                     int(label_id),
                     int(wine["winery_id"]),
                     int(user["id"]),
+                    creator=True,
                 )
             elif work_mode == "connected" and int(assigned_studio_user_id or 0) > 0:
                 _assign_connected_studio_to_label(

@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
+from qrfacile_app.services.invitations import close_studio_invitations, lock_winery_invitations
 
 
 PERMISSION_PROFILES = {
@@ -218,6 +219,10 @@ def revoke_studio_connection(*, actor: Mapping[str, Any], studio_client_id: int)
                 raise HTTPException(404, "Collegamento non trovato")
             if role != "admin" and not (role == "winery" and uid == int(link.get("owner_user_id") or 0)):
                 raise HTTPException(403, "Non autorizzato")
+            lock_winery_invitations(cur, winery_id=int(link["winery_id"]), studio_id=int(link["studio_user_id"]))
+            cur.execute("SELECT 1 FROM studio_clients WHERE id=%s FOR UPDATE", (int(studio_client_id),))
+            if not cur.fetchone():
+                raise HTTPException(404, "Collegamento non trovato")
             cur.execute(
                 """
                 UPDATE label_collaborators lc
@@ -231,5 +236,8 @@ def revoke_studio_connection(*, actor: Mapping[str, Any], studio_client_id: int)
             )
             labels_revoked = cur.rowcount
             cur.execute("DELETE FROM studio_clients WHERE id=%s", (int(studio_client_id),))
+            pending = close_studio_invitations(
+                cur, winery_id=int(link["winery_id"]), studio_id=int(link["studio_user_id"]), actor_id=uid
+            )
         conn.commit()
-    return {"winery_id": int(link["winery_id"]), "studio_user_id": int(link["studio_user_id"]), "labels_revoked": int(labels_revoked or 0)}
+    return {"winery_id": int(link["winery_id"]), "studio_user_id": int(link["studio_user_id"]), "labels_revoked": int(labels_revoked or 0), "pending_invite_ids": pending}
