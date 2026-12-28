@@ -17,7 +17,7 @@ from biglietti_comuni import (
     siti_finti,
     stato_pubblico,
 )
-from moduli2_comuni import al_login, entrato, negata, scade_la_sessione
+from moduli2_comuni import al_login, entrato, scade_la_sessione
 from playwright.sync_api import expect
 from strumenti import leggi_file, scarica
 from strumenti_moduli import larghezza_in_piu
@@ -184,17 +184,18 @@ def prova_m2_accesso_collaboratore_e_sessione(nav, db, cantina):
         assert db.execute("SELECT 1 FROM smartcard_trials WHERE owner_id=%s", (cantina["id"],)).fetchone() is None
 
 
-def prova_m2_biglietti_non_per_tutti(nav, db, cantina):
-    """Gli account azienda non hanno i biglietti: spiegazione chiara e nessun dato altrui."""
+def prova_m2_biglietti_altrui_da_un_azienda(nav, db, cantina):
+    """Un'azienda apre i propri biglietti, mai quelli di un altro account."""
     page, slug = nav.page, crea_biglietto(db, cantina)
     ospite = nav.nuovo_contesto().new_page()
     entrato(nav, db, "business")
-    nav.ammetti("status of 403")
+    nav.ammetti("status of 404")
     indirizzi = {ELENCO: ELENCO, NUOVO: NUOVO, SCHEDA: f"{ELENCO}/{slug}", ANTEPRIMA: f"{ELENCO}/{slug}/preview", f"{SCHEDA}/social": f"{ELENCO}/{slug}/social"}
     for pagina, indirizzo in indirizzi.items():
-        with nav.controllo(pagina, "indirizzo aperto da un account azienda", "accesso negato con una spiegazione", "business"):
-            page.goto(indirizzo)
-            negata(page)
+        propria = pagina in (ELENCO, NUOVO)
+        atteso = "si apre la propria pagina, senza dati altrui" if propria else "il biglietto di un altro account non si apre"
+        with nav.controllo(pagina, "indirizzo aperto da un account azienda", atteso, "business"):
+            assert page.goto(indirizzo).status == (200 if propria else 404)
             expect(page.get_by_text("Ada Prova")).to_have_count(0)
         with nav.controllo(pagina, "indirizzo senza accesso", "si chiede di entrare", "visitatore"):
             ospite.goto(indirizzo)

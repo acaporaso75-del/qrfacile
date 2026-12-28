@@ -1,12 +1,20 @@
 """Area sito, terza parte: le nove pagine di esempio in static/scopri."""
 from __future__ import annotations
 
+import psycopg
 import pytest
 from ambiente import BASE
 from playwright.sync_api import expect
 from sito import ARRIVI, collegamenti, controlla_contenuto, nomi, premi
 
 pytestmark = pytest.mark.area("sito_scopri")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def registrazione_aziende_accesa(dsn):
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute("UPDATE module_switches SET enabled=TRUE WHERE key='link'")
+
 
 RADICE = "/static/scopri/"
 ORDINE = ("wine", "link", "marketing", "vcard", "menu", "events", "quiz", "warehouse")
@@ -45,6 +53,8 @@ def voci(nome):
     posto = ORDINE.index(nome)
     vicine = [ORDINE[(posto + n) % len(ORDINE)] for n in range(1, 5)]
     testo, arrivo = PRINCIPALE.get(nome, ("Chiedi informazioni →", "/support"))
+    if nome == "vcard":
+        comuni["Registrati come azienda o professionista"] = "/register-business"
     return comuni | {testo: arrivo} | {SCHEDE[k]: f"{RADICE}{k}.html" for k in vicine}
 
 
@@ -60,7 +70,11 @@ def prova_collegamenti(nav, nome_pagina):
             page.goto(pagina)
             premi(page, collegamenti(page).nth(indice))
             expect(page).to_have_url(BASE + arrivo)
-            controlla_contenuto(page, arrivo, ARRIVI_QUI)
+            if arrivo == "/register-business":
+                expect(page).to_have_title("QRFACILE · Registrazione aziende")
+                expect(page.get_by_label("Nome dell'attività o tuo nome")).to_be_visible()
+            else:
+                controlla_contenuto(page, arrivo, ARRIVI_QUI)
 
 
 @pytest.mark.parametrize("nome_pagina", ORDINE)
