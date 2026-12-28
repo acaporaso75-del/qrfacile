@@ -164,7 +164,8 @@ def _link_pricing_section() -> str:
 
 @router.get("/pricing", response_class=HTMLResponse)
 def pricing_page(request: Request):
-    link_section = _link_pricing_section()
+    from qrfacile_app.modules import switches
+
     qr_cards = "".join([
         _qr_pack_card(request, key, pack)
         for key, pack in list_qr_packs()
@@ -227,7 +228,7 @@ def pricing_page(request: Request):
       <p>Studi grafici, gestione multi-cantina e grandi volumi:
       {quote_request_link()}.</p>
       {paypal_checkout_script()}
-      {link_section}
+      {_link_pricing_section()}
 
       <section class="assistSection">
         <div class="assistIntro">
@@ -705,11 +706,11 @@ def pricing_page(request: Request):
 
     return HTMLResponse(page_public(
         title=("Prezzi QRFacile Wine e Link | Crediti per QR dinamici"
-               if link_section else "Prezzi QRFacile Wine | Etichette digitali per il vino"),
+               if switches.is_enabled("link") else "Prezzi QRFacile Wine | Etichette digitali per il vino"),
         subtitle="Prezzi",
         body_html=body,
         description=("Confronta i pacchetti di crediti Wine e Link per professionisti. Per acquisti dall’estero richiedi un preventivo."
-                     if link_section else
+                     if switches.is_enabled("link") else
                      "Crediti Wine senza scadenza per etichette digitali. QR da 10 o 25 anni. Per acquisti dall’estero richiedi un preventivo."),
         canonical_path="/pricing",
         structured_data={
