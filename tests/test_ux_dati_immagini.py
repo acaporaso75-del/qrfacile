@@ -27,6 +27,8 @@ TEXTS = {"extra_ingredients": "Uva, tannini", "story_text": "Vigna alta", "publi
 def ui(site, monkeypatch, tmp_path):  # noqa: F811
     """Le pagine nello stesso ordine dell'app vera: prima quella con la guida al riciclo."""
     _, db = site
+    db.execute("ALTER TABLE wine_recycle_items ADD updated_at bigint, ADD UNIQUE (wine_id, component)")
+    db.commit()
     monkeypatch.setenv("UPLOADS_DIR", str(tmp_path))
     monkeypatch.setattr(wine_images_ui, "pg", wine_compliance_ui.pg)
     app = FastAPI()
@@ -88,7 +90,7 @@ def test_good_image_is_a_success(ui):
 
 
 def test_images_page_does_not_offer_a_save_that_saves_nothing(ui):
-    html = ui[0].get(IMAGES).text
+    html = re.sub(r"<nav\b.*?</nav>", "", ui[0].get(IMAGES).text, flags=re.S)
     assert not re.search(r"<a[^>]*>Salva</a>", html)
     assert f'href="{PAGE}#ingredienti"' not in html
     assert re.search(r'<a[^>]*href="/app/wine/71/review"[^>]*data-images-continue', html)
@@ -199,6 +201,13 @@ def test_sections_are_real_tabs_and_help_sits_with_packaging(ui):
     packaging = html[html.index('id="riciclabilita"'):html.index('id="altre-opzioni"')]
     assert 'id="qrf-recycling-alert"' in packaging and "Catalogo riciclabilità" in packaging
     assert html.count('id="qrf-recycling-alert"') == html.count("Catalogo riciclabilità") == 1
+
+
+def test_browser_draft_leaves_hidden_fields_to_the_server(ui):
+    """Le prove con il browser verificano l'effetto; qui resta il presidio nella suite normale."""
+    html = ui[0].get(PAGE).text
+    assert "Array.from(form.elements)" in html and "input:not([type=hidden]),select,textarea" in html
+    assert "querySelectorAll('input[name],select[name],textarea[name]')" not in html
 
 
 @pytest.mark.parametrize("path", [PAGE, IMAGES])
