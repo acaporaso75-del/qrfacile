@@ -868,6 +868,8 @@ def leggi_permessi(file):
     return esito
 
 
+# Il TSV prova un QR Link della cantina; il titolare puo' essere un'azienda.
+RUOLO_BUSINESS_SU = "/app/link/{qr_id}"
 AREE_PRIVATE = ("/app", "/admin", "/api", "/studio", "/internal", "/paypal")
 
 
@@ -942,6 +944,37 @@ def scritture(progetto, funzione):
     return esito
 
 
+def usi_costanti(progetto):
+    """{(modulo, costante): funzioni che la usano}, per l'HTML scritto fuori dalle funzioni."""
+    esito = defaultdict(set)
+    for m in progetto.moduli.values():
+        for x in ast.walk(m.albero):
+            if not isinstance(x, ast.Name) or not isinstance(x.ctx, ast.Load):
+                continue
+            funzione, nome, modulo = progetto.ambito(x)[1], x.id, m
+            f = funzione
+            while f and nome not in f.assegnati and nome not in f.parametri:
+                f = f.padre
+            if funzione is None or f:
+                continue
+            while modulo and nome not in modulo.assegnati:
+                base, nome = modulo.importati.get(nome, (None, None))
+                modulo = progetto.moduli.get(base) if nome else None
+            if modulo:
+                esito[modulo.nome, nome].add(funzione)
+    return esito
+
+
+def costante_di(modulo, nodo):
+    """Nome della costante di modulo a cui appartiene un frammento."""
+    while hasattr(nodo, "genitore"):
+        padre = nodo.genitore
+        if isinstance(padre, ast.Module) and isinstance(nodo, ast.Assign) and isinstance(nodo.targets[0], ast.Name):
+            return modulo.nome, nodo.targets[0].id
+        nodo = padre
+    return None
+
+
 def pagine_per_funzione(progetto, gestori):
     """{funzione: percorsi GET/POST che la raggiungono}."""
     esito = defaultdict(set)
@@ -976,6 +1009,7 @@ def elementi_python(progetto):
     for m in progetto.moduli.values():
         for nodo, parti, lettore, testo in frammenti(progetto, m):
             _, funzione, _ = progetto.ambito(nodo)
+            prime = len(voci)
             righe, condizioni = Righe(m.righe, nodo.lineno, nodo.end_lineno), progetto.condizioni(nodo)
             attesi = len(re.findall(r"<(?:a|area|button|form)\b", re.sub(r"(?s)<script\b.*?</script>|<!--.*?-->", "", testo)))
             if lettore.avvii < attesi:
@@ -1003,6 +1037,9 @@ def elementi_python(progetto):
                              for v in espandi(e, alternative, m.file, funzione)]
                 codice = SEGNO.sub(lambda s: din(ast.unparse(parti[int(s[1])])), codice)
                 voci += chiamate_js(codice, m.file, righe.trova(grezzo), funzione)
+            if funzione is None:
+                for v in voci[prime:]:
+                    v["costante"] = costante_di(m, nodo)
         for nodo in ast.walk(m.albero):  # top_actions(("/percorso", "Testo"), ...)
             if isinstance(nodo, ast.Call) and (getattr(nodo.func, "id", "") or getattr(nodo.func, "attr", "")) == "top_actions":
                 _, funzione, _ = progetto.ambito(nodo)
@@ -1017,6 +1054,7 @@ def elementi_python(progetto):
 
 
 GRUPPI = itertools.count(1)
+TESTI_MASSIMI = 6
 
 
 def espandi(e, alternative, file, funzione):
@@ -1048,19 +1086,26 @@ def espandi(e, alternative, file, funzione):
     if "href" in attributi and attributi["href"] == "" or (tipo == "modulo" and "action" not in attributi):
         comune["nota"] = (comune["nota"] + "; " if comune["nota"] else "") + "punta alla pagina corrente"
     etichetta = e["testo"].strip() or attributi.get("aria-label") or attributi.get("title") or ""
+    contenitore = attributi if tipo == "modulo" else modulo["attributi"] if tipo == "pulsante di invio" and modulo else {}
+    script = any(k.startswith("data-") and f"[{k}" in e.get("sorgente", "") for k in contenitore)
+    comune["inviato_da_script"] = script
     if tipo == "modulo" and "method" not in attributi:
-        script = any(k.startswith("data-") and f"[{k}" in e.get("sorgente", "") for k in attributi)
         motivo = "method assente: inviato da uno script, in GET se lo script non parte" if script else "method assente: invia in GET"
         comune["nota"] = "; ".join(filter(None, [comune["nota"], motivo]))
     if destinazioni is None:
         return [{**comune, "metodo": "", "destinazione": None, "testo": alternative(etichetta)[0][0]}]
     esito, viste = [], set()
+    casi = []
     for d, legami in destinazioni:
-        testo = alternative(etichetta, legami)[0][0]
+        testi = list(dict.fromkeys(t for t, _ in alternative(etichetta, legami)))
+        # "Accendi" e "Spegni" sono due cose da provare anche se nascono dallo stesso tag.
+        casi += [(d, legami, t) for t in (testi if len(testi) <= TESTI_MASSIMI else testi[:1])]
+    for d, legami, testo in casi:
         forma = (DIN.sub("\ue010\ue011", d), testo)
         if forma not in viste:  # {id} e {row['id']} sono la stessa destinazione
             viste.add(forma)
             esito.append({**comune, "metodo": metodo, "destinazione": d, "testo": testo,
+                          "nome_accessibile": alternative(attributi.get("aria-label", ""), legami)[0][0],
                           # le voci di un ciclo appaiono tutte: una rotta valida non ne scusa un'altra
                           "gruppo": (e["gruppo"], *(x for x in legami.items() if x[0][0] == "ciclo"))})
     return esito
@@ -1207,6 +1252,9 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         ruoli = permessi.get((r["metodo"], r["percorso"]))
         dal_codice, fonte = ruoli_dal_codice(progetto, r["codice"], r["percorso"])
         r["ruoli"], r["fonte_ruoli"] = (ruoli, "tests/tenant_permissions.tsv") if ruoli else (dal_codice, fonte)
+        if ruoli and r["percorso"].startswith(RUOLO_BUSINESS_SU) and "business" in (dal_codice or []) and "business" not in ruoli:
+            r["ruoli"] = ruoli = ruoli_ordinati({*ruoli, "business"})
+            r["fonte_ruoli"] = "tests/tenant_permissions.tsv, piu' business sul proprio QR Link (require_any_role)"
         # Il TSV usa risorse di una sola cantina: chi possiede la propria puo' avere altri ruoli.
         r["ruoli_in_piu_nel_codice"] = [x for x in dal_codice or [] if ruoli and x not in ruoli]
         if r["metodo"] == "MOUNT":
@@ -1223,6 +1271,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
 
     voci, irrisolti = elementi_python(progetto)
     voci += elementi_file(radice)
+    usi = usi_costanti(progetto)
     collegate, elementi, vive = defaultdict(int), [], raggiungibili(progetto, gestori)
     # Lo stesso elemento con una destinazione valida e una no dipende da una condizione.
     validi = set()
@@ -1235,7 +1284,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         funzione = v.pop("funzione")
         if funzione and funzione.nome == "top_actions":
             continue  # gia' espanso nei punti di chiamata
-        dove = sorted(pagine.get(funzione, ())) if funzione else []
+        dove = sorted(pagine.get(funzione, ())) if funzione else sorted({p for f in usi.get(v.pop("costante", None), ()) for p in pagine.get(f, ())})
         if v["file"].startswith("static/") and v["file"].endswith(".html"):
             dove = ["/" + v["file"]]
         stato, rotta = classifica(v, instradatore, radice, dove)
@@ -1258,6 +1307,8 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         elementi.append({
             "id": impronta("E-", usati, v["file"], v["tipo"], funzione.nome if funzione else "", v["testo"], v["destinazione"]),
             "tipo": v["tipo"], "file": v["file"], "riga": v["riga"], "funzione": funzione.nome if funzione else "",
+            "_testo": v["testo"], "_nome": v.get("nome_accessibile", ""),
+            "testo_dinamico": bool(DIN.search(v.get("nome_accessibile") or v["testo"])), "doppioni": [],
             "_pagine": dove, "pagine": dove[:12], "numero_pagine": len(dove), "testo": pulito(v["testo"]), "metodo": v["metodo"],
             "destinazione": None if v["destinazione"] is None else mostra(v["destinazione"]),
             "dinamica": bool(v["destinazione"] and DIN.search(v["destinazione"])),
@@ -1265,11 +1316,12 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             "rotta_id": rotta["id"] if rotta else "", "ruoli": ruoli or SCONOSCIUTO, "fonte_ruoli": fonte,
             "ruoli_destinazione": (rotta["ruoli"] or SCONOSCIUTO) if rotta else SCONOSCIUTO,
             "csrf_nel_modulo": v["csrf"], "csrf_server": rotta["csrf_server"] if rotta else "",
-            "in_uso": vivo, "nota": v["nota"], "esito": ESITO, "sha_provato": "", "prova": "",
+            "in_uso": vivo, "nota": v["nota"], "inviato_da_script": v.get("inviato_da_script", False), "esito": ESITO, "sha_provato": "", "prova": "",
             "test_esistente": sorted(provate.get((rotta["metodo"], rotta["percorso"]), ())) if rotta else [],
             "esiti_per_ruolo": {}, "esito_altro_sha": "",
         })
 
+    elementi = unisci_doppioni(elementi)
     citazioni = altre_citazioni(progetto, instradatore)
     fuori = []
     mutanti = []
@@ -1310,12 +1362,41 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
     conteggi = {
         "rotte": len(fuori), "rotte_nascoste_da_openapi": sum(not r["in_openapi"] and r["metodo"] != "MOUNT" for r in fuori),
         "rotte_solo_con_opzione": sum(bool(r["condizione"]) for r in fuori), "elementi": len(elementi),
-        "elementi_in_uso": len(usate), "elementi_non_in_uso": len(elementi) - len(usate), "frammenti_non_letti": len(irrisolti),
+        "elementi_doppi_uniti": sum(len(e["doppioni"]) for e in elementi), "elementi_in_uso": len(usate), "elementi_non_in_uso": len(elementi) - len(usate), "frammenti_non_letti": len(irrisolti),
         **{f"elementi_{k}": n for k, n in sorted(Counter(e["tipo"] for e in elementi).items())},
         **{k: len(v) for k, v in controlli.items()},
     }
     return {"sha_codice": sha, "conteggi": conteggi, "controlli": controlli, "rotte": fuori, "elementi": elementi,
             "frammenti_non_letti": irrisolti, "avvisi": list(avvisi)}
+
+
+def stessa_richiesta(a, b):
+    """Uguali, o varianti dello stesso tag che differiscono solo per un valore dinamico della query."""
+    forma = [DIN.sub("{}", re.sub(r"\{[^{}]*\}", "{}", x["destinazione"] or "")) for x in (a, b)]
+    if forma[0] == forma[1]:  # due destinazioni del tutto dinamiche si somigliano senza essere la stessa
+        return not forma[0].startswith("{}") or a["destinazione"] == b["destinazione"]
+    if any(a[k] != b[k] for k in ("file", "riga", "funzione", "tipo")):
+        return False
+    (via_a, _, query_a), (via_b, _, query_b) = (f.partition("?") for f in forma)
+    coppie = [[tuple(p.partition("=")[::2]) for p in q.split("&")] for q in (query_a, query_b)]
+    return (via_a == via_b and [k for k, _ in coppie[0]] == [k for k, _ in coppie[1]]
+            and all(x == y or "{}" in (x, y) for (_, x), (_, y) in zip(*coppie)))
+
+
+def unisci_doppioni(elementi):
+    """Una sola voce per stessa pagina, testo e destinazione; le altre restano in "doppioni"."""
+    esito, per_chiave = [], defaultdict(list)
+    for e in elementi:
+        # Senza testo o senza pagina nota non si sa se sono la stessa cosa, salvo due varianti dello stesso tag.
+        luogo = () if e["testo"] and e["_pagine"] else (e["file"], e["riga"])
+        chiave = (tuple(e["_pagine"]), e["tipo"], e["_testo"], e["_nome"], e["metodo"], e["in_uso"], luogo)
+        gemella = next((x for x in per_chiave[chiave] if stessa_richiesta(x, e)), None) if e["in_uso"] == "si" and e["destinazione"] else None
+        if gemella:
+            gemella["doppioni"].append({k: e[k] for k in ("id", "file", "riga", "destinazione")})
+        else:
+            per_chiave[chiave].append(e)
+            esito.append(e)
+    return esito
 
 
 def altre_citazioni(progetto, instradatore):
@@ -1359,16 +1440,16 @@ class Prove:
         if isinstance(nodo, ast.JoinedStr):
             regola = "".join(re.escape(v.value) if isinstance(v, ast.Constant) else ".+" for v in nodo.values)
             return re.fullmatch(regola, testo, re.S) is not None
-        return False
+        return isinstance(nodo, (ast.Name, ast.Attribute, ast.Subscript, ast.IfExp, ast.BinOp, ast.Call))  # valore di un ciclo
 
-    def blocco(self, riga):
-        """Il with nav.controllo(pagina, elemento, atteso) da cui nasce la riga."""
+    def blocchi(self, riga):
+        """I with nav.controllo(pagina, elemento, atteso) da cui puo' nascere la riga."""
         nomi = [n for n in self.funzioni if n.startswith("prova_") and re.match(re.escape(n) + r"(?![A-Za-z0-9_])", riga["prova"])]
         trovati = [w for n in nomi for f in self.funzioni[n] for w in ast.walk(f) if isinstance(w, ast.With) for i in w.items
                    if isinstance(i.context_expr, ast.Call) and getattr(i.context_expr.func, "attr", "") == "controllo"
                    and len(i.context_expr.args) >= 3
                    and all(map(self.corrisponde, i.context_expr.args, (riga["pagina"], riga["elemento"], riga["atteso"])))]
-        return trovati[0] if len(trovati) == 1 else None
+        return trovati
 
     @staticmethod
     def bersaglio(nodo):
@@ -1387,6 +1468,21 @@ class Prove:
             nodo = nodo.func
         return None
 
+    def ultimo_clic(self, corpo):
+        """Riga dell'ultimo comando che preme qualcosa, anche con un selettore CSS o tramite funzioni."""
+        def preme(f, giri=0):
+            return any(isinstance(x, ast.Call) and (getattr(x.func, "attr", "") in ("click", "tap", "press")
+                       or giri < 3 and any(preme(g, giri + 1) for g in self.chiamate(x))) for x in ast.walk(f))
+
+        righe = [x.lineno for i in corpo for x in ast.walk(i) if isinstance(x, ast.Call)
+                 and (getattr(x.func, "attr", "") in ("click", "tap", "press") or any(map(preme, self.chiamate(x))))]
+        return max(righe, default=0)
+
+    def chiamate(self, x):
+        nome = getattr(x.func, "attr", "") or getattr(x.func, "id", "")
+        metodo = isinstance(x.func, ast.Attribute)
+        return [f for f in self.funzioni.get(nome, []) if metodo == ([a.arg for a in f.args.args][:1] == ["self"])]
+
     def premuti(self, corpo, giri=0):
         """[(bersaglio, riga del comando)] premuti nel corpo, anche tramite funzioni di aiuto."""
         esito = []
@@ -1397,8 +1493,7 @@ class Prove:
             if nome == "click" and isinstance(x.func, ast.Attribute):
                 esito.append((self.bersaglio(x.func.value), x.lineno))
                 continue
-            metodo = isinstance(x.func, ast.Attribute)  # nav.entra(...) e entra(...) sono funzioni diverse
-            candidate = [f for f in self.funzioni.get(nome, []) if metodo == ([a.arg for a in f.args.args][:1] == ["self"])]
+            candidate = self.chiamate(x)  # nav.entra(...) e entra(...) sono funzioni diverse
             if giri < 3 and len(candidate) == 1:
                 f = candidate[0]
                 esito += [(b, x.lineno) for b, _ in self.premuti(f.body, giri + 1)]
@@ -1440,7 +1535,8 @@ def abbina(dati, risultati, prove, richieste, giro):
     esiti, scarti = {}, []
     for riga in risultati["controlli"]:
         try:
-            voce = _voce_premuta(riga, elementi, prove, chieste)
+            voce = (_voce_osservata if "premuti" in riga else _voce_premuta)(riga, elementi, prove, chieste, percorsi)
+            pulsante = _clic_della_prova(riga)["pulsante"] if riga.get("premuti") else riga["elemento"]
         except LookupError as motivo:
             scarti.append({k: riga[k] for k in ("pagina", "elemento", "ruolo", "vista", "prova", "atteso", "esito")} | {"motivo": str(motivo), "sha": sha})
             continue
@@ -1449,19 +1545,132 @@ def abbina(dati, risultati, prove, richieste, giro):
         r = r["ruoli"].setdefault(riga["ruolo"], {}).setdefault(sha, {"esito": "provato", "sha": sha, "giro": giro, "controlli": []})
         if riga["esito"] != "riuscita":
             r["esito"] = "fallito"
-        r["controlli"].append({"prova": riga["prova"], "vista": riga["vista"], "atteso": riga["atteso"], "esito": riga["esito"],
+        r["controlli"].append({"prova": riga["prova"], "vista": riga["vista"], "atteso": riga["atteso"], "esito": riga["esito"], "pulsante": pulsante,
                                "ottenuto": " ".join(riga["ottenuto"].split())[:300]})
     return esiti, scarti
 
 
-def _voce_premuta(riga, elementi, prove, chieste):
+def compatta(testo):
+    """Il browser mette spazi fra i blocchi, il codice no: si confronta senza spazi."""
+    return re.sub(r"\s+", "", testo)
+
+
+def testo_corrisponde(voce, premuto):
+    """Testo esatto; se la voce ha parti dinamiche, le parti fisse devono esserci tutte e dire qualcosa."""
+    atteso, premuto = compatta(voce["_nome"] or voce["_testo"]), compatta(premuto)
+    if not DIN.search(atteso):
+        return bool(atteso) and atteso == premuto
+    fissi = re.split("\ue010[^\ue011]*\ue011", atteso)
+    return len(re.findall(r"[^\W\d_]", "".join(fissi))) >= 4 and re.fullmatch(".+".join(map(re.escape, fissi)), premuto) is not None
+
+
+def percorsi_osservati(osservato, percorsi):
+    """Il percorso registrato che risponde a quello visto dal browser: il primo, come fa l'app.
+
+    "…" sta per un numero, uno slug o un tratto fisso lungo almeno 24 caratteri. Se un tratto
+    fisso cosi' lungo potrebbe rispondere prima, restano tutti i candidati e non si sceglie.
+    """
+    possibili, tratti = [], osservato.split("/")
+    for percorso in percorsi:
+        parti, certo = percorso.split("/"), True
+        if len(parti) != len(tratti):
+            continue
+        for visto, parte in zip(tratti, parti):
+            if "{" in parte:
+                if not re.fullmatch(".+".join(map(re.escape, re.split(r"\{[^}]*\}", parte))), visto):
+                    break
+            elif visto == "…" and re.fullmatch(r"[\w-]{24,}", parte):
+                certo = False
+            elif visto != parte:
+                break
+        else:
+            possibili.append(percorso)
+            if certo:
+                break
+    return set(possibili)
+
+
+def _clic_della_prova(riga):
+    """Il clic a cui si riferisce il controllo, oppure nessuno se non e' certo."""
+    unici = {(c["pagina"], c["pulsante"], c["destinazione"]): c for c in riga["premuti"]}
+    stesso_testo = [c for c in unici.values() if compatta(c["pulsante"]) == compatta(riga["elemento"])]
+    if len(stesso_testo) > 1:  # "Salva e continua" esiste su due pagine: conta quella del controllo
+        stesso_testo = [c for c in stesso_testo if c["pagina"] == riga["pagina"]] or stesso_testo
+    if len(stesso_testo) == 1:
+        return stesso_testo[0]
+    if stesso_testo:
+        raise LookupError("ambiguo: piu' clic con lo stesso testo")
+    in_pagina = [c for c in unici.values() if c["pagina"] == riga["pagina"]]
+    if len(in_pagina) == 1:  # il nome scritto nella prova e' una descrizione: vale il pulsante visto dal browser
+        return in_pagina[0]
+    raise LookupError("nessun clic nella pagina del controllo" if not in_pagina else "ambiguo: piu' clic e nessuno con il testo dichiarato")
+
+
+def _voce_osservata(riga, elementi, prove, chieste, percorsi):
+    """Abbina usando cio' che il browser ha visto: pagina, testo del pulsante, metodo e percorso."""
+    if not riga["premuti"]:
+        raise LookupError("la prova non preme nulla")
+    _prova_valida(riga)
+    clic = _clic_della_prova(riga)
+    blocchi = prove.blocchi(riga)
+    if not blocchi:
+        raise LookupError("controllo non ritrovato nel codice della prova")
+    if not all(prove.controlla(b.body, prove.ultimo_clic(b.body)) for b in blocchi):
+        raise LookupError("premuto ma senza un controllo dell'effetto")
+    pagine = (percorsi_osservati(clic["pagina"], [p for m, p, _ in percorsi if m == "GET"])
+              or percorsi_osservati(clic["pagina"], [p for _, p, _ in percorsi]))
+    if len(pagine) != 1:
+        raise LookupError("pagina del clic non riconducibile a una sola rotta")
+    simili = [e for e in elementi if e["tipo"] not in ("modulo", "chiamata JavaScript") and pagine & set(e["_pagine"])
+              and testo_corrisponde(e, clic["pulsante"])]
+    if not simili:
+        raise LookupError("nessuna voce in uso con questa pagina e questo testo")
+    metodo, _, via = clic["destinazione"].partition(" ")
+    if not metodo:
+        uguali = [e for e in simili if e["destinazione"] is None and e["stato_destinazione"] == "nessuna destinazione"]
+    else:
+        viste = {(metodo, p) for p in percorsi_osservati(via, [p for m, p, _ in percorsi if m == metodo])}
+        if len(viste) > 1:
+            raise LookupError("destinazione vista dal browser compatibile con piu' rotte")
+        uguali = [e for e in simili if e["rotta"] and {tuple(e["rotta"].split(" ", 1))} == viste]
+        if not viste:  # modulo senza method: il browser vede GET, lo script invia col metodo della rotta
+            altre = percorsi_osservati(via, [p for _, p, _ in percorsi])
+            uguali = [e for e in simili if e["stato_destinazione"] == "metodo errato" and e["inviato_da_script"] and e["metodo"] == metodo
+                      and len(altre) == 1 and altre <= percorsi_osservati(re.sub(r"\{[^{}]*\}", "1", e["destinazione"].split("?")[0]), altre)]
+            viste = {(m, p) for m, p, _ in percorsi if p in altre}
+        if uguali and not viste & chieste:
+            raise LookupError("destinazione mai chiesta nel registro dell'app")
+    if not uguali:
+        raise LookupError("il testo c'e' ma la destinazione vista dal browser e' diversa o non risolta")
+    if riga.get("destinazione"):
+        uguali = [e for e in uguali if e["destinazione"] == riga["destinazione"]] or uguali
+    return _voce_unica(riga, uguali)
+
+
+def _voce_unica(riga, uguali):
+    if len(uguali) > 1:
+        raise LookupError(f"ambiguo: {len(uguali)} voci con la stessa pagina e lo stesso testo")
+    if uguali[0]["ruoli"] == SCONOSCIUTO:
+        raise LookupError("ruoli della voce da determinare")
+    if riga["ruolo"] not in uguali[0]["ruoli"]:
+        raise LookupError("ruolo non previsto per la voce")
+    return uguali[0]
+
+
+def _prova_valida(riga):
     if riga["esito"] not in ("riuscita", "fallita"):
         raise LookupError("esito non riconosciuto")
     if riga["esito"] == "fallita" and (not riga["ottenuto"] or INTERROTTA.match(riga["ottenuto"])):
         raise LookupError("la prova si e' interrotta prima del controllo")
-    blocco = prove.blocco(riga)
-    if blocco is None:
+
+
+def _voce_premuta(riga, elementi, prove, chieste, percorsi):
+    """Risultati del vecchio formato, senza i clic: si ricavano dal codice della prova."""
+    _prova_valida(riga)
+    blocchi = prove.blocchi(riga)
+    if len(blocchi) != 1:
         raise LookupError("controllo non ritrovato nel codice della prova")
+    blocco = blocchi[0]
     premuti = [(b, n) for b, n in prove.premuti(blocco.body) if b[1] == riga["elemento"]]
     if not premuti:
         raise LookupError("la prova non preme un elemento con questo nome")
@@ -1475,15 +1684,9 @@ def _voce_premuta(riga, elementi, prove, chieste):
         uguali = [e for e in uguali if e["destinazione"] == riga["destinazione"]]
     if not uguali:
         raise LookupError("nessuna voce in uso con questa pagina e questo testo")
-    if len(uguali) > 1:
-        raise LookupError(f"ambiguo: {len(uguali)} voci con la stessa pagina e lo stesso testo")
     if primo and len([e for e in in_pagina if nome.lower() in e["testo"].lower()]) > 1:
         raise LookupError("ambiguo: la prova preme il primo di piu' elementi con testo simile")
-    voce = uguali[0]
-    if voce["ruoli"] == SCONOSCIUTO:
-        raise LookupError("ruoli della voce da determinare")
-    if riga["ruolo"] not in voce["ruoli"]:
-        raise LookupError("ruolo non previsto per la voce")
+    voce = _voce_unica(riga, uguali)
     if not voce["rotta"]:
         raise LookupError("destinazione della voce non risolta")
     if tuple(voce["rotta"].split(" ", 1)) not in chieste:
@@ -1512,8 +1715,24 @@ def leggi_archivio(file):
     return {**vuoto, **json.loads(file.read_text(encoding="utf-8"))} if file.is_file() else vuoto
 
 
+def somma_esiti(totale, esiti):
+    """Unisce i file di uno stesso giro: un controllo fallito in un'area non sparisce per un'altra riuscita."""
+    for i, voce in esiti.items():
+        ruoli = totale.setdefault(i, {**voce, "ruoli": {}})["ruoli"]
+        for ruolo, per_sha in voce["ruoli"].items():
+            for sha, r in per_sha.items():
+                prima = ruoli.setdefault(ruolo, {}).get(sha)
+                if prima:
+                    r = {**r, "controlli": prima["controlli"] + r["controlli"], "esito": "fallito" if "fallito" in (prima["esito"], r["esito"]) else "provato"}
+                ruoli[ruolo][sha] = r
+
+
 def unisci_archivio(archivio, esiti, scarti, giro):
-    """Aggiunge un giro; sostituisce solo la stessa voce, per lo stesso ruolo e lo stesso SHA."""
+    """Registra un giro. Rileggere lo stesso giro ne sostituisce gli esiti; gli altri giri restano."""
+    for voce in archivio["voci"].values():
+        voce["ruoli"] = {ruolo: rimasti for ruolo, per_sha in voce["ruoli"].items()
+                         if (rimasti := {sha: r for sha, r in per_sha.items() if r["giro"] != giro})}
+    archivio["voci"] = {i: v for i, v in archivio["voci"].items() if v["ruoli"]}
     for i, voce in esiti.items():
         vecchia = archivio["voci"].setdefault(i, {**voce, "ruoli": {}})
         for ruolo, per_sha in voce["ruoli"].items():
@@ -1525,15 +1744,33 @@ def numero_giro(record):
     return int(re.search(r"/runs/(\d+)", record["giro"])[1])
 
 
-def applica_esiti(dati, archivio):
+CODICE_APP = ("qrfacile_app", "static", "templates", "sql", "main.py", "requirements.txt")
+
+
+def app_identica(radice, sha):
+    """Dice se un altro commit ha esattamente gli stessi file dell'app (cambiano solo prove o documenti)."""
+    def impronte(commit):
+        esito = subprocess.run(["git", "-C", str(radice), "ls-tree", commit, "--", *CODICE_APP], capture_output=True, text=True, check=False)
+        return esito.stdout if esito.returncode == 0 else ""
+
+    attuale = impronte(sha) if re.fullmatch(r"[0-9a-f]{40}", sha) else ""
+    return lambda altro: bool(attuale) and impronte(altro) == attuale
+
+
+def applica_esiti(dati, archivio, identica=lambda sha: False):
     """Porta gli esiti nelle voci: "provato" e "fallito" valgono solo per lo SHA della matrice."""
-    per_id = {e["id"]: e for e in dati["elementi"]}
+    per_id = {x["id"]: e for e in dati["elementi"] for x in [*e.get("doppioni", []), e]}
+    uguali = {sha: sha != dati["sha_codice"] and identica(sha)
+              for sha in {s for v in archivio["voci"].values() for p in v["ruoli"].values() for s in p}}
+    raccolti = {}
     for i, voce in archivio["voci"].items():
-        e = per_id.get(i)
-        if e is None:
-            continue
+        if i in per_id:  # gli esiti di un doppione passano alla voce che lo rappresenta
+            somma_esiti(raccolti, {per_id[i]["id"]: voce})
+    for i, voce in raccolti.items():
+        e = per_id[i]
         scelti = {ruolo: per_sha.get(dati["sha_codice"]) or max(per_sha.values(), key=numero_giro) for ruolo, per_sha in voce["ruoli"].items()}
-        e["esiti_per_ruolo"] = {ruolo: {**{k: r[k] for k in ("esito", "sha", "giro", "controlli")}, "attuale": r["sha"] == dati["sha_codice"]}
+        e["esiti_per_ruolo"] = {ruolo: {**{k: r[k] for k in ("esito", "sha", "giro", "controlli")}, "attuale": r["sha"] == dati["sha_codice"],
+                                         "app_identica": uguali[r["sha"]]}
                                 for ruolo, r in scelti.items()}
         attuali = [r for r in scelti.values() if r["sha"] == dati["sha_codice"]]
         altri = [r for r in scelti.values() if r["sha"] != dati["sha_codice"]]
@@ -1554,19 +1791,36 @@ def applica_esiti(dati, archivio):
         "da provare sul codice attuale": sum(e["esito"] == ESITO for e in usate),
         "di questi, provati solo su un altro SHA": sum(e["esito"] == ESITO and e["esito_altro_sha"] == "provato" for e in usate),
         "di questi, falliti su un altro SHA": sum(e["esito"] == ESITO and e["esito_altro_sha"] == "fallito" for e in usate),
+        "provati su un altro SHA con gli stessi file dell'app": sum(identico(e) == "provato" for e in usate),
+        "falliti su un altro SHA con gli stessi file dell'app": sum(identico(e) == "fallito" for e in usate),
+        "elementi doppi uniti a un'altra voce": sum(len(e["doppioni"]) for e in usate),
         "provati per tutti i ruoli previsti": sum(
             e["esito"] == "provato" and set(e["ruoli"]) == {r for r, x in e["esiti_per_ruolo"].items() if x["attuale"]} for e in usate),
         "elementi non in uso, fuori dal totale": len(dati["elementi"]) - len(usate),
         "rotte, tutte da provare": len(dati["rotte"]),
-        "righe dei risultati non abbinate": len(dati["non_abbinati"]),
+        "righe non abbinate nell'ultimo giro": len(archivio["non_abbinati"][max(archivio["non_abbinati"], key=lambda g: numero_giro({"giro": g}))])
+        if archivio["non_abbinati"] else 0,
+        "righe non abbinate in tutti i giri": len(dati["non_abbinati"]),
     }
+
+
+def identico(voce):
+    """Esito delle sole prove fatte con gli stessi file dell'app, attuali o di un altro SHA."""
+    esiti = {r["esito"] for r in voce["esiti_per_ruolo"].values() if r["attuale"] or r["app_identica"]}
+    return "fallito" if "fallito" in esiti else "provato" if esiti else ""
+
+
+def solo_varianti(voce, r):
+    """Se il testo e' dinamico, l'esito vale solo per i testi premuti davvero."""
+    premuti = sorted({c["pulsante"] for c in r["controlli"] if c.get("pulsante")})
+    return f" solo per «{'», «'.join(premuti)}»" if voce["testo_dinamico"] and premuti else ""
 
 
 def esito_md(voce):
     ruoli = voce.get("esiti_per_ruolo")
     if not ruoli:
         return voce["esito"]
-    pezzi_ = [f"{r['esito']} ({ruolo})" + ("" if r["attuale"] else " su altro SHA") for ruolo, r in ruoli.items()]
+    pezzi_ = [f"{r['esito']} ({ruolo})" + solo_varianti(voce, r) + ("" if r["attuale"] else " su altro SHA, stessi file dell'app" if r["app_identica"] else " su altro SHA") for ruolo, r in ruoli.items()]
     mancano = [r for r in voce["ruoli"] if r not in ruoli]
     testo = "; ".join(pezzi_)
     if voce["esito"] == ESITO:
@@ -1606,6 +1860,8 @@ def atteso_rotta(r):
 
 def atteso_elemento(e):
     stato = e["stato_destinazione"]
+    if stato == "metodo errato" and e["inviato_da_script"]:
+        return f"lo script della pagina invia a {e['destinazione']}; senza script parte in {e['metodo']}, che la rotta non accetta"
     if stato in ROTTI:
         return f"DIFETTO PROBABILE ({stato}): {e['metodo']} {e['destinazione']}" + (f"; {e['nota']}" if e["nota"] else "")
     if stato == ALCUNI:
@@ -1640,7 +1896,8 @@ def in_markdown(dati):
     r_md = {i: riga_md(r["percorso"], f"{i} · {r['metodo']} · {r['file']}:{r['riga']} {r['funzione']}"
                        + ("" if r["in_openapi"] or r["metodo"] == "MOUNT" else " · nascosta da OpenAPI") + (f" · {r['condizione']}" if r["condizione"] else ""),
                        elenco(r["ruoli"]), atteso_rotta(r), r["esito"], r["sha_provato"], r["prova"], test_breve(r["test_esistente"])) for i, r in rotte.items()}
-    e_md = {i: riga_md(pagina_di(e), f"{i} · {e['tipo']} «{e['testo'] or 'senza testo'}» · {e['file']}:{e['riga']}",
+    e_md = {i: riga_md(pagina_di(e), f"{i} · {e['tipo']} «{e['testo'] or 'senza testo'}» · {e['file']}:{e['riga']}"
+                       + (f" (+{len(e['doppioni'])} uguali)" if e["doppioni"] else ""),
                        elenco(e["ruoli"]), atteso_elemento(e) + ("" if e["in_uso"] == "si" else f" · NON IN USO ({e['in_uso'][4:]})"),
                        esito_md(e), e["sha_provato"], e["prova"], test_breve(e["test_esistente"])) for i, e in elementi.items()}
     fuori = ["# Matrice di certificazione: rotte, link, pulsanti e moduli", "",
@@ -1648,6 +1905,7 @@ def in_markdown(dati):
              "Ogni esito nasce \"da provare\" e cambia solo se una prova nel browser ha premuto l'elemento e controllato l'effetto, ruolo per ruolo.",
              "Un esito ottenuto su un altro SHA resta indicato come tale e non vale per il codice attuale. \"test esistente\" dice solo che un test nomina la rotta.",
              "Il ruolo di un elemento e' l'unione dei ruoli delle pagine che lo contengono: una condizione nel codice puo' restringerlo.",
+             "Le voci con stessa pagina, testo e destinazione sono unite: le altre posizioni sono nel JSON, sotto \"doppioni\".",
              "Un link dato per rotto e' un sospetto da verificare, non un difetto accertato.", "",
              "## Conteggi", "", "| voce | numero |", "|---|---|"]
     fuori += [f"| {k.replace('_', ' ')} | {n} |" for k, n in dati["conteggi"].items()]
@@ -1698,11 +1956,101 @@ def in_markdown(dati):
     return "\n".join(fuori).rstrip() + "\n"
 
 
+AREE = (  # in ordine di importanza per una cantina; vale la prima regola che corrisponde
+    ("Accesso e registrazione", r"/(login|logout|register-winery|forgot-password|reset-password|verify-email.*|api/me/email.*)$|/verify-email/"),
+    ("Dal menu al vino pubblicato", r"/app/(start|dashboard|new-wine|new-label|wine/\{\w+\}($|/(compliance|images|review|publish|unpublish|complete|request)))"),
+    ("Export, QR e tipografia", r"/app/(wine/\{\w+\}/(export|stampa|retro)|export|print|wine-formats|labels|bulk)"),
+    ("Pagina pubblica per chi scansiona", r"/(e|01|segnala|uploads|preview)/|/demo/public-label"),
+    ("Etichette, inviti e collaboratori", r"/app/(label|invit|winery|settings|set-winery|clear-winery|wine/|billing-profile$)"),
+    ("Crediti e pagamenti", r"/app/(billing|piani)|/paypal|/pricing"),
+    ("Studio grafico", r"/studio|/register-studio"),
+    ("QR Link e altri moduli", r"/app/(link|external|new-external|menu|quiz|events|warehouse|business-cards|marketing|modules)|/register-business|/[adcmqr]/"),
+    ("Grafiche AI", r"/app/ai|/ai-|/prova-ai"),
+    ("Amministrazione", r"/admin"),
+    ("Sito pubblico, guide e note legali", r"/"),
+)
+ORDINE_RUOLI = ("cantina", "visitatore", "studio", "collaboratore", "business", "admin")
+BLOCCO = 40
+
+
+def area_di(voce):
+    """Ogni voce sta in un'area sola: quella delle sue pagine, oppure "comuni" se compare ovunque."""
+    aree = {next(i for i, (_, regola) in enumerate(AREE) if re.match(regola, p)) for p in voce["_pagine"]}
+    if not aree:
+        return len(AREE) + 1
+    return aree.pop() if len(aree) == 1 else len(AREE)
+
+
+def in_da_provare(dati):
+    """Le voci in uso ancora da provare, una volta sola, divise in blocchi assegnabili."""
+    nomi = [n for n, _ in AREE] + ["Elementi comuni a piu' aree (menu, testata, piede di pagina)", "Pagina non ricavabile dal codice"]
+    usate = [e for e in dati["elementi"] if e["in_uso"] == "si"]
+    rotte = {r["id"]: r for r in dati["rotte"]}
+    fatte = [e for e in usate if identico(e) == "provato"]
+    fallite = [e for e in usate if identico(e) == "fallito"]
+    chiuse = {e["id"] for e in fatte + fallite}
+    aperte = [e for e in usate if e["id"] not in chiuse]
+    # Il modulo si prova premendo il suo pulsante: si elenca con lui, non come lavoro a parte.
+    pulsanti = defaultdict(list)
+    for e in usate:
+        if e["tipo"] == "pulsante di invio" and e["destinazione"] is not None:
+            pulsanti[e["file"], tuple(e["_pagine"]), e["metodo"], e["destinazione"]].append(e)
+    con_pulsante = {e["id"] for e in aperte if e["tipo"] == "modulo" and pulsanti.get((e["file"], tuple(e["_pagine"]), e["metodo"], e["destinazione"]))}
+    lavoro = [e for e in aperte if e["id"] not in con_pulsante]
+    gruppi = defaultdict(list)
+    for e in lavoro:
+        ruoli = [r for r in ORDINE_RUOLI if r in e["ruoli"]] if e["ruoli"] != SCONOSCIUTO else []
+        ruolo = "visitatore" if len(ruoli) == len(RUOLI) else ruoli[0] if ruoli else SCONOSCIUTO
+        gruppi[area_di(e), (*ORDINE_RUOLI, SCONOSCIUTO).index(ruolo), ruolo].append((e, [r for r in ruoli if r != ruolo]))
+    peso = {"pulsante di invio": 0, "modulo": 1, "pulsante": 2, "link": 3}
+    fuori = ["# Voci ancora da provare", "",
+             f"Generato da `scripts/build_button_matrix.py` sul codice `{dati['sha_codice']}`. Gli ID sono quelli di MATRICE.md.", "",
+             "Ogni voce compare una volta, nel ruolo piu' importante che la usa; \"poi\" elenca gli altri ruoli da provare dopo.",
+             f"I blocchi hanno al massimo {BLOCCO} voci e si possono assegnare ad agenti diversi. Dentro ogni blocco vengono prima i pulsanti che inviano dati.",
+             "Una voce si chiude solo se la prova preme l'elemento, controlla l'effetto e registra pagina, pulsante, destinazione e ruolo.",
+             "Attenzione: pagamenti solo simulati e finto SMTP per ogni invio di email.", "",
+             "| voce | numero |", "|---|---|", f"| elementi in uso | {len(usate)} |",
+             f"| provati con gli stessi file dell'app, per almeno un ruolo | {len(fatte)} |",
+             f"| falliti con gli stessi file dell'app, da riprovare dopo la correzione | {len(fallite)} |",
+             f"| moduli da provare insieme al loro pulsante, non elencati | {len(con_pulsante)} |",
+             f"| voci da provare elencate qui sotto | {len(lavoro)} |", "", "## Prima di tutto: voci fallite da riprovare", ""]
+    for e in fallite:
+        errori = sorted({c["ottenuto"][:140] for r in e["esiti_per_ruolo"].values() for c in r["controlli"] if c["esito"] == "fallita"})
+        fuori.append(f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · {cella(' / '.join(errori))}")
+    indice, corpo = [], []
+    for (area, _, ruolo), voci in sorted(gruppi.items(), key=lambda x: x[0][:2]):
+        voci.sort(key=lambda x: (peso.get(x[0]["tipo"], 4), x[0]["_pagine"][:1], x[0]["file"], x[0]["riga"]))
+        for n in range(0, len(voci), BLOCCO):
+            parte, nome = voci[n:n + BLOCCO], f"{area + 1:02d}-{ruolo.replace(' ', '-')}-{n // BLOCCO + 1}"
+            indice.append(f"| {nome} | {nomi[area]} | {ruolo} | {len(parte)} |")
+            corpo += ["", f"### {nome} · {nomi[area]} · {ruolo} ({len(parte)})", "",
+                      "| ID | pagina | elemento | effetto da controllare | poi | nota |", "|---|---|---|---|---|---|"]
+            for e, altri in parte:
+                note = [e["nota"]] if e["nota"] else []
+                condizione = rotte[e["rotta_id"]]["condizione"] if e["rotta_id"] else ""
+                note += [condizione] if condizione else []
+                if e["esito_altro_sha"]:
+                    note.append(f"{e['esito_altro_sha']} su codice precedente")
+                corpo.append(riga_md(e["id"], pagina_di(e), f"{e['tipo']} «{e['testo'] or 'senza testo'}» · {e['file']}:{e['riga']}",
+                                     atteso_elemento(e), ", ".join(altri), "; ".join(note)))
+    fuori += ["", "## Blocchi", "", "| blocco | area | ruolo | voci |", "|---|---|---|---|", *indice, "", "## Elenco", *corpo]
+    fuori += ["", "## Voci provate: ruoli e varianti ancora da coprire", ""]
+    for e in fatte:
+        mancano = [r for r in ORDINE_RUOLI if r in e["ruoli"] and r not in e["esiti_per_ruolo"]]
+        varianti = "".join(solo_varianti(e, r) for r in e["esiti_per_ruolo"].values())
+        if mancano or varianti:
+            fuori.append(f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · mancano: {', '.join(mancano) or 'nessun ruolo'}"
+                         + (f" · provata{cella(varianti)}" if varianti else ""))
+    return "\n".join(fuori) + "\n"
+
+
 def scrivi(dati, uscita: Path):
     base = uscita.with_suffix("") if uscita.suffix.lower() in (".md", ".json") else uscita
     base.parent.mkdir(parents=True, exist_ok=True)
     json_, md = base.with_name(base.name + ".json"), base.with_name(base.name + ".md")
-    dati = {**dati, "elementi": [{k: v for k, v in e.items() if k != "_pagine"} for e in dati["elementi"]]}
+    if "conteggi_esiti" in dati:
+        base.with_name("DA_PROVARE.md").write_text(in_da_provare(dati), encoding="utf-8", newline="\n")
+    dati = {**dati, "elementi": [{k: v for k, v in e.items() if not k.startswith("_")} for e in dati["elementi"]]}
     json_.write_text(json.dumps(dati, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     md.write_text(in_markdown(dati), encoding="utf-8", newline="\n")
     return json_, md
@@ -1730,7 +2078,7 @@ def main(argomenti=None):
     rotte, avvisi = carica_rotte(radice, progetto)
     dati = costruisci(radice, progetto, rotte, avvisi, sha_codice(radice))
     archivio_file = uscita.parent / "ESITI.json"
-    archivio, scarti = leggi_archivio(archivio_file), []
+    archivio, scarti, del_giro = leggi_archivio(archivio_file), [], {}
     risultati = [f for p in a.esiti for f in (sorted(p.rglob("results.json")) if p.is_dir() else [p])]
     if a.esiti and not risultati:
         parser.error("nessun results.json trovato")
@@ -1740,10 +2088,11 @@ def main(argomenti=None):
         richieste = richieste_da_log(log.read_text(encoding="utf-8", errors="replace")) if log.is_file() else set()
         esiti, persi = abbina(dati, letti, prove_da_git(radice, letti["commit"]), richieste, a.giro)
         scarti += persi
-        unisci_archivio(archivio, esiti, scarti, a.giro)
+        somma_esiti(del_giro, esiti)
     if risultati:
+        unisci_archivio(archivio, del_giro, scarti, a.giro)
         archivio_file.write_text(json.dumps(archivio, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
-    applica_esiti(dati, archivio)
+    applica_esiti(dati, archivio, app_identica(radice, dati["sha_codice"]))
     for file in scrivi(dati, uscita):
         print(file)
     for nome, numero in dati["conteggi"].items():
