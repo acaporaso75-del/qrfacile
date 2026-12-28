@@ -5,6 +5,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
+from qrfacile_app.services.collaboration_access import require_label_permission
 from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
@@ -94,6 +95,7 @@ def safe_label_management_set(
     actor = require_any_role(request, ("winery", "admin"))
     value = str(management_value or "").strip().lower()
     if value == "invite":
+        require_label_permission(actor, label_id, "view")
         return RedirectResponse(f"/app/winery/settings?source_label_id={label_id}#invite-studio", status_code=303)
     if value == "self":
         result = clear_label_collaboration(actor=actor, label_id=label_id)

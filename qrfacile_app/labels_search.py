@@ -174,7 +174,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
 
             wid = int(winery_id or 0)
             if wid and wid not in allowed:
-                wid = 0
+                raise HTTPException(403, "Cantina non autorizzata")
 
             if role == "admin":
                 # admin lavora solo sulla cantina attiva

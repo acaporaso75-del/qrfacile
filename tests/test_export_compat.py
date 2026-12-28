@@ -21,7 +21,7 @@ def test_legacy_formats_map_to_real_export_presets():
 
 
 def test_compat_redirect_uses_supported_parameters_and_encodes_name(monkeypatch):
-    monkeypatch.setattr(export_compat, "require_any_role", lambda *_args, **_kwargs: {"id": 1})
+    monkeypatch.setattr(export_compat, "_require_export_access", lambda *_args, **_kwargs: {"id": 1})
     response = export_compat.export_compat(
         _request(), 7, fmt="svg", size_mm=25, dpi=600, name="lotto A&next=//evil.test\r\nX-Test: bad"
     )

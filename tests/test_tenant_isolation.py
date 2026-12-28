@@ -16,6 +16,8 @@ from qrfacile_app import (
 MODULES = (gs1_ui, premium_ui, recycling_validation_ui, wine_compliance_ui,
            wine_images_ui, wine_master_ui)
 CASES = [
+    ("GET", "new-wine", "view"),
+    ("GET", "new-wine-master", "view"),
     ("GET", "wine/71/images", "view"),
     ("POST", "wine/71/images/upload", "edit"),
     ("POST", "wine/71/images/delete", "edit"),
@@ -37,6 +39,10 @@ ACTORS = {
     "C": (4, "collaborator"), "admin": (5, "admin"),
 }
 DDL = """
+CREATE TEMP TABLE invites(id int, inviter_user_id int, created_at timestamptz);
+INSERT INTO invites VALUES (101,1,now());
+CREATE TEMP TABLE orders(id int, user_id int, paypal_order_id text);
+INSERT INTO orders VALUES (201,1,'synthetic');
 CREATE TEMP TABLE wineries(id int, owner_user_id int, name text);
 INSERT INTO wineries VALUES (11,1,'A'), (22,2,'B');
 CREATE TEMP TABLE studio_clients(studio_user_id int, winery_id int, can_view bool, can_edit bool, can_create bool);
@@ -60,7 +66,14 @@ CREATE TEMP TABLE wine_allergens(wine_id int,allergen_id int,custom_text text);
 CREATE TEMP TABLE wine_nutrition(wine_id int,energy_kj int,energy_kcal int,fat int,saturates int,carbs int,sugars int,protein int,salt int);
 CREATE TEMP TABLE wine_meta(wine_id int,extra_ingredients text,story_text text,public_theme text);
 CREATE TEMP TABLE wine_recycle_items(wine_id int,component text,product text,code text,extra_code text,note text);
-CREATE TEMP TABLE wine_labels(id int,wine_id int,winery_id int);
+ALTER TABLE qr_items ADD owner_user_id int DEFAULT 1, ADD public_path text, ADD payload jsonb,
+    ADD qr_type text DEFAULT 'cantina', ADD status text DEFAULT 'bozza';
+INSERT INTO qr_items(id,slug,qr_type) VALUES (62,'external','external');
+ALTER TABLE qr_wines ADD updated_at bigint;
+ALTER TABLE studio_clients ADD id serial;
+CREATE TEMP TABLE wine_labels(id int,wine_id int,winery_id int,qr_item_id int,label_type text,
+    language text,public_enabled bool,updated_at bigint,created_by_user_id int,lot_override text,title_override text);
+INSERT INTO wine_labels VALUES (91,71,11,61,'front','it',false,0,1,null,null);
 """
 
 
@@ -93,14 +106,28 @@ def tenants(local_test_database_url, tmp_path, monkeypatch):
 
 def exercise(client, method, path):
     data = dict(winery_id=11, wine_id=71, wine_master_id=81, volume_ml=750,
-                lot="TEST", name="Test", kind="front", payload="[]", signature="invalid")
+                order_id=201, token=str(201), recipient_email="test@example.invalid", invite_type="label",
+                lot="TEST", lots="TEST", label_id=91, ids="91", slug="synthetic", sc_id=1,
+                management_value="self", studio_user_id=3, preset="view", width=75, height=35,
+                dpi=203, target_url="https://example.org/", to_email="test@example.invalid", name="Test", kind="front", payload="[]", signature="invalid")
+    if path.endswith("?foreign-master"):
+        data["winery_id"] = 22
+    if path.endswith("?tab=images"):
+        data["tab"] = "images"
+    if path.endswith("?invite"):
+        data["management_value"] = "invite"
     if method == "GET":
-        return client.get("/app/" + path, params=data)
+        return client.get(path if path.startswith("/") else "/app/" + path, params=data)
     buf = BytesIO()
     Image.new("RGB", (80, 80)).save(buf, "PNG")
-    files = {key: ("test.png", buf.getvalue(), "image/png") for key in ("image", "file")}
+    files = {}
+    if path.endswith(("/upload", "/import", "/image", "/controlla")):
+        key = "image" if path.endswith(("/upload", "/image")) else "file"
+        files[key] = ("test.png", buf.getvalue(), "image/png")
     token = csrf_core.csrf_token_for_request(Request({"type": "http", "headers": []}))
-    return client.post("/app/" + path, data=data, files=files, headers={"x-csrf-token": token})
+    if path.endswith("/export/send"):
+        return client.post(path if path.startswith("/") else "/app/" + path, json={}, headers={"x-csrf-token": token})
+    return client.post(path if path.startswith("/") else "/app/" + path, data=data, files=files, headers={"x-csrf-token": token})
 
 
 @pytest.mark.parametrize("method,path,need", CASES)
@@ -124,6 +151,7 @@ def test_tenant_routes(tenants, monkeypatch, method, path, need, actor):
     response = exercise(client, method, path)
     assert snapshot() == before
     if allowed:
+        assert response.status_code == 200
         assert response.json() == {"detail": "authorized"}
     else:
         assert response.status_code in (403, 404)
@@ -137,3 +165,55 @@ def test_delete_real_effect(tenants, monkeypatch):
         rows, files = snapshot()
         assert (response.status_code, len(rows["wine_assets"]), len(files)) == (
             expected, int(uid == 2), 3 if uid == 2 else 0)
+
+
+OTHER_GET = """
+/paypal/return /paypal/cancel new-label bulk/clone labels/export-zip labels/search labels/printpack.pdf print/send export/71
+wine/71 wine/71?tab=images wine/71/access-center wine/71/compliance-report
+wine/71/compliance-replays wine/71/compliance-advisor wine/71/review wine/71/complete
+wine/71/export wine/71/export/preview.png wine/71/export/file wine/71/export/zip
+wine/71/stampa wine/71/stampa/file wine/71/retro wine/71/retro/anteprima.svg wine/71/retro/bozza.pdf
+/api/wines/71/access /api/wines/71/compliance-advice /api/wines/71/compliance-report
+/api/wines/71/compliance-replays /api/compliance-replays/abc /api/compliance-replays/abc/verify
+/api/compliance-replays/abc/download /api/compliance-replays/compare/abc/xyz compliance-replays/abc
+label/91 label/91/acl label/91/compliance label/91/history label/91/rollback/1 label/91/image
+external/62 external/62/qr.png
+""".split()
+OTHER_POST = """
+invitations invitations/101/revoke invitations/101/resend invitations/101/access/revoke
+new-wine?foreign-master set-winery bulk/clone print/send wine/71/management/set
+wine/71/publish wine/71/unpublish wine/71/request-publish-override
+wine/71/compliance-replays /api/wines/71/compliance-replays wine/71/export/send
+wine/71/stampa/profilo wine/71/stampa/controlla label/91/image label/91/acl/assign
+label/91/acl/clear label/91/management/set label/91/management/set?invite settings/studios/set settings/studios/revoke
+external/62/target
+""".split()
+
+
+@pytest.mark.parametrize("method,path", [("GET", p) for p in OTHER_GET] + [("POST", p) for p in OTHER_POST])
+def test_foreign_resources(tenants, monkeypatch, method, path):
+    from importlib import import_module
+
+    client, snapshot, db = tenants
+    monkeypatch.setattr(auth_core, "get_current_user", lambda request: dict(id=2, role="winery"))
+    modules = """
+        db services.invitations invitations_ui paypal_ui
+        services.collaboration_access services.collaboration_management
+        collaboration_access_ui collaboration_management_ui context_ui secure_publish_ui external_qr_ui
+        export_compat export_qr_ui label_acl_ui label_compliance_ui label_history_ui label_hub_ui
+        label_media_ui labels_search bulk_tools send_print wine_compliance_engine_ui
+        wine_compliance_advisor_ui wine_compliance_replay_ui wine_flow_ui wine_hub_ui retro_ui
+    """
+    for name in modules.split():
+        mod = import_module("qrfacile_app." + name)
+        if hasattr(mod, "pg"):
+            monkeypatch.setattr(mod, "pg", lambda: nullcontext(db))
+        if hasattr(mod, "router"):
+            client.app.include_router(mod.router)
+        if name == "wine_compliance_replay_ui":
+            monkeypatch.setattr(mod, "get_replay", lambda key: {"wine_id": 71})
+    before = snapshot()
+    response = exercise(client, method, path)
+    assert snapshot() == before
+    assert response.status_code in (403, 404)
+    assert response.json().get("detail") != "Not Found"

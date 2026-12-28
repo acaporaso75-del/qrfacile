@@ -698,15 +698,6 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
 
     tab = (tab or "").strip().lower()
 
-    if tab == "images":
-        return RedirectResponse(f"/app/wine/{int(wine_id)}/images", status_code=303)
-
-    if tab == "compliance":
-        return RedirectResponse(f"/app/wine/{int(wine_id)}/compliance", status_code=303)
-
-    if tab == "export":
-        return RedirectResponse(f"/app/wine/{int(wine_id)}/export", status_code=303)
-
     balances = {"wine": 0, "generic": 0}
 
     with pg() as conn:
@@ -733,6 +724,9 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
             elif role == "studio":
                 if not _studio_can_access_wine(cur, uid, int(wine_id)):
                     raise HTTPException(403, "Forbidden")
+
+            if tab in ("images", "compliance", "export"):
+                return RedirectResponse(f"/app/wine/{int(wine_id)}/{tab}", status_code=303)
 
             assets = _wine_assets(cur, int(wine_id))
 

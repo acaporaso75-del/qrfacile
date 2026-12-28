@@ -39,7 +39,7 @@ def _wineries(cur, ids: list[int]) -> list[dict]:
 
 @router.get("/app/new-wine-master", response_class=HTMLResponse)
 def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err: str = ""):
-    u = require_any_role(request, ("winery", "studio", "admin"))
+    u = require_any_role(request, ("winery", "studio", "admin"), winery_id=winery_id or None, need="view")
     role = (u.get("role") or "").lower().strip()
     allowed_view = _allowed_winery_ids(u, need="view")
     allowed_create = _allowed_winery_ids(u, need="create")

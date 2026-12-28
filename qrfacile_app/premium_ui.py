@@ -366,7 +366,7 @@ def new_wine_get(
     msg: str = "",
     err: str = "",
 ):
-    user = require_any_role(request, ("winery", "studio", "admin"))
+    user = require_any_role(request, ("winery", "studio", "admin"), winery_id=winery_id or None, need="view")
 
     role = (user.get("role") or "").lower().strip()
     uid = int(user["id"])
@@ -1059,11 +1059,7 @@ def new_wine_post(
                 wm = cur.fetchone()
 
                 if not wm:
-                    conn.rollback()
-                    return RedirectResponse(
-                        "/app/new-wine?msg=Vino%20master%20non%20valido",
-                        status_code=303,
-                    )
+                    raise HTTPException(404, "Vino non disponibile")
 
                 wine_name_final = (wm.get("name") or "").strip()
                 wine_master_id = int(wm["id"])

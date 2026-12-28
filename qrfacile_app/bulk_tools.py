@@ -178,7 +178,14 @@ def _parse_lots(text: str) -> List[str]:
 # ----------------------------
 @router.get("/app/bulk/clone", response_class=HTMLResponse)
 def bulk_clone_form(request: Request, label_id: int = 0):
-    require_any_role(request, ["winery", "studio", "admin"])
+    user = require_any_role(request, ["winery", "studio", "admin"])
+    if label_id:
+        with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+            if user["role"] == "studio":
+                src = _label_visible_to_studio(cur, label_id, int(user["id"]))
+            else:
+                src = _label_owner_check(cur, user, label_id)
+        require_any_role(request, ["winery", "studio", "admin"], winery_id=src["winery_id"], need="create")
     return HTMLResponse(f"""
 <!doctype html>
 <html lang="it">
@@ -329,7 +336,9 @@ def printpack_pdf(
             if not allowed:
                 raise HTTPException(403, "Nessuna cantina associata")
 
-            if winery_id and int(winery_id) in allowed:
+            if winery_id:
+                if int(winery_id) not in allowed:
+                    raise HTTPException(403, "Cantina non autorizzata")
                 allowed = [int(winery_id)]
 
             limit = max(1, min(int(limit), 1000))
