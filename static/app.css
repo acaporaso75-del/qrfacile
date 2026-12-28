@@ -47,6 +47,12 @@ a{
   text-decoration:none !important;
 }
 
+/* Inside running text a link must be recognisable without hovering. */
+:is(p, li, .p, .note, label) a:not(.btn, [style*="display"], nav *){
+  text-decoration:underline !important;
+  text-underline-offset:.15em;
+}
+
 a:hover{ opacity:.96; }
 
 .skipLink{
@@ -66,7 +72,7 @@ a:hover{ opacity:.96; }
 }
 
 :where(a,button,input,select,textarea,[tabindex]):focus-visible{
-  outline:3px solid #f59e0b;
+  outline:3px solid #b45309;
   outline-offset:3px;
 }
 
@@ -151,6 +157,18 @@ img{ max-width:100%; }
 .public-topbar{ background:#fff; }
 
 .topbar-titleblock{ min-width:220px; }
+
+/* Shortcut to the menu, needed only where the menu sits below the page. */
+.menuJump{
+  display:none;
+  align-items:center;
+  min-height:44px;
+  padding:0 14px;
+  border:1px solid var(--line2);
+  border-radius:var(--r3);
+  background:#fff;
+  font-weight:800;
+}
 
 .topbar-actions{
   align-items:center;
@@ -462,7 +480,6 @@ textarea,
   font-size:15px;
   line-height:1.3;
   font-weight:650;
-  outline:none;
   color:var(--text);
   background:#fff;
   transition:box-shadow .15s ease,border-color .15s ease,background .15s ease;
@@ -632,7 +649,7 @@ th{
 
 @media(max-width:1100px){
   .shell{
-    grid-template-columns:1fr;
+    grid-template-columns:minmax(0,1fr);
   }
 
   .sidebar{
@@ -686,6 +703,15 @@ th{
 
   .topbar{
     align-items:flex-start;
+  }
+
+  .menuJump{
+    display:inline-flex;
+  }
+
+  .app-topbar .topbar-titleblock{
+    flex:1;
+    min-width:0;
   }
 
   .heroGrid{
