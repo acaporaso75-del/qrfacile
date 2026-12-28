@@ -204,6 +204,12 @@ def resolve_module_qr(
     if resolved is None:
         return not_found(report_slug)
     row, kind, content = resolved
+    if legacy_link and kind in ("link","review"):
+        from ..shield.urls import allowed, mode
+        if mode()=="ENFORCE":
+            with pg() as db:
+                if not allowed(db.cursor(),row["id"],content.get("url")):
+                    return not_found(report_slug)
     try:
         response = content_types[kind].public_response(content, slug=slug)
     except Exception:  # noqa: BLE001 - e.g. a PDF file missing on disk

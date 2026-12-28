@@ -25,7 +25,7 @@ MIB = 1024 * 1024
 MAX_BODY = 64 * MIB
 MAX_FILE = 20 * MIB
 CHUNK = 65536
-SOCKET = "/run/clamav/clamd.ctl"
+SOCKET = os.getenv("SHIELD_SOCKET","/run/clamav/clamd.ctl")
 
 
 class Refused(Exception):

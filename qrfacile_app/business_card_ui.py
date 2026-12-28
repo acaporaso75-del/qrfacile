@@ -441,6 +441,11 @@ async def save(request: Request, slug: str):
                 old.get("editor_email") if old else None,
                 str(values.get("source", "")) if not old else "",
             )
+    if intent in ("draft","publish","resume"):
+        from starlette.concurrency import run_in_threadpool
+        from .shield.urls import profile
+        await run_in_threadpool(profile,old["owner_user_id"] if old else uid,uid,
+                                old["published"] if intent=="resume" else d,"CARD")
     with db() as conn, conn.cursor() as cur:
         if slug == "new":
             slug = secrets.token_hex(12)

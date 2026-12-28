@@ -10,9 +10,10 @@ import zipfile
 from pathlib import Path
 
 from PIL import Image
+
 from ..db import pg
 from ..services.storage import get_uploads_dir
-from ..upload_guard import Refused, inspect_file, SOCKET, MIB
+from ..upload_guard import MIB, SOCKET, Refused, inspect_file
 from . import flag
 from .events import emit
 

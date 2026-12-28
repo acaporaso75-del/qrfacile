@@ -101,6 +101,9 @@ def report_post(
                 "INSERT INTO abuse_reports (qr_item_id, reason, details) VALUES (%s, %s, %s)",
                 (qr_id, reason, " ".join((details or "").split())[:MAX_DETAILS] or None),
             )
+            from ..shield.urls import enabled, recheck
+            if enabled():
+                recheck(cur,qr_id,reports=1)
         conn.commit()
     return _thanks()
 

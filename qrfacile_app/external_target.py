@@ -50,7 +50,7 @@ def external_redirect(cur, slug: str) -> RedirectResponse:
     # Called only after the wine lookup misses. An incomplete wine still owns its slug.
     cur.execute(
         """
-        SELECT qi.qr_type, qi.status, qi.payload,
+        SELECT qi.qr_type, qi.status, qi.payload, qi.id,
                EXISTS (SELECT 1 FROM qr_wines qw WHERE qw.qr_item_id = qi.id) AS has_wine
         FROM qr_items qi WHERE qi.slug = %s LIMIT 2
         """,
@@ -70,7 +70,8 @@ def external_redirect(cur, slug: str) -> RedirectResponse:
                 if isinstance(payload, dict)
                 else None
             )
-            if target:
+            from .shield.urls import allowed
+            if target and allowed(cur,row.get("id"),target):
                 return RedirectResponse(
                     target,
                     status_code=302,
