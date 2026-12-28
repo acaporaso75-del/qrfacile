@@ -23,7 +23,7 @@ L’[inventario](tenant-routes-inventory.md) copre **266 combinazioni di metodo 
 | U | Business senza legami con 11 | 27 | 199 | 40 |
 | Anonimo | Nessuna sessione | 0 | 226 | 40 |
 
-Le 44 ammissioni di B riguardano operazioni disponibili al suo ruolo o alla propria sessione. Le risorse di A restano protette. Anche l’admin è soggetto ai vincoli personali su ordini, inviti e moduli privati. Le rotte pubbliche verificano il comportamento atteso per tutti, comprese bozze indisponibili, inviti con token, redirect, registrazioni con dati non validi e webhook senza firma.
+Le 44 ammissioni di B riguardano operazioni disponibili al suo ruolo o alla propria sessione. Nei cinque casi contrassegnati con `account` si controlla anche la cantina risolta dal gestore per logo, impostazioni e invito studio. Per B deve risultare 22 anche quando la richiesta contiene 11. Anche l’admin è soggetto ai vincoli personali su ordini, inviti e moduli privati. Le rotte pubbliche verificano il comportamento atteso per tutti, comprese bozze indisponibili, inviti con token, redirect, registrazioni con dati non validi e webhook senza firma.
 
 Le prove usano router FastAPI, identità sintetiche iniettate, funzionalità opzionali abilitate e tabelle temporanee PostgreSQL. Il test controlla la rotta effettivamente selezionata. Il GET di invito studio raggiunge il gestore tipizzato, quindi la prova richiama anche il router storico separatamente. Ogni richiesta ha una transazione con rollback. I dinieghi confrontano le righe e il contenuto dei file di prova. Per PayPal si usa anche una firma di annullamento valida e si verifica che solo A cambi lo stato dell’ordine, pur ricevendo tutti gli utenti autenticati un redirect. Per il pacchetto consigliato l’admin riceve un redirect con errore. L’anonimo viene rinviato al login oppure riceve 403 sui file.
 
@@ -78,6 +78,10 @@ La prima prova ha ottenuto 10 rifiuti su 10 nelle pagine e nei form. Il controll
 
 Per ogni tentativo di B sono stati confrontati gli hash dei tre file e le righe sintetiche in wine_assets, wine_ingredients, wine_allergens, wine_nutrition, wine_recycle_items, wine_meta, wine_labels, qr_wines, qr_items, wines_master e credit_ledger. Nessuna variazione. Account, sessioni, risorse e file di prova rimossi. Ricontrollo finale senza account residui del collaudo.
 
-### Automazione
+### Automazione della release di staging
 
 [CI della release](https://github.com/acaporaso75-del/qrfacile/actions/runs/52241925772) con PostgreSQL 16 superata. Suite completa di 1.654 test e 4 sottotest. Seconda esecuzione dedicata di 157 test SEC-001, tutti superati. Esecuzione locale prevista con `QRFACILE_TEST_DATABASE_URL` sul solo database locale di test e `pytest -q -p no:cacheprovider`. Lo script retrospettivo non fa parte delle prove.
+
+### Verifica della matrice estesa
+
+La [CI del commit 37cd4f2](https://github.com/acaporaso75-del/qrfacile/actions/runs/52245086192) ha superato 3.517 test nella suite completa e 2.020 nella ripetizione dedicata a SEC-001, composta dai 157 test precedenti e dai 1.863 nuovi. I conteggi delle due esecuzioni si sovrappongono. Dopo aver rafforzato i cinque casi `account`, la matrice locale ha superato nuovamente tutti i 1.863 test con PostgreSQL 16. I [controlli della PR](https://github.com/acaporaso75-del/qrfacile/pull/23/checks) riportano l’esito sul commit corrente.

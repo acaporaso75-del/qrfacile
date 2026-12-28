@@ -161,7 +161,7 @@ POST	/app/quiz/{draft_id}/publish	draft	A
 GET	/app/quiz/{draft_id}/qr.{fmt}	draft	A
 POST	/app/set-winery	select	ASCD
 GET	/app/settings/studios	public	ABSCDU-
-POST	/app/settings/studios/invite	role	AB
+POST	/app/settings/studios/invite	account	AB
 POST	/app/settings/studios/invites/{token_hash}/resend	invite	A
 POST	/app/settings/studios/invites/{token_hash}/revoke	invite	A
 POST	/app/settings/studios/revoke	manage	AD
@@ -214,10 +214,10 @@ POST	/app/wine/{wine_id}/stampa/controlla	export	ACD
 GET	/app/wine/{wine_id}/stampa/file	export	ACD
 POST	/app/wine/{wine_id}/stampa/profilo	profile	A
 POST	/app/wine/{wine_id}/unpublish	manage	AD
-GET	/app/winery/logo	role	ABD
-POST	/app/winery/logo	role	ABD
-GET	/app/winery/settings	role	ABD
-POST	/app/winery/settings/fiscal	role	AB
+GET	/app/winery/logo	account	ABD
+POST	/app/winery/logo	account	ABD
+GET	/app/winery/settings	account	ABD
+POST	/app/winery/settings/fiscal	account	AB
 GET	/c/{slug}	public	ABSCDU-
 GET	/c/{slug}/contact.vcf	public	ABSCDU-
 GET	/c/{slug}/social/{stamp}.png	public	ABSCDU-

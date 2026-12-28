@@ -168,7 +168,7 @@ POST | `/app/quiz/{draft_id}/publish` | `publish_and_reopen` | Account del modul
 GET | `/app/quiz/{draft_id}/qr.{fmt}` | `quiz_qr_file` | Account del modulo, risorsa o delega per utente | A · draft
 POST | `/app/set-winery` | `set_winery` | Sessione o contesto account, filtro per utente | A S C D · select
 GET | `/app/settings/studios` | `studios_settings_redirect` | Redirect verso impostazioni | Tutti · 303
-POST | `/app/settings/studios/invite` | `secure_create_studio_invite` | Invito per token o soggetto collegato, gestione del mittente | A B · role
+POST | `/app/settings/studios/invite` | `secure_create_studio_invite` | Invito per token o soggetto collegato, gestione del mittente | A B · account
 POST | `/app/settings/studios/invites/{token_hash}/resend` | `secure_resend_studio_invite` | Invito per token o soggetto collegato, gestione del mittente | A · invite
 POST | `/app/settings/studios/invites/{token_hash}/revoke` | `secure_revoke_studio_invite` | Invito per token o soggetto collegato, gestione del mittente | A · invite
 POST | `/app/settings/studios/revoke` | `safe_studio_revoke` | Invito per token o soggetto collegato, gestione del mittente | A D · manage
@@ -221,10 +221,10 @@ POST | `/app/wine/{wine_id}/stampa/controlla` | `check_proof` | Accesso export o
 GET | `/app/wine/{wine_id}/stampa/file` | `print_file` | Accesso export o lettura del lotto, contesto amministrativo | A C D · export
 POST | `/app/wine/{wine_id}/stampa/profilo` | `save_profile` | Accesso export o lettura del lotto, contesto amministrativo | A · profile
 POST | `/app/wine/{wine_id}/unpublish` | `secure_unpublish_wine` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | A D · manage
-GET | `/app/winery/logo` | `winery_logo_page` | Sessione o contesto account, filtro per utente | A B D · role
-POST | `/app/winery/logo` | `winery_logo_upload` | Sessione o contesto account, filtro per utente | A B D · role
-GET | `/app/winery/settings` | `winery_settings_page` | Sessione o contesto account, filtro per utente | A B D · role
-POST | `/app/winery/settings/fiscal` | `winery_fiscal_settings_save` | Sessione o contesto account, filtro per utente | A B · role
+GET | `/app/winery/logo` | `winery_logo_page` | Sessione o contesto account, filtro per utente | A B D · account
+POST | `/app/winery/logo` | `winery_logo_upload` | Sessione o contesto account, filtro per utente | A B D · account
+GET | `/app/winery/settings` | `winery_settings_page` | Sessione o contesto account, filtro per utente | A B D · account
+POST | `/app/winery/settings/fiscal` | `winery_fiscal_settings_save` | Sessione o contesto account, filtro per utente | A B · account
 GET | `/c/{slug}` | `public_card` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 404
 GET | `/c/{slug}/contact.vcf` | `public_vcf` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 404
 GET | `/c/{slug}/social/{stamp}.png` | `og_image` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 404

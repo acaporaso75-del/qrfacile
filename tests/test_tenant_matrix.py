@@ -37,9 +37,14 @@ from qrfacile_app.services import invitations
 
 with Path(__file__).with_name("tenant_permissions.tsv").open() as stream:
     CASES = list(csv.DictReader(stream, delimiter="\t"))
-ROLES = dict(
-    A="winery", B="winery", S="studio", C="collaborator", D="admin", U="business"
-)
+ROLES = {
+    "A": "winery",
+    "B": "winery",
+    "S": "studio",
+    "C": "collaborator",
+    "D": "admin",
+    "U": "business",
+}
 SLUG = "a" * 24
 EXTRA = """
 ALTER TABLE wineries ADD logo_path text;
@@ -114,13 +119,13 @@ def install(mp, state, db, folder):
             auth_core._redirect_login(request)
         if state.policy == "session":
             passed()
-        return dict(
-            id=list(ROLES).index(state.actor) + 1,
-            role=ROLES[state.actor],
-            email=state.actor.lower() + "@example.invalid",
-            email_verified=1,
-            admin_active_winery_id=11,
-        )
+        return {
+            "id": list(ROLES).index(state.actor) + 1,
+            "role": ROLES[state.actor],
+            "email": state.actor.lower() + "@example.invalid",
+            "email_verified": 1,
+            "admin_active_winery_id": 11,
+        }
 
     def gate(request, roles, **kw):
         user = original(request, roles, **kw)
@@ -130,7 +135,7 @@ def install(mp, state, db, folder):
             state.policy in {"view", "edit", "create"}
             and kw.get("winery_id") is not None
         ):
-            assert kw == dict(winery_id=11, need=state.policy)
+            assert kw == {"winery_id": 11, "need": state.policy}
             passed()
         return user
 
@@ -142,12 +147,34 @@ def install(mp, state, db, folder):
             if active and before:
                 passed()
             value = func(*args, **kwargs)
+            if active and state.policy == "account":
+                winery = value["id"] if isinstance(value, dict) else value
+                assert winery == (22 if state.actor == "B" else 11)
             if active and (not truth or value):
                 passed()
             return value
 
         mp.setattr(obj, name, wrapper)
 
+    from qrfacile_app import (
+        invitation_management_ui,
+        winery_logo_ui,
+        winery_settings_ui,
+    )
+
+    # A supplied winery_id must not change the account selected by these handlers.
+    hook(winery_logo_ui, "_resolve_winery", "account")
+    hook(invitation_management_ui, "_winery_id", "account")
+    hook(winery_settings_ui, "_get_winery_id_for_user", "account")
+    load_rows = winery_settings_ui._load_rows
+
+    def settings_rows(cur, winery_id, role):
+        if state.policy == "account" and role == "admin":
+            assert winery_id is None
+            passed()
+        return load_rows(cur, winery_id, role)
+
+    mp.setattr(winery_settings_ui, "_load_rows", settings_rows)
     mp.setenv("CSRF_SECRET", secrets.token_hex(32))
     mp.setattr(
         import_module("qrfacile_app.external_qr_ui"), "is_enabled", lambda *a: False
@@ -345,82 +372,117 @@ def dispatch(client, state, case):
     req = Request({"type": "http", "headers": []})
     csrf = csrf_core.csrf_token_for_request(req)
     key = path.split("/")[2] if path.startswith("/app/") else ""
-    fields = dict(
-        winery_id=11,
-        wine_id=71,
-        label_id=91,
-        qr_id=62,
-        order_id=201,
-        invite_id=101,
-        digest="a" * 64,
-        token=state.raw,
-        token_hash=invitations.token_hash(state.raw),
-        invite_type="label",
-        key="link",
-        slug="synthetic" if path.startswith("/preview") else SLUG,
-        legacy_slug=SLUG,
-        gtin="09506000134352",
-        lot="TEST",
-        style="classic",
-        file="kit.zip",
-        path="wine_assets/71/front/thumb.webp",
-        name="item.png",
-        kind="png",
-        fmt="png",
-        draft_id={"menu": 301, "quiz": 302, "events": 303, "warehouse": 304}.get(key),
-    )
+    fields = {
+        "winery_id": 11,
+        "wine_id": 71,
+        "label_id": 91,
+        "qr_id": 62,
+        "order_id": 201,
+        "invite_id": 101,
+        "digest": "a" * 64,
+        "token": state.raw,
+        "token_hash": invitations.token_hash(state.raw),
+        "invite_type": "label",
+        "key": "link",
+        "slug": "synthetic" if path.startswith("/preview") else SLUG,
+        "legacy_slug": SLUG,
+        "gtin": "09506000134352",
+        "lot": "TEST",
+        "style": "classic",
+        "file": "kit.zip",
+        "path": "wine_assets/71/front/thumb.webp",
+        "name": "item.png",
+        "kind": "png",
+        "fmt": "png",
+        "draft_id": {"menu": 301, "quiz": 302, "events": 303, "warehouse": 304}.get(
+            key
+        ),
+    }
     from collections import defaultdict
 
     url = path.format_map(defaultdict(lambda: 1, fields))
-    data = dict(
-        winery_id=11,
-        wine_id=71,
-        wine_master_id=81,
-        volume_ml=750,
-        order_id=201,
-        token="synthetic",
-        recipient_email="test@example.invalid",
-        invite_type="label",
-        lot="TEST",
-        lots="TEST",
-        label_id=91,
-        ids="91",
-        slug="external" if key == "ai" else "synthetic",
-        sc_id=1,
-        management_value="self",
-        studio_user_id=3,
-        preset="view",
-        width=75,
-        height=35,
-        dpi=203,
-        target_url="https://example.org/",
-        to_email="test@example.invalid",
-        name="Test",
-        kind="front",
-        payload="[]",
-        signature=paypal_ui._cancel_signature(req, 201),
-        csrf_token=csrf,
-        decision="reject",
-        target_user_id=1,
-        credit_type="wine",
-        delta=1,
-        attempt=1,
-        enabled=1,
-        version=1,
-        choice=1,
-        previous=1,
-        value=1,
-        intent="restore" if path.endswith("review") else "remove",
-        email="invalid@example.invalid",
-        password=state.raw,
-        password_confirm=secrets.token_urlsafe(12),
-        studio_email="s@example.invalid",
-        winery_email="a@example.invalid",
-        status="bozza",
-        level="none",
-        type="link",
-    )
-    for field in "system_key description provider model intended_purpose human_oversight_procedure result resolution notes company brief title left1 right1 left2 right2 color pack sku mode vat billing_address city billing_cap province business_name company_name sdi contact_name contact_phone iban beneficiary".split():
+    data = {
+        "winery_id": 11,
+        "wine_id": 71,
+        "wine_master_id": 81,
+        "volume_ml": 750,
+        "order_id": 201,
+        "token": "synthetic",
+        "recipient_email": "test@example.invalid",
+        "invite_type": "label",
+        "lot": "TEST",
+        "lots": "TEST",
+        "label_id": 91,
+        "ids": "91",
+        "slug": "external" if key == "ai" else "synthetic",
+        "sc_id": 1,
+        "management_value": "self",
+        "studio_user_id": 3,
+        "preset": "view",
+        "width": 75,
+        "height": 35,
+        "dpi": 203,
+        "target_url": "https://example.org/",
+        "to_email": "test@example.invalid",
+        "name": "Test",
+        "kind": "front",
+        "payload": "[]",
+        "signature": paypal_ui._cancel_signature(req, 201),
+        "csrf_token": csrf,
+        "decision": "reject",
+        "target_user_id": 1,
+        "credit_type": "wine",
+        "delta": 1,
+        "attempt": 1,
+        "enabled": 1,
+        "version": 1,
+        "choice": 1,
+        "previous": 1,
+        "value": 1,
+        "intent": "restore" if path.endswith("review") else "remove",
+        "email": "invalid@example.invalid",
+        "password": state.raw,
+        "password_confirm": secrets.token_urlsafe(12),
+        "studio_email": "s@example.invalid",
+        "winery_email": "a@example.invalid",
+        "status": "bozza",
+        "level": "none",
+        "type": "link",
+    }
+    for field in [
+        "system_key",
+        "description",
+        "provider",
+        "model",
+        "intended_purpose",
+        "human_oversight_procedure",
+        "result",
+        "resolution",
+        "notes",
+        "company",
+        "brief",
+        "title",
+        "left1",
+        "right1",
+        "left2",
+        "right2",
+        "color",
+        "pack",
+        "sku",
+        "mode",
+        "vat",
+        "billing_address",
+        "city",
+        "billing_cap",
+        "province",
+        "business_name",
+        "company_name",
+        "sdi",
+        "contact_name",
+        "contact_phone",
+        "iban",
+        "beneficiary",
+    ]:
         data[field] = "test"
     if case["method"] != "POST":
         return client.request(
@@ -443,17 +505,25 @@ def dispatch(client, state, case):
             else {},
         )
     if key in {"events", "warehouse", "quiz", "menu"}:
-        data = dict(csrf_token=csrf)
+        data = {"csrf_token": csrf}
         if path.endswith("/stock"):
             data.update(operation="a" * 32, qty=1, direction="in", note="test")
         if path.endswith("/invites"):
             data.update(count=1)
+    if path.endswith("/settings/fiscal"):
+        data.update(
+            vat="12345678903",
+            billing_cap="00000",
+            province="RM",
+            sdi="0000000",
+            billing_country="IT",
+        )
     if path == "/a/{slug}/confirm":
         data = {"invite": "x" * 22}
     if path == "/segnala/{slug}":
         data = {"reason": next(iter(abuse_ui.REASONS))}
     if key == "marketing":
-        data = dict(csrf_token=csrf, revision=1, intent="pause")
+        data = {"csrf_token": csrf, "revision": 1, "intent": "pause"}
     headers = {"x-csrf-token": csrf, "origin": "http://testserver"}
     if path.endswith(("/export/send", "/webhook")):
         return client.post(
