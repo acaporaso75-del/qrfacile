@@ -443,3 +443,267 @@ def test_da_provare_elenca_ogni_voce_una_volta_sola(con_esiti, matrice):
     righe = re.findall(r"^\| (E-\S+) \|", testo, re.M)
     numeri = [int(n) for n in re.findall(r"^\| [^|]+ \| (\d+) \|$", testo, re.M)]
     assert len(righe) == len(set(righe)) == numeri[4] and numeri[0] == sum(numeri[1:5])
+
+
+# --- pagine statiche, siti esterni, ancore, testi dinamici e ruoli noti solo per pagina -------------------------
+VETRINA = '''
+from fastapi import APIRouter, Request
+
+router = APIRouter()
+TESTI = {"it": {"nome": "Italiano", "tutte": "Tutte le guide"}, "en": {"nome": "English", "tutte": "All guides"}}
+STILI = {"a": "Avorio", "b": "Notte"}
+
+
+def require_any_role(request, ruoli): ...
+
+
+class Etichette:
+    def __init__(self, *, crea): ...
+
+
+class Elenco:
+    def __init__(self, *, radice, etichette):
+        self.radice, self.etichette = radice, etichette
+
+    def pagina(self):
+        return f'<a href="{self.radice}/nuovo">{self.etichette.crea}</a>'
+
+
+VINI = Elenco(radice="/vini", etichette=Etichette(crea="Crea un vino"))
+MENU = Elenco(radice="/carte", etichette=Etichette(crea="Crea una carta"))
+
+
+def piede():
+    return '<a href="/note">Note legali</a><a href="/"><img src="/logo.svg" alt="Logo"></a>'
+
+
+@router.get("/")
+def casa(): return piede()
+
+
+@router.get("/note")
+def note(): ...
+
+
+@router.get("/guide/{lingua}")
+def guide(lingua: str):
+    lingue = " ".join(f'<a href="/guide/{l}">{d["nome"]}</a>' for l, d in TESTI.items())
+    dati = TESTI[lingua]
+    return lingue + f'<a href="/guide/{lingua}">{dati["tutte"]}</a>' + piede()
+
+
+@router.get("/vetrina")
+def vetrina(sito: str = ""):
+    d = carica(sito)
+    if sito:
+        voce, dove = scegli(sito)
+    return f"""<a href="#fondo">Vai in fondo</a><a href="https://enti.example.org/scheda">Ente</a>
+      <a href="mailto:aiuto@example.org?subject=Aiuto">Scrivici</a><a href="{d['mappa']}">Come arrivare</a>
+      <a href="/static/guida.pdf">Scarica PDF</a><a href="/static/altra.pdf">Scarica PDF</a>
+      <a class="grande" href="/note">Leggi le note</a><a href="{dove}">{voce}</a><a href="{d['dove']}">Doppio</a><a href="/note">Doppio</a>"""
+
+
+@router.get("/stili")
+def stili():
+    return "".join(f'<a href="?stile={k}">{v}</a>' for k, v in STILI.items())
+
+
+def scegli(sito):
+    return ("Continua il lavoro", "/note") if sito == "x" else ("Fine", "/")
+
+
+@router.get("/cose/{slug}")
+def cosa(slug: str):
+    return modulo(slug)
+
+
+@router.get("/nuova")
+def nuova():
+    return modulo("nuova")
+
+
+def modulo(slug):
+    return f'<form method="post" action="/cose/{slug}"><button>Salva</button></form>'
+
+
+@router.post("/cose/nuova")
+def crea(): ...
+
+
+@router.post("/cose/{slug}")
+def cambia(slug: str): ...
+
+
+@router.get("/riservata")
+def riservata(request: Request, ruoli=None):
+    require_any_role(request, ruoli)
+    return piede()
+
+
+@router.get("/vini")
+def vini(): return VINI.pagina()
+
+
+@router.get("/vini/nuovo")
+def nuovo_vino(): ...
+
+
+@router.get("/carte")
+def carte(): return MENU.pagina()
+
+
+@router.get("/carte/nuovo")
+def nuova_carta(): ...
+'''
+PROVE_VETRINA = '''
+SITI = re.compile("^https://enti")
+
+def prova_premi(nav, page, pagina, nome, atteso):
+    page.route(SITI, lambda r: r.fulfill(status=200, body="sito altrui finto"))
+    with nav.controllo(pagina, nome, atteso):
+        page.get_by_role("link", name=nome).click()
+        expect(page).to_have_url("x")
+
+def prova_finta(nav, page, nome, atteso):
+    page.route(f"{BASE}/vetrina", lambda r: r.fulfill(status=200, body=html))
+    with nav.controllo("/vetrina", nome, atteso):
+        page.get_by_role("link", name=nome).click()
+        expect(page).to_have_url("x")
+
+def prova_inoltrata(nav, page, nome, atteso):
+    page.route(f"{BASE}/vetrina", lambda r: r.fulfill(response=r.fetch()))
+    with nav.controllo("/vetrina", nome, atteso):
+        page.get_by_role("link", name=nome).click()
+        expect(page).to_have_url("x")
+
+def prova_scritta(nav, page, nome, atteso):
+    page.set_content("<a>finto</a>")
+    with nav.controllo("/vetrina", nome, atteso):
+        page.get_by_role("link", name=nome).click()
+        expect(page).to_have_url("x")
+'''
+
+
+@pytest.fixture(scope="module")
+def vetrina(matrice, tmp_path_factory):
+    radice = tmp_path_factory.mktemp("vetrina")
+    for cartella in ("finta_vetrina", "tests", "static/scopri"):
+        (radice / cartella).mkdir(parents=True)
+    (radice / "finta_vetrina/__init__.py").write_text("", encoding="utf-8")
+    (radice / "finta_vetrina/pagine.py").write_text(VETRINA, encoding="utf-8")
+    for nome in ("guida.pdf", "altra.pdf"):
+        (radice / "static" / nome).write_text("", encoding="utf-8")
+    (radice / "static/scopri/vini.html").write_text(
+        '<a href="menu.html"><small class="alto">Esempio</small> Menù del giorno</a><a href="/note">Note</a>', encoding="utf-8")
+    (radice / "static/scopri/menu.html").write_text("", encoding="utf-8")
+    sys.path.insert(0, str(radice))
+    try:
+        from finta_vetrina.pagine import router
+
+        app = FastAPI()
+        app.include_router(router)
+        progetto = matrice.Progetto.da_cartella(radice, "finta_vetrina")
+        yield matrice.costruisci(radice, progetto, matrice.rotte_app(app), sha="abc")
+    finally:
+        sys.path.remove(str(radice))
+
+
+REGISTRO_VETRINA = "\n".join(f'INFO: "{r} HTTP/1.1" 200 OK' for r in (
+    "GET /", "GET /note", "GET /vetrina", "GET /stili?stile=a", "GET /guide/it", "GET /guide/en", "GET /riservata", "GET /nuova", "GET /cose/7", "GET /vini",
+    "GET /vini/nuovo", "GET /carte/nuovo", "POST /cose/7", "POST /cose/nuova", "GET /static/scopri/vini.html", "GET /static/scopri/menu.html",
+    "GET /static/guida.pdf"))
+
+
+def _premi(matrice, dati, pagina, pulsante, destinazione, atteso="arrivo", prova="prova_premi", ruolo="visitatore", registro=REGISTRO_VETRINA, dopo=()):
+    clic = [dict(zip(("pagina", "pulsante", "destinazione"), c)) for c in ((pagina, pulsante, destinazione), *dopo)]
+    riga = {**_riga(prova, pulsante or "Logo", atteso, ruolo=ruolo, pagina=pagina), "destinazione": "", "premuti": clic}
+    esiti, scarti = matrice.abbina(dati, {"commit": SHA_PROVA, "controlli": [riga]}, matrice.Prove({"p": PROVE_VETRINA}),
+                                   matrice.richieste_da_log(registro), GIRO, matrice.errori_da_log(registro))
+    voci = {e["id"]: e for e in dati["elementi"]}
+    return [(voci[i]["testo"], voci[i]["destinazione"]) for i in esiti], [s["motivo"] for s in scarti]
+
+
+@pytest.mark.parametrize("clic, atteso, voce", [
+    # pagina statica, con la prima parola resa maiuscola dal foglio di stile e un indirizzo relativo
+    (("/static/scopri/vini.html", "ESEMPIO Menù del giorno", "GET /static/scopri/menu.html"), "si apre", ("Esempio Menù del giorno", "menu.html")),
+    (("/static/scopri/vini.html", "Note", "GET /note"), "si apre", ("Note", "/note")),
+    (("/vetrina", "Vai in fondo", "GET /vetrina"), "scorre", ("Vai in fondo", "#fondo")),
+    (("/vetrina", "Ente", "GET /scheda"), "apre https://enti.example.org/scheda", ("Ente", "https://enti.example.org/scheda")),
+    (("/vetrina", "Scrivici", "GET aiuto@example.org"), "apre la posta", ("Scrivici", "mailto:aiuto@example.org?subject=Aiuto")),
+    (("/vetrina", "Come arrivare", "GET /mappa"), "apre https://mappe.example.org/mappa", ("Come arrivare", "{d['mappa']}")),
+    (("/vetrina", "Scarica PDF", "GET /static/guida.pdf"), "PDF valido", ("Scarica PDF", "/static/guida.pdf")),
+    # testi che il codice prende da un dizionario o dagli argomenti di una classe
+    (("/guide/it", "English", "GET /guide/en"), "si apre", ("{d['nome']}", "/guide/en")),
+    (("/guide/it", "Tutte le guide", "GET /guide/it"), "si apre", ("{dati['tutte']}", "/guide/{lingua}")),
+    (("/stili", "Avorio", "GET /stili"), "stile scelto", ("Avorio", "?stile=a")),
+    (("/vini", "Crea un vino", "GET /vini/nuovo"), "si apre", ("{self.etichette.crea}", "/vini/nuovo")),
+    # la destinazione distingue le varianti dello stesso tag
+    (("/cose/…", "Salva", "POST /cose/…"), "salvato", ("Salva", "/cose/{slug}")),
+    (("/nuova", "Salva", "POST /cose/nuova"), "salvato", ("Salva", "/cose/nuova")),
+    # un'immagine non ha testo; il piede compare anche in una pagina di ruolo ignoto, ma non in quella premuta
+    (("/", "", "GET /"), "si apre", ("", "/")),
+    (("/guide/it", "Note legali", "GET /note"), "si apre", ("Note legali", "/note")),
+])
+def test_abbinamenti_per_pagina_elemento_e_destinazione(matrice, vetrina, clic, atteso, voce):
+    assert _premi(matrice, vetrina, *clic, atteso) == ([voce], [])
+
+
+@pytest.mark.parametrize("clic, altro, motivo", [
+    (("/static/scopri/vini.html", "esempio Menù del giorno", "GET /static/scopri/menu.html"), {}, "nessuna voce in uso"),
+    (("/static/scopri/menu.html", "Note", "GET /note"), {}, "nessuna voce in uso"),
+    (("/static/scopri/vini.html", "Note", "GET /static/scopri/menu.html"), {}, "e' diversa"),
+    (("/vetrina", "Vai in fondo", "GET /note"), {}, "e' diversa"),
+    (("/vetrina", "Vai in fondo", "GET /vetrina"), {"dopo": [("/vetrina", "Altro", "GET /note")]}, "clic successivo"),
+    # il browser annota solo il percorso: senza l'indirizzo completo nella prova un sito esterno non si riconosce
+    (("/vetrina", "Ente", "GET /scheda"), {}, "e' diversa o non risolta"),
+    (("/vetrina", "Ente", "GET /scheda"), {"atteso": "apre https://altri.example.org/scheda"}, "e' diversa o non risolta"),
+    (("/vetrina", "Come arrivare", "GET /mappa"), {}, "e' diversa o non risolta"),
+    (("/vetrina", "Come arrivare", "GET /mappa"), {"atteso": "apre https://mappe.example.org/altrove"}, "e' diversa o non risolta"),
+    (("/vetrina", "Scarica PDF", "GET /static/altra.pdf"), {}, "mai chiesta"),
+    (("/guide/it", "Deutsch", "GET /guide/en"), {}, "nessuna voce in uso"),
+    # una destinazione ignota con lo stesso testo potrebbe essere quella premuta
+    (("/vetrina", "Doppio", "GET /note"), {}, "ambiguo: 2 voci"),
+    (("/riservata", "Note legali", "GET /note"), {}, "ruoli della voce da determinare"),
+    (("/vetrina", "Leggi le note", "GET /note"), {"prova": "prova_finta"}, "servita dalla prova"),
+    (("/vetrina", "Leggi le note", "GET /note"), {"prova": "prova_scritta"}, "servita dalla prova"),
+])
+def test_nessun_abbinamento_se_resta_un_dubbio(matrice, vetrina, clic, altro, motivo):
+    voci, (scarto,) = _premi(matrice, vetrina, *clic, **altro)
+    assert not voci and motivo in scarto, scarto
+
+
+def test_risposta_solo_inoltrata_e_testo_tutto_dinamico(matrice, vetrina):
+    leggi = [("Leggi le note", "/note")]
+    assert _premi(matrice, vetrina, "/vetrina", "Leggi le note", "GET /note", prova="prova_inoltrata") == (leggi, [])
+    # {voce} vale solo i testi scritti in scegli(): esclude "Leggi le note" ma non "Continua il lavoro"
+    copia = json.loads(json.dumps(vetrina))
+    next(e for e in copia["elementi"] if e["testo"] == "Leggi le note").update(_testo="Continua il lavoro", testo="Continua il lavoro")
+    voci, (scarto,) = _premi(matrice, copia, "/vetrina", "Continua il lavoro", "GET /note")
+    assert not voci and "ambiguo: 2 voci" in scarto
+
+
+def test_ruoli_da_determinare_mai_dichiarati_completi(matrice, vetrina):
+    copia = json.loads(json.dumps(vetrina))
+    nota = next(e for e in copia["elementi"] if e["testo"] == "Note legali")
+    assert nota["ruoli"] == matrice.SCONOSCIUTO
+    riga = {**_riga("prova_premi", "Note legali", "arrivo", ruolo="visitatore", pagina="/"), "destinazione": "",
+            "premuti": [{"pagina": "/", "pulsante": "Note legali", "destinazione": "GET /note"}]}
+    esiti, _ = matrice.abbina(copia, {"commit": SHA_PROVA, "controlli": [riga]}, matrice.Prove({"p": PROVE_VETRINA}),
+                              matrice.richieste_da_log(REGISTRO_VETRINA), GIRO)
+    archivio = {"voci": {}, "non_abbinati": {}}
+    matrice.unisci_archivio(archivio, esiti, [], GIRO, set())
+    copia["sha_codice"] = SHA_PROVA
+    matrice.applica_esiti(copia, archivio)
+    assert copia["conteggi_esiti"]["provati sul codice attuale"] == 1 and copia["conteggi_esiti"]["provati per tutti i ruoli previsti"] == 0
+    assert matrice.esito_md(nota) == "provato (visitatore); da provare per gli altri ruoli, da determinare"
+    assert "mancano: gli altri ruoli, da determinare" in matrice.in_da_provare(copia)
+
+
+def test_pagina_di_errore_possibile_solo_dove_il_registro_mostra_un_errore(matrice, vetrina):
+    copia = json.loads(json.dumps(vetrina))
+    leggi = next(e for e in copia["elementi"] if e["testo"] == "Leggi le note")
+    copia["elementi"].append({**leggi, "id": "E-errore", "file": matrice.PAGINE_DI_ERRORE, "_pagine": [], "_tag": None})
+    clic = ("/vetrina", "Leggi le note", "GET /note")
+    assert _premi(matrice, copia, *clic)[0] == [("Leggi le note", "/note")]
+    guasto = REGISTRO_VETRINA + '\nINFO: "GET /vetrina HTTP/1.1" 404 Not Found'
+    assert "ambiguo: 2 voci" in _premi(matrice, copia, *clic, registro=guasto)[1][0]
