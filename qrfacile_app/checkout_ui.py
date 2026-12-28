@@ -123,6 +123,11 @@ def paypal_checkout_script() -> str:
       if (!event.persisted) return;
       document.querySelectorAll('form[data-paypal-checkout]').forEach(function (form) {
         if (form.dataset.submitting !== 'true') return;
+        // A request key is valid for one attempt only: a new page brings a new one.
+        if (form.querySelector('[name=request_key]')) {
+          window.location.reload();
+          return;
+        }
         delete form.dataset.submitting;
         const button = form.querySelector('[data-paypal-submit]');
         const status = form.querySelector('[data-paypal-status]');
