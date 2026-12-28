@@ -6,7 +6,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from .. import admin_otp
 from ..auth_core import require_any_role
-from ..csrf_core import csrf_input, require_csrf_or_same_origin
+from ..csrf_core import csrf_input, require_csrf
 from ..db import pg
 from ..ui_shell import esc, page, top_actions
 from ..upload_guard import Refused
@@ -144,14 +144,15 @@ def dashboard(
 @router.post("/admin/shield/action")
 def action(
     request: Request,
-    event: UUID = Form(...),
+    event: UUID = Form(...),  # noqa: B008
+    csrf_token: str = Form(...),
     action: str = Form(...),
     otp: str = Form(...),
     version: int = Form(0),
     target: str = Form(""),
 ):
     actor = admin(request)
-    require_csrf_or_same_origin(request)
+    require_csrf(request,csrf_token)
     if not admin_otp.accept(actor, otp):
         raise HTTPException(403)
     with pg() as db:

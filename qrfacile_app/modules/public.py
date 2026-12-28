@@ -118,6 +118,13 @@ def _active_row(slug: str, module: str) -> dict | None:
             else:
                 cur.execute(_TYPED_LOOKUP, (slug, module, module))
             row = cur.fetchone()
+            if legacy_link and row:
+                from ..shield.urls import allowed, mode
+                if mode()=="ENFORCE":
+                    data=row.get("payload")
+                    resolved=_content(data) if isinstance(data,dict) else None
+                    if resolved and resolved[0] in ("link","review") and not allowed(cur,row["id"],resolved[1].get("url")):
+                        return None
     if not row or str(row.get("status") or "").lower() != "attiva":
         return None
     assigned = row.get("module")
@@ -204,12 +211,6 @@ def resolve_module_qr(
     if resolved is None:
         return not_found(report_slug)
     row, kind, content = resolved
-    if legacy_link and kind in ("link","review"):
-        from ..shield.urls import allowed, mode
-        if mode()=="ENFORCE":
-            with pg() as db:
-                if not allowed(db.cursor(),row["id"],content.get("url")):
-                    return not_found(report_slug)
     try:
         response = content_types[kind].public_response(content, slug=slug)
     except Exception:  # noqa: BLE001 - e.g. a PDF file missing on disk
