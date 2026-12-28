@@ -47,6 +47,7 @@ def site(local_test_database_url, monkeypatch):
         db.execute(DDL)
         db.execute("""ALTER TABLE qr_wines ADD contains_sulfites bool, ADD contains_egg bool, ADD contains_milk bool;
             ALTER TABLE wine_labels ADD published_at bigint;
+            ALTER TABLE qr_items ADD updated_at bigint;
             CREATE TEMP TABLE users(id int,admin_active_winery_id int);
             INSERT INTO users VALUES (5,22)""")
         for name in PAGES:
