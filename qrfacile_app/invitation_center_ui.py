@@ -13,12 +13,12 @@ router = APIRouter(tags=["invitation-center"])
 
 def _winery_id(user: dict) -> int:
     with pg() as conn:
-        with conn.cursor() as cur:
+        with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s LIMIT 1", (int(user["id"]),))
             row = cur.fetchone()
     if not row:
         raise HTTPException(403, "Cantina non trovata")
-    return int(row[0])
+    return int(row["id"])
 
 
 def _status_label(item: dict) -> tuple[str, str]:

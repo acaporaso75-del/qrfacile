@@ -4,6 +4,7 @@ from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from psycopg.rows import dict_row
 
 from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import require_any_role
@@ -19,12 +20,12 @@ def _winery_id(user: dict) -> int:
     if role == "admin":
         raise HTTPException(422, "L'amministratore deve operare dal contesto di una cantina")
     with pg() as conn:
-        with conn.cursor() as cur:
+        with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s LIMIT 1", (int(user["id"]),))
             row = cur.fetchone()
     if not row:
         raise HTTPException(403, "Cantina non trovata")
-    return int(row[0])
+    return int(row["id"])
 
 
 def _base_url(request: Request) -> str:

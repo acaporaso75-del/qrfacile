@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Mapping
 
 from fastapi import Request
+from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
+
+logger = logging.getLogger("qrfacile.audit")
 
 
 def _client_ip(request: Request | None) -> str | None:
@@ -30,7 +34,9 @@ def write_audit_event(
     """Write an event using QRFacile's pre-existing audit_log schema.
 
     Audit logging is best-effort: a logging failure must not roll back the
-    business operation that triggered it.
+    business operation that triggered it. The failure is reported in the
+    application log, without the event data or the database message: both can
+    contain personal data.
     """
     try:
         entity_id: int | None = None
@@ -50,10 +56,12 @@ def write_audit_event(
                 event_meta.setdefault("request_id", request_id)
 
         with pg() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT to_regclass('public.audit_log')")
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute("SELECT to_regclass('public.audit_log') AS name")
                 row = cur.fetchone()
-                if not row or not row[0]:
+                if not row or not row["name"]:
+                    logger.error("audit event not written: action=%s resource_type=%s reason=missing_table",
+                                 action, resource_type)
                     return
 
                 cur.execute(
@@ -75,5 +83,6 @@ def write_audit_event(
                     ),
                 )
             conn.commit()
-    except Exception:
-        return
+    except Exception as exc:
+        logger.error("audit event not written: action=%s resource_type=%s reason=%s sqlstate=%s",
+                     action, resource_type, type(exc).__name__, getattr(exc, "sqlstate", None))
