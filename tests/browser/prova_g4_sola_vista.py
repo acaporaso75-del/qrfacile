@@ -11,6 +11,7 @@ from prova_primo_qr import carica, figura, sezione
 
 pytestmark = pytest.mark.area("g4_sola_vista")
 DATI, FOTO = "/app/wine/…/compliance", "/app/wine/…/images"
+INVITI = re.compile("Completa i dati|Carica la foto|aggiungi la foto|Riparti da|Torna a correggere|Prima di pubblicare completa|Carica o sostituisci")
 RUOLI = {"studio": "studio", "collaborator": "collaboratore"}
 # Comandi ancora utilizzabili nella pagina, oltre a quelli per spostarsi fra le sezioni e uscire.
 COMANDI = """() => [...document.querySelectorAll('main :is(button, input:not([type=hidden]), select, textarea):enabled')]
@@ -30,8 +31,8 @@ def persona(request, db, nuovo_studio):
 
 @pytest.fixture
 def affidato(db, cantina, prepara, persona):  # noqa: F811
-    def fai(*, modifica: bool) -> dict:
-        dati = prepara("foto")
+    def fai(*, modifica: bool, stato: str = "foto") -> dict:
+        dati = prepara(stato)
         collega_persona(db, cantina, persona, modifica=modifica)
         affida(db, dati["l"], persona, modifica=modifica)
         return dati
@@ -104,12 +105,65 @@ def prova_g4_cruscotto_di_chi_crea_ma_non_modifica(nav, db, cantina, persona):
     page.goto("/app/dashboard")
     scheda = page.locator(f"#wine-{w}")
     with nav.controllo("/app/dashboard", "Guarda i dati", "niente invito a completare: si aprono i dati in sola vista", persona["ruolo"]):
-        expect(scheda.get_by_role("link", name="Completa i dati obbligatori")).to_have_count(0)
+        expect(page.get_by_text(INVITI)).to_have_count(0)
         nello_schermo(page)
         scheda.get_by_role("link", name="Guarda i dati", exact=True).click()
         expect(page).to_have_url(re.compile(f"/app/wine/{w}/compliance$"))
         expect(page.get_by_text(solo_guardare(cantina), exact=True)).to_be_visible()
         assert page.evaluate(COMANDI) == []
+
+
+def consigliato(page, nome):
+    return page.locator(".dashboardNextActions").get_by_role("link", name=nome, exact=True)
+
+
+def prova_g4_passi_di_chi_guarda(nav, db, cantina, persona, affidato):
+    """Cruscotto intero, foto e controllo finale: solo passi che chi guarda può fare davvero."""
+    page, dati, ruolo = nav.page, affidato(modifica=False, stato="completo"), persona["ruolo"]
+    w = dati["w"]
+    entra(nav, persona)
+    page.goto("/app/dashboard")
+    with nav.controllo("/app/dashboard", "Guarda le foto", "passo consigliato: si aprono le foto, nessun invito a caricarle", ruolo):
+        expect(page.get_by_text(INVITI)).to_have_count(0)
+        nello_schermo(page)
+        consigliato(page, "Guarda le foto").click()
+        expect(page).to_have_url(re.compile(f"/app/wine/{w}/images$"))
+        expect(page.get_by_text(solo_guardare(cantina), exact=True)).to_be_visible()
+    with nav.controllo(FOTO, "2 Dati obbligatori Guarda i dati del vino", "il percorso parla a chi guarda e apre i dati", ruolo):
+        expect(page.get_by_role("link", name="1 Immagini Guarda fronte e retro", exact=True)).to_be_visible()
+        page.get_by_role("link", name="2 Dati obbligatori Guarda i dati del vino", exact=True).click()
+        expect(page).to_have_url(re.compile(f"/app/wine/{w}/compliance$"))
+        expect(page.get_by_text(solo_guardare(cantina), exact=True)).to_be_visible()
+    db.execute("DELETE FROM wine_ingredients WHERE wine_id=%s", (w,))
+    page.goto("/app/dashboard")
+    with nav.controllo("/app/dashboard", "Guarda i dati", "passo consigliato: dice che cosa manca e apre i dati", ruolo):
+        expect(page.get_by_text(INVITI)).to_have_count(0)
+        consigliato(page, "Guarda i dati").click()
+        expect(page).to_have_url(re.compile(f"/app/wine/{w}/compliance$"))
+    page.goto(f"/app/wine/{w}/review")
+    with nav.controllo("/app/wine/…/review", "Guarda i dati", "niente inviti a correggere: si aprono i dati", ruolo):
+        expect(page.get_by_text(INVITI)).to_have_count(0)
+        nello_schermo(page)
+        page.get_by_role("link", name="Guarda i dati", exact=True).click()
+        expect(page).to_have_url(re.compile(f"/app/wine/{w}/compliance$"))
+
+
+def prova_g4_passi_di_chi_modifica(nav, persona, affidato):
+    page, dati, ruolo = nav.page, affidato(modifica=True, stato="bozza"), persona["ruolo"]
+    w = dati["w"]
+    entra(nav, persona)
+    page.goto("/app/dashboard")
+    with nav.controllo("/app/dashboard", "Completa i dati obbligatori", "passo consigliato: si aprono i dati da compilare", ruolo):
+        expect(page.get_by_text("Guarda i dati")).to_have_count(0)
+        consigliato(page, "Completa i dati obbligatori").click()
+        expect(page).to_have_url(re.compile(f"/app/wine/{w}/compliance$"))
+        expect(page.get_by_role("button", name="Aggiungi ingrediente", exact=True)).to_be_visible()
+    for nome, indirizzo in (("Completa i dati", "compliance#ingredienti"), ("Torna a correggere", "compliance")):
+        page.goto(f"/app/wine/{w}/review")
+        with nav.controllo("/app/wine/…/review", nome, "si aprono i dati da correggere", ruolo):
+            page.get_by_role("link", name=nome, exact=True).first.click()
+            expect(page).to_have_url(re.compile(f"/app/wine/{w}/{indirizzo}$"))
+            expect(page.get_by_role("button", name="Aggiungi ingrediente", exact=True)).to_be_visible()
 
 
 def prova_g4_permesso_tolto_a_pagina_aperta(nav, db, persona, affidato):
