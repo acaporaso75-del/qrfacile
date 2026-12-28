@@ -296,6 +296,29 @@ def test_refused_token_does_not_leave_a_payment_unconfirmed(monkeypatch, already
     assert sum("INSERT INTO credit_ledger" in sql for sql, _ in state["queries"]) == 1
 
 
+def test_capture_refused_without_a_new_token_can_be_tried_again(monkeypatch):
+    real_token = paypal_ui._paypal_token
+    state = _install_checkout_mocks(monkeypatch, None)
+    monkeypatch.setattr(paypal_ui, "_paypal_token", real_token)
+    provider = _Provider(monkeypatch, answer=CAPTURED)
+    _pending_order(state)
+    paypal_ui._paypal_token()
+    provider.refused = {"token-1"}
+
+    def unreachable(url, **kwargs):
+        if url.endswith("/oauth2/token"):
+            raise paypal_ui.requests.ConnectionError("simulated")
+        return provider.post(url, **kwargs)
+
+    monkeypatch.setattr(paypal_ui, "_paypal_post", unreachable)
+    response = paypal_ui.paypal_return(_request("/paypal/return"), token="PP-77", order_id=77)
+    assert "err=" in response.headers["location"]
+    assert len(provider.calls) == 1
+    reservations = [sql for sql, _ in state["queries"] if "SET paypal_capture_requested_at" in sql]
+    assert ["=now()" in sql for sql in reservations] == [True, False]
+    assert not any("INSERT INTO credit_ledger" in sql for sql, _ in state["queries"])
+
+
 def test_refused_token_is_renewed_when_an_order_is_created(monkeypatch):
     real_token = paypal_ui._paypal_token
     _install_checkout_mocks(monkeypatch, None)
