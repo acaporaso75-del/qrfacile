@@ -5,6 +5,7 @@ import io
 import json
 import re
 import secrets
+import time
 
 from ambiente import BASE, USCITA
 from PIL import Image, ImageDraw
@@ -83,14 +84,16 @@ def doppio_invio(page, pulsante, percorso):
     ritardo(5000)
     try:
         pulsante.hover()
+        riquadro = pulsante.bounding_box()
+        punto = {"x": riquadro["x"] + riquadro["width"] / 2, "y": riquadro["y"] + riquadro["height"] / 2}
         for numero in (1, 2):
-            # Il mouse e non Locator.click: quello aspetterebbe la pagina nuova prima del secondo clic.
-            page.mouse.down(click_count=numero)
-            page.mouse.up(click_count=numero)
-            for _ in range(400):
-                if arrivati() - prima >= numero:
-                    break
-                page.wait_for_timeout(25)
+            # Fra i due clic non si usano i comandi di Playwright: Locator.click aspetta la pagina nuova e la
+            # traccia fotografa la pagina a ogni comando, fermandosi per secondi se c'e' un riquadro incorporato.
+            for tipo in ("mousePressed", "mouseReleased"):
+                rete.send("Input.dispatchMouseEvent", {"type": tipo, **punto, "button": "left", "clickCount": numero})
+            scadenza = time.monotonic() + 10
+            while arrivati() - prima < numero and time.monotonic() < scadenza:
+                time.sleep(0.02)
             assert arrivati() - prima == numero, f"invio {numero} del doppio clic non arrivato all'app"
     finally:
         ritardo(0)  # le risposte in attesa passano subito
