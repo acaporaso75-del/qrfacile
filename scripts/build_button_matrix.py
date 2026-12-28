@@ -15,6 +15,11 @@ prova al posto dell'app non contano. Se il browser ha annotato anche dominio, qu
 posizione, servono a escludere le voci simili; gli esiti vecchi, che non li hanno, si leggono come
 prima. Una prova riuscita che verifica soltanto un rifiuto non rende provata l'azione.
 
+Se testo o destinazione non sono scritti nel codice (il titolo di una scheda, un modulo aperto in un'altra
+stringa), la voce vale solo se e' l'unica della pagina che non si puo' escludere e il posto visto dal browser
+(tag, classi, contenitori) e' esattamente il suo. Il modulo inviato da un pulsante provato e' provato con lui,
+se il browser lo ha visto intorno al pulsante e la sua voce e' una sola.
+
 Come funziona: le rotte arrivano dall'app FastAPI importata con APP_ENV=test; i
 frammenti HTML dalle stringhe Python lette con l'AST, dai template e da static/.
 Le variabili nelle destinazioni sono risolte solo quando il codice lo permette
@@ -73,6 +78,19 @@ SENZA_CHIUSURA = {"area", "base", "br", "col", "embed", "hr", "img", "input", "l
 METODI_COMUNI = {n for t in (dict, list, set, str, bytes, Path) for n in dir(t)} | {"execute", "commit", "close", "digest"}
 
 
+def codice_di(nodo) -> str:
+    """ast.unparse, una volta sola per nodo: gli alberi letti non cambiano."""
+    if not hasattr(nodo, "codice_noto"):
+        nodo.codice_noto = ast.unparse(nodo)
+    return nodo.codice_noto
+
+
+@functools.lru_cache(maxsize=None)
+def regola(testo, opzioni=0):
+    """re.compile con una memoria senza limite: quella di Python tiene solo 512 regole."""
+    return re.compile(testo, opzioni)
+
+
 def din(nome: str) -> str:
     return "\ue010" + " ".join(nome.split())[:70] + "\ue011"
 
@@ -96,6 +114,10 @@ class Funzione:
         self.assegnati = defaultdict(list)  # nome -> nodi, None se non analizzabile
         self.aggiunte = defaultdict(list)  # nome.append(nodo)
 
+    @functools.cached_property
+    def nodi(self):
+        return list(ast.walk(self.nodo))
+
     @property
     def dove(self):
         return f"{self.modulo.file}:{self.nodo.lineno}"
@@ -105,6 +127,7 @@ class Modulo:
     def __init__(self, nome, file, testo):
         self.nome, self.file, self.testo, self.righe = nome, file, testo, testo.splitlines()
         self.albero = ast.parse(testo)
+        self.albero.modulo = self
         self.funzioni, self.classi, self.importati = {}, {}, {}
         self.assegnati, self.aggiunte = defaultdict(list), defaultdict(list)
         self.di_nodo = {}
@@ -170,6 +193,7 @@ class Progetto:
     """Indice del codice: risolve nomi, stringhe e chiamate senza eseguire nulla."""
 
     def __init__(self, sorgenti: dict[str, tuple[str, str]]):
+        self._pronto, self._oggetti = False, {}
         self.moduli = {n: Modulo(n, file, testo) for n, (file, testo) in sorgenti.items()}
         self.funzioni = [f for m in self.moduli.values() for f in m.funzioni.values()]
         metodi = defaultdict(list)
@@ -177,14 +201,32 @@ class Progetto:
             if f.classe:
                 metodi[f.nome.rsplit(".", 1)[-1]].append(f)
         self.metodi_unici = {n: v[0] for n, v in metodi.items() if len(v) == 1 and n not in METODI_COMUNI}
-        self.chiamate = defaultdict(list)
+        self.metodi, self._pronto = metodi, True
+        self.chiamate, self.citazioni = defaultdict(list), defaultdict(list)
         for m in self.moduli.values():
             for nodo in ast.walk(m.albero):
                 if isinstance(nodo, ast.Call):
                     f = self.funzione(nodo.func)
                     if f:
                         self.chiamate[f].append(nodo)
+                elif isinstance(nodo, (ast.Name, ast.Attribute)) and isinstance(nodo.ctx, ast.Load):
+                    f = self.funzione(nodo)
+                    if f:
+                        self.citazioni[f].append(nodo)
         self._riferimenti, self._scritte = {}, {}
+        self._larghe, self._condizioni = {}, {}
+        self.segnaposti, self._sopra = {}, {}  # id del pezzo dinamico -> (stringa HTML che lo contiene, tag aperti in quel punto)
+        self.letture, self.attributi = defaultdict(list), defaultdict(list)
+        for m in self.moduli.values():
+            for nodo in ast.walk(m.albero):
+                if isinstance(nodo, ast.Attribute):
+                    self.attributi[nodo.attr].append(nodo)
+                elif isinstance(nodo, ast.Name) and isinstance(nodo.ctx, ast.Load):
+                    f = self.ambito(nodo)[1]
+                    while f and nodo.id not in f.parametri and nodo.id not in f.assegnati:
+                        f = f.padre
+                    if f:
+                        self.letture[f, nodo.id].append(nodo)
 
     @classmethod
     def da_cartella(cls, radice: Path, pacchetto: str):
@@ -200,12 +242,21 @@ class Progetto:
     # -- nomi
 
     def ambito(self, nodo):
-        """(modulo, funzione, catena dei nodi antenati)."""
+        """(modulo, funzione, catena dei nodi antenati). Gli alberi non cambiano: si calcola una volta sola per nodo."""
+        noto = getattr(nodo, "ambito_noto", None)
+        if noto is None:
+            noto = self._ambito(nodo)
+            if noto[0] is not None:
+                nodo.ambito_noto = noto
+        return noto
+
+    @staticmethod
+    def _ambito(nodo):
         catena, funzione = [], None
         while hasattr(nodo, "genitore"):
             nodo = nodo.genitore
             catena.append(nodo)
-        modulo = next(m for m in self.moduli.values() if m.albero is nodo) if isinstance(nodo, ast.Module) else None
+        modulo = getattr(nodo, "modulo", None)
         for x in catena:
             if modulo and x in modulo.di_nodo:
                 funzione = modulo.di_nodo[x]
@@ -231,6 +282,13 @@ class Progetto:
         return None
 
     def oggetto(self, nodo):
+        if not self._pronto:  # l'indice dei metodi non e' ancora completo
+            return self._oggetto(nodo)
+        if id(nodo) not in self._oggetti:
+            self._oggetti[id(nodo)] = nodo, self._oggetto(nodo)
+        return self._oggetti[id(nodo)][1]
+
+    def _oggetto(self, nodo):
         modulo, funzione, _ = self.ambito(nodo)
         if modulo is None:
             return None
@@ -321,6 +379,189 @@ class Progetto:
                     coda.append(g)
         return percorsi
 
+    # -- posto nella pagina
+
+    IGNOTO = ((),)  # un solo posto possibile, senza alcun vincolo
+
+    def sopra_di(self, nodo, visti=frozenset()):
+        """I tag che possono contenere il valore di questa espressione: una catena, dal piu' esterno, per ogni posto possibile.
+
+        Segue il valore fino alla stringa HTML in cui viene messo, anche attraverso variabili, elenchi, funzioni e
+        parametri. Un passaggio che non si sa leggere da' la catena vuota, che non esclude nulla.
+        """
+        if id(nodo) in self._sopra:
+            return self._sopra[id(nodo)]
+        if id(nodo) in visti or len(visti) > 60:
+            return () if id(nodo) in visti else self.IGNOTO
+        visti = visti | {id(nodo)}
+        if id(nodo) in self.segnaposti:
+            stringa, catena = self.segnaposti[id(nodo)]
+            esito = [(*fuori, *catena) for fuori in self.sopra_di(stringa, visti)] or [tuple(catena)]
+        else:
+            esito = self._sopra_di(nodo, getattr(nodo, "genitore", None), visti)
+        unici = tuple({tuple(map(id, c)): c for c in esito}.values())
+        unici = unici if len(unici) <= 12 else self.IGNOTO
+        if len(visti) == 1:
+            self._sopra[id(nodo)] = unici
+        return unici
+
+    def _sopra_di(self, nodo, padre, visti):
+        def tutti(nodi):
+            return [c for n in nodi for c in self.sopra_di(n, visti)]
+
+        def letture(nome):
+            f = self.ambito(nodo)[1]
+            while f and nome not in f.parametri and nome not in f.assegnati:
+                f = f.padre
+            return tutti(self.letture[f, nome]) if f else self.IGNOTO
+
+        if isinstance(padre, (ast.FormattedValue, ast.JoinedStr, ast.List, ast.Await)):
+            return tutti([padre])
+        if isinstance(padre, (ast.BinOp, ast.BoolOp)):
+            return tutti([padre]) if isinstance(padre, ast.BoolOp) or isinstance(padre.op, ast.Add) else self.IGNOTO
+        if isinstance(padre, (ast.UnaryOp, ast.Compare, ast.If, ast.While, ast.Assert)):
+            return ()  # solo una prova: qui il valore non viene mostrato
+        if isinstance(padre, ast.IfExp):
+            return () if nodo is padre.test else tutti([padre])
+        if isinstance(padre, (ast.GeneratorExp, ast.ListComp)):
+            return tutti([padre]) if nodo is padre.elt else self.IGNOTO
+        if isinstance(padre, ast.Return):
+            return self._sopra_funzione(self.ambito(nodo)[1], visti)
+        if isinstance(padre, ast.Assign) and all(isinstance(x, ast.Name) for x in padre.targets):
+            return [c for x in padre.targets for c in letture(x.id)]
+        if isinstance(padre, (ast.AugAssign, ast.AnnAssign)) and isinstance(padre.target, ast.Name):
+            return letture(padre.target.id)
+        if isinstance(padre, ast.Attribute):
+            chiamata = padre.genitore
+            if padre.attr in ("append", "extend", "insert", "startswith", "endswith", "count"):
+                return ()
+            return tutti([chiamata]) if padre.attr in ("strip", "lstrip", "rstrip") and isinstance(chiamata, ast.Call) else self.IGNOTO
+        nome, chiamata = (padre.arg, padre.genitore) if isinstance(padre, ast.keyword) else (None, padre)
+        if not isinstance(chiamata, ast.Call) or nodo is chiamata.func:
+            return self.IGNOTO
+        attributo = getattr(chiamata.func, "attr", "")
+        if attributo == "join" and nome is None:
+            return tutti([chiamata])
+        if attributo == "append" and isinstance(chiamata.func.value, ast.Name):
+            return letture(chiamata.func.value.id)
+        if getattr(chiamata.func, "id", "") in ("len", "bool"):
+            return ()
+        f = self.funzione(chiamata.func)
+        if f and nome is None and nodo in chiamata.args and not any(isinstance(a, ast.Starred) for a in chiamata.args):
+            i = chiamata.args.index(nodo) + bool(f.classe and f.posizionali[:1] in (["self"], ["cls"]))
+            nome = f.posizionali[i] if i < len(f.posizionali) else None
+        return tutti(self.letture[f, nome]) if f and nome in f.parametri else self.IGNOTO
+
+    def _sopra_funzione(self, f, visti):
+        """Dove finisce cio' che la funzione restituisce: ovunque sia chiamata."""
+        if f is None or f.nodo.decorator_list:
+            return self.IGNOTO
+        # Un metodo puo' essere chiamato su un oggetto che non si riconosce: contano tutti i metodi con quel nome.
+        usi = self.attributi[f.nome.rsplit(".", 1)[-1]] if f.classe else self.citazioni[f]
+        esito = []
+        for uso in usi:
+            chiamata = uso.genitore
+            esito += self.sopra_di(chiamata, visti) if isinstance(chiamata, ast.Call) and chiamata.func is uso else self.IGNOTO
+        return esito or self.IGNOTO
+
+    def posti_di(self, stringa, posto):
+        """Il posto di un elemento con tutti i contenitori che si ricavano dal codice, uno per ogni pagina o punto in cui compare."""
+        if posto is None:
+            return []
+        # <p> si chiude da solo davanti a un blocco: non e' detto che il browser lo lasci intorno.
+        return [{**posto, "sopra": [*(n for n in fuori if n["tag"] != "p"), *posto["sopra"]]} for fuori in self.sopra_di(stringa) or self.IGNOTO]
+
+    # -- parametri vuoti e metodi chiamati per interfaccia
+
+    def puo_essere_vuoto(self, nodo, livello=0):
+        """Falso solo se l'espressione ha di sicuro un testo."""
+        if nodo is None or livello > 6:
+            return True
+        if isinstance(nodo, ast.Constant):
+            return not nodo.value
+        if isinstance(nodo, ast.JoinedStr):
+            return not any(isinstance(v, ast.Constant) and v.value for v in nodo.values)
+        if isinstance(nodo, ast.BinOp) and isinstance(nodo.op, ast.Add):
+            return self.puo_essere_vuoto(nodo.left, livello + 1) and self.puo_essere_vuoto(nodo.right, livello + 1)
+        if isinstance(nodo, ast.IfExp):
+            return self.puo_essere_vuoto(nodo.body, livello + 1) or self.puo_essere_vuoto(nodo.orelse, livello + 1)
+        if isinstance(nodo, ast.Call):
+            f = self.funzione(nodo.func)
+            if f is None:
+                return True
+            if f.nome == "top_actions":
+                return not any(isinstance(a, ast.Tuple) for a in nodo.args)
+            ritorni = [x.value for x in f.nodi if isinstance(x, ast.Return) and self.ambito(x)[1] is f]
+            return not ritorni or any(self.puo_essere_vuoto(r, livello + 1) for r in ritorni)
+        if isinstance(nodo, ast.Name):
+            f = self.ambito(nodo)[1]
+            valori = f.assegnati.get(nodo.id) if f and nodo.id not in f.parametri else None
+            return not valori or any(self.puo_essere_vuoto(v, livello + 1) for v in valori)
+        return True
+
+    def con_parametro_vuoto(self, funzione, nome, visti=()):
+        """Le funzioni da cui si arriva a "funzione" con quel parametro forse vuoto; None se non si puo' dire."""
+        if (funzione, nome) in visti:
+            return set()
+        chiamate = self.chiamate.get(funzione, [])
+        if not chiamate or any(not isinstance(c.genitore, ast.Call) or c.genitore.func is not c for c in self.citazioni[funzione]):
+            return None
+        esito = set()
+        for c in chiamate:
+            chi, valore = self.ambito(c)[1], self.argomento(c, funzione, nome)
+            if chi is None:
+                return None
+            if isinstance(valore, ast.Name) and valore.id in chi.parametri and valore.id not in chi.assegnati:
+                sotto = self.con_parametro_vuoto(chi, valore.id, (*visti, (funzione, nome)))
+                if sotto is None:
+                    return None
+                esito |= sotto
+            elif self.puo_essere_vuoto(valore):
+                esito.add(chi)
+        return esito
+
+    def funzioni_date(self, nodo, livello=0):
+        """Le funzioni che un'espressione puo' indicare, seguendo parametri, attributi di self e valori restituiti."""
+        if nodo is None or livello > 8:
+            return set()
+        f = self.funzione(nodo) if isinstance(nodo, (ast.Name, ast.Attribute)) else None
+        if f:
+            return {f}
+        dove = self.ambito(nodo)[1]
+        if isinstance(nodo, ast.Name):
+            while dove and nodo.id not in dove.parametri and nodo.id not in dove.assegnati:
+                dove = dove.padre
+            valori = list(dove.assegnati.get(nodo.id, [])) if dove else []
+            valori += [self.argomento(c, dove, nodo.id) for c in self.chiamate.get(dove, [])] if dove and nodo.id in dove.parametri else []
+        elif isinstance(nodo, ast.Attribute) and getattr(nodo.value, "id", "") == "self":
+            modulo, classe = self.ambito(nodo)[0], self.classe_di(dove)
+            iniziale = modulo.funzioni.get(f"{classe}.__init__") if classe else None
+            valori = iniziale.assegnati.get("self." + nodo.attr, []) if iniziale else []
+        elif isinstance(nodo, ast.Call):
+            chiamata = self.funzione(nodo.func)
+            valori = [x.value for x in chiamata.nodi if isinstance(x, ast.Return)] if chiamata and not chiamata.nome.endswith("__init__") else []
+        else:
+            valori = []
+        return {g for v in valori for g in self.funzioni_date(v, livello + 1)}
+
+    def larghe(self, funzione):
+        """Come riferimenti(), piu' ogni metodo e funzione che una chiamata non riconosciuta potrebbe usare."""
+        if funzione not in self._larghe:
+            esito = set(self.riferimenti(funzione))
+            for x in itertools.chain.from_iterable(ast.walk(n) for n in funzione.nodo.body):
+                if isinstance(x, ast.Attribute) and isinstance(x.ctx, ast.Load) and self.funzione(x) is None:
+                    esito |= self.funzioni_date(x) or (set() if x.attr in METODI_COMUNI else set(self.metodi.get(x.attr, ())))
+            self._larghe[funzione] = esito
+        return self._larghe[funzione]
+
+    def raggiunte_larghe(self, funzione):
+        trovate, coda = {funzione}, [funzione]
+        while coda:
+            nuove = self.larghe(coda.pop()) - trovate
+            trovate |= nuove
+            coda += nuove
+        return trovate
+
     # -- stringhe
 
     def unisci(self, parti, legami, livello=0):
@@ -332,18 +573,18 @@ class Progetto:
             for testo, leg in esiti:
                 for t, l2 in ([(parte, leg)] if isinstance(parte, str) else self.risolvi(parte, leg, livello + 1)):
                     if t == "" and testo.endswith("/") and not isinstance(parte, str):
-                        t = din(ast.unparse(parte))  # segmento vuoto solo per un valore predefinito
+                        t = din(codice_di(parte))  # segmento vuoto solo per un valore predefinito
                     if (testo + t, l2) not in nuovi:
                         nuovi.append((testo + t, l2))
             if len(nuovi) > MASSIMO:
-                return [("".join(p if isinstance(p, str) else din(ast.unparse(p)) for p in parti), legami)]
+                return [("".join(p if isinstance(p, str) else din(codice_di(p)) for p in parti), legami)]
             esiti = nuovi
         return esiti
 
     def risolvi(self, nodo, legami=None, livello=0):
         """Alternative [(testo, legami)]; cio' che non si risolve resta marcato."""
         legami = legami or {}
-        ignoto = [(din(ast.unparse(nodo)), legami)]
+        ignoto = [(din(codice_di(nodo)), legami)]
         if livello > 12:
             return ignoto
         esito = None
@@ -356,12 +597,14 @@ class Progetto:
         if isinstance(nodo, ast.BinOp) and isinstance(nodo.op, ast.Add):
             return self.unisci([nodo.left, nodo.right], legami, livello)
         if isinstance(nodo, ast.IfExp):
-            vero = legami.get(("prova", id(self.ambito(nodo)[1]), ast.unparse(nodo.test)))
+            vero = legami.get(("prova", id(self.ambito(nodo)[1]), codice_di(nodo.test)))
             rami = [nodo.body] * (vero is not False) + [nodo.orelse] * (vero is not True)
             esito = [x for r in rami for x in self.risolvi(r, legami, livello + 1)]
         elif isinstance(nodo, ast.BoolOp) and isinstance(nodo.op, ast.Or):
             # "x or ''" e "x or 0" sono ripieghi per un dato mancante, non destinazioni.
             utili = [v for v in nodo.values if not (isinstance(v, ast.Constant) and not v.value)]
+            piena = next((i for i, v in enumerate(utili) if self._pieno(v, legami)), None)  # "slug or 'new'" dentro "if slug:"
+            utili = utili if piena is None else utili[:piena + 1]
             esito = [x for v in utili for x in self.risolvi(v, legami, livello + 1) if x[0]]
         elif isinstance(nodo, ast.Call):
             nome = nodo.func.attr if isinstance(nodo.func, ast.Attribute) else getattr(nodo.func, "id", "")
@@ -369,12 +612,14 @@ class Progetto:
                 return self.risolvi(nodo.args[0], legami, livello + 1)
             f = self.funzione(nodo.func)
             if f and isinstance(f.nodo, ast.FunctionDef):
-                ritorni = [x.value for x in ast.walk(f.nodo) if isinstance(x, ast.Return) and x.value is not None]
+                ritorni = [x.value for x in f.nodi if isinstance(x, ast.Return) and x.value is not None]
                 if ritorni and f in self.chiamate:
                     interni = {**legami, ("chiamata", id(f.nodo)): self.chiamate[f].index(nodo)}
                     esito = [(t, legami) for r in ritorni for t, _ in self.risolvi(r, interni, livello + 1)]
         elif isinstance(nodo, ast.Name):
             esito = self._nome(nodo, legami, livello)
+            if esito and self._pieno(nodo, legami):
+                esito = [x for x in esito if x[0]] or esito
         elif isinstance(nodo, ast.Attribute):
             esito = self._attributo(nodo, legami, livello)
         if not esito:
@@ -397,9 +642,19 @@ class Progetto:
                 dentro = any(precedente is y for y in corpo)
                 prove = x.test.values if dentro and isinstance(x.test, ast.BoolOp) and isinstance(x.test.op, ast.And) else [x.test]
                 for p in prove:
-                    esito[("prova", id(funzione), ast.unparse(p))] = dentro
+                    vero = dentro
+                    if isinstance(p, ast.UnaryOp) and isinstance(p.op, ast.Not):
+                        p, vero = p.operand, not dentro
+                    esito[("prova", id(funzione), codice_di(p))] = vero
             precedente = x
         return esito
+
+    def _pieno(self, nodo, legami):
+        """Una variabile che qui non puo' essere vuota: il codice l'ha appena controllata e non la cambia mai."""
+        if not isinstance(nodo, ast.Name):
+            return False
+        f = self.ambito(nodo)[1]
+        return f is not None and len(f.assegnati.get(nodo.id, ())) + (nodo.id in f.parametri) == 1 and legami.get(("prova", id(f), nodo.id)) is True
 
     def _alternative(self, nodi, legami, livello):
         if not nodi or any(n is None for n in nodi):
@@ -434,7 +689,12 @@ class Progetto:
                     esito = esito + altri if esito and altri else None
                 return esito
             if valori:
-                return self._alternative(valori, legami, livello)
+                # La stessa variabile, usata per l'indirizzo e per il testo, ha un valore solo.
+                chiave = ("valore", id(f.nodo), nodo.id)
+                if chiave in legami:
+                    return [(legami[chiave], legami)]
+                esito = self._alternative(valori, legami, livello)
+                return [(x, {**l, chiave: x}) for x, l in esito] if len(valori) == 1 and esito and len(esito) > 1 else esito
             f = f.padre
         return self._globale(modulo.nome, nodo.id, legami, livello) if modulo else None
 
@@ -469,7 +729,9 @@ class Progetto:
             arg = self.argomento(chiamate[i], f, nome)
             if arg is None:
                 return None
-            esito += self.risolvi(arg, {**legami, chiave: i}, livello + 1)
+            if chiamate[i] not in self._condizioni:
+                self._condizioni[chiamate[i]] = self.condizioni(chiamate[i])
+            esito += self.risolvi(arg, {**legami, **self._condizioni[chiamate[i]], chiave: i}, livello + 1)
         return esito
 
     @staticmethod
@@ -522,6 +784,19 @@ class Progetto:
             aggiunte = funzione.aggiunte.get(nodo.id, []) if funzione else []
             return [x for g in gruppi for x in g] + aggiunte
         return None
+
+    def voci_possibili(self, nodo, giri=0):
+        """Come voci(); se un'opzione sceglie fra due elenchi scritti nel codice, tutte quelle di entrambi."""
+        if giri > 5 or nodo is None:
+            return None
+        if isinstance(nodo, ast.IfExp):
+            rami = [nodo.body, nodo.orelse]
+        elif isinstance(nodo, ast.Name) and self.voci(nodo) is None:
+            rami = self._valori(nodo) or [None]
+        else:
+            return self.voci(nodo)
+        gruppi = [self.voci_possibili(r, giri + 1) for r in rami]
+        return None if None in gruppi else [x for g in gruppi for x in g]
 
     def _valori(self, nodo, giri=0):
         if isinstance(nodo, ast.Dict):
@@ -621,7 +896,7 @@ class Progetto:
         nodi = self.letterali(nodo) if isinstance(nodo, (ast.Subscript, ast.Name, ast.Attribute)) else None
         if not nodi or not all(isinstance(n, ast.Constant) and type(n.value) in (str, int) for n in nodi):
             return {}
-        return {din(ast.unparse(nodo)): sorted({str(n.value) for n in nodi})}
+        return {din(codice_di(nodo)): sorted({str(n.value) for n in nodi})}
 
     def scritte(self, funzione, testo):
         """Parole che questo testo dinamico puo' mostrare: quelle scritte nella funzione, in cio' che usa, nelle costanti
@@ -677,7 +952,7 @@ class Progetto:
     @staticmethod
     def nomina(funzione, nomi):
         return any((x.id if isinstance(x, ast.Name) else x.attr if isinstance(x, ast.Attribute) else None) in nomi
-                   for x in ast.walk(funzione.nodo))
+                   for x in funzione.nodi)
 
 
 # --------------------------------------------------------------------------- HTML
@@ -691,6 +966,7 @@ class LettoreHTML(HTMLParser):
         self.elementi, self.moduli, self.modulo = [], [], modulo_esterno
         self.aperti, self.script, self.segni, self.avvii = [], None, {}, 0
         self.scritti = []
+        self.luoghi = {}  # pezzo dinamico -> tag aperti nel punto in cui viene scritto
         self.pila, self.posti = [], []  # i tag aperti e tutti quelli letti, per sapere dove sta un pulsante
         self.feed(testo)
         self.close()
@@ -730,10 +1006,12 @@ class LettoreHTML(HTMLParser):
     def _posto(self, tag, attributi):
         """Tag, id e classi scritti nel codice, con i contenitori letti finora; una parte dinamica rende il resto incerto."""
         ignoti = any(SEGNO.search(k) or DIN.search(k) for k in attributi)
+        # Se un attributo e' scritto due volte vale il primo: uno sconosciuto che viene dopo non cambia la classe.
+        prima = list(attributi)[:next((i for i, k in enumerate(attributi) if SEGNO.search(k) or DIN.search(k)), len(attributi))]
         classi = DIN.sub("\ue010", SEGNO.sub("\ue010", attributi.get("class", ""))).split()
         nome = attributi.get("id", "")
-        nodo = {"tag": tag, "id": None if ignoti or SEGNO.search(nome) or DIN.search(nome) else nome, "classi": [c for c in classi if "\ue010" not in c],
-                "intere": not ignoti and not any("\ue010" in c for c in classi), "sopra": list(self.pila), "aperto": False}
+        nodo = {"tag": tag, "id": None if ignoti and "id" not in prima or SEGNO.search(nome) or DIN.search(nome) else nome, "classi": [c for c in classi if "\ue010" not in c],
+                "intere": not (ignoti and "class" not in prima) and not any("\ue010" in c for c in classi), "sopra": list(self.pila), "aperto": False}
         self.posti.append(nodo)
         if tag not in SENZA_CHIUSURA and tag not in ("html", "body"):  # la spia annota solo cio' che sta nel corpo
             self.pila.append(nodo)
@@ -770,6 +1048,8 @@ class LettoreHTML(HTMLParser):
                 nodo["aperto"] = True
         for n in SEGNO.findall(dati):
             self._segno(n)
+            if self.script is None:
+                self.luoghi[int(n)] = list(self.pila)
         if self.script is not None:
             self.script["testo"] += dati
             return
@@ -805,6 +1085,10 @@ def pezzi(nodo):
 def frammenti(progetto, modulo):
     """Produce (nodo, pezzi, lettore) per ogni stringa HTML del modulo Python."""
 
+    def ricorda(nodo, parti, lettore):
+        for i, pila in lettore.luoghi.items():
+            progetto.segnaposti[id(parti[i])] = nodo, pila
+
     def visita(nodo, esterno):
         if isinstance(nodo, ast.Expr) and isinstance(nodo.value, ast.Constant):
             return
@@ -818,7 +1102,10 @@ def frammenti(progetto, modulo):
         if TAG_UTILE.search(testo) or (esterno and SEGNO.search(testo)):
             lettore = LettoreHTML(testo, esterno)
             contesti = lettore.segni
+            ricorda(nodo, parti, lettore)
             yield nodo, parti, lettore, testo
+        elif "<" in testo and SEGNO.search(testo):  # solo contenitori: servono a sapere dove finisce il pezzo dinamico
+            ricorda(nodo, parti, LettoreHTML(testo))
         for i, p in enumerate(parti):
             if not isinstance(p, str):
                 yield from visita(p, contesti.get(i, esterno))
@@ -909,7 +1196,7 @@ def router_condizionati(progetto):
             if isinstance(nodo, ast.If):
                 for x in nodo.body:
                     if isinstance(x, ast.ImportFrom) and any(a.name == "router" for a in x.names) and x.module in progetto.moduli:
-                        esito[x.module] = f"solo se {ast.unparse(nodo.test)}"
+                        esito[x.module] = f"solo se {codice_di(nodo.test)}"
     return esito
 
 
@@ -1019,14 +1306,13 @@ def ruoli_dal_codice(progetto, funzione, percorso=""):
     for f in progetto.raggiunte(funzione, 2):
         if f.modulo.nome.endswith("auth_core"):
             continue
-        for x in ast.walk(f.nodo):
+        for x in f.nodi:
             nome = x.id if isinstance(x, ast.Name) else x.attr if isinstance(x, ast.Attribute) else ""
             controlli = controlli or bool(nome and AUTENTICAZIONE.search(nome))
             if isinstance(x, ast.Call) and (getattr(x.func, "id", "") or getattr(x.func, "attr", "")) == "require_any_role":
                 diretta = diretta or f is funzione
                 nodo = x.args[1] if len(x.args) > 1 else next((k.value for k in x.keywords if k.arg == "roles"), None)
-                voci = progetto.voci(nodo) if nodo is not None else None
-                testi = [v.value if isinstance(v, ast.Constant) else None for v in voci or [None]]
+                testi = [v.value if isinstance(v, ast.Constant) else None for v in progetto.voci_possibili(nodo) or [None]]
                 insiemi.add(frozenset(testi) if all(t in CODICE_RUOLI for t in testi) else None)
     if insiemi and not (diretta or privata):
         return None, "regola di ruolo solo in una funzione secondaria"
@@ -1044,7 +1330,7 @@ def controllo_csrf(progetto, funzione):
         return "non determinabile"
     nomi = set()
     for f in progetto.raggiunte(funzione, 3):
-        for x in ast.walk(f.nodo):
+        for x in f.nodi:
             if isinstance(x, ast.Call):
                 nomi.add(getattr(x.func, "id", "") or getattr(x.func, "attr", ""))
     if "require_csrf_or_same_origin" in nomi:
@@ -1059,7 +1345,7 @@ def scritture(progetto, funzione):
     """Scritture su dati raggiungibili dal gestore, con la catena di funzioni."""
     esito = []
     for f, catena in progetto.raggiunte(funzione).items():
-        for x in ast.walk(f.nodo):
+        for x in f.nodi:
             _, interna, _ = progetto.ambito(x) if isinstance(x, (ast.Constant, ast.JoinedStr, ast.Call, ast.Name)) else (0, f, 0)
             if interna is not f:
                 continue
@@ -1069,7 +1355,7 @@ def scritture(progetto, funzione):
             elif isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in FILE_SCRITTURA:
                 cosa = [f"file: {x.func.attr}"]
             elif isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load):  # SQL tenuto in una costante del modulo
-                testi = [ast.unparse(v) for v in progetto._valori(x) or [] if v is not None and progetto.ambito(v)[1] is None]
+                testi = [codice_di(v) for v in progetto._valori(x) or [] if v is not None and progetto.ambito(v)[1] is None]
                 cosa = [f"{' '.join(m[1].upper().split())} {m[2]}" for t in testi for m in SQL_SCRITTURA.finditer(t)]
             else:
                 cosa = []
@@ -1118,22 +1404,66 @@ def pagine_per_funzione(progetto, gestori):
 
 
 def raggiungibili(progetto, gestori):
-    """Funzioni vive: gestori, metodi (chiamati spesso per interfaccia) e funzioni passate a livello di modulo."""
+    """Funzioni che una rotta montata, l'app o il codice eseguito all'importazione possono usare.
+
+    Nel dubbio una funzione e' viva: un metodo lo e' se qualcuno di vivo nomina un metodo con quel nome, se la
+    classe ne estende una esterna (la chiama la libreria) o se il nome e' speciale o troppo comune.
+    """
     def dell_app(f):  # @app.exception_handler, @app.middleware
         radici = [d.func.value if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) else None for d in f.nodo.decorator_list]
         return any(isinstance(r, ast.Name) and r.id == "app" for r in radici)
 
-    vive = set(gestori) | {f for f in progetto.funzioni if f.classe or dell_app(f)}
+    def della_libreria(f):
+        nome, classe = f.nome.rsplit(".", 1)[-1], f.modulo.classi.get(f.classe)
+        return nome.startswith("__") or nome in METODI_COMUNI or classe is None or bool(classe.bases or classe.keywords)
+
+    vive = set(gestori) | {f for f in progetto.funzioni if dell_app(f) or f.classe and della_libreria(f)}
     for m in progetto.moduli.values():
         for nodo in ast.walk(m.albero):
             if isinstance(nodo, (ast.Name, ast.Attribute)) and isinstance(nodo.ctx, ast.Load) and progetto.ambito(nodo)[1] is None:
-                vive.add(progetto.funzione(nodo))
-    vive.discard(None)
-    return {g for f in vive for g in progetto.raggiunte(f)}
+                f = progetto.funzione(nodo)
+                vive |= {f} if f else set(progetto.metodi.get(nodo.attr, ())) if isinstance(nodo, ast.Attribute) else set()
+    coda = list(vive)
+    while coda:
+        nuove = progetto.larghe(coda.pop()) - vive
+        vive |= nuove
+        coda += nuove
+    return vive
+
+
+def perche_non_in_uso(progetto, funzione):
+    """La prova che la funzione non e' raggiunta: chi la nomina."""
+    nome = funzione.nome.rsplit(".", 1)[-1]
+    usi = progetto.attributi[nome] if funzione.classe else progetto.citazioni[funzione]
+    chi = sorted({f"{m.file}:{n.lineno} {f.nome if f else ''}".strip() for n in usi for m, f, _ in [progetto.ambito(n)] if f is not funzione})
+    return "la nominano solo funzioni non raggiunte: " + ", ".join(chi[:5]) if chi else "nessun punto del codice la nomina"
+
+
+def pagine_per_interfaccia(progetto, gestori):
+    """{funzione: pagine da cui puo' essere usata} contando anche i metodi e le funzioni ricevute che il codice non dice con certezza."""
+    esito = defaultdict(set)
+    for f, percorsi in gestori.items():
+        for g in progetto.raggiunte_larghe(f):
+            esito[g] |= percorsi
+    return esito
+
+
+def parametro_vuoto(progetto, nodo):
+    """(funzione, parametro) se il pezzo di HTML vale solo quando quel parametro e' vuoto: "if not azioni: azioni = ..."."""
+    _, funzione, catena = progetto.ambito(nodo)
+    precedente = nodo
+    for x in catena:
+        if funzione is None or x is funzione.nodo:
+            return None
+        if isinstance(x, ast.If) and any(precedente is y for y in x.body) and isinstance(x.test, ast.UnaryOp) and isinstance(x.test.op, ast.Not):
+            if isinstance(x.test.operand, ast.Name) and x.test.operand.id in funzione.parametri:
+                return funzione, x.test.operand.id
+        precedente = x
+    return None
 
 
 def contenitori_chiusi(progetto, radice):
-    """Id e classi di contenitori scritti in un punto solo, senza parti dinamiche dentro: cio' che contengono e' tutto li'.
+    """(chiusi, unici): id e classi scritti in un punto solo; "chiusi" se non hanno parti dinamiche dentro: cio' che contengono e' tutto li'.
 
     Un nome citato anche altrove, fuori da un selettore CSS, non conta: potrebbe essere un altro contenitore.
     """
@@ -1145,7 +1475,8 @@ def contenitori_chiusi(progetto, radice):
     testi = [m.testo for m in progetto.moduli.values()]
     testi += [f.read_text(encoding="utf-8") for c in ("static", "templates") for f in (radice / c).rglob("*") if f.suffix in (".html", ".js")]
     citati = Counter(x for t in testi for x in re.findall(r"(?<![\w.#-])[A-Za-z][\w-]*", t))
-    return {n for n, volte in scritti.items() if volte == 1 and citati[n] == 1 and n not in aperti}
+    unici = {n for n, volte in scritti.items() if volte == 1 and citati[n] == 1}
+    return unici - aperti, unici
 
 
 def posto_scritto(nodo):
@@ -1159,12 +1490,42 @@ def pulito(testo):
 
 # Componenti di ui_shell: le loro voci si contano dove sono chiamati, con il testo vero.
 COMUNI = {"top_actions", "logout_form"}
+
+
+class Componenti:
+    """Il posto dei pulsanti che top_actions e logout_form scrivono per chi le chiama."""
+
+    def __init__(self, progetto, letti):
+        self.progetto, self.modulo, self.pulsante, self.link, self.classe = progetto, None, None, None, None
+        for nodo, _, lettore, _ in letti:
+            funzione = progetto.ambito(nodo)[1]
+            for e in lettore.elementi if funzione and funzione.nome in COMUNI else ():
+                if funzione.nome == "logout_form" and e["tipo"] == "pulsante di invio":
+                    self.pulsante, self.classe = e["posto"], funzione.predefiniti.get("css_class")
+                elif funzione.nome == "top_actions" and e["tipo"] == "link":
+                    self.link = e["posto"]
+
+    def uscita(self, chiamata, classe=()):
+        if self.pulsante is None:
+            return []
+        classe = next(iter(classe), None) or next((k.value for k in chiamata.keywords if k.arg == "css_class"), self.classe)
+        posto = self.pulsante
+        if isinstance(classe, ast.Constant) and isinstance(classe.value, str):
+            posto = {**posto, "classi": classe.value.split(), "intere": True}
+        return self.progetto.posti_di(chiamata, posto)
+
+    def collegamento(self, chiamata):
+        return self.progetto.posti_di(chiamata, self.link)
+
+
 USCITA = {"tipo": "pulsante di invio", "metodo": "POST", "destinazione": "/logout", "csrf": None}
 
 
 def elementi_python(progetto):
     """Voci grezze da tutti i moduli Python e frammenti che il parser non ha letto."""
     voci, irrisolti, progetto.posti = [], [], []
+    # Prima una lettura di tutto il progetto: un pezzo di HTML puo' finire in una pagina scritta in un altro modulo.
+    comuni = Componenti(progetto, [x for m in progetto.moduli.values() for x in frammenti(progetto, m)])
     for m in progetto.moduli.values():
         for nodo, parti, lettore, testo in frammenti(progetto, m):
             _, funzione, _ = progetto.ambito(nodo)
@@ -1184,6 +1545,7 @@ def elementi_python(progetto):
                 e["valori"] = {k: v for i in SEGNO.findall(e["testo"]) for k, v in progetto.testi_noti(parti[int(i)]).items()}
                 e.setdefault("csrf", None)
                 e["sorgente"] = m.testo
+                e["posti"] = [p for x in classi_possibili(e["posto"], e["attributi"].get("class", ""), alternative) for p in progetto.posti_di(nodo, x)]
                 if e["tipo"] == "modulo":
                     campi = {t for c in e["campi"] for t, _ in alternative(c)}
                     e["csrf"] = "csrf_token" in campi or any(progetto.cita_csrf(parti[i]) for i in e["segni"])
@@ -1197,11 +1559,13 @@ def elementi_python(progetto):
                         e["csrf"], e["alternative"] = "csrf_token" in e["campi"], alternative(e["attributi"].get("action", ""))
                     voci += [{**v, "nota": "; ".join(filter(None, [v["nota"], "HTML creato da JavaScript"]))}
                              for v in espandi(e, alternative, m.file, funzione)]
-                codice = SEGNO.sub(lambda s: din(ast.unparse(parti[int(s[1])])), codice)
+                codice = SEGNO.sub(lambda s: din(codice_di(parti[int(s[1])])), codice)
                 voci += chiamate_js(codice, m.file, righe.trova(grezzo), funzione)
             if funzione is None:
                 for v in voci[prime:]:
                     v["costante"] = costante_di(m, nodo)
+            for v in voci[prime:]:
+                v["nodo"] = nodo
         for nodo in ast.walk(m.albero):  # top_actions(("/percorso", "Testo"), ...) e logout_form("Testo")
             chiamata = (getattr(nodo.func, "id", "") or getattr(nodo.func, "attr", "")) if isinstance(nodo, ast.Call) else ""
             _, funzione, _ = progetto.ambito(nodo) if chiamata in COMUNI else (None, None, None)
@@ -1209,17 +1573,28 @@ def elementi_python(progetto):
                 continue
             if chiamata == "logout_form":
                 voci.append({**USCITA, "file": m.file, "riga": nodo.lineno, "funzione": funzione,
-                             "testo": progetto.risolvi(nodo.args[0])[0][0]})
+                             "testo": progetto.risolvi(nodo.args[0])[0][0], "posti": comuni.uscita(nodo, nodo.args[1:2])})
             if chiamata == "top_actions":
                 for a in nodo.args:
                     if isinstance(a, ast.Tuple) and len(a.elts) == 2:
                         for dest, legami in progetto.risolvi(a.elts[0]):
                             come = USCITA if dest == "/logout" else {"tipo": "link", "metodo": "GET", "destinazione": dest, "csrf": None}
                             voci.append({**come, "file": m.file, "riga": a.lineno, "funzione": funzione,
-                                         "testo": progetto.risolvi(a.elts[1], legami)[0][0], "da_azioni": True})
+                                         "testo": progetto.risolvi(a.elts[1], legami)[0][0],
+                                         "posti": comuni.uscita(nodo) if dest == "/logout" else comuni.collegamento(nodo)})
                     else:
                         irrisolti.append({"file": m.file, "riga": a.lineno, "motivo": "top_actions con argomento non letterale"})
     return voci, irrisolti
+
+
+def classi_possibili(posto, scritte, alternative):
+    """Un posto per ogni valore della classe, se il codice li scrive tutti: class="voce{' scelta' if x else ''}"."""
+    if posto["intere"] or not SEGNO.search(scritte):
+        return [posto]
+    valori = {t for t, _ in alternative(scritte)}
+    if len(valori) > 6 or any(DIN.search(t) for t in valori):
+        return [posto]
+    return [{**posto, "classi": t.split(), "intere": True} for t in sorted(valori)]
 
 
 GRUPPI = itertools.count(1)
@@ -1258,14 +1633,18 @@ def espandi(e, alternative, file, funzione):
     contenitore = attributi if tipo == "modulo" else modulo["attributi"] if tipo == "pulsante di invio" and modulo else {}
     script = any(k.startswith("data-") and f"[{k}" in e.get("sorgente", "") for k in contenitore)
     comune["inviato_da_script"] = script
-    comune["posto"] = e.get("posto")
+    comune["posti"] = e.get("posti") or ([e["posto"]] if e.get("posto") else [])
+    comune["modulo_tag"] = modulo.get("gruppo") if modulo and tipo != "modulo" else None
+    # Un pezzo dinamico al posto di un attributo puo' essere un aria-label che non si legge.
+    comune["nome_ignoto"] = any(DIN.search(t) or "aria-label" in t for k in attributi if SEGNO.search(k) or DIN.search(k) for t, _ in alternative(k))
     comune["valori"] = e.get("valori", {})
     comune["solo_titolo"] = not (e["testo"].strip() or attributi.get("aria-label"))  # il browser non lo vede come testo
     if tipo == "modulo" and "method" not in attributi:
         motivo = "method assente: inviato da uno script, in GET se lo script non parte" if script else "method assente: invia in GET"
         comune["nota"] = "; ".join(filter(None, [comune["nota"], motivo]))
     if destinazioni is None:
-        return [{**comune, "metodo": "", "destinazione": None, "testo": alternative(etichetta)[0][0]}]
+        testi = list(dict.fromkeys(t for t, _ in alternative(etichetta)))  # "Salva bozza" e "Pubblica" sono due pulsanti anche qui
+        return [{**comune, "metodo": "", "destinazione": None, "testo": x} for x in (testi if len(testi) <= TESTI_MASSIMI else testi[:1])]
     esito, viste = [], set()
     casi = []
     for d, legami in destinazioni:
@@ -1404,10 +1783,16 @@ def impronta(prefisso, usati, *parti):
     return base if usati[base] == 1 else f"{base}-{usati[base]}"
 
 
+def risponde_prima(prima, dopo):
+    """Una rotta gia' registrata prende tutti gli indirizzi di quella dopo: /invito/{tipo}/{codice} prende anche /invito/studio/{codice}."""
+    a, b = prima.split("/"), dopo.split("/")
+    return len(a) == len(b) and all(x == y or x == "{}" and y and ":" not in y for x, y in zip(a, b))
+
+
 def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), sha="") -> dict:
     permessi = leggi_permessi(radice / "tests" / "tenant_permissions.tsv")
     per_file = {m.file: m for m in progetto.moduli.values()}
-    gestori, usati, viste = defaultdict(set), Counter(), {}
+    gestori, coperti, usati, viste = defaultdict(set), {}, Counter(), {}
     for r in rotte:
         try:
             r["file"] = Path(r["file"]).resolve().relative_to(radice.resolve()).as_posix() if r["file"] else ""
@@ -1417,10 +1802,14 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         r["codice"] = m.funzioni.get(r["funzione"]) if m else None
         if r["codice"]:
             r["riga"] = r["codice"].nodo.lineno
+        forma = (r["metodo"], re.sub(r"\{\w+\}", "{}", r["schema"]))
+        r["coperta_da"] = viste.get(forma) or next((dove for (metodo, prima), dove in viste.items() if metodo == r["metodo"] and risponde_prima(prima, r["schema"])), "")
+        if r["codice"] and not r["coperta_da"]:
             gestori[r["codice"]].add(r["percorso"])
-        forma = (r["metodo"], re.sub(r"\{[^}]*\}", "{}", r["percorso"]))
-        r["coperta_da"] = viste.get(forma, "")
-        viste.setdefault(forma, f"{r['file']}:{r['riga']} {r['funzione']}")
+        elif r["codice"]:
+            coperti[r["codice"]] = f"la rotta {r['metodo']} {r['percorso']} non risponde mai: prima risponde {r['coperta_da']}"
+        if not r["condizione"]:
+            viste.setdefault(forma, f"{r['file']}:{r['riga']} {r['funzione']}")
         ruoli = permessi.get((r["metodo"], r["percorso"]))
         dal_codice, fonte = ruoli_dal_codice(progetto, r["codice"], r["percorso"])
         r["ruoli"], r["fonte_ruoli"] = (ruoli, "tests/tenant_permissions.tsv") if ruoli else (dal_codice, fonte)
@@ -1443,9 +1832,9 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
 
     voci, irrisolti = elementi_python(progetto)
     voci += elementi_file(radice)
-    azioni = next((v["posto"] for v in voci if v["funzione"] and v["funzione"].nome == "top_actions" and v.get("posto")), None)
     usi = usi_costanti(progetto)
     collegate, elementi, vive = defaultdict(int), [], raggiungibili(progetto, gestori)
+    larghe, senza_uso = pagine_per_interfaccia(progetto, gestori), {}
     # Lo stesso elemento con una destinazione valida e una no dipende da una condizione.
     validi = set()
     for v in voci:
@@ -1458,6 +1847,11 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         if funzione and funzione.nome in COMUNI and v["tipo"] != "modulo":
             continue  # gia' espanso nei punti di chiamata
         dove = sorted(pagine.get(funzione, ())) if funzione else sorted({p for f in usi.get(v.pop("costante", None), ()) for p in pagine.get(f, ())})
+        vuoto = parametro_vuoto(progetto, v["nodo"]) if funzione and v.get("nodo") else None
+        chi = progetto.con_parametro_vuoto(*vuoto) if vuoto else None
+        if chi is not None:  # le pagine che riempiono sempre quel parametro non mostrano mai questa voce
+            dove = sorted({p for f in chi for p in pagine.get(f, ())})
+        possibili = sorted(larghe.get(funzione, set()) - set(dove)) if funzione and chi is None else []
         if v["file"].startswith("static/") and v["file"].endswith(".html"):
             dove = ["/" + v["file"]]
         stato, rotta = classifica(v, instradatore, radice, dove)
@@ -1468,15 +1862,18 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             vivo = "no: template mai caricato dal codice"
         elif funzione and funzione not in vive:
             vivo = "no: funzione non raggiunta da alcuna rotta"
+            senza_uso[funzione] = senza_uso.get(funzione) or "; ".join(filter(None, [coperti.get(funzione), perche_non_in_uso(progetto, funzione)]))
         if rotta and vivo == "si":
             collegate[rotta["id"]] += 1
         if v["file"].startswith("static/scopri/") or v["file"].startswith("static/") and dove:
             ruoli, fonte = list(RUOLI), "file statico pubblico"
+        elif v["file"] == PAGINE_DI_ERRORE:
+            ruoli, fonte = list(RUOLI), "pagina di errore: la vede chiunque"
         else:
-            noti = [x for p in dove for x in ruoli_pagina[p]]
+            noti = [x for p in dove or possibili for x in ruoli_pagina[p]]
             certi = bool(noti) and all(noti)
             ruoli = ruoli_ordinati({r for x in noti for r in x}) if certi else None
-            fonte = "unione dei ruoli delle pagine che lo contengono" if certi else "pagina o ruoli non ricavabili"
+            fonte = "unione dei ruoli delle pagine che lo contengono" if certi and dove else "unione dei ruoli delle pagine che possono contenerlo" if certi else "pagina o ruoli non ricavabili"
         visibile = v.get("nome_accessibile") or v["testo"]
         tag = v["gruppo"][0] if isinstance(v.get("gruppo"), tuple) else v.get("gruppo")
         elementi.append({
@@ -1484,17 +1881,18 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             "tipo": v["tipo"], "file": v["file"], "riga": v["riga"], "funzione": funzione.nome if funzione else "",
             "_testo": v["testo"], "_nome": v.get("nome_accessibile", ""), "_valori": v.get("valori", {}),
             "_muto": v.get("solo_titolo", False), "_destinazione": v["destinazione"], "_tag": tag,
-            "_posti": [posto_scritto(p) for p in [v.get("posto") or (azioni if v.get("da_azioni") else None)] if p],
+"_posti": [posto_scritto(p) for p in v.get("posti") or []], "_modulo": v.get("modulo_tag"), "_nome_ignoto": v.get("nome_ignoto", False),
+            "_possibili": possibili,
             "_scritte": progetto.scritte(funzione, visibile) if funzione and not re.search(r"[^\W\d_]", DIN.sub("", visibile)) else None,
             "testo_dinamico": bool(DIN.search(v.get("nome_accessibile") or v["testo"])), "doppioni": [],
-            "_pagine": dove, "pagine": dove[:12], "numero_pagine": len(dove), "testo": pulito(v["testo"]), "metodo": v["metodo"],
+            "_pagine": dove, "pagine": (dove or possibili)[:12], "numero_pagine": len(dove or possibili), "testo": pulito(v["testo"]), "metodo": v["metodo"],
             "destinazione": None if v["destinazione"] is None else mostra(v["destinazione"]),
             "dinamica": bool(v["destinazione"] and DIN.search(v["destinazione"])),
             "stato_destinazione": stato, "rotta": f"{rotta['metodo']} {rotta['percorso']}" if rotta else "",
             "rotta_id": rotta["id"] if rotta else "", "ruoli": ruoli or SCONOSCIUTO, "fonte_ruoli": fonte,
             "ruoli_destinazione": (rotta["ruoli"] or SCONOSCIUTO) if rotta else SCONOSCIUTO,
             "csrf_nel_modulo": v["csrf"], "csrf_server": rotta["csrf_server"] if rotta else "",
-            "in_uso": vivo, "nota": v["nota"], "inviato_da_script": v.get("inviato_da_script", False), "esito": ESITO, "sha_provato": "", "prova": "",
+            "in_uso": vivo, "prova_non_uso": senza_uso.get(funzione, "") if vivo != "si" else "", "nota": v["nota"], "inviato_da_script": v.get("inviato_da_script", False), "esito": ESITO, "sha_provato": "", "prova": "",
             "test_esistente": sorted(provate.get((rotta["metodo"], rotta["percorso"]), ())) if rotta else [],
             "esiti_per_ruolo": {}, "esito_altro_sha": "",
         })
@@ -1544,7 +1942,8 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         **{f"elementi_{k}": n for k, n in sorted(Counter(e["tipo"] for e in elementi).items())},
         **{k: len(v) for k, v in controlli.items()},
     }
-    return {"sha_codice": sha, "_chiusi": sorted(contenitori_chiusi(progetto, radice)), "conteggi": conteggi, "controlli": controlli, "rotte": fuori, "elementi": elementi,
+    chiusi, unici = contenitori_chiusi(progetto, radice)
+    return {"sha_codice": sha, "_chiusi": sorted(chiusi), "_unici": sorted(unici), "conteggi": conteggi, "controlli": controlli, "rotte": fuori, "elementi": elementi,
             "frammenti_non_letti": irrisolti, "avvisi": list(avvisi)}
 
 
@@ -1619,13 +2018,24 @@ class Prove:
                 if isinstance(nodo, ast.Assign) and isinstance(nodo.targets[0], ast.Name):
                     self.costanti[nodo.targets[0].id].append(nodo.value)
         # Il codice letto non cambia: ogni analisi si fa una volta sola, anche con migliaia di controlli.
-        self._controlli, self._clic, self._preme, self._servite = {}, {}, {}, {}
+        self._controlli, self._clic, self._preme, self._servite, self._nodi, self._effetto = {}, {}, {}, {}, {}, {}
+
+    def nodi(self, nodo):
+        if id(nodo) not in self._nodi:
+            self._nodi[id(nodo)] = list(ast.walk(nodo))
+        return self._nodi[id(nodo)]
+
+    def con_effetto(self, blocco):
+        """Dopo l'ultimo clic del blocco c'e' un controllo dell'effetto?"""
+        if id(blocco) not in self._effetto:
+            self._effetto[id(blocco)] = self.controlla(blocco.body, self.ultimo_clic(blocco.body))
+        return self._effetto[id(blocco)]
 
     def _controlli_di(self, nome):
         """Tutti i with nav.controllo(...) delle prove con questo nome, con i primi tre argomenti."""
         if nome not in self._controlli:
             self._controlli[nome] = [
-                (w, i.context_expr.args[:3]) for f in self.funzioni[nome] for w in ast.walk(f) if isinstance(w, ast.With) for i in w.items
+                (w, i.context_expr.args[:3]) for f in self.funzioni[nome] for w in self.nodi(f) if isinstance(w, ast.With) for i in w.items
                 if isinstance(i.context_expr, ast.Call) and getattr(i.context_expr.func, "attr", "") == "controllo"
                 and len(i.context_expr.args) >= 3]
         return self._controlli[nome]
@@ -1635,8 +2045,8 @@ class Prove:
         if isinstance(nodo, ast.Constant):
             return nodo.value == testo
         if isinstance(nodo, ast.JoinedStr):
-            regola = "".join(re.escape(v.value) if isinstance(v, ast.Constant) else ".+" for v in nodo.values)
-            return re.fullmatch(regola, testo, re.S) is not None
+            forma = "".join(re.escape(v.value) if isinstance(v, ast.Constant) else ".+" for v in nodo.values)
+            return regola(forma, re.S).fullmatch(testo) is not None
         return isinstance(nodo, (ast.Name, ast.Attribute, ast.Subscript, ast.IfExp, ast.BinOp, ast.Call))  # valore di un ciclo
 
     def blocchi(self, riga):
@@ -1673,10 +2083,10 @@ class Prove:
         return self._servite[id(blocco)]
 
     def _serve(self, funzione, blocco):
-        nomi = {x.id for x in ast.walk(blocco) if isinstance(x, ast.Name)}
-        tolte = {ast.unparse(x.args[0]) for x in ast.walk(funzione) if isinstance(x, ast.Call) and getattr(x.func, "attr", "") == "unroute"
+        nomi = {x.id for x in self.nodi(blocco) if isinstance(x, ast.Name)}
+        tolte = {codice_di(x.args[0]) for x in self.nodi(funzione) if isinstance(x, ast.Call) and getattr(x.func, "attr", "") == "unroute"
                  and x.args and x.lineno < blocco.lineno}  # da qui risponde di nuovo l'app
-        for x in ast.walk(funzione):
+        for x in self.nodi(funzione):
             if isinstance(x, ast.Call) and getattr(x.func, "attr", "") == "set_content":
                 radice = x.func.value
                 while isinstance(radice, ast.Attribute):
@@ -1690,13 +2100,13 @@ class Prove:
                 continue
             viste.add(id(f))
             coda += [g for a in f.args.args for g in self.funzioni.get(a.arg, [])]  # le fixture chieste per nome
-            for x in ast.walk(f):
+            for x in self.nodi(f):
                 if not isinstance(x, ast.Call):
                     continue
                 coda += self.chiamate(x)
                 if f is funzione and x.lineno > blocco.end_lineno:
                     continue
-                if getattr(x.func, "attr", "") == "route" and len(x.args) == 2 and ast.unparse(x.args[0]) not in tolte \
+                if getattr(x.func, "attr", "") == "route" and len(x.args) == 2 and codice_di(x.args[0]) not in tolte \
                         and self._risponde(x.args[1]) and not self._esterno(x.args[0]):
                     return True
         return False
@@ -1731,7 +2141,7 @@ class Prove:
 
         def cerca(f, giri):
             return any(isinstance(x, ast.Call) and (getattr(x.func, "attr", "") in ("click", "tap", "press")
-                       or giri < 3 and any(preme(g, giri + 1) for g in self.chiamate(x))) for x in ast.walk(f))
+                       or giri < 3 and any(preme(g, giri + 1) for g in self.chiamate(x))) for x in self.nodi(f))
 
         righe = [x.lineno for i in corpo for x in ast.walk(i) if isinstance(x, ast.Call)
                  and (getattr(x.func, "attr", "") in ("click", "tap", "press") or any(map(preme, self.chiamate(x))))]
@@ -1759,7 +2169,7 @@ class Prove:
                 esito += [(b, x.lineno) for b, _ in self.premuti(f.body, giri + 1)]
                 nomi = [a.arg for a in f.args.args]
                 nomi = nomi[1:] if nomi[:1] == ["self"] else nomi
-                cliccati = {c.func.value.id for c in ast.walk(f) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+                cliccati = {c.func.value.id for c in self.nodi(f) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
                             and c.func.attr == "click" and isinstance(c.func.value, ast.Name)}
                 esito += [(self.bersaglio(a), x.lineno) for n, a in zip(nomi, x.args) if n in cliccati]
         return sorted(((b, n) for b, n in esito if b), key=lambda x: x[1])
@@ -1772,7 +2182,7 @@ class Prove:
                 continue
             if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "expect":
                 return True
-            if isinstance(x, ast.Assert) and not re.fullmatch(r"\(?.*\.(status|ok)( == 200)?\)?", ast.unparse(x.test)):
+            if isinstance(x, ast.Assert) and not re.fullmatch(r"\(?.*\.(status|ok)( == 200)?\)?", codice_di(x.test)):
                 return True
         return False
 
@@ -1791,16 +2201,30 @@ def stessa_pagina(segnata, percorso):
 class Sito:
     """Cio' che serve per abbinare le righe di un file di risultati: voci, rotte e registro dell'app."""
 
-    def __init__(self, dati, richieste, errori=None):
+    def __init__(self, dati, richieste, errori=None, memoria=None):
+        self.testi = {} if memoria is None else memoria  # (voce, testo premuto) -> confronto
         self.elementi = [e for e in dati["elementi"] if e["in_uso"] == "si"]
         rotte = [r for r in dati["rotte"] if r["metodo"] != "MOUNT" and not r["coperta_da"]]
         self.percorsi = [(r["metodo"], r["percorso"], compila(r["schema"], None)) for r in rotte]
         self.pagine = {r["percorso"]: r for r in rotte if r["metodo"] == "GET"}
-        self.chieste = {next(((m, p) for m, p, regola in self.percorsi if m == metodo and regola.match(via)), None) for metodo, via in richieste}
+        self.chieste = {next(((m, p) for m, p, r in self.percorsi if m == metodo and r.match(via)), None) for metodo, via in richieste}
         self.registro = {(metodo, mascherato(via)) for metodo, via in richieste}
-        self.chiusi = set(dati.get("_chiusi", ()))
+        self.chiusi, self.unici = set(dati.get("_chiusi", ())), set(dati.get("_unici", ()))
         self.errori = errori  # None se il registro manca: allora ogni pagina puo' aver mostrato un errore
-        self._viste, self._simili = {}, {}
+        self._viste, self._simili, self._presenti = {}, {}, {}
+
+    def testo(self, voce, pulsante):
+        chiave = voce["id"], pulsante
+        if chiave not in self.testi:
+            self.testi[chiave] = confronta_testo(voce, pulsante)
+        return self.testi[chiave]
+
+    def presenti(self, vista):
+        """Le voci che possono esserci in quella pagina."""
+        if vista not in self._presenti:
+            pagina = self.pagina(vista)
+            self._presenti[vista] = [e for e in self.elementi if self.puo_esserci(e, vista, pagina)]
+        return self._presenti[vista]
 
     def rotte_viste(self, via, metodo=None):
         """Percorsi registrati che rispondono a quello visto dal browser, con qualunque metodo se non e' detto."""
@@ -1818,28 +2242,40 @@ class Sito:
     def simili(self, vista, pulsante):
         """[(voce, CERTO o POSSIBILE)]: le voci che possono essere quel pulsante in quella pagina."""
         if (vista, pulsante) not in self._simili:
-            pagina = self.pagina(vista)
-            self._simili[vista, pulsante] = [
-                (e, t) for e in self.elementi if e["tipo"] not in ("modulo", "chiamata JavaScript") and self.puo_esserci(e, vista, pagina)
-                and (t := confronta_testo(e, pulsante))]
+            self._simili[vista, pulsante] = [(e, t) for e in self.presenti(vista) if e["tipo"] not in ("modulo", "chiamata JavaScript") and (t := self.testo(e, pulsante))]
         return self._simili[vista, pulsante]
 
+    def tutte(self, vista, pulsante):
+        """Come simili(), piu' le voci con un testo che il codice non contiene (il titolo di una scheda, un nome)."""
+        return [(e, t) for e in self.presenti(vista) if e["tipo"] not in ("modulo", "chiamata JavaScript")
+                and (t := self.testo(e, pulsante) or testo_ignoto(e, pulsante))]
+
+    def ruoli_pagina(self, pagina):
+        """(ruoli della pagina, ruoli che il codice ammette in piu'): il TSV prova la risorsa di un altro, il codice accetta anche chi ha la propria."""
+        rotta = self.pagine.get(pagina, {})
+        return rotta.get("ruoli", SCONOSCIUTO), rotta.get("ruoli_in_piu_nel_codice", [])
+
     def puo_esserci(self, voce, vista, pagina):
-        """Una voce senza pagina nota puo' comparire ovunque, salvo dove si puo' escludere."""
+        """Una voce senza pagina nota puo' comparire ovunque, salvo dove si puo' escludere.
+
+        Una con pagine note puo' comparire anche dove arriva una chiamata per interfaccia: li' non si puo' escludere.
+        """
         if voce["_pagine"]:
-            return pagina in voce["_pagine"]
+            return pagina in voce["_pagine"] or pagina in voce.get("_possibili", ())
         if vista.startswith("/static/"):
             return False
         if voce["file"] == PAGINE_DI_ERRORE:
-            return self.errori is None or ("GET", vista) in self.errori
+            # Un indirizzo che accetta solo invii si vede nella barra soltanto quando la risposta e' un errore.
+            metodi = {"GET"} if pagina in self.pagine else {"GET", "POST"}
+            return self.errori is None or any((m, vista) in self.errori for m in metodi)
         # Quella di un sottopacchetto (i moduli) compare solo nelle pagine servite da quel sottopacchetto.
         casa, rotta = voce["file"].split("/")[:-1][:2], self.pagine.get(pagina)
         return len(casa) < 2 or rotta is None or casa == rotta["file"].split("/")[:-1][:2]
 
 
-def abbina(dati, risultati, prove, richieste, giro, errori=None):
+def abbina(dati, risultati, prove, richieste, giro, errori=None, memoria=None):
     """(esiti per ID, non abbinati). Ogni dubbio lascia la voce "da provare"."""
-    sha, sito = risultati["commit"], Sito(dati, richieste, errori)
+    sha, sito = risultati["commit"], Sito(dati, richieste, errori, memoria)
     esiti, scarti = {}, []
     for riga in risultati["controlli"]:
         try:
@@ -1848,13 +2284,16 @@ def abbina(dati, risultati, prove, richieste, giro, errori=None):
         except LookupError as motivo:
             scarti.append({k: riga[k] for k in ("pagina", "elemento", "ruolo", "vista", "prova", "atteso", "esito")} | {"motivo": str(motivo), "sha": sha})
             continue
-        r = esiti.setdefault(voce["id"], {"pagina": riga["pagina"], "elemento": voce["testo"], "file": voce["file"],
-                                          "destinazione": f"{voce['metodo']} {voce['destinazione']}", "ruoli": {}})
-        r = r["ruoli"].setdefault(riga["ruolo"], {}).setdefault(sha, {"esito": "provato", "sha": sha, "giro": giro, "controlli": []})
-        if riga["esito"] != "riuscita":
-            r["esito"] = "fallito"
-        r["controlli"].append({"prova": riga["prova"], "vista": riga["vista"], "atteso": riga["atteso"], "esito": riga["esito"], "pulsante": pulsante,
-                               "ottenuto": " ".join(riga["ottenuto"].split())[:300]})
+        # Premere il pulsante e' anche l'unico modo di provare il modulo che lo contiene.
+        modulo = modulo_inviato(riga, sito, voce) if riga.get("premuti") else None
+        for v in filter(None, (voce, modulo)):
+            r = esiti.setdefault(v["id"], {"pagina": riga["pagina"], "elemento": v["testo"], "file": v["file"],
+                                           "destinazione": f"{v['metodo']} {v['destinazione']}", "ruoli": {}})
+            r = r["ruoli"].setdefault(riga["ruolo"], {}).setdefault(sha, {"esito": "provato", "sha": sha, "giro": giro, "controlli": []})
+            if riga["esito"] != "riuscita":
+                r["esito"] = "fallito"
+            r["controlli"].append({"prova": riga["prova"], "vista": riga["vista"], "atteso": riga["atteso"], "esito": riga["esito"], "pulsante": pulsante,
+                                   "ottenuto": " ".join(riga["ottenuto"].split())[:300]})
     return esiti, scarti
 
 
@@ -1863,10 +2302,12 @@ def compatta(testo):
     return re.sub(r"\s+", "", testo)
 
 
-CERTO, POSSIBILE, NO = "certo", "possibile", ""
+CERTO, POSSIBILE, IGNOTO, ILLEGGIBILE, NO = "certo", "possibile", "ignoto", "illeggibile", ""
 VARIABILE = "\ue010\ue011"
+DIN_INTERO = re.compile("\ue010[^\ue011]*\ue011")
 
 
+@functools.lru_cache(maxsize=None)
 def _o_maiuscolo(testo):
     """Regola che accetta anche le lettere rese maiuscole dal foglio di stile, mai il contrario."""
     return "".join(f"[{c}{c.upper()}]" if c.islower() and len(c.upper()) == 1 else re.escape(c) for c in testo)
@@ -1881,12 +2322,12 @@ def confronta_testo(voce, premuto):
     parti = re.split("(\ue010[^\ue011]*\ue011)", atteso)
     ignote = [p for p in parti[1::2] if p not in noti]
     if not ignote:
-        regola = "".join("(?:" + "|".join(_o_maiuscolo(compatta(v)) for v in noti[p]) + ")" if i % 2 else _o_maiuscolo(p) for i, p in enumerate(parti))
-        return CERTO if re.fullmatch(regola, premuto) else NO
+        forma = "".join("(?:" + "|".join(_o_maiuscolo(compatta(v)) for v in noti[p]) + ")" if i % 2 else _o_maiuscolo(p) for i, p in enumerate(parti))
+        return CERTO if regola(forma).fullmatch(premuto) else NO
     fissi = re.split("\ue010[^\ue011]*\ue011", atteso)
-    if len(re.findall(r"[^\W\d_]", "".join(fissi))) >= 4 and re.fullmatch(".+".join(map(_o_maiuscolo, fissi)), premuto):
+    if len(re.findall(r"[^\W\d_]", "".join(fissi))) >= 4 and regola(".+".join(map(_o_maiuscolo, fissi))).fullmatch(premuto):
         return CERTO
-    if not re.fullmatch(".*".join(map(_o_maiuscolo, fissi)), premuto):
+    if not regola(".*".join(map(_o_maiuscolo, fissi))).fullmatch(premuto):
         return NO
     scritte = voce.get("_scritte")
     if scritte is None or not premuto:
@@ -1902,6 +2343,22 @@ def confronta_testo(voce, premuto):
         return s == visto if uno_solo else len(s) >= 3 and s in visto
 
     return POSSIBILE if any(map(compare, scritte)) else NO
+
+
+def testo_ignoto(voce, premuto):
+    """IGNOTO se le parti fisse non escludono il testo visto, ma il codice non dice da dove arriva il resto.
+
+    ILLEGGIBILE se il pulsante puo' avere un aria-label scritto altrove: potrebbe essere lui, ma non lo si puo' mai dire.
+    """
+    if voce.get("_muto"):
+        return NO
+    atteso, visto = compatta(voce["_nome"] or voce["_testo"]), compatta(premuto)
+    fissi, noti = DIN_INTERO.split(atteso), {compatta(k) for k in voce.get("_valori", {})}
+    # Se i valori sono scritti nel codice e nessuno e' quello visto, non e' lui.
+    libero = len(fissi) > 1 and visto and not all(p in noti for p in DIN_INTERO.findall(atteso))
+    if libero and regola(".*".join(map(_o_maiuscolo, fissi))).fullmatch(visto):
+        return IGNOTO
+    return ILLEGGIBILE if voce.get("_nome_ignoto") and not voce["_nome"] else NO
 
 
 def testo_corrisponde(voce, premuto):
@@ -1926,15 +2383,15 @@ def _segue(modello, visto, libero=".*"):
     """Il percorso visto puo' nascere da questo modello? Un tratto scritto nel codice deve coincidere."""
     regole, prima = [], ""
     for tratto in modello.split("/"):
-        regola = libero.join(map(re.escape, tratto.split(VARIABILE)))
+        forma = libero.join(map(re.escape, tratto.split(VARIABILE)))
         fisso = VARIABILE not in tratto
         if fisso and prima != VARIABILE:
-            regola = re.escape(mascherato(f"{prima}/{tratto}").split("/")[-1])
+            forma = re.escape(mascherato(f"{prima}/{tratto}").split("/")[-1])
         elif tratto and tratto != VARIABILE:
-            regola = f"(?:…|{regola})"
-        regole.append(regola)
+            forma = f"(?:…|{forma})"
+        regole.append(forma)
         prima = tratto if fisso else VARIABILE
-    return re.fullmatch("/".join(regole), visto) is not None
+    return regola("/".join(regole)).fullmatch(visto) is not None
 
 
 def _dopo_il_percorso(scritta, clic):
@@ -1980,7 +2437,7 @@ def confronta_destinazione(voce, riga, clic, viste):
     if scritta is None:
         if stato == "nessuna destinazione":
             return NO if metodo else CERTO
-        return POSSIBILE if metodo else NO  # modulo aperto altrove: non si sa dove invia
+        return POSSIBILE  # modulo aperto altrove: non si sa dove invia, o se c'e' davvero un modulo
     if not metodo or voce["metodo"] != metodo or not _dopo_il_percorso(scritta, clic):
         return NO
     if scritta.strip().startswith("#"):
@@ -2027,10 +2484,86 @@ def confronta_posto(voce, clic, chiusi):
             return NO
         if nomi & chiusi - {x for n in posto["sopra"] for x in (*n["classi"], n["id"])}:
             return NO  # sta in un contenitore il cui contenuto e' scritto tutto altrove
-        return CERTO if posto["intere"] and posto["id"] == qui["id"] and set(posto["classi"]) == set(qui["classi"]) else POSSIBILE
+        return CERTO if posto["intere"] and (posto["id"] or "") == qui["id"] and set(posto["classi"]) == set(qui["classi"]) else POSSIBILE
 
     esiti = {confronta(p) for p in voce["_posti"]}
     return CERTO if CERTO in esiti else POSSIBILE if POSSIBILE in esiti else NO
+
+
+def posto_unico(voce, clic, unici):
+    """L'elemento premuto ha un id o una classe che nel codice e' scritta una volta sola, proprio in questa voce."""
+    if not clic.get("posizione"):
+        return False
+    qui = clic["posizione"][-1]
+    propri = {qui["id"], *qui["classi"]} & unici
+    return bool(propri) and all(p["tag"] == qui["tag"] and propri & {p["id"], *p["classi"]} for p in voce["_posti"]) and bool(voce["_posti"])
+
+
+def riconosciuta(simili, riga, clic, viste, sito):
+    """La sola voce della pagina che puo' stare dove il browser ha visto il clic, quando testo o destinazione non sono scritti nel codice.
+
+    Le altre voci devono essere tutte escluse (testo, destinazione o posto diversi) e questa deve corrispondere
+    esattamente nel posto: stesso tag, stesse classi, stessi contenitori. Non basta mai il posto da solo: servono anche
+    un testo che il codice contiene, o la destinazione certa, o una classe che esiste in un punto solo.
+    """
+    candidate = [(e, t, d) for e, t in simili if (d := confronta_destinazione(e, riga, clic, viste)) and confronta_posto(e, clic, set())]
+    if len(candidate) > 1:
+        candidate = [c for c in candidate if confronta_posto(c[0], clic, sito.chiusi)] or candidate
+    if len(candidate) > 1 and candidate[0][0]["_tag"] and len({e["_tag"] for e, *_ in candidate}) == 1:
+        candidate = _variante(candidate, clic)
+    if len(candidate) != 1:
+        return None
+    voce, testo, destinazione = candidate[0]
+    if testo == ILLEGGIBILE:
+        return None
+    if posto_unico(voce, clic, sito.unici):
+        return voce
+    if confronta_posto(voce, clic, set()) != CERTO:
+        return None
+    if testo == CERTO:  # manca solo la destinazione, che il browser ha visto e l'app ha ricevuto
+        return voce
+    contenitori = any(n["id"] or n["classi"] for p in voce["_posti"] for n in p["sopra"])
+    return voce if contenitori and (destinazione == CERTO or testo == POSSIBILE) else None
+
+
+def modulo_inviato(riga, sito, voce):
+    """Il modulo inviato dal clic: la voce "modulo" con quella destinazione, in quel posto, in quella pagina. Nel dubbio nessuna."""
+    clic = _clic_della_prova(riga)
+    metodo, _, via = clic["destinazione"].partition(" ")
+    posizione = clic.get("posizione") or []
+    dove = max((i for i, n in enumerate(posizione[:-1]) if n["tag"] == "form"), default=None)
+    if not metodo or dove is None or voce["tipo"] == "link" or not via.startswith("/"):
+        return None
+    pagina, viste = sito.pagina(clic["pagina"]), {(metodo, p) for p in sito.rotte_viste(via, metodo)}
+    # In un modulo GET il browser aggiunge i campi alla query: conta solo il percorso.
+    qui = {**{k: v for k, v in clic.items() if k not in ("dominio", "query", "ancora")}, "posizione": posizione[:dove + 1]}
+    candidate = [(e, CERTO, d) for e in sito.presenti(clic["pagina"]) if e["tipo"] == "modulo"
+                 and (d := confronta_destinazione(e, riga, qui, viste)) and confronta_posto(e, qui, set())]
+    if voce["_modulo"]:  # il codice dice in quale modulo sta il pulsante
+        candidate = [c for c in candidate if c[0]["_tag"] == voce["_modulo"]]
+    if len(candidate) > 1 and candidate[0][0]["_tag"] and len({e["_tag"] for e, *_ in candidate}) == 1:
+        candidate = _variante(candidate, qui)
+    if len(candidate) != 1 or candidate[0][2] != CERTO:
+        return None
+    modulo = candidate[0][0]
+    if not voce["_modulo"] and confronta_posto(modulo, qui, set()) != CERTO:
+        return None
+    if not (viste & sito.chieste) or not nella_pagina(modulo, riga, clic, pagina):
+        return None
+    try:
+        return _voce_unica(riga, [modulo], sito.ruoli_pagina(pagina), pagina in modulo["_pagine"])
+    except LookupError:
+        return None
+
+
+def nella_pagina(voce, riga, clic, pagina):
+    """Il codice dice che la voce sta in questa pagina, o la risposta dell'app dimostra che e' la pagina di errore."""
+    if pagina in voce["_pagine"]:
+        return True
+    if voce["file"] == PAGINE_DI_ERRORE:
+        stati = [r["stato"] for r in riga.get("risposte", ()) if r["richiesta"].partition(" ")[2] == clic["pagina"]]
+        return bool(stati) and all(s >= 400 for s in stati)
+    return pagina in voce.get("_possibili", ())
 
 
 def _per_posto(candidate, clic, chiusi):
@@ -2091,11 +2624,11 @@ def percorsi_osservati(osservato, percorsi):
         parti, certo = percorso.split("/"), True
         if len(parti) != len(tratti):
             continue
-        for visto, parte in zip(tratti, parti):
+        for prima, visto, parte in zip(["", *tratti], tratti, parti):
             if "{" in parte:
-                if not re.fullmatch(".+".join(map(re.escape, re.split(r"\{[^}]*\}", parte))), visto):
+                if not regola(".+".join(map(re.escape, re.split(r"\{[^}]*\}", parte)))).fullmatch(visto):
                     break
-            elif visto == "…" and re.fullmatch(r"[\w-]{24,}", parte):
+            elif visto == "…" and mascherato(f"{prima}/{parte}").split("/")[-1] == "…":
                 certo = False
             elif visto != parte:
                 break
@@ -2138,13 +2671,47 @@ def _voce_osservata(riga, sito, prove):
         raise LookupError("controllo non ritrovato nel codice della prova")
     if any(map(prove.servita_dalla_prova, blocchi)):
         raise LookupError("pagina o risposta servita dalla prova, non dall'app")
-    if not all(prove.controlla(b.body, prove.ultimo_clic(b.body)) for b in blocchi):
+    if not all(map(prove.con_effetto, blocchi)):
         raise LookupError("premuto ma senza un controllo dell'effetto")
-    pagina, simili = sito.pagina(clic["pagina"]), sito.simili(clic["pagina"], clic["pulsante"])
-    if not any(t == CERTO for _, t in simili):
-        raise LookupError("nessuna voce in uso con questa pagina e questo testo")
+    pagina = sito.pagina(clic["pagina"])
     metodo, _, via = clic["destinazione"].partition(" ")
     viste = {(metodo, p) for p in sito.rotte_viste(via, metodo)} if via.startswith("/") else set()
+    dal_posto = False
+    try:
+        voce, viste = _voce_certa(riga, clic, sito, viste)
+    except LookupError:
+        voce = riconosciuta(sito.tutte(clic["pagina"], clic["pulsante"]), riga, clic, viste, sito)
+        if voce is None:
+            raise
+        dal_posto = True
+        if clic != riga["premuti"][-1]:
+            raise LookupError("il controllo riguarda un clic successivo") from None
+        if voce["rotta"] and tuple(voce["rotta"].split(" ", 1)) in viste:
+            viste = {tuple(voce["rotta"].split(" ", 1))}
+    interna = dal_posto and "dominio" in clic and not clic["dominio"] and via.startswith("/")
+    if metodo and (voce["rotta"] or voce["stato_destinazione"] == "metodo errato" or viste and interna):
+        if not viste & sito.chieste:
+            raise LookupError("destinazione mai chiesta nel registro dell'app")
+    elif metodo:
+        if clic != riga["premuti"][-1]:
+            raise LookupError("il controllo riguarda un clic successivo")
+        # Il registro non mostra ancore e siti esterni: li' basta la pagina di partenza.
+        fuori = voce["stato_destinazione"] in ("ancora nella pagina", "esterna") or not interna and DIN.fullmatch((voce["_destinazione"] or "").strip())
+        if ("GET", clic["pagina"]) not in sito.registro or not fuori and (metodo, via) not in sito.registro:
+            raise LookupError("destinazione mai chiesta nel registro dell'app")
+    if not nella_pagina(voce, riga, clic, pagina) and (voce["_pagine"] or not via.startswith(clic["pagina"] + "/")):
+        raise LookupError("pagina della voce non ricavabile dal codice")
+    voce = _voce_unica(riga, [voce], sito.ruoli_pagina(pagina), pagina in voce["_pagine"] or voce["file"] == PAGINE_DI_ERRORE)
+    _azione_riuscita(riga, voce, clic, viste if voce["rotta"] or voce["inviato_da_script"] or voce["_destinazione"] is None else ())
+    return voce
+
+
+def _voce_certa(riga, clic, sito, viste):
+    """(voce, rotte viste): l'unica voce con testo e destinazione certi."""
+    simili = sito.simili(clic["pagina"], clic["pulsante"])
+    metodo, _, via = clic["destinazione"].partition(" ")
+    if not any(t == CERTO for _, t in simili):
+        raise LookupError("nessuna voce in uso con questa pagina e questo testo")
     candidate = [(e, t, d) for e, t in simili if (d := confronta_destinazione(e, riga, clic, viste))]
     if metodo and not viste and not any(d == CERTO for *_, d in candidate):
         # modulo senza method: il browser vede GET, lo script invia col metodo della rotta
@@ -2161,47 +2728,45 @@ def _voce_osservata(riga, sito, prove):
         candidate = [c for c in candidate if c[0]["destinazione"] == riga["destinazione"]] or candidate
     candidate = _per_posto(candidate, clic, sito.chiusi)
     if candidate[0][0]["_tag"] and len({e["_tag"] for e, *_ in candidate}) == 1:
-        candidate = _variante(candidate, via)
+        candidate = _variante(candidate, clic)
     if len(candidate) > 1:
         raise LookupError(f"ambiguo: {len(candidate)} voci con la stessa pagina e lo stesso testo")
     voce, testo, destinazione = candidate[0]
     if not testo == destinazione == CERTO:
         raise LookupError("ambiguo: l'unica voce possibile ha testo o destinazione dinamici")
-    if metodo and (voce["rotta"] or voce["stato_destinazione"] == "metodo errato"):
-        if not viste & sito.chieste:
-            raise LookupError("destinazione mai chiesta nel registro dell'app")
-    elif metodo:
-        if clic != riga["premuti"][-1]:
-            raise LookupError("il controllo riguarda un clic successivo")
-        # Il registro non mostra ancore e siti esterni: li' basta la pagina di partenza.
-        fuori = voce["stato_destinazione"] in ("ancora nella pagina", "esterna") or DIN.fullmatch(voce["_destinazione"].strip())
-        if ("GET", clic["pagina"]) not in sito.registro or not fuori and (metodo, via) not in sito.registro:
-            raise LookupError("destinazione mai chiesta nel registro dell'app")
-    if not voce["_pagine"] and not via.startswith(clic["pagina"] + "/"):
-        raise LookupError("pagina della voce non ricavabile dal codice")
-    voce = _voce_unica(riga, [voce], sito.pagine.get(pagina, {}).get("ruoli"))
-    _azione_riuscita(riga, voce, clic, viste if voce["rotta"] or voce["inviato_da_script"] else ())
-    return voce
+    return voce, viste
 
 
-def _variante(candidate, via):
+def _variante(candidate, clic):
     """Fra le varianti dello stesso tag vale quella scritta per intero, non quella con una parte dinamica."""
+    via = clic["destinazione"].partition(" ")[2]
+    chiavi = {k for k, _ in clic.get("query", ())}
+
     def tratti_singoli(voce):
         return _segue(_percorso_scritto(voce["_destinazione"] or ""), via, "[^/]*")
 
-    for scritta in (lambda e, t, d: t == d == CERTO, lambda e, *_: not e["testo_dinamico"], lambda e, *_: not e["dinamica"], lambda e, *_: tratti_singoli(e)):
+    def stesse_chiavi(voce):
+        query = DIN.sub(VARIABILE, voce["_destinazione"] or "").replace("&amp;", "&").partition("#")[0].partition("?")[2]
+        return "query" in clic and VARIABILE not in "".join(k for k, _ in parse_qsl(query, keep_blank_values=True)) and {k for k, _ in parse_qsl(query, keep_blank_values=True)} == chiavi
+
+    def parti_dinamiche(voce):  # il sito davanti non conta: dipende dalla configurazione
+        return re.sub(f"^{VARIABILE}(?:://{VARIABILE})?(?=/)", "", DIN.sub(VARIABILE, (voce["_destinazione"] or "").strip())).count(VARIABILE)
+
+    for scritta in (lambda e, t, d: t == d == CERTO, lambda e, *_: not e["testo_dinamico"], lambda e, *_: not e["dinamica"], lambda e, *_: tratti_singoli(e),
+                    lambda e, *_: stesse_chiavi(e), lambda e, *_: parti_dinamiche(e) == min(parti_dinamiche(c[0]) for c in candidate)):
         candidate = [c for c in candidate if scritta(*c)] or candidate
     return candidate
 
 
-def _voce_unica(riga, uguali, ruoli_pagina=None):
-    """Se i ruoli della voce non sono noti ovunque, bastano quelli della pagina in cui e' stata premuta."""
+def _voce_unica(riga, uguali, ruoli_pagina=(SCONOSCIUTO, ()), pagine_certe=True):
+    """Se i ruoli o le pagine della voce non sono certi, valgono quelli della pagina in cui e' stata premuta."""
     if len(uguali) > 1:
         raise LookupError(f"ambiguo: {len(uguali)} voci con la stessa pagina e lo stesso testo")
-    ruoli = uguali[0]["ruoli"] if uguali[0]["ruoli"] != SCONOSCIUTO else ruoli_pagina or SCONOSCIUTO
+    della_pagina, in_piu = ruoli_pagina
+    ruoli = uguali[0]["ruoli"] if pagine_certe and uguali[0]["ruoli"] != SCONOSCIUTO else della_pagina
     if ruoli == SCONOSCIUTO:
         raise LookupError("ruoli della voce da determinare")
-    if riga["ruolo"] not in ruoli:
+    if riga["ruolo"] not in ruoli and riga["ruolo"] not in in_piu:
         raise LookupError("ruolo non previsto per la voce")
     return uguali[0]
 
@@ -2356,7 +2921,7 @@ def applica_esiti(dati, archivio, identica=lambda sha: False):
         "falliti su un altro SHA con gli stessi file dell'app": sum(identico(e) == "fallito" for e in usate),
         "elementi doppi uniti a un'altra voce": sum(len(e["doppioni"]) for e in usate),
         "provati per tutti i ruoli previsti": sum(
-            e["esito"] == "provato" and set(e["ruoli"]) == {r for r, x in e["esiti_per_ruolo"].items() if x["attuale"]} for e in usate),
+            e["esito"] == "provato" and set(e["ruoli"]) <= {r for r, x in e["esiti_per_ruolo"].items() if x["attuale"]} for e in usate),
         "elementi non in uso, fuori dal totale": len(dati["elementi"]) - len(usate),
         "rotte, tutte da provare": len(dati["rotte"]),
         "righe non abbinate nell'ultimo giro": len(archivio["non_abbinati"][max(archivio["non_abbinati"], key=lambda g: numero_giro({"giro": g}))])
@@ -2437,6 +3002,8 @@ def atteso_elemento(e):
 
 
 def pagina_di(e):
+    if e["file"] == PAGINE_DI_ERRORE:
+        return "qualunque pagina che risponde con un errore"
     if not e["pagine"]:
         return f"{e['file']} (pagina {SCONOSCIUTO})"
     if e["numero_pagine"] > 3:
@@ -2459,7 +3026,7 @@ def in_markdown(dati):
                        elenco(r["ruoli"]), atteso_rotta(r), r["esito"], r["sha_provato"], r["prova"], test_breve(r["test_esistente"])) for i, r in rotte.items()}
     e_md = {i: riga_md(pagina_di(e), f"{i} · {e['tipo']} «{e['testo'] or 'senza testo'}» · {e['file']}:{e['riga']}"
                        + (f" (+{len(e['doppioni'])} uguali)" if e["doppioni"] else ""),
-                       elenco(e["ruoli"]), atteso_elemento(e) + ("" if e["in_uso"] == "si" else f" · NON IN USO ({e['in_uso'][4:]})"),
+                       elenco(e["ruoli"]), atteso_elemento(e) + ("" if e["in_uso"] == "si" else f" · NON IN USO ({e['in_uso'][4:]}{'; ' + e['prova_non_uso'] if e.get('prova_non_uso') else ''})"),
                        esito_md(e), e["sha_provato"], e["prova"], test_breve(e["test_esistente"])) for i, e in elementi.items()}
     fuori = ["# Matrice di certificazione: rotte, link, pulsanti e moduli", "",
              f"Generata da `scripts/build_button_matrix.py` sul codice `{dati['sha_codice'] or 'non versionato'}`. Non modificare a mano i numeri.", "",
@@ -2536,7 +3103,7 @@ BLOCCO = 40
 
 def area_di(voce):
     """Ogni voce sta in un'area sola: quella delle sue pagine, oppure "comuni" se compare ovunque."""
-    aree = {next(i for i, (_, regola) in enumerate(AREE) if re.match(regola, p)) for p in voce["_pagine"]}
+    aree = {next(i for i, (_, regola) in enumerate(AREE) if re.match(regola, p)) for p in voce["_pagine"] or voce.get("_possibili", ())}
     if not aree:
         return len(AREE) + 1
     return aree.pop() if len(aree) == 1 else len(AREE)
@@ -2640,7 +3207,7 @@ def main(argomenti=None):
     rotte, avvisi = carica_rotte(radice, progetto)
     dati = costruisci(radice, progetto, rotte, avvisi, sha_codice(radice))
     archivio_file = uscita.parent / "ESITI.json"
-    archivio, scarti, del_giro = leggi_archivio(archivio_file), [], {}
+    archivio, scarti, del_giro, memoria = leggi_archivio(archivio_file), [], {}, {}
     risultati = [f for p in a.esiti for f in (sorted(p.rglob("results.json")) if p.is_dir() else [p])]
     if a.esiti and not risultati:
         parser.error("nessun results.json trovato")
@@ -2649,7 +3216,7 @@ def main(argomenti=None):
         log = file.with_name("app.log")
         registro = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
         esiti, persi = abbina(dati, letti, prove_da_git(radice, letti["commit"]), richieste_da_log(registro), a.giro,
-                              errori_da_log(registro) if registro else None)
+                              errori_da_log(registro) if registro else None, memoria)
         scarti += persi
         somma_esiti(del_giro, esiti)
     if risultati:
