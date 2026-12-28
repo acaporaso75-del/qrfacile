@@ -172,9 +172,9 @@ def steps(request, conn, key, uid):
                           + action(request, "trial", "Avvia 90 giorni gratis e continua", key))
             else:
                 result = '<p>La prova è terminata. <a href="/app/piani">Consulta i piani</a></p>'
-    if key == "wine":
-        result += '<a class="btn" href="/app/new-wine-master">Crea la prima etichetta</a>'
-    return result, f"""<p>{tip}</p><a class="btn primary" href="{path}">{label} →</a>
+    # The first item hides «Applica grafica»: only a missing or expired plan belongs there.
+    first = '<a class="btn" href="/app/new-wine-master">Crea la prima etichetta</a> ' if key == "wine" else ""
+    return result, f"""<p>{tip}</p>{first}<a class="btn primary" href="{path}">{label} →</a>
         <p>Dopo la pubblicazione, tocca «Riprendi la grafica AI» accanto al QR e conferma lo stile.</p>
         <a class="btn" href="/app/ai/{key}/prova#grafica">Aggiorna elenco QR</a>"""
 
