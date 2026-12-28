@@ -66,11 +66,24 @@ def graphics(local_test_database_url, monkeypatch):
             db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
 
 
-def apply(previous=0, version=1, slug="ada"):
+def apply(previous=0, version=1, slug="ada", intent="apply"):
     try:
-        return ai_bindings.bind(None, "vcard", version, slug, previous, "apply", "t").status_code
+        return ai_bindings.bind(None, "vcard", version, slug, previous, intent, "t").status_code
     except HTTPException as refused:
         return refused.status_code
+
+
+def twice(action, together):
+    start = Barrier(2)
+
+    def one(_):
+        start.wait(10)
+        return action()
+
+    if together:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            return list(pool.map(one, range(2)))
+    return [action(), action()]
 
 
 def confirmations(db):
@@ -79,18 +92,7 @@ def confirmations(db):
 
 @pytest.mark.parametrize("together", [True, False], ids=["insieme", "di seguito"])
 def test_same_graphic_sent_twice_is_applied_once(graphics, together):
-    start = Barrier(2)
-
-    def one(_):
-        start.wait(10)
-        return apply()
-
-    if together:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            answers = list(pool.map(one, range(2)))
-    else:
-        answers = [apply(), apply()]
-    assert answers == [303, 303]
+    assert twice(apply, together) == [303, 303]
     assert [r["design_id"] for r in graphics.execute("SELECT design_id FROM ai_page_bindings")] == [1]
     assert confirmations(graphics) == 1
 
@@ -104,6 +106,27 @@ def test_old_window_still_cannot_replace_another_graphic(graphics):
     assert apply(slug="altro", version=2) == 404
     assert graphics.execute("SELECT design_id FROM ai_page_bindings").fetchone()["design_id"] == 1
     assert confirmations(graphics) == 1
+
+
+@pytest.mark.parametrize("together", [True, False], ids=["insieme", "di seguito"])
+def test_original_graphic_restored_twice_is_restored_once(graphics, together):
+    assert apply() == 303
+    assert twice(lambda: apply(previous=1, intent="remove"), together) == [303, 303]
+    assert graphics.execute("SELECT count(*) AS n FROM ai_page_bindings").fetchone()["n"] == 0
+    assert confirmations(graphics) == 1
+    # Una finestra vecchia non rimette la grafica e una pagina non propria resta sconosciuta.
+    assert apply(previous=1) == 409
+    assert apply(previous=1, slug="altro", intent="remove") == 404
+
+
+def test_old_window_still_cannot_remove_another_graphic(graphics):
+    graphics.execute("""INSERT INTO ai_studio_designs(owner_id,module,prompt,proposals,action,selected)
+                        SELECT owner_id,module,prompt,proposals,action,1 FROM ai_studio_designs WHERE id=1""")
+    assert apply(version=2) == 303
+    assert apply(previous=1, version=2, intent="remove") == 409
+    graphics.execute("UPDATE ai_page_bindings SET owner_id=2")
+    assert apply(previous=1, version=2, intent="remove") == 409
+    assert graphics.execute("SELECT design_id FROM ai_page_bindings").fetchone()["design_id"] == 2
 
 
 # ---------------------------------------------------------------- PDF e ZIP
