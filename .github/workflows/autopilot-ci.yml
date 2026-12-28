@@ -9,10 +9,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: autopilot-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   test:
     name: test ${{ matrix.shard }}
@@ -51,7 +47,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
-          python -m pip install -q -r requirements.txt pytest 'httpx2>=2.12.0' pglast shellcheck-py
+          python -m pip install -q -r requirements.txt pytest 'httpx2>=2.12.0' pip-audit detect-secrets pglast shellcheck-py
       - name: Run this part of the suite
         env:
           SHARD: ${{ matrix.shard }}
@@ -66,6 +62,8 @@ jobs:
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      APP_ENV: test
     steps:
       - uses: actions/checkout@v7
         with:
