@@ -91,3 +91,6 @@ def prova_due_finestre(nav, db, paypal, cliente):  # noqa: F811
         altro.click()
         expect(seconda.get_by_text(IN_CORSO)).to_be_visible()
         assert len(ordini(db, cliente)) == 1
+    with nav.controllo("/paypal/start", "Vai ai tuoi ordini", "dalla pagina d'errore si aprono gli ordini"):
+        seconda.get_by_role("link", name="Vai ai tuoi ordini", exact=True).click()
+        expect(seconda).to_have_url(f"{BASE}/app/billing")

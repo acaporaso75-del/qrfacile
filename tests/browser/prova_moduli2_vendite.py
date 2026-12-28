@@ -6,6 +6,7 @@ simulato, quindi queste prove non dimostrano che quel controllo e la sua migrazi
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 import psycopg
 import pytest
@@ -13,6 +14,7 @@ from ambiente import BASE, RADICE
 from biglietti_comuni import ELENCO, crea_biglietto
 from finto_paypal import (  # noqa: F401 - fixture comprese
     ANNULLATO,
+    IN_ATTESA,
     PARTITA_IVA,
     RIFIUTATO,
     chromium,
@@ -30,6 +32,7 @@ pytestmark = pytest.mark.area("moduli2_vendite")
 PIANI = {"social1": ("SmartCard Individuale", "9,90", 1), "social5": ("SmartCard Team 5", "39,90", 5),
          "social10": ("SmartCard Team 10", "69,90", 10)}
 ALTRI = "Contattaci per più di 10 biglietti"
+RICOMINCIA = "Annulla e ricomincia"
 FATTURA = "Controlla i dati di fatturazione"
 
 
@@ -155,8 +158,8 @@ def prova_m2_vendite_annullato_e_ripreso(nav, db, paypal):  # noqa: F811
         su_paypal(page, "9,90")
         page.get_by_role("link", name="Annulla e torna").click()
         expect(page.get_by_role("status").filter(has_text=ANNULLATO)).to_be_visible()
+        assert urlsplit(page.url).path == ELENCO
         assert [o["status"] for o in ordini(db, account)] == ["cancelled"] and vendite(db, account) == []
-        page.goto(ELENCO)
         conferma(page, "social1")
         page.get_by_role("button", name=pulsante_di("social1"), exact=True).click()
         su_paypal(page, "9,90")
@@ -173,7 +176,84 @@ def prova_m2_vendite_rifiutato(nav, db, paypal):  # noqa: F811
         paypal.guasto = "rifiuta"
         page.get_by_role("link", name="Paga ora").click()
         expect(page.get_by_role("alert").filter(has_text=RIFIUTATO)).to_be_visible()
-        assert vendite(db, account) == [] and ordini(db, account)[0]["status"] != "paid"
+        assert urlsplit(page.url).path == ELENCO
+        assert vendite(db, account) == [] and ordini(db, account)[0]["status"] == "cancelled"
+    paypal.guasto = ""
+    with nav.controllo(ELENCO, pulsante_di("social1"), "dopo la carta rifiutata si ripaga subito: un solo incasso e piano attivo"):
+        compra_e_paga(page)
+        un_solo_incasso(db, paypal, account)
+
+
+def compra_e_paga(page):
+    conferma(page, "social1")
+    page.get_by_role("button", name=pulsante_di("social1"), exact=True).click()
+    su_paypal(page, "9,90")
+    page.get_by_role("link", name="Paga ora").click()
+    expect(page).to_have_url(f"{BASE}{ELENCO}#smartcard")
+
+
+def un_solo_incasso(db, paypal, account):  # noqa: F811
+    """Il primo ordine e' chiuso senza incassi, il secondo e' pagato una volta e ha attivato il piano."""
+    primo, secondo = ordini(db, account)
+    assert (primo["status"], secondo["status"]) == ("cancelled", "paid")
+    assert [len(paypal.di(o["id"])["incassi"]) for o in (primo, secondo)] == [0, 1]
+    venduto, = vendite(db, account)
+    assert venduto["order_id"] == secondo["id"]
+
+
+def prova_m2_vendite_indietro_e_ricomincia(nav, db, paypal):  # noqa: F811
+    page = nav.page
+    account = cliente(nav, db)
+    conferma(page, "social1")
+    page.get_by_role("button", name=pulsante_di("social1"), exact=True).click()
+    su_paypal(page, "9,90")
+    vecchia = nav.contesto.new_page()
+    vecchia.goto(page.url)
+    with nav.controllo(ELENCO, RICOMINCIA, "tasto Indietro da PayPal: si annulla l'ordine aperto e si riparte subito"):
+        page.go_back()
+        expect(page.get_by_text("Hai un acquisto non concluso")).to_be_visible()
+        expect(page.get_by_role("button", name=re.compile("Paga"))).to_have_count(0)
+        assert larghezza_in_piu(nav, page) == 0
+        page.get_by_role("button", name=RICOMINCIA, exact=True).click()
+        expect(page.get_by_role("status").filter(has_text=ANNULLATO)).to_be_visible()
+        expect(page.get_by_role("button", name=pulsante_di("social1"), exact=True)).to_be_visible()
+    vecchia.get_by_role("link", name="Paga ora").click()
+    expect(vecchia.get_by_role("alert").filter(has_text="già stato annullato")).to_be_visible()
+    assert paypal.di(ordini(db, account)[0]["id"])["incassi"] == []
+    with nav.controllo(ELENCO, pulsante_di("social1"), "ricominciato: un solo incasso e piano attivo"):
+        compra_e_paga(page)
+        un_solo_incasso(db, paypal, account)
+
+
+def prova_m2_vendite_esito_incerto(nav, db, paypal):  # noqa: F811
+    page = nav.page
+    account = cliente(nav, db)
+    conferma(page, "social1")
+    page.get_by_role("button", name=pulsante_di("social1"), exact=True).click()
+    su_paypal(page, "9,90")
+    paypal.guasto = "risposta persa"
+    page.get_by_role("link", name="Paga ora").click()
+    expect(page.get_by_role("alert").filter(has_text=IN_ATTESA)).to_be_visible()
+    assert urlsplit(page.url).path == ELENCO
+    with nav.controllo(ELENCO, "Vai ai tuoi ordini", "incasso già richiesto: niente nuovo acquisto né annullamento, si aprono gli ordini"):
+        expect(page.get_by_role("button", name=re.compile(f"Paga|{RICOMINCIA}"))).to_have_count(0)
+        page.get_by_role("link", name="Vai ai tuoi ordini", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/app/billing")
+    ordine, = ordini(db, account)
+    assert ordine["status"] == "pending" and len(paypal.di(ordine["id"])["incassi"]) == 1
+
+
+def prova_m2_vendite_paypal_non_risponde(nav, db, paypal):  # noqa: F811
+    page = nav.page
+    account = cliente(nav, db)
+    paypal.guasto = "crea"
+    with nav.controllo(ELENCO, pulsante_di("social1"), "PayPal non risponde: messaggio nella stessa pagina e si può riprovare"):
+        conferma(page, "social1")
+        page.get_by_role("button", name=pulsante_di("social1"), exact=True).click()
+        expect(page.get_by_role("alert").filter(has_text="PayPal non è temporaneamente raggiungibile.")).to_be_visible()
+        assert urlsplit(page.url).path == ELENCO
+        assert [o["status"] for o in ordini(db, account)] == ["cancelled"]
+        expect(page.get_by_role("button", name=pulsante_di("social1"), exact=True)).to_be_enabled()
 
 
 def prova_m2_vendite_sessione_scaduta(nav, db, paypal):  # noqa: F811

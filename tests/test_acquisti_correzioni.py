@@ -118,7 +118,7 @@ def test_any_other_answer_stays_uncertain(monkeypatch, status, payload):
 
 
 @pytest.mark.parametrize("pack,expected", [
-    ("pass_link", ("/app/piani", "link")), ("pass_social1", ("/app/billing", None)), ("start", ("/app/billing", None)),
+    ("pass_link", ("/app/piani", "link")), ("pass_social1", ("/app/business-cards", None)), ("start", ("/app/billing", None)),
 ])
 def test_cancelled_purchase_returns_where_it_started(monkeypatch, pack, expected):
     class Cursor:
@@ -144,6 +144,21 @@ def test_cancelled_purchase_returns_where_it_started(monkeypatch, pack, expected
     path, query = _query(paypal_ui.paypal_cancel(request, 77, paypal_ui._cancel_signature(request, 77)))
     assert (path, query.get("sku")) == expected
     assert query["msg"] == "Pagamento annullato. Non ti è stato addebitato nulla."
+
+
+@pytest.mark.parametrize("pack,expected", [("pass_social1", "/app/business-cards"), ("start", "/app/billing"),
+                                           ("pass_link", "/app/billing")])
+def test_unreachable_paypal_brings_back_to_the_smartcard_page(monkeypatch, pack, expected):
+    monkeypatch.setattr(paypal_ui, "_cancel_failed_order", lambda order_id: None)
+    path, query = _query(paypal_ui._checkout_error(77, RuntimeError(), pack))
+    assert path == expected and query["err"].startswith("PayPal non è temporaneamente raggiungibile.")
+    path, query = _query(paypal_ui._capture_error(77, RuntimeError(), pack))
+    assert path == expected and "Non pagare di nuovo" in query["err"]
+
+
+def test_smartcard_message_promises_no_charge_only_when_nothing_was_asked():
+    path, query = _query(paypal_ui._capture_error(77, RuntimeError(), "pass_social1", requested=False))
+    assert path == "/app/business-cards" and "Non ti è stato addebitato nulla" in query["err"]
 
 
 # --- Login dopo una sessione scaduta ---------------------------------------

@@ -97,6 +97,27 @@ def prova_collegamenti_e_file(nav, db, collaboratore):  # noqa: F811
         expect(page.locator("[name=first_name]")).to_have_value("")
 
 
+def prova_accesso_dato_a_un_collaboratore(nav, db, cantina, collaboratore):  # noqa: F811
+    page, slug = nav.page, crea_biglietto(db, cantina)
+    altro = nav.altro_accesso(collaboratore)
+    altro.goto(ELENCO)
+    altro.locator("summary", has_text=CODICE).click()
+    codice = altro.locator("code").inner_text()
+    accedi(nav, cantina)
+    page.goto(f"{ELENCO}/{slug}")
+    with nav.controllo(SCHEDA, "Salva accesso", "email e codice giusti di un collaboratore: accesso salvato"):
+        riempi(page, editor_email=collaboratore["email"], editor_code=codice)
+        with page.expect_navigation():
+            premi(page, "Salva accesso")
+        expect(page.locator("[name=editor_email]")).to_have_value(collaboratore["email"])
+        assert biglietto(db, slug)["editor_user_id"] == collaboratore["id"]
+    altro.goto(ELENCO)
+    with nav.controllo(ELENCO, "Modifica bozza condivisa", "il collaboratore apre la bozza e non può pubblicare", RUOLO):
+        apri(altro, "Modifica bozza condivisa")
+        expect(altro).to_have_url(re.compile(rf"/{slug}$"))
+        expect(altro.locator("button")).to_have_text([BOZZA])
+
+
 def prova_biglietti_di_altri(nav, db, cantina, collaboratore):  # noqa: F811
     page, altro = nav.page, nuovo_collaboratore(db)
     suo, della_cantina = crea_biglietto(db, altro), crea_biglietto(db, cantina)

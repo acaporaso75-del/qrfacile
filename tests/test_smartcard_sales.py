@@ -240,6 +240,7 @@ def test_every_purchase_form_blocks_the_second_click(live, monkeypatch):
     from qrfacile_app.checkout_ui import paypal_checkout_script
 
     monkeypatch.setattr(sales, "access", lambda uid: (None, 1))
+    monkeypatch.setattr(sales, "waiting", lambda uid: None)
     monkeypatch.setattr(business_card_ui, "form_token", lambda request: "")
     html = sales.panel(None, 1)
     forms = html.split("<form ")[1:]
