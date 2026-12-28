@@ -55,7 +55,7 @@ GET | `/api/wines/{wine_id}/compliance-advice` | `compliance_advice` | Proprieta
 GET | `/api/wines/{wine_id}/compliance-replays` | `compliance_replay_list` | ACL vino del replay, confronto su entrambi | B
 POST | `/api/wines/{wine_id}/compliance-replays` | `create_compliance_replay` | ACL vino del replay, confronto su entrambi | B
 GET | `/api/wines/{wine_id}/compliance-report` | `compliance_report` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | B
-GET | `/app/ai/media/{digest}` | `media` | Account del modulo, risorsa o delega per utente | —
+GET | `/app/ai/media/{digest}` | `media` | Account del modulo, risorsa o delega per utente | B
 GET | `/app/ai/{key}` | `studio` | Account del modulo, risorsa o delega per utente | —
 POST | `/app/ai/{key}/generate` | `generate` | Account del modulo, risorsa o delega per utente | —
 POST | `/app/ai/{key}/grafica` | `bind` | Account del modulo, risorsa o delega per utente | —
@@ -72,27 +72,27 @@ POST | `/app/billing/request-plan` | `request_plan` | Sessione o contesto accoun
 GET | `/app/bulk/clone` | `bulk_clone_form` | GET precompila senza verifica, POST proprietario o ACL e create | B
 POST | `/app/bulk/clone` | `bulk_clone_post` | GET precompila senza verifica, POST proprietario o ACL e create | B
 POST | `/app/business-cards/social/trial/start` | `start_trial` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/business-cards/{slug}` | `edit` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/business-cards/{slug}` | `save` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/business-cards/{slug}/colleague` | `colleague` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/business-cards/{slug}/delegate` | `delegate` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/business-cards/{slug}/preview` | `preview` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/business-cards/{slug}/preview.vcf` | `preview_vcf` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/business-cards/{slug}/qr.{kind}` | `qr_export` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/business-cards/{slug}/social` | `dashboard` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/business-cards/{slug}/social/{style}/{file}` | `download` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/business-cards/{slug}/stampa.pdf` | `print_card` | Account del modulo, risorsa o delega per utente | —
+GET | `/app/business-cards/{slug}` | `edit` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/business-cards/{slug}` | `save` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/business-cards/{slug}/colleague` | `colleague` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/business-cards/{slug}/delegate` | `delegate` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/business-cards/{slug}/preview` | `preview` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/business-cards/{slug}/preview.vcf` | `preview_vcf` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/business-cards/{slug}/qr.{kind}` | `qr_export` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/business-cards/{slug}/social` | `dashboard` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/business-cards/{slug}/social/{style}/{file}` | `download` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/business-cards/{slug}/stampa.pdf` | `print_card` | Account del modulo, risorsa o delega per utente | B
 POST | `/app/clear-winery` | `clear_winery` | Sessione o contesto account, filtro per utente | —
 GET | `/app/compliance-replays/{replay_id}` | `compliance_replay_detail_page` | ACL vino del replay, confronto su entrambi | B
 GET | `/app/dashboard` | `dashboard` | Sessione o contesto account, filtro per utente | —
 POST | `/app/events/new` | `new_post` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/events/{draft_id}` | `edit_get` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/events/{draft_id}` | `edit_post` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/events/{draft_id}/invites` | `invites` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/events/{draft_id}/invites` | `issue` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/events/{draft_id}/preview` | `preview_get` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/events/{draft_id}/publish` | `publish_and_reopen` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/events/{draft_id}/qr.{fmt}` | `event_qr_file` | Account del modulo, risorsa o delega per utente | —
+GET | `/app/events/{draft_id}` | `edit_get` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/events/{draft_id}` | `edit_post` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/events/{draft_id}/invites` | `invites` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/events/{draft_id}/invites` | `issue` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/events/{draft_id}/preview` | `preview_get` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/events/{draft_id}/publish` | `publish_and_reopen` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/events/{draft_id}/qr.{fmt}` | `event_qr_file` | Account del modulo, risorsa o delega per utente | B
 GET | `/app/export/{wine_id}` | `export_compat` | Solo ruolo winery, delega al download dopo redirect | B
 GET | `/app/external/{qr_id}` | `external_detail` | qr_items.owner_user_id o admin | B
 GET | `/app/external/{qr_id}/qr.{fmt}` | `external_qr_file` | qr_items.owner_user_id o admin | B
@@ -123,28 +123,28 @@ GET | `/app/link` | `link_list` | Account del modulo, risorsa o delega per utent
 POST | `/app/link/accept` | `link_accept_post` | Account del modulo, risorsa o delega per utente | —
 GET | `/app/link/new` | `link_new_get` | Account del modulo, risorsa o delega per utente | —
 POST | `/app/link/new` | `link_new_post` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/link/{qr_id}` | `link_detail` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/link/{qr_id}/content` | `link_content_post` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/link/{qr_id}/preview` | `link_minipage_preview` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/link/{qr_id}/preview.pdf` | `link_pdf_preview` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/link/{qr_id}/preview/gallery` | `link_gallery_preview` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/link/{qr_id}/preview/gallery/{name}` | `link_gallery_preview_image` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/link/{qr_id}/preview/logo` | `link_minipage_preview_logo` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/link/{qr_id}/qr.{fmt}` | `link_qr_file` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/link/{qr_id}/stats` | `link_stats_post` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/link/{qr_id}/status` | `link_status_post` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/link/{qr_id}/wifi-qr.png` | `link_wifi_qr` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/marketing/{slug}` | `edit` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/marketing/{slug}` | `save` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/marketing/{slug}/qr.{kind}` | `qr` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/marketing/{slug}/stats` | `stats` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/marketing/{slug}/status` | `toggle` | Account del modulo, risorsa o delega per utente | —
+GET | `/app/link/{qr_id}` | `link_detail` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/link/{qr_id}/content` | `link_content_post` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/link/{qr_id}/preview` | `link_minipage_preview` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/link/{qr_id}/preview.pdf` | `link_pdf_preview` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/link/{qr_id}/preview/gallery` | `link_gallery_preview` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/link/{qr_id}/preview/gallery/{name}` | `link_gallery_preview_image` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/link/{qr_id}/preview/logo` | `link_minipage_preview_logo` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/link/{qr_id}/qr.{fmt}` | `link_qr_file` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/link/{qr_id}/stats` | `link_stats_post` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/link/{qr_id}/status` | `link_status_post` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/link/{qr_id}/wifi-qr.png` | `link_wifi_qr` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/marketing/{slug}` | `edit` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/marketing/{slug}` | `save` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/marketing/{slug}/qr.{kind}` | `qr` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/marketing/{slug}/stats` | `stats` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/marketing/{slug}/status` | `toggle` | Account del modulo, risorsa o delega per utente | B
 POST | `/app/menu/new` | `new_post` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/menu/{draft_id}` | `edit_get` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/menu/{draft_id}` | `edit_post` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/menu/{draft_id}/preview` | `preview_get` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/menu/{draft_id}/publish` | `_publish_and_reopen` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/menu/{draft_id}/qr.{fmt}` | `menu_qr_file` | Account del modulo, risorsa o delega per utente | —
+GET | `/app/menu/{draft_id}` | `edit_get` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/menu/{draft_id}` | `edit_post` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/menu/{draft_id}/preview` | `preview_get` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/menu/{draft_id}/publish` | `_publish_and_reopen` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/menu/{draft_id}/qr.{fmt}` | `menu_qr_file` | Account del modulo, risorsa o delega per utente | B
 GET | `/app/modules/wine/activate` | `wine_activate_get` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | —
 POST | `/app/modules/wine/activate` | `wine_activate_post` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | —
 GET | `/app/new-external` | `new_external_get` | Sessione o contesto account, filtro per utente | —
@@ -160,30 +160,30 @@ POST | `/app/piani` | `activate` | Sessione o contesto account, filtro per utent
 GET | `/app/print/send` | `send_form` | Unpacking errato del gate, ACL slug solo POST | B
 POST | `/app/print/send` | `send_post` | Unpacking errato del gate, ACL slug solo POST | B
 POST | `/app/quiz/new` | `new_post` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/quiz/{draft_id}` | `edit_get` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/quiz/{draft_id}` | `edit_post` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/quiz/{draft_id}/preview` | `preview_get` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/quiz/{draft_id}/preview` | `score_preview` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/quiz/{draft_id}/publish` | `publish_and_reopen` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/quiz/{draft_id}/qr.{fmt}` | `quiz_qr_file` | Account del modulo, risorsa o delega per utente | —
+GET | `/app/quiz/{draft_id}` | `edit_get` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/quiz/{draft_id}` | `edit_post` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/quiz/{draft_id}/preview` | `preview_get` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/quiz/{draft_id}/preview` | `score_preview` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/quiz/{draft_id}/publish` | `publish_and_reopen` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/quiz/{draft_id}/qr.{fmt}` | `quiz_qr_file` | Account del modulo, risorsa o delega per utente | B
 POST | `/app/set-winery` | `set_winery` | Sessione o contesto account, filtro per utente | B
 GET | `/app/settings/studios` | `studios_settings_redirect` | Sessione o contesto account, filtro per utente | —
 POST | `/app/settings/studios/invite` | `secure_create_studio_invite` | Invito per token o soggetto collegato, gestione del mittente | —
-POST | `/app/settings/studios/invites/{token_hash}/resend` | `secure_resend_studio_invite` | Invito per token o soggetto collegato, gestione del mittente | —
-POST | `/app/settings/studios/invites/{token_hash}/revoke` | `secure_revoke_studio_invite` | Invito per token o soggetto collegato, gestione del mittente | —
+POST | `/app/settings/studios/invites/{token_hash}/resend` | `secure_resend_studio_invite` | Invito per token o soggetto collegato, gestione del mittente | B
+POST | `/app/settings/studios/invites/{token_hash}/revoke` | `secure_revoke_studio_invite` | Invito per token o soggetto collegato, gestione del mittente | B
 POST | `/app/settings/studios/revoke` | `safe_studio_revoke` | Invito per token o soggetto collegato, gestione del mittente | B
 POST | `/app/settings/studios/set` | `safe_studio_permissions` | Invito per token o soggetto collegato, gestione del mittente | B
 GET | `/app/start` | `start` | Sessione o contesto account, filtro per utente | —
 POST | `/app/start/select` | `select_mode` | Sessione o contesto account, filtro per utente | —
 POST | `/app/warehouse/new` | `new_post` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/warehouse/qr/{slug}` | `open_internal_qr` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/warehouse/{draft_id}` | `edit_get` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/warehouse/{draft_id}` | `edit_post` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/warehouse/{draft_id}/prepare` | `prepare_internal_qr` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/warehouse/{draft_id}/preview` | `preview_get` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/warehouse/{draft_id}/qr.{fmt}` | `warehouse_qr_file` | Account del modulo, risorsa o delega per utente | —
-GET | `/app/warehouse/{draft_id}/stock` | `ledger` | Account del modulo, risorsa o delega per utente | —
-POST | `/app/warehouse/{draft_id}/stock` | `movement` | Account del modulo, risorsa o delega per utente | —
+GET | `/app/warehouse/qr/{slug}` | `open_internal_qr` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/warehouse/{draft_id}` | `edit_get` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/warehouse/{draft_id}` | `edit_post` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/warehouse/{draft_id}/prepare` | `prepare_internal_qr` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/warehouse/{draft_id}/preview` | `preview_get` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/warehouse/{draft_id}/qr.{fmt}` | `warehouse_qr_file` | Account del modulo, risorsa o delega per utente | B
+GET | `/app/warehouse/{draft_id}/stock` | `ledger` | Account del modulo, risorsa o delega per utente | B
+POST | `/app/warehouse/{draft_id}/stock` | `movement` | Account del modulo, risorsa o delega per utente | B
 GET | `/app/wine-formats` | `formats` | SEC-001 · create sul winery_id, proprietà assente (GS1) | 5 ruoli
 POST | `/app/wine-formats` | `save` | SEC-001 · create sul winery_id, proprietà assente (GS1) | 5 ruoli
 POST | `/app/wine-formats/import` | `import_preview` | SEC-001 · create sul winery_id, proprietà assente (GS1) | 5 ruoli
@@ -209,7 +209,7 @@ GET | `/app/wine/{wine_id}/images` | `images_page` | SEC-001 · view, proprietà
 POST | `/app/wine/{wine_id}/images/delete` | `images_delete` | SEC-001 · edit, proprietà assente | 5 ruoli
 POST | `/app/wine/{wine_id}/images/upload` | `images_upload` | SEC-001 · edit, proprietà assente | 5 ruoli
 POST | `/app/wine/{wine_id}/management/set` | `wine_management_set` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | B
-GET | `/app/wine/{wine_id}/preview` | `preview_wine` | Proprietario o permesso anteprima | —
+GET | `/app/wine/{wine_id}/preview` | `preview_wine` | Proprietario o permesso anteprima | B
 POST | `/app/wine/{wine_id}/publish` | `secure_publish_wine` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | B
 POST | `/app/wine/{wine_id}/request-publish-override` | `secure_request_publish_override` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | B
 GET | `/app/wine/{wine_id}/retro` | `lot_preview` | Accesso export o lettura del lotto, contesto amministrativo | B
@@ -243,7 +243,7 @@ GET | `/paypal/cancel` | `paypal_cancel` | Firma di sessione e UPDATE per id e u
 GET | `/paypal/return` | `paypal_return` | Ordine per id o token e user_id | B
 POST | `/paypal/start` | `paypal_start` | Firma webhook o checkout associato alla sessione | —
 POST | `/paypal/webhook` | `paypal_webhook` | Firma webhook o checkout associato alla sessione | —
-GET | `/preview/{slug}` | `preview_label` | Proprietario o permesso anteprima | —
+GET | `/preview/{slug}` | `preview_label` | Proprietario o permesso anteprima | B
 GET | `/prova-ai/{key}/{slug}` | `resolve_prova_ai__key___slug__get` | Pubblica o catalogo, nessun vincolo di proprietà cantina | —
 GET | `/q/{slug}` | `resolve_quiz_qr` | Pubblica o catalogo, nessun vincolo di proprietà cantina | —
 POST | `/q/{slug}` | `answer_quiz_qr` | Pubblica o catalogo, nessun vincolo di proprietà cantina | —
@@ -264,8 +264,8 @@ GET | `/studio/commissions` | `studio_commissions` | Contesto studio e collegame
 POST | `/studio/invite` | `studio_invite` | Invito per token o soggetto collegato, gestione del mittente | —
 POST | `/studio/request-payout` | `request_payout` | Contesto studio e collegamento cliente | —
 GET | `/studio/settings` | `studio_settings_profile` | Contesto studio e collegamento cliente | —
-GET | `/studio/winery/{winery_id}` | `studio_winery` | Contesto studio e collegamento cliente | —
-POST | `/studio/winery/{winery_id}/recommended-pack` | `studio_winery_recommended_pack` | Contesto studio e collegamento cliente | —
+GET | `/studio/winery/{winery_id}` | `studio_winery` | Contesto studio e collegamento cliente | B
+POST | `/studio/winery/{winery_id}/recommended-pack` | `studio_winery_recommended_pack` | Contesto studio e collegamento cliente | B
 GET | `/uploads/{path}` | `uploads_get` | Pubblica o catalogo, nessun vincolo di proprietà cantina | —
 HEAD | `/uploads/{path}` | `uploads_head` | Pubblica o catalogo, nessun vincolo di proprietà cantina | —
 GET | `/verify-email-required` | `verification_required_page_verify_email_required_get` | Flusso account o token monouso | —

@@ -81,6 +81,13 @@ INSERT INTO wine_labels VALUES (91,71,11,61,'front','it',false,0,1,null,null);
 def tenants(local_test_database_url, tmp_path, monkeypatch):
     app = FastAPI()
     app.state.gs1_print = True
+
+    @app.middleware("http")
+    async def verify_dispatch(request, call_next):
+        response = await call_next(request)
+        assert request.scope.get("endpoint"), request.url.path
+        return response
+
     with psycopg.connect(local_test_database_url, autocommit=True) as db:
         db.execute("SET search_path TO pg_temp")
         db.execute(DDL)
@@ -217,3 +224,98 @@ def test_foreign_resources(tenants, monkeypatch, method, path):
     assert snapshot() == before
     assert response.status_code in (403, 404)
     assert response.json().get("detail") != "Not Found"
+
+
+def test_other_private_modules(tenants, monkeypatch):
+    """The owner is a user in these modules. Enable features without bypassing ownership."""
+    import secrets
+    from importlib import import_module
+
+    from qrfacile_app import business_card_ui, marketing_ui, ai_studio
+    from qrfacile_app.modules import switches
+
+    client, snapshot, db = tenants
+    monkeypatch.setattr(auth_core, "get_current_user", lambda request: dict(id=2, role="winery", email_verified=1))
+    monkeypatch.setenv("CSRF_SECRET", secrets.token_hex(32))
+    from qrfacile_app.modules.link import app_ui as links
+    monkeypatch.setattr(links, "_accepted", lambda cur, user: True)
+    monkeypatch.setattr(switches, "is_enabled", lambda *args: True)
+    monkeypatch.setattr(switches, "migration_applied", lambda: True)
+    monkeypatch.setattr(switches, "require_module", lambda *args: None)
+    monkeypatch.setattr(ai_studio, "guard", lambda key: None)
+    monkeypatch.setattr(business_card_ui, "guard", lambda: None)
+    monkeypatch.setattr(business_card_ui, "customers", lambda: True)
+    monkeypatch.setattr(marketing_ui, "enabled", lambda: True)
+    slug = "a" * 24
+    db.execute("""
+        ALTER TABLE wineries ADD logo_path text;
+        ALTER TABLE qr_wines ADD alcohol text, ADD volume_ml int;
+        ALTER TABLE qr_items ADD title text, ADD module text;
+        CREATE TEMP TABLE users(id int,email text,email_verified int);
+        INSERT INTO users VALUES (2,'b@example.invalid',1);
+        ALTER TABLE users ADD role text DEFAULT 'winery';
+        ALTER TABLE invites ADD winery_id int DEFAULT 11, ADD token_hash text DEFAULT 'synthetic';
+        CREATE TEMP TABLE ai_studio_assets(owner_id int,digest text,webp bytea);
+        INSERT INTO ai_studio_assets VALUES (1,repeat('a',64),null);
+        CREATE TEMP TABLE business_cards(slug text,owner_user_id int,editor_user_id int);
+        CREATE TEMP TABLE marketing_campaigns(slug text,owner_id int);
+    """)
+    db.execute("INSERT INTO business_cards VALUES (%s,1,null)", (slug,))
+    db.execute("INSERT INTO marketing_campaigns VALUES (%s,1)", (slug,))
+    for name in """
+        db public business_card_ui marketing_ui smartcard_ui ai_studio studio_area
+        services.invitation_management invitation_management_ui modules.warehouse.internal_qr
+        modules.private_editor modules.publication
+        modules.qr_files modules.link.app_ui modules.menu.qr_workflow modules.quiz.qr_workflow
+        modules.events.qr_workflow modules.events.attendance modules.warehouse.qr_workflow
+        modules.warehouse.stock
+    """.split():
+        mod = import_module("qrfacile_app." + name)
+        if hasattr(mod, "pg"):
+            monkeypatch.setattr(mod, "pg", lambda: nullcontext(db))
+        if hasattr(mod, "router"):
+            client.app.include_router(mod.router)
+    routes = {
+        "/app/ai/media/" + "a"*64: ([""], []),
+        "/studio/winery/11": ([""], ["/recommended-pack"]),
+        "/app/settings/studios/invites/synthetic": ([], ["/revoke", "/resend"]),
+        "/app/warehouse/qr/" + slug: ([""], []),
+        "/app/wine/71/preview": ([""], []),
+        "/preview/synthetic": ([""], []),
+        "/app/link/62": (["", "/preview", "/preview/logo", "/preview.pdf", "/preview/gallery",
+                          "/preview/gallery/item.png", "/qr.png", "/wifi-qr.png"],
+                         ["/content", "/stats", "/status"]),
+        "/app/business-cards/" + slug: (["", "/colleague", "/preview", "/preview.vcf", "/qr.png",
+                                         "/stampa.pdf", "/social", "/social/classic/kit.zip"], ["", "/delegate"]),
+        "/app/marketing/" + slug: (["", "/stats", "/qr.png"], ["", "/status"]),
+    }
+    for i, module in enumerate(("menu", "quiz", "events", "warehouse"), 301):
+        db.execute("INSERT INTO qr_items(id,slug,qr_type,module) VALUES (%s,%s,%s,%s)", (i,slug,module,module))
+        gets = ["", "/preview", "/qr.png"]
+        posts = ["", "/prepare" if module == "warehouse" else "/publish"]
+        if module == "quiz":
+            posts.append("/preview")
+        if module in ("events", "warehouse"):
+            suffix = "/stock" if module == "warehouse" else "/invites"
+            gets.append(suffix)
+            posts.append(suffix)
+        routes[f"/app/{module}/{i}"] = gets, posts
+    before = snapshot()
+    token = csrf_core.csrf_token_for_request(Request({"type": "http", "headers": []}))
+    for root, (gets, posts) in routes.items():
+        for method, paths in (("GET", gets), ("POST", posts)):
+            for suffix in paths:
+                body = dict(csrf_token=token)
+                if suffix == "/stock":
+                    body.update(operation="a"*32, qty=1, direction="in", note="test")
+                if suffix == "/invites":
+                    body.update(count=1)
+                if "/link/" in root:
+                    body.update(status="bozza", level="none", type="link")
+                if "/marketing/" in root:
+                    body.update(revision=1, intent="pause")
+                response = client.request(method, root + suffix, data=body if method == "POST" else None,
+                                          headers={"x-csrf-token": token})
+                assert response.status_code in (403, 404), (method, root, suffix, response.status_code)
+                assert response.json().get("detail") != "Not found", (method, root, suffix)
+                assert snapshot() == before
