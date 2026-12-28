@@ -203,18 +203,6 @@ def register_studio_get(err: str = "", msg: str = "", invite: str = "", next: st
                 Account Studio Grafico
               </div>
 
-              <fieldset style="margin-top:20px;padding:16px;border:1px solid rgba(15,23,42,.14);border-radius:14px">
-                <legend style="font-weight:800;padding:0 6px">Condizioni e privacy</legend>
-                <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45">
-                  <input type="checkbox" name="terms_accepted" value="{REQUIRED_LEGAL_DOCUMENTS['terms']}" required style="margin-top:4px">
-                  <span>Ho letto e accetto i <a href="/terms" target="_blank" rel="noopener" style="text-decoration:underline !important;text-underline-offset:.15em">Termini di servizio</a> (versione {registration_version_label("terms")}).</span>
-                </label>
-                <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45;margin-top:10px">
-                  <input type="checkbox" name="privacy_acknowledged" value="{REQUIRED_LEGAL_DOCUMENTS['privacy']}" required style="margin-top:4px">
-                  <span>Dichiaro di aver letto l’<a href="/privacy" target="_blank" rel="noopener" style="text-decoration:underline !important;text-underline-offset:.15em">informativa privacy</a> (versione {registration_version_label("privacy")}). Non è un consenso marketing.</span>
-                </label>
-              </fieldset>
-
               <h1 class="h1" style="margin:14px 0 0;font-size:36px;font-weight:inherit;letter-spacing:-.8px">
                 Registrazione Studio
               </h1>
@@ -230,6 +218,17 @@ def register_studio_get(err: str = "", msg: str = "", invite: str = "", next: st
             <form method="post" action="/register-studio" style="margin-top:26px">
               <input type="hidden" name="invite" value="{esc(invite)}">
               <input type="hidden" name="next" value="{esc(next if next.startswith('/') and not next.startswith('//') else '')}">
+              <fieldset style="margin-bottom:20px;padding:16px;border:1px solid rgba(15,23,42,.14);border-radius:14px">
+                <legend style="font-weight:800;padding:0 6px">Condizioni e privacy</legend>
+                <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45">
+                  <input type="checkbox" name="terms_accepted" value="{REQUIRED_LEGAL_DOCUMENTS['terms']}" required style="margin-top:4px">
+                  <span>Ho letto e accetto i <a href="/terms" target="_blank" rel="noopener" style="text-decoration:underline !important;text-underline-offset:.15em">Termini di servizio</a> (versione {registration_version_label("terms")}).</span>
+                </label>
+                <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.45;margin-top:10px">
+                  <input type="checkbox" name="privacy_acknowledged" value="{REQUIRED_LEGAL_DOCUMENTS['privacy']}" required style="margin-top:4px">
+                  <span>Dichiaro di aver letto l’<a href="/privacy" target="_blank" rel="noopener" style="text-decoration:underline !important;text-underline-offset:.15em">informativa privacy</a> (versione {registration_version_label("privacy")}). Non è un consenso marketing.</span>
+                </label>
+              </fieldset>
               <div class="grid2 register-form-grid">
                 <div>
                   <label style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Email login</label>
