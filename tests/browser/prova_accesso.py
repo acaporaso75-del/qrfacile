@@ -344,7 +344,9 @@ def prova_collaudo_del_controllo_della_console(nav):
         page.evaluate("console.error('guasto-console')")
         page.evaluate("setTimeout(() => { throw new Error('guasto-javascript') }, 0)")
         page.evaluate("fetch('/pagina/che/non/esiste')")
-        page.evaluate("new Image().src = 'https://esterno.example.test/pixel.png'")
+        page.wait_for_timeout(300)
+        # Per ultima: le risorse esterne le ferma gia' la CSP dell'app, una navigazione no.
+        page.evaluate("setTimeout(() => { location.href = 'https://esterno.example.test/' }, 0)")
         attesi = ("guasto-console", "guasto-javascript", "404", "richiesta esterna bloccata")
         for _ in range(50):
             if all(any(a in p for p in nav.imprevisti()) for a in attesi):
