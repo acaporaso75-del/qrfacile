@@ -122,7 +122,7 @@ def carica(page, lato, nome, tipo, dati):
 def carica_fronte(nav, wine_id):
     nav.page.goto(f"/app/wine/{wine_id}/images")
     carica(nav.page, "front", "fronte.png", "image/png", figura("PNG", "#7a1230"))
-    expect(nav.page.get_by_text("Caricato", exact=False).first).to_be_visible()
+    expect(nav.page.get_by_text("Foto caricata.")).to_be_visible()
 
 
 def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
@@ -192,7 +192,7 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
     ):
         with nav.controllo("/app/wine/…/images", f"Carica e mostra anteprima ({titolo})", "file validi salvati e anteprima visibile"):
             carica(page, lato, nome, tipo, dati)
-            miniatura = page.locator(f'.imagesPreviewBox img[alt="{titolo}"]')
+            miniatura = page.locator(f'.imagesPreviewBox img[alt="{titolo} – {VINO}"]')
             expect(miniatura).to_be_visible()
             page.wait_for_function("e => e.complete && e.naturalWidth > 0", arg=miniatura.element_handle())
             percorsi = db.execute("SELECT * FROM wine_assets WHERE wine_id=%s AND kind=%s", (wine_id, lato)).fetchone()
@@ -202,10 +202,8 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
                     assert salvata.format == formato
                     salvata.load()
 
-    with nav.controllo("/app/wine/…/compliance", "Salva e continua", "controllo finale senza dati mancanti"):
+    with nav.controllo("/app/wine/…/images", "Salva e continua", "controllo finale senza dati mancanti"):
         page.get_by_role("link", name="Salva e continua").click()
-        expect(page).to_have_url(re.compile("/compliance"))
-        page.get_by_role("button", name="Salva e continua").click()
         expect(page).to_have_url(re.compile(f"/app/wine/{wine_id}/review"))
         expect(page.get_by_text("Stato: Pronto per la pubblicazione")).to_be_visible()
         expect(page.get_by_text("Nessun dato mancante.")).to_be_visible()
