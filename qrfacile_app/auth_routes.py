@@ -1,5 +1,6 @@
 # /opt/qrfacile/qrfacile_app/auth_routes.py
 import base64
+import ipaddress
 import hmac
 import json
 import time
@@ -9,7 +10,7 @@ import logging
 from types import SimpleNamespace
 from urllib.parse import quote, urlencode, urlsplit
 
-from fastapi import APIRouter, Request, Form
+from fastapi import APIRouter, HTTPException, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 from psycopg import sql
@@ -17,6 +18,7 @@ from passlib.hash import pbkdf2_sha256
 
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import COOKIE, SESSION_COOKIE_MAX_AGE_SECONDS
+from qrfacile_app.client_address import client_address
 from qrfacile_app.csrf_core import _secret as csrf_secret
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
@@ -32,8 +34,10 @@ PASSWORD_RESET_MAX_REQUESTS = 5
 PASSWORD_RESET_NEUTRAL_MSG = "Se l’email è registrata, riceverai un link per reimpostare la password."  # pragma: allowlist secret
 LOGIN_FAILURE_WINDOW_SECONDS = 15 * 60
 LOGIN_FAILURE_RETENTION_SECONDS = 24 * 60 * 60
-LOGIN_IDENTITY_MAX_FAILURES = 10
+LOGIN_PAIR_MAX_FAILURES = 10  # same account from the same address
 LOGIN_IP_MAX_FAILURES = 50
+LOGIN_IDENTITY_MAX_FAILURES = 100  # same account from any address
+LOGIN_LIMITED_MSG = "Troppi tentativi di accesso. Riprova tra 15 minuti, oppure usa «Password dimenticata?»."  # pragma: allowlist secret
 INVALID_LOGIN_HASH = "$pbkdf2-sha256$29000$lBLi/D.HsBYCIERIKaVUqg$Zy8JIhNq.YFMAYcld2I4LY0UhNxNTY2/KPs6E7XkZxs"  # pragma: allowlist secret
 
 
@@ -94,10 +98,32 @@ def _login_identity_hash(email: str) -> str:
 
 
 def _login_client_ip(request: Request) -> str:
+    """Address used to count failures; one IPv6 line (/64) counts as one address."""
+    address = client_address(request) or ""
     try:
-        return (request.client.host or "")[:80]
-    except Exception:
-        return ""
+        if ipaddress.ip_address(address).version == 6:
+            return str(ipaddress.ip_network(f"{address.split('%')[0]}/64", strict=False))
+    except ValueError:
+        pass
+    return address
+
+
+def _require_own_page(request: Request) -> None:
+    """Refuse a login form sent by another site.
+
+    Browsers always send Origin (or at least Referer) with a form from another site.
+    Only the host is compared: behind a proxy the app may see http instead of https.
+    """
+    source = (request.headers.get("origin") or request.headers.get("referer") or "").strip()
+    if not source:
+        return
+    try:
+        host = urlsplit(source).netloc.lower()
+    except ValueError:
+        host = ""
+    own = {(request.headers.get("host") or "").strip().lower(), urlsplit(_base_url(request)).netloc.lower()}
+    if not host or host not in own:
+        raise HTTPException(403, "Origine richiesta non autorizzata")
 
 
 def _lock_login_rate_limit(cur, identity_hash: str, client_ip: str) -> None:
@@ -122,16 +148,18 @@ def _login_rate_limited(cur, identity_hash: str, client_ip: str, current_time: i
     cur.execute(
         """
         SELECT
+          COUNT(*) FILTER (WHERE identity_hash=%s AND client_ip=%s) AS pair_failures,
           COUNT(*) FILTER (WHERE identity_hash=%s) AS identity_failures,
           COUNT(*) FILTER (WHERE client_ip=%s AND client_ip<>'') AS ip_failures
         FROM login_failures
         WHERE created_at >= %s
         """,
-        (identity_hash, client_ip, window_start),
+        (identity_hash, client_ip, identity_hash, client_ip, window_start),
     )
     counts = cur.fetchone() or {}
     return (
-        int(counts.get("identity_failures") or 0) >= LOGIN_IDENTITY_MAX_FAILURES
+        int(counts.get("pair_failures") or 0) >= LOGIN_PAIR_MAX_FAILURES
+        or int(counts.get("identity_failures") or 0) >= LOGIN_IDENTITY_MAX_FAILURES
         or int(counts.get("ip_failures") or 0) >= LOGIN_IP_MAX_FAILURES
     )
 
@@ -658,6 +686,8 @@ def reset_password_post(
                     (ts, user_id),
                 )
                 _revoke_user_sessions(cur, user_id)
+                # The owner proved control of the mailbox: old errors no longer count.
+                cur.execute("DELETE FROM login_failures WHERE identity_hash=%s", (_login_identity_hash(row["email"]),))
                 conn.commit()
     except Exception as e:
         logger.warning("Password reset update failed: %s", str(e)[:180])
@@ -924,6 +954,7 @@ def login_post(
     password: str = Form(...),
     next: str = Form(""),
 ):
+    _require_own_page(request)
     email = _clean_email(email)
     password = password or ""
     identity_hash = _login_identity_hash(email)
@@ -932,38 +963,44 @@ def login_post(
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            if _login_rate_limited(cur, identity_hash, client_ip, current_time):
-                conn.commit()
-                return login_get(request, err="Credenziali non valide", next=next)
-
-            cur.execute(
-                # to_jsonb: works before the vertical-modules migration adds last_module.
-                """SELECT id, email, pass_hash, role, email_verified, email_verification_required,
-                          to_jsonb(users)->>'last_module' AS last_module
-                   FROM users WHERE lower(email)=lower(%s) LIMIT 1""",
-                (email,),
-            )
-            u = cur.fetchone()
-
-            # Verify a real hash even for unknown identities so the response
-            # does not expose account existence through a cheap timing path.
-            password_hash = u["pass_hash"] if u else INVALID_LOGIN_HASH
-            try:
-                ok = pbkdf2_sha256.verify(password, password_hash)
-            except Exception:
-                ok = False
-
-            if not u or not ok:
+            limited = _login_rate_limited(cur, identity_hash, client_ip, current_time)
+            if not limited:
+                # Count the attempt before checking the password, so the check runs
+                # without locks and parallel attempts still cannot exceed the limit.
                 cur.execute(
                     """INSERT INTO login_failures (identity_hash, client_ip, created_at)
                        VALUES (%s,%s,%s)""",
                     (identity_hash, client_ip, current_time),
                 )
-                conn.commit()
-                return login_get(request, err="Credenziali non valide", next=next)
+                cur.execute(
+                    # to_jsonb: works before the vertical-modules migration adds last_module.
+                    """SELECT id, email, pass_hash, role, email_verified, email_verification_required,
+                              to_jsonb(users)->>'last_module' AS last_module
+                       FROM users WHERE lower(email)=lower(%s) LIMIT 1""",
+                    (email,),
+                )
+                u = cur.fetchone()
+        conn.commit()
 
-            cur.execute("DELETE FROM login_failures WHERE identity_hash=%s", (identity_hash,))
-            conn.commit()
+    if limited:
+        response = login_get(request, err=LOGIN_LIMITED_MSG, next=next)
+        response.status_code = 429
+        return response
+
+    # Verify a real hash even for unknown identities so the response
+    # does not expose account existence through a cheap timing path.
+    password_hash = u["pass_hash"] if u else INVALID_LOGIN_HASH
+    try:
+        ok = pbkdf2_sha256.verify(password, password_hash)
+    except Exception:
+        ok = False
+    if not u or not ok:
+        return login_get(request, err="Credenziali non valide", next=next)
+
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("DELETE FROM login_failures WHERE identity_hash=%s AND client_ip=%s", (identity_hash, client_ip))
+        conn.commit()
 
     token = _create_session(int(u["id"]))
 
