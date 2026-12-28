@@ -6,7 +6,9 @@ import re
 import time
 import zipfile
 
+import pypdfium2
 import pytest
+import zxingcpp
 from aiuti_etichette import RICERCA, collegamento_a, crea_etichetta, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
 from ambiente import BASE
 from biglietti_comuni import crea_biglietto
@@ -115,3 +117,18 @@ def prova_file_di_stampa_senza_permesso(nav, db, cantina, prepara):  # noqa: F81
             assert page.goto(indirizzo).status == 404
             expect(testo_pagina(page)).to_contain_text("Etichette che puoi vedere ma non scaricare: 2")
             expect(testo_pagina(page)).to_contain_text(CHIEDI)
+
+
+def prova_pdf_oltre_il_massimo(nav, db, cantina, prepara):  # noqa: F811
+    dati, page = prepara("bozza"), nav.page
+    crea_etichetta(db, cantina, dati["w"], "back")
+    entra(nav, cantina)
+    with nav.controllo(STAMPA, "Prepara un solo PDF con tutte", "le etichette rimaste fuori entrano nello stesso PDF"):
+        page.goto(f"{STAMPA}?limit=1")
+        expect(testo_pagina(page)).to_contain_text("Etichette oltre il massimo di 1 per file: 1")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        _, contenuto = scarica(page, page.get_by_role("link", name="Prepara un solo PDF con tutte", exact=True))
+        documento = pypdfium2.PdfDocument(contenuto)
+        trovati = zxingcpp.read_barcodes(documento[0].render(scale=4).to_pil().convert("RGB"))
+        documento.close()
+        assert [qr.text for qr in trovati] == [f"{BASE}/e/{dati['slug']}"] * 2

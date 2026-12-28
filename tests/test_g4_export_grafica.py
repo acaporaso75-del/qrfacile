@@ -119,6 +119,17 @@ def test_original_graphic_restored_twice_is_restored_once(graphics, together):
     assert apply(previous=1, slug="altro", intent="remove") == 404
 
 
+@pytest.mark.parametrize("change", ["suspended_at=now()", "owner_user_id=2", "published=NULL"])
+@pytest.mark.parametrize("intent", ["apply", "remove"])
+def test_page_no_longer_available_is_not_reported_as_done(graphics, change, intent):
+    assert apply() == 303
+    if intent == "remove":
+        assert apply(previous=1, intent="remove") == 303
+    graphics.execute(f"UPDATE business_cards SET {change}")
+    assert apply(previous=0 if intent == "apply" else 1, intent=intent) == 404
+    assert confirmations(graphics) == 1
+
+
 def test_old_window_still_cannot_remove_another_graphic(graphics):
     graphics.execute("""INSERT INTO ai_studio_designs(owner_id,module,prompt,proposals,action,selected)
                         SELECT owner_id,module,prompt,proposals,action,1 FROM ai_studio_designs WHERE id=1""")
@@ -200,6 +211,25 @@ def test_labels_over_the_maximum_are_reported(area, two_wines):  # noqa: F811
     assert "Etichette oltre il massimo di 100 per file: 1" in note
     assert "Etichette non trovate tra quelle che puoi vedere: 99" in note
     assert response.headers["x-qr-saltati"] == "100"
+
+
+def test_one_step_puts_every_label_in_the_same_pdf(area, two_wines):  # noqa: F811
+    warning = area.client.get(PRINT + "?limit=1&label_type=back&avviso_letto=0").text
+    link = html.unescape(re.search(r'href="([^"]*)">Prepara un solo PDF con tutte</a>', warning)[1])
+    assert "label_type=back" in link and "limit=1000" in link
+    assert area.client.get(link).headers["content-type"] == "application/pdf"
+
+
+def test_beyond_the_largest_file_one_chooses_wine_or_lot(area, two_wines):  # noqa: F811
+    area.db.execute("""INSERT INTO wine_labels(wine_id,winery_id,qr_item_id,label_type,language,active,public_enabled)
+                       SELECT 71,11,61,'back','it',true,true FROM generate_series(1,1000)""")
+    warning = area.client.get(PRINT + "?limit=1000&language=it").text
+    assert "Etichette oltre il massimo di 1000 per file: 2" in warning and "Prepara un solo PDF" not in warning
+    assert "Scrivi il nome del vino o il lotto: avrai un PDF più piccolo" in warning
+    form = re.search(r'<form method="get" action="/app/labels/printpack.pdf">(.*?)</form>', warning, re.S)[1]
+    assert re.findall(r'<input[^>]* name="([^"]+)"', form) == ["language", "limit", "q", "lot"]
+    answer = area.client.get(PRINT, params={"language": "it", "limit": 1000, "q": "Bianco", "lot": ""})
+    assert answer.headers["content-type"] == "application/pdf"
 
 
 def test_complete_files_carry_no_warning(area, two_wines):  # noqa: F811
