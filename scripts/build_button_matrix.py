@@ -11,7 +11,9 @@ Con --esiti legge i risultati delle prove nel browser e li conserva per ID in
 ESITI.json, accanto alla matrice: rigenerare non li perde. Vale solo una voce che
 la prova ha premuto e controllato; cio' che e' ambiguo finisce fra i "non abbinati".
 Pagina, testo, destinazione e ruolo devono indicare una voce sola, e le pagine servite dalla
-prova al posto dell'app non contano.
+prova al posto dell'app non contano. Se il browser ha annotato anche dominio, query, ancora e
+posizione, servono a escludere le voci simili; gli esiti vecchi, che non li hanno, si leggono come
+prima. Una prova riuscita che verifica soltanto un rifiuto non rende provata l'azione.
 
 Come funziona: le rotte arrivano dall'app FastAPI importata con APP_ENV=test; i
 frammenti HTML dalle stringhe Python lette con l'AST, dai template e da static/.
@@ -42,7 +44,7 @@ import warnings
 from collections import Counter, defaultdict, deque
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 ESITO = "da provare"
 SCONOSCIUTO = "da determinare"
@@ -66,6 +68,7 @@ CSRF_NOMI = {"csrf_input", "csrf_token_for_request", "CSRF_FIELD"}
 AUTENTICAZIONE = re.compile(r"get_current_user|current_user|^_?require_|session_user|COOKIE$")
 PASSANTI = {"esc", "_esc", "str", "int", "quote", "escape", "e", "h", "quote_plus"}
 MASSIMO = 80
+SENZA_CHIUSURA = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 # Nomi di metodi troppo comuni per attribuirli a una classe del progetto.
 METODI_COMUNI = {n for t in (dict, list, set, str, bytes, Path) for n in dir(t)} | {"execute", "commit", "close", "digest"}
 
@@ -688,8 +691,11 @@ class LettoreHTML(HTMLParser):
         self.elementi, self.moduli, self.modulo = [], [], modulo_esterno
         self.aperti, self.script, self.segni, self.avvii = [], None, {}, 0
         self.scritti = []
+        self.pila, self.posti = [], []  # i tag aperti e tutti quelli letti, per sapere dove sta un pulsante
         self.feed(testo)
         self.close()
+        for nodo in self.pila:  # si chiude in un'altra stringa: dentro puo' esserci altro
+            nodo["aperto"] = True
 
     def handle_starttag(self, tag, attributi):
         a = {k: (v if v is not None else "") for k, v in attributi}
@@ -697,7 +703,8 @@ class LettoreHTML(HTMLParser):
             self.avvii += 1
         for n in SEGNO.findall(" ".join(f"{k}={v}" for k, v in attributi)):
             self._segno(n)
-        base = {"tag": tag, "attributi": a, "testo": "", "grezzo": self.get_starttag_text(), "modulo": self.modulo}
+        posto = self._posto(tag, a)
+        base = {"tag": tag, "attributi": a, "testo": "", "grezzo": self.get_starttag_text(), "modulo": self.modulo, "posto": posto}
         if tag == "form":
             self.modulo = {**base, "tipo": "modulo", "segni": [], "campi": [], "chiuso": False, "testo_pulsante": []}
             self.elementi.append(self.modulo)
@@ -720,6 +727,18 @@ class LettoreHTML(HTMLParser):
             elif k.startswith("on"):
                 self.scritti.append((v, self.get_starttag_text()))
 
+    def _posto(self, tag, attributi):
+        """Tag, id e classi scritti nel codice, con i contenitori letti finora; una parte dinamica rende il resto incerto."""
+        ignoti = any(SEGNO.search(k) or DIN.search(k) for k in attributi)
+        classi = DIN.sub("\ue010", SEGNO.sub("\ue010", attributi.get("class", ""))).split()
+        nome = attributi.get("id", "")
+        nodo = {"tag": tag, "id": None if ignoti or SEGNO.search(nome) or DIN.search(nome) else nome, "classi": [c for c in classi if "\ue010" not in c],
+                "intere": not ignoti and not any("\ue010" in c for c in classi), "sopra": list(self.pila), "aperto": False}
+        self.posti.append(nodo)
+        if tag not in SENZA_CHIUSURA and tag not in ("html", "body"):  # la spia annota solo cio' che sta nel corpo
+            self.pila.append(nodo)
+        return nodo
+
     def _apri(self, elemento, tag):
         self.elementi.append(elemento)
         self.aperti.append((tag, elemento))
@@ -730,6 +749,10 @@ class LettoreHTML(HTMLParser):
             self.modulo.setdefault("segni", []).append(int(n))
 
     def handle_endtag(self, tag):
+        for i in range(len(self.pila) - 1, -1, -1):
+            if self.pila[i]["tag"] == tag:
+                del self.pila[i:]
+                break
         if tag == "form" and self.modulo:
             self.modulo["chiuso"], self.modulo = True, None
         elif tag == "script" and self.script:
@@ -742,6 +765,9 @@ class LettoreHTML(HTMLParser):
                     break
 
     def handle_data(self, dati):
+        if SEGNO.search(dati) or DIN.search(dati):
+            for nodo in self.pila:
+                nodo["aperto"] = True
         for n in SEGNO.findall(dati):
             self._segno(n)
         if self.script is not None:
@@ -1106,6 +1132,27 @@ def raggiungibili(progetto, gestori):
     return {g for f in vive for g in progetto.raggiunte(f)}
 
 
+def contenitori_chiusi(progetto, radice):
+    """Id e classi di contenitori scritti in un punto solo, senza parti dinamiche dentro: cio' che contengono e' tutto li'.
+
+    Un nome citato anche altrove, fuori da un selettore CSS, non conta: potrebbe essere un altro contenitore.
+    """
+    scritti, aperti = Counter(), set()
+    for nodo in progetto.posti:
+        nomi = {*nodo["classi"], nodo["id"]} - {None, ""}
+        scritti.update(nomi)
+        aperti |= nomi if nodo["aperto"] else set()
+    testi = [m.testo for m in progetto.moduli.values()]
+    testi += [f.read_text(encoding="utf-8") for c in ("static", "templates") for f in (radice / c).rglob("*") if f.suffix in (".html", ".js")]
+    citati = Counter(x for t in testi for x in re.findall(r"(?<![\w.#-])[A-Za-z][\w-]*", t))
+    return {n for n, volte in scritti.items() if volte == 1 and citati[n] == 1 and n not in aperti}
+
+
+def posto_scritto(nodo):
+    """Il posto di un pulsante, senza i riferimenti del lettore."""
+    return {**{k: nodo[k] for k in ("tag", "id", "classi", "intere")}, "sopra": [{k: n[k] for k in ("tag", "id", "classi")} for n in nodo["sopra"]]}
+
+
 def pulito(testo):
     return " ".join(mostra(testo).split())[:160]
 
@@ -1117,11 +1164,12 @@ USCITA = {"tipo": "pulsante di invio", "metodo": "POST", "destinazione": "/logou
 
 def elementi_python(progetto):
     """Voci grezze da tutti i moduli Python e frammenti che il parser non ha letto."""
-    voci, irrisolti = [], []
+    voci, irrisolti, progetto.posti = [], [], []
     for m in progetto.moduli.values():
         for nodo, parti, lettore, testo in frammenti(progetto, m):
             _, funzione, _ = progetto.ambito(nodo)
             prime = len(voci)
+            progetto.posti += lettore.posti
             righe, condizioni = Righe(m.righe, nodo.lineno, nodo.end_lineno), progetto.condizioni(nodo)
             attesi = len(re.findall(r"<(?:a|area|button|form)\b", re.sub(r"(?s)<script\b.*?</script>|<!--.*?-->", "", testo)))
             if lettore.avvii < attesi:
@@ -1143,6 +1191,7 @@ def elementi_python(progetto):
                 voci += espandi(e, alternative, m.file, funzione)
             for codice, grezzo in lettore.scritti:
                 for e in html_in_script(codice):
+                    e.pop("posto")  # lo script puo' metterlo ovunque
                     e.update(riga=righe.trova(e["grezzo"]), csrf=None, sorgente="")
                     if e["tipo"] == "modulo":
                         e["csrf"], e["alternative"] = "csrf_token" in e["campi"], alternative(e["attributi"].get("action", ""))
@@ -1167,7 +1216,7 @@ def elementi_python(progetto):
                         for dest, legami in progetto.risolvi(a.elts[0]):
                             come = USCITA if dest == "/logout" else {"tipo": "link", "metodo": "GET", "destinazione": dest, "csrf": None}
                             voci.append({**come, "file": m.file, "riga": a.lineno, "funzione": funzione,
-                                         "testo": progetto.risolvi(a.elts[1], legami)[0][0]})
+                                         "testo": progetto.risolvi(a.elts[1], legami)[0][0], "da_azioni": True})
                     else:
                         irrisolti.append({"file": m.file, "riga": a.lineno, "motivo": "top_actions con argomento non letterale"})
     return voci, irrisolti
@@ -1209,6 +1258,7 @@ def espandi(e, alternative, file, funzione):
     contenitore = attributi if tipo == "modulo" else modulo["attributi"] if tipo == "pulsante di invio" and modulo else {}
     script = any(k.startswith("data-") and f"[{k}" in e.get("sorgente", "") for k in contenitore)
     comune["inviato_da_script"] = script
+    comune["posto"] = e.get("posto")
     comune["valori"] = e.get("valori", {})
     comune["solo_titolo"] = not (e["testo"].strip() or attributi.get("aria-label"))  # il browser non lo vede come testo
     if tipo == "modulo" and "method" not in attributi:
@@ -1393,6 +1443,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
 
     voci, irrisolti = elementi_python(progetto)
     voci += elementi_file(radice)
+    azioni = next((v["posto"] for v in voci if v["funzione"] and v["funzione"].nome == "top_actions" and v.get("posto")), None)
     usi = usi_costanti(progetto)
     collegate, elementi, vive = defaultdict(int), [], raggiungibili(progetto, gestori)
     # Lo stesso elemento con una destinazione valida e una no dipende da una condizione.
@@ -1433,6 +1484,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             "tipo": v["tipo"], "file": v["file"], "riga": v["riga"], "funzione": funzione.nome if funzione else "",
             "_testo": v["testo"], "_nome": v.get("nome_accessibile", ""), "_valori": v.get("valori", {}),
             "_muto": v.get("solo_titolo", False), "_destinazione": v["destinazione"], "_tag": tag,
+            "_posti": [posto_scritto(p) for p in [v.get("posto") or (azioni if v.get("da_azioni") else None)] if p],
             "_scritte": progetto.scritte(funzione, visibile) if funzione and not re.search(r"[^\W\d_]", DIN.sub("", visibile)) else None,
             "testo_dinamico": bool(DIN.search(v.get("nome_accessibile") or v["testo"])), "doppioni": [],
             "_pagine": dove, "pagine": dove[:12], "numero_pagine": len(dove), "testo": pulito(v["testo"]), "metodo": v["metodo"],
@@ -1492,7 +1544,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         **{f"elementi_{k}": n for k, n in sorted(Counter(e["tipo"] for e in elementi).items())},
         **{k: len(v) for k, v in controlli.items()},
     }
-    return {"sha_codice": sha, "conteggi": conteggi, "controlli": controlli, "rotte": fuori, "elementi": elementi,
+    return {"sha_codice": sha, "_chiusi": sorted(contenitori_chiusi(progetto, radice)), "conteggi": conteggi, "controlli": controlli, "rotte": fuori, "elementi": elementi,
             "frammenti_non_letti": irrisolti, "avvisi": list(avvisi)}
 
 
@@ -1518,6 +1570,7 @@ def unisci_doppioni(elementi):
         chiave = (tuple(e["_pagine"]), e["tipo"], e["_testo"], e["_nome"], e["metodo"], e["in_uso"], luogo)
         gemella = next((x for x in per_chiave[chiave] if stessa_richiesta(x, e)), None) if e["in_uso"] == "si" and e["destinazione"] else None
         if gemella:
+            gemella["_posti"] = gemella["_posti"] + e["_posti"] if gemella["_posti"] and e["_posti"] else []  # uno ignoto li rende ignoti
             gemella["doppioni"].append({k: e[k] for k in ("id", "file", "riga", "destinazione")})
         else:
             per_chiave[chiave].append(e)
@@ -1745,6 +1798,7 @@ class Sito:
         self.pagine = {r["percorso"]: r for r in rotte if r["metodo"] == "GET"}
         self.chieste = {next(((m, p) for m, p, regola in self.percorsi if m == metodo and regola.match(via)), None) for metodo, via in richieste}
         self.registro = {(metodo, mascherato(via)) for metodo, via in richieste}
+        self.chiusi = set(dati.get("_chiusi", ()))
         self.errori = errori  # None se il registro manca: allora ogni pagina puo' aver mostrato un errore
         self._viste, self._simili = {}, {}
 
@@ -1883,10 +1937,42 @@ def _segue(modello, visto, libero=".*"):
     return re.fullmatch("/".join(regole), visto) is not None
 
 
+def _dopo_il_percorso(scritta, clic):
+    """Dominio, query e ancora visti dal browser possono nascere da questa destinazione? Gli esiti vecchi non li hanno."""
+    if "dominio" not in clic:
+        return True
+
+    def segue(modello, visto):
+        return visto == "…" or re.fullmatch(".*".join(map(re.escape, modello.split(VARIABILE))), visto, re.S) is not None
+
+    intero, con_ancora, ancora = DIN.sub(VARIABILE, scritta.strip()).replace("&amp;", "&").partition("#")
+    via, con_query, query = intero.partition("?")
+    # Una parte dinamica in fondo puo' contenere anche query e ancora; un indirizzo vuoto tiene la query della pagina.
+    libera = VARIABILE in via.split("/")[-1]
+    if not (segue(unquote(ancora), unquote(clic["ancora"])) if con_ancora else libera or VARIABILE in query or not clic["ancora"]):
+        return False
+    vista = [tuple(x) for x in clic["query"]]
+    if con_query:
+        coppie = parse_qsl(query, keep_blank_values=True)
+        fisse = [(k, v) for k, v in coppie if VARIABILE not in k]
+        if not all(any(k == a and (segue(v, b) if VARIABILE in v else mascherato(v) == b or v == b) for a, b in vista) for k, v in fisse):
+            return False
+        if VARIABILE not in query and {k for k, _ in vista} != {k for k, _ in fisse}:
+            return False
+    elif vista and via and not libera:
+        return False
+    sito = re.match(r"(?:([a-z][a-z0-9+.-]*):)?//([^/]*)|([a-z][a-z0-9+.-]*):", via, re.I)
+    if sito and sito[3]:
+        return clic["schema"] == sito[3].lower()
+    if sito:
+        return VARIABILE in sito[2] or clic["dominio"] == sito[2].lower()
+    return via.startswith(VARIABILE) or clic["dominio"] == clic.get("sito", "")
+
+
 def confronta_destinazione(voce, riga, clic, viste):
     """CERTO, POSSIBILE o NO: la destinazione scritta nel codice contro quella vista dal browser.
 
-    Il browser annota solo metodo e percorso, senza sito, query e ancora: dove questi contano
+    Gli esiti vecchi annotano solo metodo e percorso, senza sito, query e ancora: dove questi contano
     serve anche l'indirizzo completo scritto nel controllo della prova.
     """
     metodo, _, via = clic["destinazione"].partition(" ")
@@ -1895,21 +1981,22 @@ def confronta_destinazione(voce, riga, clic, viste):
         if stato == "nessuna destinazione":
             return NO if metodo else CERTO
         return POSSIBILE if metodo else NO  # modulo aperto altrove: non si sa dove invia
-    if not metodo or voce["metodo"] != metodo:
+    if not metodo or voce["metodo"] != metodo or not _dopo_il_percorso(scritta, clic):
         return NO
     if scritta.strip().startswith("#"):
         return CERTO if via == clic["pagina"] else NO
     percorso = _percorso_scritto(scritta)
     if percorso == VARIABILE:
         completi = [urlsplit(x) for x in re.findall(r"https?://[^\s»\"']+", riga["atteso"])]
-        return CERTO if any(x.netloc not in HOST_INTERNI and mascherato(x.path or "/") == via for x in completi) else POSSIBILE
+        return CERTO if any(x.netloc not in HOST_INTERNI and clic.get("dominio", x.netloc) == ("" if x.hostname == "127.0.0.1" and "dominio" in clic else x.netloc)
+                              and mascherato(x.path or "/") == via for x in completi) else POSSIBILE
     schema = re.match(r"([a-z][a-z0-9+.-]*):(//[^/]*)?", percorso, re.I)
     if schema and schema[1].lower() not in ("http", "https"):
         return CERTO if not via.startswith("/") and _segue(percorso[schema.end(1) + 1:], via) else NO
     if schema and schema[2] and schema[2][2:].lower() not in HOST_INTERNI:
         if not _segue(percorso[schema.end():] or "/", via):
             return NO
-        return CERTO if VARIABILE not in schema[2] and schema[0].lower() in riga["atteso"].lower() else POSSIBILE
+        return CERTO if VARIABILE not in schema[2] and ("dominio" in clic or schema[0].lower() in riga["atteso"].lower()) else POSSIBILE
     percorso = percorso[schema.end():] if schema else percorso
     if not percorso:
         percorso = clic["pagina"] if not schema else "/"
@@ -1922,6 +2009,75 @@ def confronta_destinazione(voce, riga, clic, viste):
         return CERTO
     fisso = len(re.findall(r"[^\W\d_]", percorso.replace(VARIABILE, "")))
     return CERTO if stato in ("compatibile", "dinamica", "file statico") and fisso >= 4 and not percorso.startswith(VARIABILE) else POSSIBILE
+
+
+def confronta_posto(voce, clic, chiusi):
+    """CERTO se tag, id e classi sono proprio quelli scritti; NO se il codice li esclude; POSSIBILE negli altri casi."""
+    if not clic.get("posizione") or not voce.get("_posti"):
+        return POSSIBILE
+    *sopra, qui = clic["posizione"]
+    nomi = {x for n in sopra for x in (*n["classi"], n["id"])}
+
+    def uguale(scritto, visto):
+        return scritto["tag"] == visto["tag"] and scritto["id"] in (None, "", visto["id"]) and set(scritto["classi"]) <= set(visto["classi"])
+
+    def confronta(posto):
+        resto = iter(sopra)
+        if not uguale(posto, qui) or not all(any(uguale(n, v) for v in resto) for n in posto["sopra"]):
+            return NO
+        if nomi & chiusi - {x for n in posto["sopra"] for x in (*n["classi"], n["id"])}:
+            return NO  # sta in un contenitore il cui contenuto e' scritto tutto altrove
+        return CERTO if posto["intere"] and posto["id"] == qui["id"] and set(posto["classi"]) == set(qui["classi"]) else POSSIBILE
+
+    esiti = {confronta(p) for p in voce["_posti"]}
+    return CERTO if CERTO in esiti else POSSIBILE if POSSIBILE in esiti else NO
+
+
+def _per_posto(candidate, clic, chiusi):
+    """Toglie le voci che la posizione esclude; chi resta solo grazie a questo deve corrispondere esattamente."""
+    posti = [(c, p) for c in candidate if (p := confronta_posto(c[0], clic, set()))]
+    if not posti:
+        raise LookupError("la posizione vista dal browser non e' quella di nessuna voce")
+    if len(posti) > 1:  # i contenitori chiusi servono solo a scegliere: con replace() il codice puo' aggiungervi qualcosa
+        posti = [(c, p) for c, _ in posti if (p := confronta_posto(c[0], clic, chiusi))] or posti
+    if len(posti) == 1 < len(candidate) and posti[0][1] != CERTO:
+        raise LookupError("ambiguo: la posizione non basta a distinguere le voci")
+    return [c for c, _ in posti]
+
+
+# Parole con cui le prove descrivono un rifiuto. Meglio una riga in meno che un'azione data per riuscita.
+RIFIUTO = re.compile(r"""
+    sbagliat|errat[oaie]\b|incoerent|inesistente|non\ valid|soli\ spazi|\bvuot[oaie]\b|password\ (diverse|corta)|al\ contrario
+    |(sessione|invito)\b.{0,12}\ scadut|browser\ (l[oa]\ )?(segnala|ferma|chiede|non)|ferma\ l'invio|chiede\ di\ (nuovo|entrare|accedere)
+    |rifiutat|\bnegato\b|^sola\ vista|senza\ permess|^senza\ |\bmanca(nte)?\b|non\ riuscit|^annullat|carta\ rifiutata|PayPal\ fermo
+    |(niente|nulla)\ (è\ |di\ |viene\ |resta\ )?(salvat|creat|cambiat|inviat)|non\ (cambia|decide|compra|parte|salva|attiva|spedisce)\ nulla
+    |\bnon\ (si\ |lo\ |la\ )?(salva|crea|invia|attiva|pubblica|usa|parte|nasce|decide|approva|collega|manda|modifica|compra|riparte|entra|ripete)\b
+    |non\ vale\ due\ volte|(pagina|scheda|finestra)\ (vecchia|rimasta)|QR\ finiti|ne\ resta\ uno\ solo|un\ solo\ credito
+    |spiega|\blo\ dice\b|\bdice\ (di|quant|qual|cosa|che)|\bavviso\ e\b|:\ (avviso|errore)|\berrore(:|\ e\b)|\bl'errore\b|dopo\ un\ errore|messaggio\ chiaro
+    |già\ (usat|registrat)|sconosciut|resta\ chiusa""", re.I | re.X)
+RIFIUTATA = re.compile(r"/login\?(.*&)?expired\b|.*\?(.*&)?err\b")
+
+
+SESSIONE_SCADUTA = re.compile(r"sessione\b.{0,12} scadut", re.I)
+
+
+def _azione_riuscita(riga, voce, clic, viste):
+    """Un controllo riuscito che verifica soltanto un rifiuto non prova l'azione. Uno fallito resta invece un segnale."""
+    if riga["esito"] != "riuscita":
+        return
+    invio = "POST" in (voce["metodo"], clic["destinazione"].partition(" ")[0] if clic else "")
+    # Al visitatore un link puo' chiedere di entrare: e' cio' che deve fare. Agli altri vuol dire che non si e' aperto.
+    rinvio = invio or riga["ruolo"] != "visitatore"
+    if "risposte" in riga and viste:
+        via = clic["destinazione"].partition(" ")[2]
+        avute = [r for r in riga["risposte"] if r["richiesta"] in {f"{m} {via}" for m, _ in viste}]
+        if invio and not avute:  # lo scaricamento di un file non lascia risposte: per un GET non si puo' dire
+            raise LookupError("premuto, ma l'app non ha ricevuto la richiesta durante il controllo")
+        if avute and not any(r["stato"] < 400 and not (rinvio and RIFIUTATA.match(r["verso"])) for r in avute):
+            raise LookupError("la prova verifica un rifiuto, non l'azione riuscita")
+    atteso = re.sub(r"(?i)rifiutat\w*", "", riga["atteso"]) if "rifiut" in riga["elemento"].lower() else riga["atteso"]
+    if invio and RIFIUTO.search(atteso) or rinvio and SESSIONE_SCADUTA.search(atteso):
+        raise LookupError("la prova verifica un rifiuto, non l'azione riuscita")
 
 
 def percorsi_osservati(osservato, percorsi):
@@ -1952,7 +2108,8 @@ def percorsi_osservati(osservato, percorsi):
 
 def _clic_della_prova(riga):
     """Il clic a cui si riferisce il controllo, oppure nessuno se non e' certo."""
-    unici = {(c["pagina"], c["pulsante"], c["destinazione"]): c for c in riga["premuti"]}
+    unici = {(c["pagina"], c["pulsante"], c["destinazione"], c.get("dominio"), c.get("ancora"), str(c.get("query")),
+              "/".join(n["tag"] for n in c.get("posizione", ()))): c for c in riga["premuti"]}
     stesso_testo = [c for c in unici.values() if compatta(c["pulsante"]) == compatta(riga["elemento"])]
     if len(stesso_testo) > 1:  # "Salva e continua" esiste su due pagine: conta quella del controllo
         stesso_testo = [c for c in stesso_testo if c["pagina"] == riga["pagina"]] or stesso_testo
@@ -2002,6 +2159,7 @@ def _voce_osservata(riga, sito, prove):
         raise LookupError("il testo c'e' ma la destinazione vista dal browser e' diversa o non risolta")
     if riga.get("destinazione"):
         candidate = [c for c in candidate if c[0]["destinazione"] == riga["destinazione"]] or candidate
+    candidate = _per_posto(candidate, clic, sito.chiusi)
     if candidate[0][0]["_tag"] and len({e["_tag"] for e, *_ in candidate}) == 1:
         candidate = _variante(candidate, via)
     if len(candidate) > 1:
@@ -2021,7 +2179,9 @@ def _voce_osservata(riga, sito, prove):
             raise LookupError("destinazione mai chiesta nel registro dell'app")
     if not voce["_pagine"] and not via.startswith(clic["pagina"] + "/"):
         raise LookupError("pagina della voce non ricavabile dal codice")
-    return _voce_unica(riga, [voce], sito.pagine.get(pagina, {}).get("ruoli"))
+    voce = _voce_unica(riga, [voce], sito.pagine.get(pagina, {}).get("ruoli"))
+    _azione_riuscita(riga, voce, clic, viste if voce["rotta"] or voce["inviato_da_script"] else ())
+    return voce
 
 
 def _variante(candidate, via):
@@ -2080,6 +2240,7 @@ def _voce_premuta(riga, sito, prove):
         raise LookupError("destinazione della voce non risolta")
     if tuple(voce["rotta"].split(" ", 1)) not in sito.chieste:
         raise LookupError("destinazione mai chiesta nel registro dell'app")
+    _azione_riuscita(riga, voce, None, ())
     return voce
 
 
@@ -2451,7 +2612,7 @@ def scrivi(dati, uscita: Path):
     json_, md = base.with_name(base.name + ".json"), base.with_name(base.name + ".md")
     if "conteggi_esiti" in dati:
         base.with_name("DA_PROVARE.md").write_text(in_da_provare(dati), encoding="utf-8", newline="\n")
-    dati = {**dati, "elementi": [{k: v for k, v in e.items() if not k.startswith("_")} for e in dati["elementi"]]}
+    dati = {**{k: v for k, v in dati.items() if not k.startswith("_")}, "elementi": [{k: v for k, v in e.items() if not k.startswith("_")} for e in dati["elementi"]]}
     json_.write_text(json.dumps(dati, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     md.write_text(in_markdown(dati), encoding="utf-8", newline="\n")
     return json_, md

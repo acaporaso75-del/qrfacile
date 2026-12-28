@@ -28,10 +28,15 @@ def admin(db):
     chiave.chmod(0o600)
 
     def codice():
-        # Si parte dal codice precedente, ancora accettato, per averne tre senza aspettare.
-        usati.append(1)
-        assert len(usati) <= 3
-        return totp.generate(time.time() + 30 * (len(usati) - 2)).token
+        # L'app accetta il codice in corso, il precedente e il successivo, e mai uno gia' superato. Si parte da quello
+        # in corso, poi il successivo: cosi' ognuno vale ancora se nel frattempo scattano i 30 secondi.
+        adesso = time.time()
+        usati.append(max([int(adesso) // 30, *(n + 1 for n in usati)]))
+        assert usati[-1] <= int(adesso) // 30 + 1, "troppi codici in pochi secondi: l'app non accetterebbe ancora questo"
+        gettone = totp.generate(usati[-1] * 30).token
+        for istante in (adesso, adesso + 30):
+            totp.match(gettone, time=istante, window=30)  # si ferma qui se il codice non fosse valido o stesse per scadere
+        return gettone
     return {**account, "codice_otp": codice}
 
 

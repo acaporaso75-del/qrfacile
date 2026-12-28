@@ -5,6 +5,7 @@ import io
 import json
 import re
 import secrets
+import time
 
 from ambiente import BASE, USCITA
 from PIL import Image, ImageDraw
@@ -66,25 +67,36 @@ def accedi(nav, account):
 
 
 def doppio_invio(page, pulsante, percorso):
-    """Doppio clic con le risposte in ritardo: solo cosi' il secondo invio parte prima che la pagina cambi.
+    """Doppio clic con due invii veri: il secondo clic parte solo quando il primo invio e' arrivato all'app.
 
-    Il registro dell'app conferma che i due invii sono arrivati: senza questo controllo la prova non dice nulla.
+    Le risposte sono in ritardo, quindi la pagina non e' ancora cambiata. Con due clic a distanza fissa, invece,
+    il secondo poteva annullare il primo prima che arrivasse. Il registro dell'app conferma i due arrivi.
     """
     def arrivati():
         return (USCITA / "app.log").read_text(encoding="utf-8", errors="replace").count(f'"POST {percorso} ')
 
+    def ritardo(millisecondi):
+        rete.send("Network.emulateNetworkConditions", {"offline": False, "downloadThroughput": -1, "uploadThroughput": -1, "latency": millisecondi})
+
     prima = arrivati()
     rete = page.context.new_cdp_session(page)
     rete.send("Network.enable")
-    condizioni = {"offline": False, "downloadThroughput": -1, "uploadThroughput": -1}
-    rete.send("Network.emulateNetworkConditions", {**condizioni, "latency": 1000})
-    pulsante.click(click_count=2, delay=150)
-    for _ in range(50):
-        if arrivati() - prima >= 2:
-            break
-        page.wait_for_timeout(100)
-    rete.send("Network.emulateNetworkConditions", {**condizioni, "latency": 0})
-    assert arrivati() - prima == 2, "i due invii del doppio clic non sono arrivati all'app"
+    ritardo(5000)
+    try:
+        pulsante.hover()
+        riquadro = pulsante.bounding_box()
+        punto = {"x": riquadro["x"] + riquadro["width"] / 2, "y": riquadro["y"] + riquadro["height"] / 2}
+        for numero in (1, 2):
+            # Fra i due clic non si usano i comandi di Playwright: Locator.click aspetta la pagina nuova e la
+            # traccia fotografa la pagina a ogni comando, fermandosi per secondi se c'e' un riquadro incorporato.
+            for tipo in ("mousePressed", "mouseReleased"):
+                rete.send("Input.dispatchMouseEvent", {"type": tipo, **punto, "button": "left", "clickCount": numero})
+            scadenza = time.monotonic() + 10
+            while arrivati() - prima < numero and time.monotonic() < scadenza:
+                time.sleep(0.02)
+            assert arrivati() - prima == numero, f"invio {numero} del doppio clic non arrivato all'app"
+    finally:
+        ritardo(0)  # le risposte in attesa passano subito
 
 
 def siti_finti(page):
