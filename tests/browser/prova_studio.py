@@ -1,9 +1,9 @@
 """Area studio grafico: menu, profilo, workspace, commissioni. Stessi percorsi per studio e collaboratore."""
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
-import time
 
 import psycopg
 import pytest
@@ -78,9 +78,10 @@ def prova_link_dell_area_studio(nav, db, persona):
     ):
         with nav.controllo("/studio", elemento, f"apre la pagina giusta: {nome(arrivo)}", ruolo):
             assert arrivato(segui(nav.page, "/studio", elemento, zona), arrivo)
-    for elemento in ("Invita una cantina", "Nuovo invito"):
-        with nav.controllo("/studio", elemento, "porta al modulo di invito nella stessa pagina", ruolo):
-            assert in_vista(segui(nav.page, "/studio", elemento), "studio-invite-form")
+    with nav.controllo("/studio", "Invita una cantina", "porta al modulo di invito nella stessa pagina", ruolo):
+        assert in_vista(segui(nav.page, "/studio", "Invita una cantina"), "studio-invite-form")
+    with nav.controllo("/studio", "Centro inviti", "apre l'elenco di tutti gli inviti", ruolo):
+        assert arrivato(segui(nav.page, "/studio", "Centro inviti"), ("/app/invitations", "Centro inviti", "Gli inviti che hai mandato e ricevuto"))
     with nav.controllo("/studio", "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
         assert uscito(segui(nav.page, "/studio", "Logout", ".topbar-actions"), db, persona)
 
@@ -100,29 +101,45 @@ def prova_link_del_profilo_studio(nav, db, persona):
         assert uscito(segui(nav.page, "/studio/settings", "Logout", ".topbar-actions"), db, persona)
 
 
-def prova_link_storico_dell_invito(nav, db, persona):
-    """Le righe con un codice leggibile sono solo quelle di prima della migrazione degli inviti."""
-    page, codice, adesso = nav.page, secrets.token_urlsafe(24), int(time.time())
+def prova_invito_storico(nav, db, posta, persona):
+    """Un invito di prima della migrazione: il codice non e' piu' leggibile, quindi il link nuovo nasce da «Reinvia»."""
+    page, codice, ruolo = nav.page, secrets.token_urlsafe(24), persona["ruolo"]
     invitata = f"storica-{persona['codice']}@example.test"
-    db.execute("""INSERT INTO studio_invites (token, inviter_user_id, studio_email, can_view, can_edit, created_at, expires_at)
-                  VALUES (%s,%s,%s,TRUE,TRUE,%s,%s)""", (codice, persona["id"], invitata, adesso, adesso + 86400))
+    db.execute("""INSERT INTO invites (token_hash, invite_type, inviter_user_id, inviter_role, invitee_email, target_role,
+                    permissions_json, status, expires_at, audit_metadata)
+                  VALUES (%s,'winery',%s,'studio',%s,'winery','{"can_view":true,"can_edit":true}','pending',
+                    now()+interval '1 day','{"legacy_table":"studio_invites"}')""",
+               (hashlib.sha256(codice.encode()).hexdigest(), persona["id"], invitata))
     entra(nav, persona)
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     page.goto("/studio")
     riga = page.get_by_role("row").filter(has_text=invitata)
-    with nav.controllo("/studio", "Copia link invito", "il link giusto si incolla in un campo", persona["ruolo"]):
-        riga.get_by_role("button", name="Copia link invito").click()
-        expect(riga.get_by_role("button", name="Copiato")).to_be_visible()
+    expect(riga).to_contain_text("In attesa")
+    if ruolo == "admin":
+        with nav.controllo("/studio", "Reinvia", "l'amministratore vede l'invito ma non un pulsante che gli sarebbe negato", ruolo):
+            expect(riga.get_by_role("button")).to_have_count(0)
+        return
+    with nav.controllo("/studio", "Reinvia", "email con un link nuovo; quello vecchio non vale più", ruolo):
+        riga.get_by_role("button", name="Reinvia", exact=True).click()
+        expect(page.locator("main .h1")).to_have_text("Nuovo link di invito")
+        link = page.get_by_label("Link di invito").input_value()
+        assert link in posta.attendi(invitata)[0].get_content()
+        assert codice not in link and page.request.get(f"/app/invite/winery/accept/{codice}").status == 410
+    with nav.controllo("/app/invitations/…/resend", "Copia link", "il link giusto si incolla in un campo", ruolo):
+        page.get_by_role("button", name="Copia link", exact=True).click()
+        expect(page.get_by_role("button", name="Link copiato")).to_be_visible()
+        page.goto("/studio")
         campo = page.get_by_label("Email della cantina da invitare")
         campo.focus()
         page.keyboard.press("Control+V")
-        expect(campo).to_have_value(re.compile(rf"/register-winery\?invite={codice}$"))
-    with nav.controllo("/studio", "Apri registrazione", "si apre la registrazione con l'invito riconosciuto", persona["ruolo"]):
-        with page.context.expect_page() as attesa:
-            riga.get_by_role("link", name="Apri registrazione").click()
-        arrivato(attesa.value, "registra-cantina")
-        expect(attesa.value.get_by_text("Invito Studio rilevato")).to_be_visible()
-        expect(attesa.value.locator("main, body").first).to_contain_text(invitata)
+        expect(campo).to_have_value(link)
+    with nav.controllo("/app/invite/…/accept/…", "Registrati per accettare", "dal link si apre la registrazione della cantina", "visitatore"):
+        ospite = nav.nuovo_contesto().new_page()
+        ospite.goto(link)
+        expect(ospite.get_by_text("Sei stato invitato")).to_be_visible()
+        expect(ospite.locator("body")).to_contain_text(persona["email"])
+        ospite.get_by_role("link", name="Registrati per accettare", exact=True).click()
+        assert arrivato(ospite, "registra-cantina")
 
 
 def prova_invita_una_cantina(nav, db, posta, grafico):
@@ -150,6 +167,10 @@ def prova_invita_una_cantina(nav, db, posta, grafico):
         invito, = inviti()
         assert (invito["invitee_email"], invito["status"], invito["permissions_json"]["can_edit"]) == (email, "pending", False)
         assert "/app/invite/winery/accept/" in posta.attendi(email)[0].get_content()
+    with nav.controllo("/studio/invite", "Area Studio", "dal link appena creato si torna all'elenco, con l'invito in attesa", grafico["ruolo"]):
+        page.locator("main").get_by_role("link", name="Area Studio", exact=True).click()
+        assert arrivato(page, "studio")
+        expect(page.get_by_role("row").filter(has_text=email)).to_contain_text("In attesa")
     with nav.controllo("/studio", "Profilo Studio", "il profilo conta l'invito in attesa", grafico["ruolo"]):
         page.locator(".topbar-actions").get_by_role("link", name="Profilo Studio").click()
         riquadro = page.locator("section .card .card", has_text="Inviti in attesa")
@@ -174,8 +195,8 @@ def prova_link_del_workspace(nav, db, persona, cantina, bozza, etichetta):
             assert arrivato(segui(nav.page, da, elemento, zona), arrivo)
     with nav.controllo(pagina, "Apri etichette", "porta alle etichette nella stessa pagina", ruolo):
         assert in_vista(segui(nav.page, da, "Apri etichette"), "studio-labels")
-    with nav.controllo("/studio", "Apri workspace", "apre la cantina giusta", ruolo):
-        arrivo = segui(nav.page, "/studio", "Apri workspace", f'.studioClientCard:has-text("{cantina["nome"]}")')
+    with nav.controllo("/studio", "Apri cantina", "apre la cantina giusta", ruolo):
+        arrivo = segui(nav.page, "/studio", "Apri cantina", f'.studioClientCard:has-text("{cantina["nome"]}")')
         assert arrivato(arrivo, (da, "QRFACILE · Studio · Cantina", cantina["nome"]))
     with nav.controllo(pagina, "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
         assert uscito(segui(nav.page, da, "Logout", ".topbar-actions"), db, persona)

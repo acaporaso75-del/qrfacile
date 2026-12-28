@@ -267,7 +267,7 @@ def prova_invito_in_attesa_si_vede(nav, db, cantina, nuovo_studio, prepara):  # 
     page.goto("/app/invitations")
     page.get_by_label("Email del destinatario").fill(studio["email"])
     page.get_by_label("Tipo di invito").select_option("label")
-    page.get_by_label("ID etichetta (se applicabile)").fill(str(dati["l"]))
+    page.get_by_label("Numero dell'etichetta, solo per una singola etichetta").fill(str(dati["l"]))
     page.get_by_role("button", name="Crea invito").click()
     expect(page.get_by_label("Link di invito")).to_be_visible()
     with Errori() as errori:

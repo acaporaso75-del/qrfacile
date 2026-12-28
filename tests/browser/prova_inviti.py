@@ -184,7 +184,8 @@ def prova_profilo_fiscale(nav, db, cantina):
     with nav.controllo("/app/winery/settings", "Salva profilo fiscale", "Partita IVA sbagliata: spiega l'errore e non salva"):
         nav.ammetti("422")
         compila(**{"Partita IVA": "12345678901"})
-        expect(page.get_by_text("Partita IVA italiana non valida nel profilo fiscale.")).to_be_visible()
+        expect(page.get_by_text("La partita IVA non è valida: controlla le 11 cifre.")).to_be_visible()
+        expect(modulo.get_by_label("Partita IVA", exact=True)).to_have_value("12345678901")
         assert salvato()["vat"] is None
     page.goto("/app/winery/settings")
     with nav.controllo("/app/winery/settings", "Salva profilo fiscale", "dati salvati, confermati e riproposti"):

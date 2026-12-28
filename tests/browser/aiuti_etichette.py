@@ -10,15 +10,16 @@ from ambiente import VINO, crea_account
 from PIL import Image
 from playwright.sync_api import Error as ErrorePlaywright
 from playwright.sync_api import expect
-from strumenti import vino
+from strumenti import menu_dal_telefono, vino
 
 # Un testo proprio di ogni pagina di arrivo: l'indirizzo da solo non dimostra che sia quella giusta.
-MENU, CREDITI, RICERCA = "Centro Moduli", "Nuovi crediti Wine", "Ricerca etichette"
+MENU, CREDITI, RICERCA = "Centro Moduli", "Nuovi crediti QR vino senza scadenza", "Ricerca etichette"
 PRIMO_VINO, CRUSCOTTO = "Il tuo primo vino", "Etichette e lotti"
 NUOVO_VINO, NUOVO_LOTTO = "I lotti verranno creati dopo", "Creandolo ottieni subito il QR definitivo"
 NUOVA_ETICHETTA, NUOVO_LINK = "Lotto di riferimento", "Crea un QR per un link"
 SCHEDA, FOTO, DATI = "Scheda lotto vino", "Carica le immagini dell’etichetta", "Compila ingredienti, allergeni"
 CONTROLLO, FINE, EXPORT = "Controllo finale dell’etichetta", "Etichetta pubblicata correttamente", "QR pronto per stampa"
+AREA_STUDIO = "Le cantine con cui lavori, le etichette che ti hanno assegnato e i tuoi inviti"
 PIANO, STORICO_VERIFICHE, REPORT = "Piano operativo ordinato", "Storico verifiche di conformità", "Report di conformità"
 ANTEPRIMA, STUDI = "QR definitivo", "Invita uno studio"
 ETICHETTA, ASSEGNA, STORICO = "Chi lavora su questa etichetta?", "Studio grafico assegnato", "Storico etichetta"
@@ -59,6 +60,11 @@ def collegamento_a(page, elemento: str, href: str, dove: str = "main"):
     expect(link, f"manca il link «{elemento}» verso {href}").to_be_attached()
     if link.evaluate("e => !!e.closest('details:not([open])')"):
         link.locator("xpath=ancestor::details[not(@open)][1]/summary").click()
+    if elemento == "Menu" and href == "/app/start" and not link.is_visible():
+        dal_menu = menu_dal_telefono(page)
+        assert dal_menu, "«Menu» e' nascosto e non c'e' il salto al menu"
+        expect(dal_menu).to_have_attribute("href", href)
+        return dal_menu
     return link
 
 

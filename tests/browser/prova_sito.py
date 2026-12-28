@@ -137,7 +137,7 @@ def prova_menu_qr_link_con_modulo_spento(nav, cantina):
         page.locator(".sidebar .nav a", has_text="QR Link").click()
         expect(page).to_have_url(f"{BASE}/app/new-external")
         expect(page.locator(".h1", has_text="QR Link")).to_be_visible()
-        expect(page.get_by_label("URL destinazione")).to_be_visible()
+        expect(page.get_by_label("Indirizzo a cui porta il QR")).to_be_visible()
 
 
 def prova_mappa_del_sito(nav):
