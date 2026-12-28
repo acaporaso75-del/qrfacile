@@ -9,6 +9,7 @@ from html import escape
 import psycopg
 from ambiente import BASE, VISTE
 from PIL import Image, ImageDraw
+from playwright.sync_api import expect
 
 
 def accendi(dsn, *moduli):
@@ -32,8 +33,13 @@ def compila(page, valori):
     """Riempie i campi per nome, come sono nel modulo; apre i riquadri che li nascondono."""
     for nome, valore in valori.items():
         campo = page.locator(f'[name="{nome}"]')
-        for riquadro in campo.locator("xpath=ancestor::details[not(@open)]").all():
-            riquadro.locator("xpath=./summary").click()
+        # .all() non attende: se la pagina si sta ancora caricando e il campo non c'e', non troverebbe riquadri.
+        campo.wait_for(state="attached")
+        # Tutti i riquadri, dal piu' esterno: l'elenco non cambia mentre si aprono.
+        for riquadro in campo.locator("xpath=ancestor::details").all():
+            if riquadro.get_attribute("open") is None:
+                riquadro.locator("xpath=./summary").click()
+                expect(riquadro).to_have_attribute("open", "")
         if campo.evaluate("e => e.tagName") == "SELECT":
             campo.select_option(valore)
         else:

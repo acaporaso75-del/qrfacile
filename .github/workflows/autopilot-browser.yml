@@ -78,7 +78,13 @@ jobs:
           for comando in iptables ip6tables; do
             sudo "$comando" -I OUTPUT 1 ! -o lo -m owner --gid-owner "$PROVE_GRUPPO_SENZA_RETE" -j REJECT
           done
-          curl -sS -o /dev/null --max-time 15 https://github.com
+          # Senza blocco la rete deve funzionare, altrimenti la prova qui sotto non direbbe nulla.
+          # Basta l'intestazione; si riprova solo se la rete non risponde.
+          for tentativo in 1 2 3 4 5; do
+            if curl -sS -I -o /dev/null --max-time 10 https://github.com; then break; fi
+            if [ "$tentativo" = 5 ]; then echo "La rete della CI non risponde"; exit 1; fi
+            sleep 3
+          done
           if sudo setpriv --reuid="$(id -u)" --regid="$PROVE_GRUPPO_SENZA_RETE" --clear-groups \
             curl -sS -o /dev/null --max-time 5 https://github.com; then
             echo "Il blocco di rete non funziona"; exit 1
