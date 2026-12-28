@@ -159,10 +159,6 @@ def prova_vino_senza_etichette(nav, db, cantina, collaboratore):  # noqa: F811
     page.goto(f"/app/wine/{w}/compliance")
     compila_nutrizione(page)
     compila_riciclo(page)
-    # Il riquadro «Anteprima della pagina consumatore» qui non si carica ancora (public.py, segnalato a parte):
-    # si ammettono solo i suoi due messaggi in questa pagina. Vanno tolti quando l'anteprima sarà corretta.
-    for messaggio in ("Failed to load resource: the server responded with a status of 403", "Framing 'http"):
-        nav.ammetti(f"/app/wine/{w}/review?msg=Dati%20salvati%20correttamente: {messaggio}")
     with nav.controllo("/app/wine/…/compliance", "Salva e vai al controllo", "dati salvati e controllo finale aperto", RUOLO):
         sezione(page, "more")
         page.get_by_role("button", name="Salva e vai al controllo", exact=True).click()
@@ -170,6 +166,10 @@ def prova_vino_senza_etichette(nav, db, cantina, collaboratore):  # noqa: F811
         expect(testo_pagina(page)).to_contain_text(CONTROLLO, use_inner_text=True, ignore_case=True)
         expect(testo_pagina(page)).to_contain_text("312 kJ · 75 kcal")
         expect(page.get_by_role("button", name=re.compile("Pubblica"))).to_have_count(0)
+    with nav.controllo("/app/wine/…/review", "Anteprima", "il riquadro mostra il vino e il pulsante apre la stessa pagina", RUOLO):
+        expect(page.frame_locator("iframe").get_by_role("heading", level=1)).to_have_text(VINO)
+        scheda = segui(page, collegamento_a(page, "Anteprima", f"/app/wine/{w}/preview"))
+        expect(testo_pagina(scheda)).to_contain_text(ANTEPRIMA, use_inner_text=True, ignore_case=True)
 
 
 def prova_vino_senza_etichette_negato(nav, db, cantina, collaboratore):  # noqa: F811

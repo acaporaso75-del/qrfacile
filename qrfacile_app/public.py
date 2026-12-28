@@ -10,6 +10,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
 from qrfacile_app.historic_paths import historic_redirect
 from qrfacile_app.services import wine_ingredients
+from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.recycling_catalog import canonical_recycling_code, normalize_recycling_items
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
@@ -482,6 +483,11 @@ def _require_preview_access(request: Request, cur, qr_row: dict):
             (int(qr_row.get("wine_id") or 0), winery_id, uid),
         )
         if cur.fetchone():
+            return user
+        cur.execute("SELECT 1 FROM wine_labels WHERE wine_id=%s LIMIT 1", (int(qr_row.get("wine_id") or 0),))
+        if not cur.fetchone():
+            # A new wine has no labels yet: same rule as its data and photo pages.
+            require_studio_wine_assignment(user, int(qr_row.get("wine_id") or 0), "view")
             return user
         raise HTTPException(403, "Preview non autorizzata")
 

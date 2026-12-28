@@ -61,23 +61,23 @@ def _is_admin(user: dict) -> bool:
 
 def _load_connected_studios(cur, winery_id: int) -> list[dict]:
     """
-    Studi collegati alla cantina (studio_clients).
+    Studi e collaboratori collegati alla cantina (studio_clients).
     """
     cur.execute(
         """
         SELECT
           u.id AS studio_user_id,
           u.email,
-          s.company_name,
+          COALESCE(s.company_name, '') AS company_name,
           sc.can_view,
           sc.can_edit,
           sc.can_create
         FROM studio_clients sc /* security-review: selection-only */
         JOIN users u ON u.id = sc.studio_user_id
-        JOIN studios s ON s.user_id = u.id
+        LEFT JOIN studios s ON s.user_id = u.id
         WHERE sc.winery_id=%s AND sc.can_view=TRUE
-          AND lower(u.role)='studio'
-        ORDER BY lower(s.company_name), lower(u.email)
+          AND lower(u.role) IN ('studio', 'collaborator')
+        ORDER BY lower(COALESCE(NULLIF(s.company_name, ''), u.email)), lower(u.email)
         """,
         (int(winery_id),),
     )
@@ -317,7 +317,7 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
         if connected:
             opts = ["<option value=''>— Seleziona studio —</option>"]
             for s in connected:
-                label_txt = f"{(s.get('company_name') or '').strip()} · {(s.get('email') or '').strip()}"
+                label_txt = " · ".join(filter(None, ((s.get(k) or "").strip() for k in ("company_name", "email"))))
                 opts.append(f"<option value='{int(s['studio_user_id'])}'>{esc(label_txt)}</option>")
 
             assign_html = f"""

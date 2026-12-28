@@ -135,7 +135,7 @@ def _winery(cur, winery_id: int) -> dict:
 
 def _connected_studios(cur, winery_id: int) -> list[dict]:
     """
-    Studi collegati operativamente alla cantina.
+    Studi e collaboratori collegati operativamente alla cantina.
     Non c'entra nulla con sconti/bonus commerciali.
     """
     cur.execute(
@@ -146,12 +146,13 @@ def _connected_studios(cur, winery_id: int) -> list[dict]:
           sc.can_edit,
           sc.can_create,
           u.email,
+          lower(u.role) AS role,
           COALESCE(s.company_name, '') AS company_name
         FROM studio_clients sc /* security-review: selection-only */
         JOIN users u ON u.id = sc.studio_user_id
         LEFT JOIN studios s ON s.user_id = u.id
         WHERE sc.winery_id=%s
-          AND lower(u.role)='studio'
+          AND lower(u.role) IN ('studio', 'collaborator')
           AND sc.can_view=TRUE
         ORDER BY sc.created_at ASC, sc.studio_user_id ASC
         """,
@@ -259,12 +260,9 @@ def _create_studio_invite_for_context(
     return True
 
 
-def _assign_connected_studio_to_label(
-    cur, label_id: int, winery_id: int, studio_user_id: int, *, creator: bool = False,
-) -> bool:
+def _assign_connected_studio_to_label(cur, label_id: int, winery_id: int, studio_user_id: int) -> bool:
     """
-    Assegna uno studio collegato a una etichetta specifica.
-    Con creator=True vale anche per il collaboratore interno che l'ha appena creata.
+    Assegna uno studio o un collaboratore collegato a una etichetta specifica.
 
     Regola:
     - lo studio resta studio;
@@ -279,10 +277,10 @@ def _assign_connected_studio_to_label(
         JOIN users u ON u.id = sc.studio_user_id
         WHERE sc.winery_id=%s
           AND sc.studio_user_id=%s
-          AND lower(u.role) = ANY(%s)
+          AND lower(u.role) IN ('studio', 'collaborator')
         LIMIT 1
         """,
-        (int(winery_id), int(studio_user_id), ["studio", "collaborator"] if creator else ["studio"]),
+        (int(winery_id), int(studio_user_id)),
     )
     sc = cur.fetchone()
 
@@ -1571,16 +1569,17 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
                         (studios[0].get("company_name") or "").strip()
                         or (studios[0].get("email") or "Studio")
                     )
+                    kind = "collaboratore" if studios[0].get("role") == "collaborator" else "studio"
                     auto_assign_note = f"""
                     <div class="note" style="margin-top:16px">
-                      Questa cantina ha un solo studio collegato: <b>{esc(who)}</b>.<br>
+                      Questa cantina ha un solo {kind} collegato: <b>{esc(who)}</b>.<br>
                       Lavorerà su questa etichetta solo se lo scegli qui sotto.
                     </div>
                     """
                 elif len(studios) > 1:
                     auto_assign_note = """
                     <div class="note" style="margin-top:16px">
-                      Questa cantina ha più studi collegati: se vuoi affidare l’etichetta a uno di loro, sceglilo qui sotto.
+                      Questa cantina ha più studi o collaboratori collegati: se vuoi affidare l’etichetta a uno di loro, sceglilo qui sotto.
                     </div>
                     """
 
@@ -2010,7 +2009,6 @@ def new_label_create(
                     int(label_id),
                     int(wine["winery_id"]),
                     int(user["id"]),
-                    creator=True,
                 )
             elif work_mode == "connected":
                 if not _assign_connected_studio_to_label(
