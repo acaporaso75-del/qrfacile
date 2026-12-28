@@ -109,8 +109,8 @@ def controlla_contenuto(page, arrivo, arrivi=ARRIVI):
     elif punto:
         # Il punto puo' essere un segnaposto alto zero, che per il browser non e' mai "visibile": conta che la pagina
         # si sia spostata fin li'.
-        page.wait_for_function("""id => { const r = document.getElementById(id).getBoundingClientRect();
-                                          return scrollY > 0 && r.top > -innerHeight / 2 && r.top < innerHeight; }""", arg=punto)
+        page.wait_for_function("""id => { const r = document.getElementById(id)?.getBoundingClientRect();
+                                          return r && scrollY > 0 && r.top > -innerHeight / 2 && r.top < innerHeight; }""", arg=punto)
 
 
 def posta_ammessa(nav):
