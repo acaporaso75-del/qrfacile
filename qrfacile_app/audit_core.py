@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any, Mapping
 
 from fastapi import Request
@@ -12,13 +13,27 @@ from qrfacile_app.db import pg
 logger = logging.getLogger("qrfacile.audit")
 
 
+MAX_USER_AGENT = 200
+_PERSONAL_KEY = re.compile(r"(^|_)(e?mail|name|phone|pec|address)$", re.IGNORECASE)
+_EMAIL = re.compile(r"[^\s@<>,;:\"']+@[^\s@<>,;:\"']+")
+
+
 def _client_ip(request: Request | None) -> str | None:
-    if request is None:
+    """Address resolved by the server, which honours proxy headers only from declared trusted proxies."""
+    if request is None or not request.client:
         return None
-    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    if forwarded:
-        return forwarded
-    return request.client.host if request.client else None
+    return (request.client.host or "")[:80] or None
+
+
+def _minimise(value: Any) -> Any:
+    """Keep identifiers and outcomes; leave out contact details and names."""
+    if isinstance(value, Mapping):
+        return {str(k): _minimise(v) for k, v in value.items() if not _PERSONAL_KEY.search(str(k))}
+    if isinstance(value, (list, tuple, set)):
+        return [_minimise(item) for item in value]
+    if isinstance(value, str):
+        return _EMAIL.sub("[email]", value)
+    return value
 
 
 def write_audit_event(
@@ -46,14 +61,14 @@ def write_audit_event(
             except (TypeError, ValueError):
                 entity_id = None
 
-        event_meta = dict(metadata or {})
+        event_meta = _minimise(metadata or {})
         event_meta.setdefault("outcome", outcome)
         if resource_id is not None and entity_id is None:
-            event_meta.setdefault("resource_id_text", str(resource_id))
+            event_meta.setdefault("resource_id_text", _minimise(str(resource_id)))
         if request:
             request_id = request.headers.get("x-request-id")
             if request_id:
-                event_meta.setdefault("request_id", request_id)
+                event_meta.setdefault("request_id", _minimise(request_id[:100]))
 
         with pg() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -78,7 +93,7 @@ def write_audit_event(
                         resource_type,
                         entity_id,
                         _client_ip(request),
-                        request.headers.get("user-agent") if request else None,
+                        (request.headers.get("user-agent") or "")[:MAX_USER_AGENT] or None if request else None,
                         json.dumps(event_meta, ensure_ascii=False),
                     ),
                 )

@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from qrfacile_app.auth_core import get_current_user, require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf
-from qrfacile_app.services.invitations import create_invitation, get_invitation, revoke_invitation_access, revoke_or_resend
+from qrfacile_app.services.invitations import create_invitation, get_invitation, record_delivery, revoke_invitation_access, revoke_or_resend
 from qrfacile_app.services.transactional_email import send_text_email
 from qrfacile_app.ui_shell import esc, page, page_public
 
@@ -136,6 +136,16 @@ def _invite_link(request: Request, result: dict) -> str:
     return f"{base}/app/invite/{result['invite_type']}/accept/{result.pop('raw_token')}"
 
 
+def _problem_page(user: dict, *, title: str, exc: HTTPException) -> HTMLResponse:
+    return HTMLResponse(page(
+        title=title,
+        subtitle="Centro inviti",
+        body_html=f"<div class='card'><div class='h1'>{esc(title)}</div><div class='p'>{esc(str(exc.detail))}</div><a class='btn' href='/app/invitations'>Centro inviti</a></div>",
+        user_email=str(user.get("email") or ""),
+        role=str(user.get("role") or ""),
+    ),status_code=exc.status_code)
+
+
 def _link_page(user: dict, *, title: str, link: str, notice: str = "") -> HTMLResponse:
     return HTMLResponse(page(
         title=title,
@@ -166,11 +176,18 @@ def _send_invitation_email(*, invite: dict, link: str) -> bool:
 
 @router.post("/app/invitations/{invite_id}/resend",response_class=HTMLResponse)
 def resend(request: Request,invite_id:int,csrf_token:str=Form("")):
-    require_csrf(request,csrf_token); user=require_any_role(request,("winery","studio")); result=revoke_or_resend(invite_id=invite_id,actor=user,resend=True)
+    require_csrf(request,csrf_token); user=require_any_role(request,("winery","studio"))
+    try:
+        result=revoke_or_resend(invite_id=invite_id,actor=user,resend=True)
+    except HTTPException as exc:
+        if exc.status_code not in (409,429): raise
+        return _problem_page(user,title="Invito non reinviato",exc=exc)
     # The raw token goes only into this page and the email; never persist, log or audit it.
     link=_invite_link(request,result)
     recipient=str(result["invitee_email"])
-    if _send_invitation_email(invite=_invite_by_id(result["id"]),link=link):
+    sent=_send_invitation_email(invite=_invite_by_id(result["id"]),link=link)
+    record_delivery(invite_id=result["id"],sent=sent)
+    if sent:
         notice=f"<div class='note'>Email inviata a <b>{esc(recipient)}</b>. Se non arriva, puoi mandare tu il link qui sotto.</div>"
     else:
         notice=f"<div class='note note-err'>Email non inviata a <b>{esc(recipient)}</b>. Copia il link qui sotto e mandalo tu.</div>"
@@ -184,16 +201,12 @@ def revoke_access(request:Request,invite_id:int,csrf_token:str=Form("")):
         result=revoke_invitation_access(invite_id=invite_id,actor=user)
     except HTTPException as exc:
         if exc.status_code!=409: raise
-        return HTMLResponse(page(
-            title="Nessun accesso revocato",
-            subtitle="Centro inviti",
-            body_html=f"<div class='card'><div class='h1'>Nessun accesso revocato</div><div class='p'>{esc(str(exc.detail))}</div><a class='btn' href='/app/invitations'>Centro inviti</a></div>",
-            user_email=str(user.get("email") or ""),
-            role=str(user.get("role") or ""),
-        ),status_code=409)
+        return _problem_page(user,title="Nessun accesso revocato",exc=exc)
     message="Accesso revocato"
     if result.get("access_retained"):
         message="Questo invito non dà più accesso, ma un altro invito valido lo concede ancora: revoca anche quello per toglierlo del tutto"
+    if result.get("pending_revoked"):
+        message+=f". Annullati anche gli inviti in attesa: {result['pending_revoked']}"
     return RedirectResponse("/app/invitations?msg="+quote(message),303)
 
 
@@ -214,8 +227,10 @@ def invitation_center(request:Request,msg:str=""):
     for item in rows:
         sent=int(item["inviter_user_id"])==uid
         actions=""
-        if sent and item["status"]=="pending":
-            actions=f"<form method='post' action='/app/invitations/{item['id']}/resend'>{csrf_input(request)}<button class='btn'>Reinvia</button></form><form method='post' action='/app/invitations/{item['id']}/revoke'>{csrf_input(request)}<button class='btn'>Revoca</button></form>"
+        resend_form=f"<form method='post' action='/app/invitations/{item['id']}/resend'>{csrf_input(request)}<button class='btn'>Reinvia</button></form>"
+        if sent and item["status"]=="expired": actions=resend_form
+        elif sent and item["status"]=="pending":
+            actions=resend_form+f"<form method='post' action='/app/invitations/{item['id']}/revoke'>{csrf_input(request)}<button class='btn'>Revoca</button></form>"
         elif sent and item["status"]=="accepted" and not item["access_closed"]: actions=f"<form method='post' action='/app/invitations/{item['id']}/access/revoke'>{csrf_input(request)}<button class='btn'>Revoca accesso</button></form>"
         elif not sent and item["status"]=="pending": actions="<a class='btn btn-primary' href='/app/invite/resume'>Apri</a>"
         cards.append(f"<article class='card'><div class='h2'>{esc(item['invite_type'])} · {esc(item.get('winery_name') or 'Cantina da registrare')}</div><div class='p'>Mittente: {esc(item['inviter_email'])}<br>Destinatario: {esc(item['invitee_email'])}<br>Stato: <b>{esc(item['status'])}{' · accesso revocato' if item['access_closed'] else ''}</b> · scadenza {esc(str(item['expires_at']))}</div><div class='row'>{actions}</div></article>")

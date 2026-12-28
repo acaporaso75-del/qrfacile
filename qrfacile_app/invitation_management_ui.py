@@ -54,12 +54,11 @@ def secure_create_studio_invite(
     write_audit_event(
         action="studio_invitation_created",
         resource_type="studio_invite",
-        resource_id=result["token_hash"],
+        resource_id=result["id"],
         actor=user,
         request=request,
         metadata={
             "winery_id": winery_id,
-            "studio_email": result["studio_email"],
             "email_sent": result["email_sent"],
             "delivery_status": "sent" if result["email_sent"] else "failed",
         },
@@ -77,10 +76,10 @@ def secure_revoke_studio_invite(request: Request, token_hash: str):
     write_audit_event(
         action="studio_invitation_revoked",
         resource_type="studio_invite",
-        resource_id=token_hash,
+        resource_id=result["id"],
         actor=user,
         request=request,
-        metadata={"winery_id": winery_id, "studio_email": result.get("studio_email")},
+        metadata={"winery_id": winery_id},
     )
     return RedirectResponse("/app/winery/settings?msg=Invito%20revocato", status_code=303)
 
@@ -90,11 +89,16 @@ def secure_resend_studio_invite(request: Request, token_hash: str):
     require_csrf_or_same_origin(request)
     user = require_any_role(request, ("winery",))
     winery_id = _winery_id(user)
-    result = resend_invite(winery_id=winery_id, token_hash=token_hash, base_url=_base_url(request), actor_user_id=int(user["id"]))
+    try:
+        result = resend_invite(winery_id=winery_id, token_hash=token_hash, base_url=_base_url(request), actor_user_id=int(user["id"]))
+    except HTTPException as exc:
+        if exc.status_code not in (409, 429):
+            raise
+        return RedirectResponse(f"/app/winery/settings?err={quote_plus(str(exc.detail))}", status_code=303)
     write_audit_event(
         action="studio_invitation_resent",
         resource_type="studio_invite",
-        resource_id=token_hash,
+        resource_id=result["id"],
         actor=user,
         request=request,
         metadata={"winery_id": winery_id, "email_sent": result["email_sent"]},

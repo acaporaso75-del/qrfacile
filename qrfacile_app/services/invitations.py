@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,8 @@ INVITE_TYPES = {"studio", "winery", "collaborator", "label", "wine"}
 TERMINAL_STATES = {"accepted", "rejected", "revoked", "expired"}
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 MAX_SENDS = 10
+RESEND_INTERVAL = timedelta(seconds=60)
+logger = logging.getLogger("qrfacile.invitations")
 
 
 def token_hash(raw: str) -> str:
@@ -55,10 +58,28 @@ def _audit(cur, action: str, actor_id: int | None, invite_id: int, metadata: dic
     )
 
 
+def _lock_invites(cur, condition: str, params: tuple) -> None:
+    """Ordine dei blocchi comune: prima gli inviti per id, poi collegamento, etichette e concessioni."""
+    cur.execute(f"SELECT id FROM invites WHERE {condition} ORDER BY id FOR UPDATE", params)
+    cur.fetchall()
+
+
 def create_invitation(*, invite_type: str, inviter: Mapping[str, Any], recipient_email: str,
                       winery_id: int | None, wine_id: int | None = None, label_id: int | None = None,
                       studio_id: int | None = None, permissions: Mapping[str, Any] | None = None,
                       ttl_days: int = 14) -> dict[str, Any]:
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            result = _create(cur, invite_type=invite_type, inviter=inviter, recipient_email=recipient_email,
+                             winery_id=winery_id, wine_id=wine_id, label_id=label_id, studio_id=studio_id,
+                             permissions=permissions, ttl_days=ttl_days)
+        conn.commit()
+    return result
+
+
+def _create(cur, *, invite_type: str, inviter: Mapping[str, Any], recipient_email: str,
+            winery_id: int | None, wine_id: int | None, label_id: int | None, studio_id: int | None,
+            permissions: Mapping[str, Any] | None, ttl_days: int = 14) -> dict[str, Any]:
     kind = (invite_type or "").strip().lower()
     email = "".join((recipient_email or "").split()).lower()
     if kind not in INVITE_TYPES or "@" not in email:
@@ -69,46 +90,43 @@ def create_invitation(*, invite_type: str, inviter: Mapping[str, Any], recipient
     raw = secrets.token_urlsafe(32)
     digest = token_hash(raw)
     now = datetime.now(timezone.utc)
-    with pg() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            actor_id, role = int(inviter.get("id") or 0), str(inviter.get("role") or "").lower()
-            winery = None
-            if winery_id is not None:
-                cur.execute("SELECT owner_user_id FROM wineries WHERE id=%s FOR SHARE", (winery_id,)); winery=cur.fetchone()
-            if kind == "winery" and role == "studio" and winery_id is None:
-                pass
-            elif not winery:
-                raise HTTPException(404, "Cantina non trovata")
-            elif role != "winery" or actor_id != int(winery["owner_user_id"]):
-                raise HTTPException(403, "Solo la cantina proprietaria può creare questo invito")
-            cur.execute("SELECT count(*) n FROM invites WHERE inviter_user_id=%s AND created_at>now()-interval '1 hour'",(actor_id,))
-            if int(cur.fetchone()["n"]) >= 20: raise HTTPException(429,"Troppi inviti: riprova più tardi")
-            if label_id:
-                cur.execute("SELECT 1 FROM wine_labels WHERE id=%s AND winery_id=%s", (label_id, winery_id))
-                if not cur.fetchone(): raise HTTPException(404, "Etichetta non trovata")
-            if wine_id:
-                cur.execute("SELECT 1 FROM wine_labels WHERE wine_id=%s AND winery_id=%s LIMIT 1", (wine_id, winery_id))
-                if not cur.fetchone(): raise HTTPException(404, "Vino non trovato")
-            cur.execute(
-                """UPDATE invites SET status='revoked',revoked_at=now(),revoked_by_user_id=%s
-                   WHERE inviter_user_id=%s AND lower(invitee_email)=%s AND invite_type=%s
-                     AND winery_id=%s AND label_id IS NOT DISTINCT FROM %s
-                     AND wine_id IS NOT DISTINCT FROM %s AND status='pending'""",
-                (actor_id, actor_id, email, kind, winery_id, label_id, wine_id),
-            )
-            cur.execute(
-                """INSERT INTO invites(legacy_token,token_hash,invite_type,inviter_user_id,inviter_role,
-                       invitee_email,target_role,winery_id,wine_id,label_id,studio_id,permissions_json,
-                       status,expires_at,created_at,send_attempts)
-                   VALUES(NULL,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,'pending',%s,%s,1)
-                   RETURNING id,token_hash,invite_type,invitee_email,status,expires_at""",
-                (digest, kind, actor_id, role, email,
-                 "winery" if kind == "winery" else ("studio" if kind in {"studio","label","wine"} else "collaborator"),
-                 winery_id, wine_id, label_id, studio_id, json.dumps(perms), now + timedelta(days=ttl_days), now),
-            )
-            result = dict(cur.fetchone())
-            _audit(cur, "invitation_created", actor_id, result["id"], {"type": kind, "winery_id": winery_id})
-        conn.commit()
+    actor_id, role = int(inviter.get("id") or 0), str(inviter.get("role") or "").lower()
+    winery = None
+    if winery_id is not None:
+        cur.execute("SELECT owner_user_id FROM wineries WHERE id=%s FOR SHARE", (winery_id,)); winery=cur.fetchone()
+    if kind == "winery" and role == "studio" and winery_id is None:
+        pass
+    elif not winery:
+        raise HTTPException(404, "Cantina non trovata")
+    elif role != "winery" or actor_id != int(winery["owner_user_id"]):
+        raise HTTPException(403, "Solo la cantina proprietaria può creare questo invito")
+    cur.execute("SELECT count(*) n FROM invites WHERE inviter_user_id=%s AND created_at>now()-interval '1 hour'",(actor_id,))
+    if int(cur.fetchone()["n"]) >= 20: raise HTTPException(429,"Troppi inviti: riprova più tardi")
+    if label_id:
+        cur.execute("SELECT 1 FROM wine_labels WHERE id=%s AND winery_id=%s", (label_id, winery_id))
+        if not cur.fetchone(): raise HTTPException(404, "Etichetta non trovata")
+    if wine_id:
+        cur.execute("SELECT 1 FROM wine_labels WHERE wine_id=%s AND winery_id=%s LIMIT 1", (wine_id, winery_id))
+        if not cur.fetchone(): raise HTTPException(404, "Vino non trovato")
+    cur.execute(
+        """UPDATE invites SET status='revoked',revoked_at=now(),revoked_by_user_id=%s
+           WHERE inviter_user_id=%s AND lower(invitee_email)=%s AND invite_type=%s
+             AND winery_id IS NOT DISTINCT FROM %s AND label_id IS NOT DISTINCT FROM %s
+             AND wine_id IS NOT DISTINCT FROM %s AND status='pending'""",
+        (actor_id, actor_id, email, kind, winery_id, label_id, wine_id),
+    )
+    cur.execute(
+        """INSERT INTO invites(legacy_token,token_hash,invite_type,inviter_user_id,inviter_role,
+               invitee_email,target_role,winery_id,wine_id,label_id,studio_id,permissions_json,
+               status,expires_at,created_at,send_attempts)
+           VALUES(NULL,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,'pending',%s,%s,1)
+           RETURNING id,token_hash,invite_type,invitee_email,status,expires_at""",
+        (digest, kind, actor_id, role, email,
+         "winery" if kind == "winery" else ("studio" if kind in {"studio","label","wine"} else "collaborator"),
+         winery_id, wine_id, label_id, studio_id, json.dumps(perms), now + timedelta(days=ttl_days), now),
+    )
+    result = dict(cur.fetchone())
+    _audit(cur, "invitation_created", actor_id, result["id"], {"type": kind, "winery_id": winery_id})
     result["raw_token"] = raw
     return result
 
@@ -230,20 +248,53 @@ def _decide(*, user: Mapping[str, Any], decision: str,
 
 
 def revoke_or_resend(*, invite_id: int, actor: Mapping[str, Any], resend: bool = False) -> dict[str, Any]:
+    """Annulla un invito in attesa o lo sostituisce. Tutto o niente: se il nuovo non nasce, il vecchio resta."""
     actor_id = int(actor.get("id") or 0)
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (invite_id,)); old = cur.fetchone()
-            if not old or int(old["inviter_user_id"]) != actor_id: raise HTTPException(404,"Invito non trovato")
-            if old["status"] == "accepted": raise HTTPException(409,"Un invito accettato non può essere reinviato")
-            if old["status"] != "pending" and not resend: raise HTTPException(409,"Invito non revocabile")
-            cur.execute("UPDATE invites SET status='revoked',revoked_at=now(),revoked_by_user_id=%s WHERE id=%s",(actor_id,invite_id))
-            _audit(cur,"invitation_revoked",actor_id,invite_id)
+            cur.execute("SELECT inviter_user_id FROM invites WHERE id=%s", (invite_id,))
+            row = cur.fetchone()
+            if not row or int(row["inviter_user_id"]) != actor_id:
+                raise HTTPException(404, "Invito non trovato")
+            _lock_invites(cur, """id=%s OR (status='pending' AND inviter_user_id=%s AND lower(invitee_email)=
+                                  (SELECT lower(o.invitee_email) FROM invites o WHERE o.id=%s))""",
+                          (invite_id, actor_id, invite_id))
+            cur.execute("SELECT * FROM invites WHERE id=%s", (invite_id,))
+            old = cur.fetchone()
+            if not old:
+                raise HTTPException(404, "Invito non trovato")
+            if old["status"] not in ({"pending", "expired"} if resend else {"pending"}):
+                raise HTTPException(409, "Questo invito non è più in attesa: potrebbe essere già stato reinviato, "
+                                         "accettato o annullato. Se è stato reinviato, vale il link più recente.")
+            last_sent = old.get("last_sent_at")
+            if resend and last_sent and datetime.now(timezone.utc) - last_sent < RESEND_INTERVAL:
+                raise HTTPException(429, "Email appena inviata: attendi un minuto prima di reinviarla. "
+                                         "Il link già inviato resta valido.")
+            cur.execute("UPDATE invites SET status='revoked',revoked_at=now(),revoked_by_user_id=%s WHERE id=%s",
+                        (actor_id, invite_id))
+            _audit(cur, "invitation_revoked", actor_id, invite_id)
+            result = {"id": invite_id, "status": "revoked"}
+            if resend:
+                result = _create(cur, invite_type=old["invite_type"], inviter=actor,
+                                 recipient_email=old["invitee_email"], winery_id=old["winery_id"],
+                                 wine_id=old["wine_id"], label_id=old["label_id"], studio_id=old["studio_id"],
+                                 permissions=old["permissions_json"])
+                # Prenota l'invio; record_delivery lo conferma o lo libera.
+                cur.execute("UPDATE invites SET last_sent_at=now(),supersedes_invite_id=%s WHERE id=%s",
+                            (invite_id, result["id"]))
         conn.commit()
-    if not resend: return {"id":invite_id,"status":"revoked"}
-    return create_invitation(invite_type=old["invite_type"], inviter=actor,
-        recipient_email=old["invitee_email"], winery_id=old["winery_id"], wine_id=old["wine_id"],
-        label_id=old["label_id"], studio_id=old["studio_id"], permissions=old["permissions_json"])
+    return result
+
+
+def record_delivery(*, invite_id: int, sent: bool) -> None:
+    """Annota l'esito dell'email: un invio non riuscito si può ripetere subito. Non blocca mai l'utente."""
+    try:
+        with pg() as conn:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE invites SET last_sent_at=CASE WHEN %s THEN now() END WHERE id=%s", (sent, invite_id))
+            conn.commit()
+    except Exception as exc:
+        logger.error("invitation delivery not recorded: reason=%s", type(exc).__name__)
 
 
 # Accettazione e creazione del collegamento sono contemporanee, salvo arrotondamento al secondo.
@@ -268,11 +319,15 @@ def _remaining_permissions(rows: list) -> dict[str, bool] | None:
     return {key: any(p[key] for p in valid) for key in valid[0]} if valid else None
 
 
-def close_studio_invitation_grants(cur, *, winery_id: int, studio_id: int, actor_id: int) -> None:
-    """Dopo la chiusura del legame con la cantina nessun invito di quello studio deve risultare attivo.
+def lock_winery_invitations(cur, *, winery_id: int, studio_id: int) -> None:
+    """Primo passo di ogni revoca: mette in fila revoche e accettazioni della stessa cantina."""
+    _lock_invites(cur, "winery_id=%s OR (winery_id IS NULL AND inviter_user_id=%s)", (winery_id, studio_id))
 
-    Usata da entrambe le revoche (Centro inviti e impostazioni cantina). Gli inviti storici senza
-    concessione ricevono una riga già chiusa, così non possono toccare collegamenti successivi.
+
+def close_studio_invitations(cur, *, winery_id: int, studio_id: int, actor_id: int) -> list[int]:
+    """Allinea gli inviti alla chiusura del legame con la cantina. Restituisce gli inviti in attesa annullati.
+
+    Usata da entrambe le revoche (Centro inviti e impostazioni cantina), dopo lock_winery_invitations.
     """
     party = """i.status='accepted' AND i.winery_id=%s
                AND CASE WHEN i.invite_type='winery' OR i.inviter_role='studio' THEN i.inviter_user_id
@@ -293,22 +348,35 @@ def close_studio_invitation_grants(cur, *, winery_id: int, studio_id: int, actor
               AND NOT EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id)""",
         (actor_id, winery_id, studio_id),
     )
+    cur.execute(
+        """UPDATE invites SET status='revoked',revoked_at=now(),revoked_by_user_id=%s
+           WHERE status='pending' AND expires_at>now()
+             AND ((winery_id=%s AND lower(invitee_email)=(SELECT lower(u.email) FROM users u WHERE u.id=%s))
+                  OR (invite_type='winery' AND inviter_user_id=%s
+                      AND (winery_id=%s OR (winery_id IS NULL AND lower(invitee_email)=
+                           (SELECT lower(u.email) FROM wineries w JOIN users u ON u.id=w.owner_user_id WHERE w.id=%s)))))
+           RETURNING id""",
+        (actor_id, winery_id, studio_id, studio_id, winery_id, winery_id),
+    )
+    return sorted(int(row["id"]) for row in cur.fetchall())
 
 
 def _close_winery_link(cur, *, actor_id: int, invite: Mapping[str, Any], winery_id: int, studio_id: int,
-                       only_if_created_by_invite: bool = False) -> tuple[bool, bool]:
-    """Chiude cantina ed etichette come le impostazioni cantina. Restituisce (chiuso, mantenuto da altri inviti)."""
-    # Il blocco della riga precede la ricerca degli altri inviti: un'accettazione contemporanea resta visibile.
+                       only_if_created_by_invite: bool = False) -> tuple[bool, bool, list[int]]:
+    """Chiude cantina ed etichette come le impostazioni cantina.
+
+    Restituisce (chiuso, mantenuto da altri inviti, inviti in attesa annullati).
+    """
     cur.execute("SELECT * FROM studio_clients WHERE winery_id=%s AND studio_user_id=%s FOR UPDATE", (winery_id, studio_id))
     link = cur.fetchone()
     if not link:
-        return False, False
+        return False, False, []
     created_at = link.get("created_at")
     if only_if_created_by_invite and (
         created_at is None or not invite.get("accepted_at")
         or abs(invite["accepted_at"].timestamp() - created_at) > SAME_MOMENT_SECONDS
     ):
-        return False, False
+        return False, False, []
     # Un invito accettato prima che il collegamento attuale nascesse era già stato chiuso.
     cur.execute(
         """SELECT i.permissions_json FROM invites i
@@ -335,7 +403,7 @@ def _close_winery_link(cur, *, actor_id: int, invite: Mapping[str, Any], winery_
                  AND lc.collaborator_user_id=%s AND lc.active""",
             (remaining["can_edit"], remaining["can_edit"], winery_id, studio_id),
         )
-        return False, True
+        return False, True, []
     cur.execute(
         """UPDATE label_collaborators lc SET active=FALSE,can_view=FALSE,can_edit=FALSE,can_media=FALSE,
                   can_export=FALSE,can_publish=FALSE,updated_at=now()
@@ -344,18 +412,17 @@ def _close_winery_link(cur, *, actor_id: int, invite: Mapping[str, Any], winery_
         (winery_id, studio_id),
     )
     cur.execute("DELETE FROM studio_clients WHERE winery_id=%s AND studio_user_id=%s", (winery_id, studio_id))
-    close_studio_invitation_grants(cur, winery_id=winery_id, studio_id=studio_id, actor_id=actor_id)
-    return True, False
+    return True, False, close_studio_invitations(cur, winery_id=winery_id, studio_id=studio_id, actor_id=actor_id)
 
 
-def _close_label(cur, *, invite: Mapping[str, Any], label_id: int, user_id: int) -> tuple[bool, bool]:
+def _close_label(cur, *, actor_id: int, invite: Mapping[str, Any], label_id: int, user_id: int) -> tuple[bool, bool, list[int]]:
     cur.execute(
         "SELECT created_at FROM label_collaborators WHERE wine_label_id=%s AND collaborator_user_id=%s AND active FOR UPDATE",
         (label_id, user_id),
     )
     assignment = cur.fetchone()
     if not assignment:
-        return False, False
+        return False, False, []
     cur.execute(
         """SELECT i.permissions_json FROM invites i
            WHERE i.id<>%s AND i.status='accepted' AND i.invite_type='label' AND i.label_id=%s AND i.accepted_by_user_id=%s
@@ -372,14 +439,20 @@ def _close_label(cur, *, invite: Mapping[str, Any], label_id: int, user_id: int)
                WHERE wine_label_id=%s AND collaborator_user_id=%s AND active""",
             (remaining["can_edit"], remaining["can_edit"], label_id, user_id),
         )
-        return False, True
+        return False, True, []
     cur.execute(
         """UPDATE label_collaborators SET active=FALSE,can_view=FALSE,can_edit=FALSE,can_media=FALSE,
                   can_publish=FALSE,can_export=FALSE,updated_at=now()
            WHERE wine_label_id=%s AND collaborator_user_id=%s AND active""",
         (label_id, user_id),
     )
-    return True, False
+    cur.execute(
+        """UPDATE invites SET status='revoked',revoked_at=now(),revoked_by_user_id=%s
+           WHERE status='pending' AND expires_at>now() AND invite_type='label' AND label_id=%s
+             AND lower(invitee_email)=(SELECT lower(u.email) FROM users u WHERE u.id=%s) RETURNING id""",
+        (actor_id, label_id, user_id),
+    )
+    return True, False, sorted(int(row["id"]) for row in cur.fetchall())
 
 
 def _historic_scope(invite: Mapping[str, Any]) -> tuple[str, int] | None:
@@ -399,14 +472,21 @@ def _historic_scope(invite: Mapping[str, Any]) -> tuple[str, int] | None:
 def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dict[str, Any]:
     """Toglie gli accessi concessi dall'invito; 409 se non ce n'era nessuno da togliere.
 
-    `access_retained` compare nel risultato quando un altro invito valido concede ancora l'accesso.
+    Il risultato riporta `access_retained` se un altro invito valido concede ancora l'accesso e
+    `pending_revoked` se sono stati annullati inviti in attesa.
     """
     actor_id = int(actor.get("id") or 0)
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (invite_id,))
+            cur.execute("SELECT * FROM invites WHERE id=%s", (invite_id,))
             invite = cur.fetchone()
             if not invite or int(invite["inviter_user_id"]) != actor_id:
+                raise HTTPException(404, "Invito non trovato")
+            if invite["winery_id"]:
+                lock_winery_invitations(cur, winery_id=int(invite["winery_id"]), studio_id=_linked_studio(invite))
+            cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (invite_id,))
+            invite = cur.fetchone()
+            if not invite:
                 raise HTTPException(404, "Invito non trovato")
             if invite["status"] != "accepted":
                 raise HTTPException(409, "Accesso non attivo")
@@ -433,27 +513,32 @@ def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dic
                 grants = cur.fetchall()
 
             closed = retained = False
+            pending: list[int] = []
             for grant in grants:
                 results = []
                 if grant["scope_type"] == "label":
-                    results.append(_close_label(cur, invite=invite, label_id=grant["scope_id"], user_id=grant["user_id"]))
+                    results.append(_close_label(cur, actor_id=actor_id, invite=invite, label_id=grant["scope_id"], user_id=grant["user_id"]))
                 elif grant["scope_type"] == "winery" and invite["invite_type"] in {"studio", "winery"}:
                     results.append(_close_winery_link(cur, actor_id=actor_id, invite=invite, winery_id=grant["scope_id"],
                                                       studio_id=_linked_studio(invite) or int(grant["user_id"])))
                 elif not historic:
                     # Collaboratore e singolo vino: la concessione è solo la riga appena chiusa.
-                    results.append((True, False))
+                    results.append((True, False, []))
                 if historic and grant["scope_type"] != "winery" and _from_studio_invites(invite) and invite.get("winery_id"):
                     results.append(_close_winery_link(cur, actor_id=actor_id, invite=invite, winery_id=int(invite["winery_id"]),
                                                       studio_id=_linked_studio(invite), only_if_created_by_invite=True))
                 closed = closed or any(result[0] for result in results)
                 retained = retained or any(result[1] for result in results)
+                pending += [number for result in results for number in result[2]]
             _audit(cur, "invitation_access_revoked" if closed or retained else "invitation_access_already_closed",
-                   actor_id, invite_id, {"grant_count": len(grants), "access_retained": retained, "historic": historic})
+                   actor_id, invite_id, {"grant_count": len(grants), "access_retained": retained, "historic": historic,
+                    "pending_invite_ids": pending})
         conn.commit()
     if not closed and not retained:
         raise HTTPException(409, NOTHING_REVOKED)
     result = {"id": invite_id, "grants_revoked": len(grants)}
     if retained:
         result["access_retained"] = True
+    if pending:
+        result["pending_revoked"] = len(pending)
     return result

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from pathlib import Path
 
 import psycopg
@@ -11,10 +12,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 
-from qrfacile_app import audit_core, invitation_center_ui, invitation_management_ui, invitations_ui
+from qrfacile_app import audit_core, collaboration_management_ui, invitation_center_ui, invitation_management_ui, invitations_ui
 from qrfacile_app.csrf_core import csrf_token_for_request
 from qrfacile_app.db import pg
-from qrfacile_app.services import invitations, transactional_email
+from qrfacile_app.services import collaboration_management, invitations, transactional_email
 from qrfacile_app.services.collaboration_management import revoke_studio_connection
 
 pytestmark = pytest.mark.integration
@@ -92,16 +93,22 @@ def revoke(invite_id, actor=OWNER):
 # --- registro -------------------------------------------------------------
 
 def test_audit_event_is_really_written(db):
-    request = Request({"type": "http", "headers": [(b"user-agent", b"prova"), (b"x-request-id", b"r1")],
+    request = Request({"type": "http", "headers": [(b"user-agent", b"prova" * 100), (b"x-request-id", b"r1"),
+                                                   (b"x-forwarded-for", b"203.0.113.9")],
                        "client": ("192.0.2.1", 1)})
     audit_core.write_audit_event(action="prova", resource_type="studio_invite", resource_id="abc",
-                                 actor=OWNER, request=request, metadata={"winery_id": 100})
+                                 actor=OWNER, request=request, metadata={
+                                     "winery_id": 100, "studio_email": STUDIO["email"], "email_sent": True,
+                                     "old_studio": {"studio_user_id": 2, "studio_name": "Studio Rossi"},
+                                     "reason": "scrivere a rossi@example.invalid"})
     row = db.execute("SELECT * FROM audit_log").fetchone()
     assert row is not None
     assert (row["user_id"], row["role"], row["action"], row["entity_type"], row["entity_id"]) == (
         1, "winery", "prova", "studio_invite", None)
-    assert (row["ip"], row["user_agent"]) == ("192.0.2.1", "prova")
-    assert row["meta"] == {"winery_id": 100, "outcome": "success", "resource_id_text": "abc", "request_id": "r1"}
+    assert row["ip"] == "192.0.2.1"
+    assert row["user_agent"] == "prova" * 40
+    assert row["meta"] == {"winery_id": 100, "email_sent": True, "old_studio": {"studio_user_id": 2},
+                           "reason": "scrivere a [email]", "outcome": "success", "resource_id_text": "abc", "request_id": "r1"}
 
 
 @pytest.mark.parametrize("breakage", ["ALTER TABLE audit_log ADD CHECK (role <> 'winery')", "DROP TABLE audit_log"])
@@ -243,6 +250,85 @@ def test_nothing_to_revoke_is_not_reported_as_revoked(db):
     assert db.execute("SELECT count(*) n FROM audit_log WHERE action='invitation_access_revoked'").fetchone()["n"] == 0
 
 
+def test_revocation_also_cancels_pending_invites(site, db):
+    client, _, _ = site
+    first = accepted()
+    for place in ("invitations", "settings"):
+        waiting = [pending(db), invitations.create_invitation(
+            invite_type="winery", inviter=STUDIO, recipient_email=OWNER["email"], winery_id=None)["id"]]
+        other = invitations.create_invitation(invite_type="studio", inviter=OWNER, winery_id=100,
+                                              recipient_email="altro@example.invalid")["id"]
+        if place == "invitations":
+            response = client.post(f"/app/invitations/{first}/access/revoke")
+        else:
+            link = db.execute("SELECT id FROM studio_clients").fetchone()["id"]
+            response = client.post("/app/settings/studios/revoke", data={"sc_id": link})
+        assert response.status_code == 303 and "attesa" in response.headers["location"]
+        status = {r["id"]: r["status"] for r in db.execute("SELECT id,status FROM invites").fetchall()}
+        assert [status[i] for i in waiting] == ["revoked", "revoked"] and status[other] == "pending"
+        accepted()
+
+
+def run_together(*jobs):
+    errors = []
+
+    def guarded(job):
+        try:
+            job()
+        except HTTPException:
+            pass
+        except Exception as exc:
+            errors.append(type(exc).__name__)
+
+    threads = [threading.Thread(target=guarded, args=(job,)) for job in jobs]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
+
+
+def meet(monkeypatch, *targets):
+    """Fa incontrare le transazioni nel punto indicato, se possono arrivarci insieme."""
+    barrier = threading.Barrier(len(targets))
+    for module, name in targets:
+        original = getattr(module, name)
+
+        def wrapper(*args, _original=original, **kwargs):
+            try:
+                barrier.wait(3)
+            except threading.BrokenBarrierError:
+                pass
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, wrapper)
+
+
+def test_concurrent_revocations_do_not_deadlock(db, monkeypatch):
+    migrate(db)
+    invite = accepted()
+    assign(db, 10, 11)
+    link = db.execute("SELECT id FROM studio_clients").fetchone()["id"]
+    meet(monkeypatch, (invitations, "_close_winery_link"), (collaboration_management, "close_studio_invitations"))
+    run_together(lambda: revoke(invite), lambda: revoke_studio_connection(actor=OWNER, studio_client_id=link))
+    assert links(db) == [] and active_labels(db) == []
+
+
+def test_acceptance_during_revocation_leaves_no_access(db, monkeypatch):
+    migrate(db)
+    accepted()
+    made = invitations.create_invitation(invite_type="studio", inviter=OWNER, recipient_email=STUDIO["email"],
+                                         winery_id=100, permissions={"can_view": True})
+    link = db.execute("SELECT id FROM studio_clients").fetchone()["id"]
+    meet(monkeypatch, (invitations, "_grant"), (collaboration_management, "close_studio_invitations"))
+    run_together(
+        lambda: invitations.decide_invitation(raw=made["raw_token"], user=STUDIO, decision="accept"),
+        lambda: revoke_studio_connection(actor=OWNER, studio_client_id=link))
+    assert links(db) == []
+    assert db.execute("SELECT 1 FROM invitation_grants WHERE active").fetchone() is None
+
+
 def test_winery_invite_revokes_the_studio_that_sent_it(db):
     migrate(db)
     made = invitations.create_invitation(invite_type="winery", inviter=STUDIO, recipient_email=OWNER["email"],
@@ -270,12 +356,14 @@ def test_label_invites_close_only_their_label_and_respect_each_other(db):
 @pytest.fixture()
 def site(db, monkeypatch):
     migrate(db)
-    for module in (invitations_ui, invitation_management_ui, invitation_center_ui):
+    for module in (invitations_ui, invitation_management_ui, invitation_center_ui,
+                   collaboration_management_ui):
         monkeypatch.setattr(module, "require_any_role", lambda *a, **k: OWNER)
     app = FastAPI()
     app.state.app_base_url = "http://testserver"
     app.include_router(invitations_ui.router)
     app.include_router(invitation_management_ui.router)
+    app.include_router(collaboration_management_ui.router)
     sent = []
 
     class FakeSMTP:
@@ -321,10 +409,15 @@ def test_winery_pages_create_resend_and_revoke_without_server_error(site, db):
     assert created.status_code == 200 and "/app/invite/studio/accept/" in created.text
     assert client.post("/app/settings/studios/invite", data={"studio_email": STUDIO["email"]}).status_code == 303
     digest = db.execute("SELECT token_hash FROM invites WHERE status='pending'").fetchone()["token_hash"]
+    early = client.post(f"/app/settings/studios/invites/{digest}/resend")
+    assert early.status_code == 303 and "err=" in early.headers["location"] and len(sent) == 1
+    db.execute("UPDATE invites SET last_sent_at=now()-interval '2 minutes'")
     assert client.post(f"/app/settings/studios/invites/{digest}/resend").status_code == 303
+    assert len(sent) == 2
     digest = db.execute("SELECT token_hash FROM invites WHERE status='pending'").fetchone()["token_hash"]
     assert client.post(f"/app/settings/studios/invites/{digest}/revoke").status_code == 303
     actions = {r["action"] for r in db.execute("SELECT action FROM audit_log WHERE entity_type='studio_invite'").fetchall()}
+    assert "example.invalid" not in str(db.execute("SELECT meta FROM audit_log").fetchall())
     assert actions == {"studio_invitation_created", "studio_invitation_resent", "studio_invitation_revoked"}
     assert invitation_center_ui._winery_id(OWNER) == 100
 
@@ -348,6 +441,59 @@ def test_resend_shows_new_link_once_with_email_outcome(site, db, fail):
     assert shown[0] not in str(db.execute("SELECT * FROM invites").fetchall() + db.execute("SELECT * FROM audit_log").fetchall())
 
 
+def test_reloading_the_resend_page_keeps_the_shown_link(site, db):
+    client, sent, _ = site
+    invite = pending(db)
+    first = client.post(f"/app/invitations/{invite}/resend")
+    link = re.search(r"/accept/([A-Za-z0-9_-]{43})", first.text)[1]
+    again = client.post(f"/app/invitations/{invite}/resend")
+    assert again.status_code == 409 and "/accept/" not in again.text and "Invito non reinviato" in again.text
+    newest = db.execute("SELECT id FROM invites WHERE status='pending'").fetchall()
+    assert len(newest) == 1
+    soon = client.post(f"/app/invitations/{newest[0]['id']}/resend")
+    assert soon.status_code == 429 and "/accept/" not in soon.text
+    assert len(sent) == 1 and invitations.get_invitation(link)["status"] == "pending"
+
+
+def test_resend_can_be_retried_at_once_when_the_email_failed(site, db):
+    client, sent, smtp = site
+    smtp.fail = True
+    client.post(f"/app/invitations/{pending(db)}/resend")
+    smtp.fail = False
+    newest = db.execute("SELECT id FROM invites WHERE status='pending'").fetchone()["id"]
+    assert client.post(f"/app/invitations/{newest}/resend").status_code == 200 and len(sent) == 1
+
+
+@pytest.mark.parametrize("status,code", [("expired", 200), ("rejected", 409), ("revoked", 409)])
+def test_only_pending_or_expired_invites_are_resent(site, db, status, code):
+    client, sent, _ = site
+    invite = pending(db)
+    db.execute("UPDATE invites SET status=%s,revoked_at=now(),rejected_at=now() WHERE id=%s", (status, invite))
+    assert client.post(f"/app/invitations/{invite}/resend").status_code == code
+    assert len(sent) == (1 if code == 200 else 0)
+
+
+def test_hourly_limit_leaves_the_old_link_valid(site, db):
+    client, sent, _ = site
+    made = invitations.create_invitation(invite_type="studio", inviter=OWNER, recipient_email=STUDIO["email"],
+                                         winery_id=100)
+    db.execute("""INSERT INTO invites(token_hash,invite_type,inviter_user_id,inviter_role,invitee_email,winery_id,
+                  permissions_json,status,expires_at,created_at)
+                  SELECT n::text,'studio',1,'winery','x@example.invalid',100,'{}','expired',now(),now()
+                  FROM generate_series(1,19) n""")
+    response = client.post(f"/app/invitations/{made['id']}/resend")
+    assert response.status_code == 429 and "Troppi inviti" in response.text and sent == []
+    assert invitations.get_invitation(made["raw_token"])["status"] == "pending"
+
+
+def test_invite_without_winery_keeps_a_single_valid_link(db):
+    migrate(db)
+    for _ in range(2):
+        made = invitations.create_invitation(invite_type="winery", inviter=STUDIO, recipient_email=OWNER["email"],
+                                             winery_id=None)
+    assert db.execute("SELECT id FROM invites WHERE status='pending'").fetchall() == [{"id": made["id"]}]
+
+
 def test_resend_never_mails_several_recipients(site, db):
     client, sent, _ = site
     invite = pending(db)
@@ -367,6 +513,23 @@ def test_revoke_page_tells_the_truth(site, db):
     assert again.status_code == 409 and "Nessun accesso revocato" in again.text
     listing = client.get("/app/invitations").text
     assert "/access/revoke" not in listing and "accesso revocato" in listing
+
+
+# --- conservazione ----------------------------------------------------------
+
+def test_retention_removes_only_expired_rows(db):
+    from scripts import compliance_retention
+
+    db.execute("DROP TABLE audit_log")
+    for name in ("2026_legal_ai_compliance.sql", "2026_email_verification.sql", "2026_login_rate_limit.sql"):
+        db.execute((SQL / name).read_text(encoding="utf-8"))
+    db.execute("INSERT INTO audit_log(action,created_at) VALUES ('vecchio',now()-interval '731 days'),"
+               "('recente',now()-interval '729 days')")
+    assert compliance_retention.execute(dry_run=True)["audit_log"] == 1
+    assert db.execute("SELECT count(*) n FROM audit_log").fetchone()["n"] == 2
+    result = compliance_retention.execute(dry_run=False)
+    assert (result["audit_log"], result["ai_usage_log"], result["login_failures"]) == (1, 0, 0)
+    assert db.execute("SELECT action FROM audit_log").fetchall() == [{"action": "recente"}]
 
 
 # --- statistiche ----------------------------------------------------------
