@@ -34,7 +34,7 @@ REQ = Request(
 )
 
 
-def setup():
+def setup(*, migrate=True):
     if (
         os.getenv("APP_ENV") != "test"
         or not sys.flags.optimize == 0
@@ -59,7 +59,7 @@ def setup():
         db.execute(
             psycopg.sql.SQL("CREATE SCHEMA {}").format(psycopg.sql.Identifier(schema))
         )
-        for _ in range(2):
+        for _ in range(2 if migrate else 0):
             db.execute(Path("sql/2026_shield_v1.sql").read_text())
         db.execute("""CREATE TABLE users(id bigint,email_verified bool,created_at bigint);
             INSERT INTO users VALUES(1,true,1),(2,false,1);
