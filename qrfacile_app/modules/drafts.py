@@ -1,6 +1,7 @@
 """Owner-scoped drafts in qr_items for modules with an explicit QR type."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -11,6 +12,15 @@ from qrfacile_app.util import new_slug
 
 def valid_module_slug(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9]{1,64}", value) is not None
+
+
+def form_slug(module: str, owner_id: int, operation: str) -> str | None:
+    """QR address tied to one opened form: sending that form twice cannot create two drafts."""
+    if not re.fullmatch("[a-f0-9]{32}", operation or ""):
+        return None
+    digest = hashlib.sha256(f"module-draft:{module}:{owner_id}:{operation}".encode()).digest()
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # pragma: allowlist secret - same as new_slug
+    return "".join(alphabet[byte % len(alphabet)] for byte in digest[:8])
 
 
 @dataclass(frozen=True)
@@ -55,11 +65,11 @@ class ModuleDrafts:
         )
         return cur.fetchone()
 
-    def create(self, cur, owner_id: int, content: dict) -> int | None:
+    def create(self, cur, owner_id: int, content: dict, *, operation: str = "") -> int | None:
         now = int(time.time())
         payload = self._payload(content)
-        for _ in range(5):
-            slug = new_slug()
+        sent = form_slug(self.module, owner_id, operation)
+        for slug in (*([sent] if sent else ()), *(new_slug() for _ in range(5))):
             cur.execute(
                 """INSERT INTO qr_items (owner_user_id, winery_id, module, qr_type, stats_level, status,
                                          slug, title, has_back, public_path, payload, created_at, updated_at)
@@ -71,6 +81,16 @@ class ModuleDrafts:
             row = cur.fetchone()
             if row:
                 return int(row["id"])
+            if slug == sent:
+                # Same form and same content (double click, slow network): keep one draft.
+                # Different content is a new draft, never a silent overwrite.
+                cur.execute(
+                    "SELECT id, payload FROM qr_items WHERE slug=%s AND owner_user_id=%s AND module=%s AND qr_type=%s",
+                    (slug, owner_id, self.module, self.module),
+                )
+                row = cur.fetchone()
+                if row and self.content(row) == content:
+                    return int(row["id"])
         return None
 
     def update(self, cur, owner_id: int, draft_id: int, content: dict) -> bool:

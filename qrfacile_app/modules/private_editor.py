@@ -1,6 +1,7 @@
 """Shared owner-only editor for switched-off-by-default vertical modules."""
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -109,11 +110,12 @@ class PrivateEditor:
         title = self.copy.published if published else self.copy.draft
         note = self.copy.published_note if published else "La bozza è visibile solo nel tuo account."
         editable = not published or self.drafts.edit_published
+        operation = f'<input type="hidden" name="operation" value="{secrets.token_hex(16)}">' if draft_id is None else ""
         if editable:
             action_label = "Salva le modifiche" if published else "Salva la bozza"
             fields = f"""
               <form method="post" action="{action}" style="display:grid;min-width:0;gap:12px">
-                {csrf_input(request)}{self.content.editor_html(content)}
+                {csrf_input(request)}{operation}{self.content.editor_html(content)}
                 <button class="btn btn-primary" type="submit">{action_label}</button>
               </form>
             """
@@ -183,7 +185,7 @@ class PrivateEditor:
         with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
             owner_id = int(user["id"])
             if draft_id is None:
-                draft_id = self.drafts.create(cur, owner_id, content)
+                draft_id = self.drafts.create(cur, owner_id, content, operation=fields.get("operation", ""))
                 if draft_id is None:
                     raise HTTPException(503, "Non è stato possibile salvare la bozza. Riprova.")
             elif not self.drafts.update(cur, owner_id, draft_id, content):
