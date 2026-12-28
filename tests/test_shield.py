@@ -139,3 +139,23 @@ def test_wine_continuity(monkeypatch, lang):
         term not in body
         for term in ("shield", "analytics", "<script", "utm_", "paypal")
     )
+
+
+def test_admin_second_factor_qa(monkeypatch, tmp_path):
+    import os
+    from passlib.totp import TOTP
+    from qrfacile_app import admin_otp
+
+    if os.name != "posix":
+        pytest.skip("POSIX key permissions")
+    monkeypatch.setenv("QRFACILE_ADMIN_OTP_DIR", str(tmp_path))
+    monkeypatch.setenv("QRFACILE_ADMIN_OTP_STATE", str(tmp_path / "counters"))
+    otp = TOTP.new()
+    key = tmp_path / "2.key"
+    key.write_text(otp.base32_key, encoding="ascii")
+    key.chmod(0o600)
+    code = otp.generate().token
+    assert not admin_otp.accept(1, code)
+    assert not admin_otp.accept(2, "")
+    assert admin_otp.accept(2, code)
+    assert not admin_otp.accept(2, code)
