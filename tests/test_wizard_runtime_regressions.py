@@ -35,7 +35,7 @@ def test_nutrition_accepts_italian_decimals_and_rejects_text_and_impossible_valu
 def test_gross_kj_kcal_mismatch_is_blocking_and_small_difference_warns():
     gross = validate_nutrition_form({"energy_kj": "400", "energy_kcal": "400"})
     assert any(item.code == "energy_mismatch" for item in gross.errors)
-    plausible = validate_nutrition_form({"energy_kj": "400", "energy_kcal": "90"})
+    plausible = validate_nutrition_form({"energy_kj": "400", "energy_kcal": "90", **dict.fromkeys(("fat", "saturates", "carbs", "sugars", "protein", "salt"), "0")})
     assert not plausible.errors
     assert any(item.code == "energy_check" for item in plausible.warnings)
 

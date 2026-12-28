@@ -265,3 +265,6 @@ GET	/verify-email-required	session	ABSCDU
 GET	/verify-email/{token}	public	ABSCDU-
 GET	/{legacy_slug}	public	ABSCDU-
 GET	/{legacy_slug}/	public	ABSCDU-
+POST	/app/wine/{wine_id}/compliance/move-ingredient	edit	ACD
+POST	/app/wine/{wine_id}/compliance/remove-allergen	edit	ACD
+POST	/app/wine/{wine_id}/compliance/remove-ingredient	edit	ACD

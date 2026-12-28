@@ -24,6 +24,9 @@ CASES = [
     ("GET", "wine/71/compliance", "view"),
     ("POST", "wine/71/compliance/add-ingredient", "edit"),
     ("POST", "wine/71/compliance/add-allergen", "edit"),
+    ("POST", "wine/71/compliance/move-ingredient", "edit"),
+    ("POST", "wine/71/compliance/remove-ingredient", "edit"),
+    ("POST", "wine/71/compliance/remove-allergen", "edit"),
     ("POST", "wine/71/compliance/save", "edit"),
     ("POST", "new-wine", "create"),
     ("POST", "new-label/create", "create"),
@@ -112,7 +115,7 @@ def tenants(local_test_database_url, tmp_path, monkeypatch):
 
 
 def exercise(client, method, path):
-    data = dict(winery_id=11, wine_id=71, wine_master_id=81, volume_ml=750,
+    data = dict(ingredient_id=1, direction="up", winery_id=11, wine_id=71, wine_master_id=81, volume_ml=750,
                 order_id=201, token=str(201), recipient_email="test@example.invalid", invite_type="label",
                 lot="TEST", lots="TEST", label_id=91, ids="91", slug="synthetic", sc_id=1,
                 management_value="self", studio_user_id=3, preset="view", width=75, height=35,

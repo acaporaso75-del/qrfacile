@@ -405,6 +405,8 @@ def dispatch(client, state, case):
         "winery_id": 11,
         "wine_id": 71,
         "wine_master_id": 81,
+        "ingredient_id": 1,
+        "direction": "up",
         "volume_ml": 750,
         "order_id": 201,
         "token": "synthetic",
@@ -692,5 +694,5 @@ def test_inventory(matrix):
         if line.startswith(("GET |", "POST |", "HEAD |"))
         for method, path, *_ in [line.split(" | ")]
     }
-    assert len(CASES) == len(spec) == 266
+    assert len(CASES) == len(spec) == 269
     assert spec == inventory == {(case["method"], case["path"]) for case in CASES}

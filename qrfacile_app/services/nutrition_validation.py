@@ -20,6 +20,16 @@ class NutritionValidation:
 
 
 FIELDS = ("energy_kj", "energy_kcal", "fat", "saturates", "carbs", "sugars", "protein", "salt")
+LABELS = {
+    "energy_kj": "Energia kJ",
+    "energy_kcal": "Energia kcal",
+    "fat": "Grassi",
+    "saturates": "Acidi grassi saturi",
+    "carbs": "Carboidrati",
+    "sugars": "Zuccheri",
+    "protein": "Proteine",
+    "salt": "Sale",
+}
 MACROS = ("fat", "saturates", "carbs", "sugars", "protein", "salt")
 
 
@@ -53,9 +63,11 @@ def validate_nutrition_form(raw: Mapping[str, object]) -> NutritionValidation:
             parsed[field] = None
             errors.append(NutritionIssue(field, "not_numeric", "Inserire un valore numerico usando virgola o punto per i decimali."))
 
-    for field in ("energy_kj", "energy_kcal"):
+    # A blank is unknown, not zero: storing 0 would publish a value nobody declared.
+    for field in FIELDS:
         if parsed[field] is None and not any(issue.field == field for issue in errors):
-            errors.append(NutritionIssue(field, "required", "Campo obbligatorio."))
+            errors.append(NutritionIssue(
+                field, "required", f"{LABELS[field]}: campo obbligatorio. Se il valore è zero scrivere 0."))
 
     limits = {"energy_kj": Decimal("5000"), "energy_kcal": Decimal("1200"), **{field: Decimal("100") for field in MACROS}}
     for field, value in parsed.items():

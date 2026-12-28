@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
 from qrfacile_app.historic_paths import historic_redirect
+from qrfacile_app.services import wine_ingredients
 from qrfacile_app.services.recycling_catalog import canonical_recycling_code, normalize_recycling_items
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
@@ -614,7 +615,7 @@ def _render_label_page(
                     FROM wine_ingredients wi
                     JOIN ingredients_master im ON im.id = wi.ingredient_id
                     WHERE wi.wine_id=%s
-                    ORDER BY im.{ing_col}
+                    ORDER BY {wine_ingredients.order_by(cur, f"im.{ing_col}")}
                     LIMIT 800
                     """,
                     (int(row["wine_id"]),),

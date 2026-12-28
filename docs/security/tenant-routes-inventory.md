@@ -2,7 +2,7 @@
 
 La colonna iniziale descrive la base `65b989e`. Una riga per metodo e percorso FastAPI, comprese le opzioni AI, piani, GS1 e retro. Sono inclusi tutti i POST, i GET parametrizzati e HEAD per i file. Le registrazioni duplicate contano una volta. La [matrice](../../tests/tenant_permissions.tsv) identifica la regola e i profili ammessi nella prova sul ramo della PR.
 
-**266 rotte × 7 profili**. A possiede la cantina 11, B la 22. S è lo studio con lettura e creazione su 11. C è il collaboratore con lettura e modifica su 11. D è admin, U è business, – indica sessione anonima. Nelle 226 rotte protette ogni profilo omesso deve essere respinto o non produrre effetti secondo il [verbale](P0_TENANT_FIX.md). Per le 40 pubbliche tutti ricevono l’esito HTTP indicato con i dati sintetici della prova. Un 404 pubblico verifica che il contenuto richiesto sia indisponibile. Il test confronta le combinazioni con OpenAPI e controlla la rotta effettivamente selezionata.
+**269 rotte × 7 profili**. A possiede la cantina 11, B la 22. S è lo studio con lettura e creazione su 11. C è il collaboratore con lettura e modifica su 11. D è admin, U è business, – indica sessione anonima. Nelle 229 rotte protette ogni profilo omesso deve essere respinto o non produrre effetti secondo il [verbale](P0_TENANT_FIX.md). Per le 40 pubbliche tutti ricevono l’esito HTTP indicato con i dati sintetici della prova. Un 404 pubblico verifica che il contenuto richiesto sia indisponibile. Il test confronta le combinazioni con OpenAPI e controlla la rotta effettivamente selezionata.
 
 Metodo | Percorso | Gestore | Controllo iniziale | SEC-001 · Ammessi o HTTP pubblico
 ---|---|---|---|---
@@ -199,6 +199,9 @@ POST | `/app/wine/{wine_id}/compliance-replays` | `create_compliance_replay_from
 GET | `/app/wine/{wine_id}/compliance-report` | `compliance_report` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | A S C D · wine
 POST | `/app/wine/{wine_id}/compliance/add-allergen` | `add_allergen` | SEC-001 · edit, proprietà assente | A C D · edit
 POST | `/app/wine/{wine_id}/compliance/add-ingredient` | `add_ingredient` | SEC-001 · edit, proprietà assente | A C D · edit
+POST | `/app/wine/{wine_id}/compliance/move-ingredient` | `move_ingredient` | Nuova dopo la base · edit | A C D · edit
+POST | `/app/wine/{wine_id}/compliance/remove-allergen` | `remove_allergen` | Nuova dopo la base · edit | A C D · edit
+POST | `/app/wine/{wine_id}/compliance/remove-ingredient` | `remove_ingredient` | Nuova dopo la base · edit | A C D · edit
 POST | `/app/wine/{wine_id}/compliance/save` | `validated_compliance_save` | SEC-001 · edit, proprietà assente | A C D · edit
 GET | `/app/wine/{wine_id}/export` | `export_page` | Accesso export o lettura del lotto, contesto amministrativo | A C D · export
 GET | `/app/wine/{wine_id}/export/file` | `export_file` | Accesso export o lettura del lotto, contesto amministrativo | A C D · export
