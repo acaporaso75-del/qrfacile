@@ -136,13 +136,16 @@ def admin_reports(request: Request, msg: str = "", err: str = ""):
               <button class="btn btn-danger-soft" type="submit">Sospendi il QR e chiudi</button></form>"""
             if active else ""
         )
+        # Cancellato il QR, la segnalazione resta ma non c'è più una pagina da aprire.
+        slug = esc(row.get("slug") or "")
+        code = f'<a href="/d/{slug}" rel="noopener" target="_blank">{slug}</a>' if slug else "-"
         cards.append(f"""
         <article class="card" style="margin-top:12px">
           <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
             <strong>{esc(REASONS.get(row.get('reason') or '', row.get('reason') or ''))}</strong>
             {pill('QR attivo', 'warn') if active else pill('QR non attivo', 'muted')}
           </div>
-          <p class="p">QR <a href="/d/{esc(row.get('slug') or '')}" rel="noopener" target="_blank">{esc(row.get('slug') or '-')}</a>
+          <p class="p">QR {code}
             · {esc(row.get('title') or '-')} · {esc(row.get('kind') or 'link')} · {esc(row.get('owner_email') or '-')}</p>
           <p class="p">{esc(row.get('details') or 'Nessuna descrizione')}</p>
           <p class="muted">{esc(str(row.get('created_at') or ''))}</p>
