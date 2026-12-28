@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS shield_checks (
  ts timestamptz DEFAULT now(), state text NOT NULL, reason text NOT NULL, actor bigint, operation text NOT NULL
 );
 CREATE INDEX IF NOT EXISTS shield_checks_time ON shield_checks(tenant,ts DESC);
+CREATE INDEX IF NOT EXISTS shield_checks_qr ON shield_checks(tenant,qr,ts DESC);
 CREATE TABLE IF NOT EXISTS shield_versions (
  id bigserial PRIMARY KEY, tenant bigint NOT NULL, qr bigint NOT NULL, actor bigint NOT NULL,
  ts timestamptz DEFAULT now(), target text NOT NULL, digest text NOT NULL,

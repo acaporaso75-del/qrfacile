@@ -152,7 +152,7 @@ def action(
     target: str = Form(""),
 ):
     actor = admin(request)
-    require_csrf(request,csrf_token)
+    require_csrf(request, csrf_token)
     if not admin_otp.accept(actor, otp):
         raise HTTPException(403)
     with pg() as db:

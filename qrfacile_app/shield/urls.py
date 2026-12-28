@@ -39,13 +39,13 @@ def local(cur, tenant, target):
     row = cur.fetchone()
     if row and row["decision"] == "BLOCKED":
         return "BLOCKED"
-    if row and row["digest"] == digest(target):
-        return "VERIFIED"
     if (
         not flag("URL_CHECK_ENABLED")
         or os.getenv("SHIELD_REPUTATION_PROVIDER", "local") != "local"
     ):
         return "DOWN"
+    if row and row["digest"] == digest(target):
+        return "VERIFIED"
     return "UNKNOWN"
 
 
@@ -181,6 +181,14 @@ def check(
             emit(cur, "QR_BLOCKED", "CONFIRMED", "SUSPENDED", tenant, qr, actor=actor)
         return mode() == "MONITOR"
     if qr and version and mode() == "ENFORCE":
+        if operation == "RECHECK":
+            cur.execute(
+                """UPDATE shield_versions SET valid_until=now()+%s*interval '1 hour'
+               WHERE id=(SELECT id FROM shield_versions WHERE qr=%s AND tenant=%s ORDER BY id DESC LIMIT 1)
+               AND digest=%s""",
+                (int(os.getenv("SHIELD_VALID_HOURS", "24")), qr, tenant, fingerprint),
+            )
+            return bool(cur.rowcount)
         cur.execute(
             """INSERT INTO shield_versions(tenant,qr,actor,target,digest,reason,kind,valid_until)
          VALUES(%s,%s,%s,%s,%s,%s,%s,now()+%s*interval '1 hour')""",
@@ -246,14 +254,16 @@ def allowed(cur, qr, value):
     if not target:
         return False
     cur.execute(
-        """SELECT q.owner_user_id AS tenant,v.digest,v.valid_until>now() AS valid
+        """SELECT v.digest,v.valid_until>now() AS valid,
+            EXISTS (SELECT 1 FROM shield_rules r WHERE r.tenant IN (0,q.owner_user_id)
+                AND r.digest IN (%s,%s) AND r.decision='BLOCKED' AND r.expires>now()) AS blocked
         FROM qr_items q LEFT JOIN LATERAL
         (SELECT digest,valid_until FROM shield_versions WHERE qr=q.id AND tenant=q.owner_user_id
           ORDER BY id DESC LIMIT 1) v ON true WHERE q.id=%s""",
-        (qr,),
+        (digest(target), digest("host:" + urlsplit(target).hostname), qr),
     )
     row = cur.fetchone()
-    if not row or local(cur, row["tenant"], target) == "BLOCKED":
+    if not row or row["blocked"]:
         return False
     # Legacy rows keep existing routing until enrolled. Never fall back on a hash mismatch.
     return row["digest"] is None or (row["valid"] and row["digest"] == digest(target))
