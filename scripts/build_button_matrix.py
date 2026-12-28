@@ -719,7 +719,8 @@ def rotte_app(app, condizione=""):
         percorso = getattr(r, "path", None) or getattr(r, "path_format", None)
         if percorso is None:
             raise RuntimeError(f"Rotta senza percorso leggibile: {vera!r}. La matrice sarebbe incompleta.")
-        base = {"percorso": percorso, "condizione": condizione}
+        # "percorso" e' la forma usata da OpenAPI e dai permessi; "schema" conserva i convertitori.
+        base = {"percorso": re.sub(r"\{(\w+):\w+\}", r"{\1}", percorso), "schema": percorso, "condizione": condizione}
         if getattr(vera, "app", None) is not None and not getattr(vera, "endpoint", None):
             esito.append({**base, "metodo": "MOUNT", "funzione": type(vera.app).__name__, "file": "", "riga": 0,
                           "in_openapi": False, "endpoint": None})
@@ -799,7 +800,7 @@ def generica(percorso):
 
 class Instradatore:
     def __init__(self, rotte):
-        self.voci = [(r, compila(r["percorso"], r.get("endpoint"))) for r in rotte if r["metodo"] != "MOUNT"]
+        self.voci = [(r, compila(r["schema"], r.get("endpoint"))) for r in rotte if r["metodo"] != "MOUNT"]
         self.mount = [r["percorso"] for r in rotte if r["metodo"] == "MOUNT"]
 
     @staticmethod
@@ -862,11 +863,19 @@ def leggi_permessi(file):
     return esito
 
 
-def ruoli_dal_codice(progetto, funzione):
-    """(ruoli, fonte): solo se nel gestore c'e' un'unica regola leggibile."""
+AREE_PRIVATE = ("/app", "/admin", "/api", "/studio", "/internal", "/paypal")
+
+
+def ruoli_dal_codice(progetto, funzione, percorso=""):
+    """(ruoli, fonte): solo se nel gestore c'e' un'unica regola leggibile.
+
+    Fuori dalle aree private una regola trovata in una funzione secondaria puo' valere
+    solo in certi casi; dentro, non trovarne non dimostra che la rotta sia pubblica.
+    """
     if funzione is None:
         return None, "gestore non trovato nel codice"
-    insiemi, controlli = set(), False
+    privata = percorso.startswith(AREE_PRIVATE)
+    insiemi, controlli, diretta = set(), False, False
     for f in progetto.raggiunte(funzione, 2):
         if f.modulo.nome.endswith("auth_core"):
             continue
@@ -874,15 +883,18 @@ def ruoli_dal_codice(progetto, funzione):
             nome = x.id if isinstance(x, ast.Name) else x.attr if isinstance(x, ast.Attribute) else ""
             controlli = controlli or bool(nome and AUTENTICAZIONE.search(nome))
             if isinstance(x, ast.Call) and (getattr(x.func, "id", "") or getattr(x.func, "attr", "")) == "require_any_role":
+                diretta = diretta or f is funzione
                 nodo = x.args[1] if len(x.args) > 1 else next((k.value for k in x.keywords if k.arg == "roles"), None)
                 voci = progetto.voci(nodo) if nodo is not None else None
                 testi = [v.value if isinstance(v, ast.Constant) else None for v in voci or [None]]
                 insiemi.add(frozenset(testi) if all(t in CODICE_RUOLI for t in testi) else None)
+    if insiemi and not (diretta or privata):
+        return None, "regola di ruolo solo in una funzione secondaria"
     if len(insiemi) == 1 and None not in insiemi:
         return ruoli_ordinati({r for t in insiemi.pop() for r in CODICE_RUOLI[t]}), "require_any_role nel codice"
     if insiemi:
         return None, "piu' regole o regola dinamica nel codice"
-    if controlli:
+    if controlli or privata:
         return None, "controllo di accesso non riconducibile a un ruolo"
     return list(RUOLI), "nessun controllo di accesso nel gestore"
 
@@ -1188,9 +1200,12 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         r["coperta_da"] = viste.get(forma, "")
         viste.setdefault(forma, f"{r['file']}:{r['riga']} {r['funzione']}")
         ruoli = permessi.get((r["metodo"], r["percorso"]))
-        r["ruoli"], r["fonte_ruoli"] = (ruoli, "tests/tenant_permissions.tsv") if ruoli else ruoli_dal_codice(progetto, r["codice"])
+        dal_codice, fonte = ruoli_dal_codice(progetto, r["codice"], r["percorso"])
+        r["ruoli"], r["fonte_ruoli"] = (ruoli, "tests/tenant_permissions.tsv") if ruoli else (dal_codice, fonte)
+        # Il TSV usa risorse di una sola cantina: chi possiede la propria puo' avere altri ruoli.
+        r["ruoli_in_piu_nel_codice"] = [x for x in dal_codice or [] if ruoli and x not in ruoli]
         if r["metodo"] == "MOUNT":
-            r["ruoli"], r["fonte_ruoli"] = None, "cartella di file"
+            r["ruoli"], r["fonte_ruoli"], r["ruoli_in_piu_nel_codice"] = None, "cartella di file", []
         r["csrf_server"] = controllo_csrf(progetto, r["codice"]) if r["metodo"] in ("POST", "PUT", "PATCH", "DELETE") else ""
         r["id"] = impronta("R-", usati, r["metodo"], r["percorso"], r["file"], r["funzione"])
     attive = [r for r in rotte if not r["coperta_da"]]
@@ -1283,6 +1298,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         "rotte_scrittura_senza_controllo_csrf": [r["id"] for r in fuori if not r["coperta_da"] and r["csrf_server"] == "nessun controllo trovato"],
         "get_che_modificano_dati": [r["id"] for r in fuori if r["id"] in mutanti and not r["coperta_da"]],
         "rotte_senza_link": [r["id"] for r in fuori if not r["link"] and not r["coperta_da"] and r["metodo"] != "MOUNT"],
+        "ruoli_da_verificare_oltre_il_tsv": [r["id"] for r in fuori if r["ruoli_in_piu_nel_codice"] and not r["coperta_da"]],
         "rotte_coperte": [r["id"] for r in fuori if r["coperta_da"]],
     }
     conteggi = {
@@ -1342,7 +1358,9 @@ def atteso_rotta(r):
         return f"regola di accesso {SCONOSCIUTO} ({r['fonte_ruoli']})"
     if len(r["ruoli"]) == len(RUOLI):
         return "accessibile a tutti; 404 o rifiuto se i dati non sono validi"
-    return "risponde ai ruoli indicati; login o rifiuto per gli altri"
+    extra = ", ".join(r["ruoli_in_piu_nel_codice"])
+    return "risponde ai ruoli indicati; login o rifiuto per gli altri" + (
+        f". Da verificare anche {extra}: il controllo di ruolo li ammette, il TSV li esclude sulla risorsa di prova" if extra else "")
 
 
 def atteso_elemento(e):
@@ -1408,6 +1426,8 @@ def in_markdown(dati):
                 extra += f" (e altre {len(r['scritture']) - 3})" if len(r["scritture"]) > 3 else ""
             elif nome == "rotte_senza_link" and r["citata_altrove"]:
                 extra = " · citata in " + ", ".join(r["citata_altrove"][:3])
+            elif nome == "ruoli_da_verificare_oltre_il_tsv":
+                extra = f" · TSV: {elenco(r['ruoli'])} · in piu' nel codice: {elenco(r['ruoli_in_piu_nel_codice'])}"
             elif nome == "rotte_coperte":
                 extra = " · risponde prima " + cella(r["coperta_da"])
             fuori.append(f"- {i} · {r['metodo']} {cella(r['percorso'])} · {cella(r['file'])}:{r['riga']}{extra}")

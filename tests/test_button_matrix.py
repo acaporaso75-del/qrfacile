@@ -71,6 +71,19 @@ def visita(cur=None):
 def doppia(): ...
 
 
+@router.get("/file/{nome:path}")
+def file(nome: str): ...
+
+
+@router.post("/app/muta")
+def muta(request: Request):
+    require_any_role(request, ("winery", "business"))
+
+
+@router.get("/app/ignota")
+def ignota(): ...
+
+
 @router.get("/{pagina}")
 def vecchia(pagina: str): ...
 
@@ -99,7 +112,7 @@ def dati(matrice, tmp_path_factory):
     (radice / "templates/vecchio.html").write_text('<form method="post" action="/x/{{ id }}"></form>', encoding="utf-8")
     (radice / "tests/test_cose.py").write_text('def test_x(client):\n    client.get("/cose/7")\n', encoding="utf-8")
     (radice / "tests/tenant_permissions.tsv").write_text(
-        "method\tpath\tpolicy\tallowed\nPOST\t/cose/{cosa_id}/elimina\trole\tAD-\n", encoding="utf-8")
+        "method\tpath\tpolicy\tallowed\nPOST\t/cose/{cosa_id}/elimina\trole\tAD-\nGET\t/file/{nome}\trole\tD\nPOST\t/app/muta\trole\tA\n", encoding="utf-8")
     sys.path.insert(0, str(radice))
     try:
         from finto_sito.pagine import router
@@ -161,6 +174,9 @@ def test_dinamico_segnalato_e_mai_indovinato(dati):
 
 def test_ruoli_dai_permessi_dal_codice_o_da_determinare(dati, matrice):
     assert rotta(dati, "POST", "/cose/{cosa_id}/elimina")["ruoli"] == ["visitatore", "cantina", "admin"]
+    assert rotta(dati, "GET", "/file/{nome}")["ruoli"] == ["admin"]
+    assert rotta(dati, "POST", "/app/muta")["ruoli_in_piu_nel_codice"] == ["business"]
+    assert rotta(dati, "GET", "/app/ignota")["ruoli"] == matrice.SCONOSCIUTO
     assert rotta(dati, "GET", "/cose")["ruoli"] == ["cantina", "studio", "collaboratore"]
     assert elementi(dati, "Elenco")[0]["ruoli"] == ["cantina", "studio", "collaboratore"]
     assert elementi(dati, "Codice morto")[0]["ruoli"] == matrice.SCONOSCIUTO
