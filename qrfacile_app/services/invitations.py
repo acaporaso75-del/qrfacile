@@ -246,19 +246,186 @@ def revoke_or_resend(*, invite_id: int, actor: Mapping[str, Any], resend: bool =
         label_id=old["label_id"], studio_id=old["studio_id"], permissions=old["permissions_json"])
 
 
+# Accettazione e creazione del collegamento sono contemporanee, salvo arrotondamento al secondo.
+SAME_MOMENT_SECONDS = 5
+NOTHING_REVOKED = "Questo invito non concede più alcun accesso. Controlla gli studi collegati in Impostazioni cantina."
+
+
+def _from_studio_invites(invite: Mapping[str, Any]) -> bool:
+    """Inviti copiati dalla vecchia tabella: accettarli collegava sempre lo studio all'intera cantina."""
+    return (invite.get("audit_metadata") or {}).get("legacy_table") == "studio_invites"
+
+
+def _linked_studio(invite: Mapping[str, Any]) -> int:
+    """Lo studio è chi ha accettato, oppure chi ha invitato se l'invito è partito dallo studio."""
+    from_studio = invite["invite_type"] == "winery" or invite.get("inviter_role") == "studio"
+    return int((invite["inviter_user_id"] if from_studio else invite.get("accepted_by_user_id")) or 0)
+
+
+def _remaining_permissions(rows: list) -> dict[str, bool] | None:
+    """Unione dei permessi degli altri inviti validi; None se nessuno concede accesso."""
+    valid = [p for p in (normalize_permissions(row["permissions_json"]) for row in rows) if p["can_view"]]
+    return {key: any(p[key] for p in valid) for key in valid[0]} if valid else None
+
+
+def _close_winery_link(cur, *, invite: Mapping[str, Any], winery_id: int, studio_id: int,
+                       only_if_created_by_invite: bool = False) -> tuple[bool, bool]:
+    """Chiude cantina ed etichette come le impostazioni cantina. Restituisce (chiuso, mantenuto da altri inviti)."""
+    # Il blocco della riga precede la ricerca degli altri inviti: un'accettazione contemporanea resta visibile.
+    cur.execute("SELECT * FROM studio_clients WHERE winery_id=%s AND studio_user_id=%s FOR UPDATE", (winery_id, studio_id))
+    link = cur.fetchone()
+    if not link:
+        return False, False
+    created_at = link.get("created_at")
+    if only_if_created_by_invite and (
+        created_at is None or not invite.get("accepted_at")
+        or abs(invite["accepted_at"].timestamp() - created_at) > SAME_MOMENT_SECONDS
+    ):
+        return False, False
+    # Un invito accettato prima che il collegamento attuale nascesse era già stato chiuso.
+    cur.execute(
+        """SELECT i.permissions_json FROM invites i
+           WHERE i.id<>%s AND i.status='accepted' AND i.winery_id=%s
+             AND CASE WHEN i.invite_type='winery' OR i.inviter_role='studio' THEN i.inviter_user_id=%s
+                      ELSE i.accepted_by_user_id=%s
+                       AND (i.invite_type='studio' OR i.audit_metadata->>'legacy_table'='studio_invites') END
+             AND (EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id AND g.active)
+                  OR NOT EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id))
+             AND (%s::bigint IS NULL OR extract(epoch FROM i.accepted_at) >= %s::bigint - %s)""",
+        (invite["id"], winery_id, studio_id, studio_id, created_at, created_at, SAME_MOMENT_SECONDS),
+    )
+    remaining = _remaining_permissions(cur.fetchall())
+    if remaining:
+        # Restano solo i permessi degli altri inviti: mai più di quelli attuali.
+        cur.execute(
+            """UPDATE studio_clients SET can_edit=can_edit AND %s, can_create=can_create AND %s
+               WHERE winery_id=%s AND studio_user_id=%s""",
+            (remaining["can_edit"], remaining["can_create"], winery_id, studio_id),
+        )
+        cur.execute(
+            """UPDATE label_collaborators lc SET can_edit=lc.can_edit AND %s, can_media=lc.can_media AND %s, updated_at=now()
+               FROM wine_labels wl WHERE lc.wine_label_id=wl.id AND wl.winery_id=%s
+                 AND lc.collaborator_user_id=%s AND lc.active""",
+            (remaining["can_edit"], remaining["can_edit"], winery_id, studio_id),
+        )
+        return False, True
+    cur.execute(
+        """UPDATE label_collaborators lc SET active=FALSE,can_view=FALSE,can_edit=FALSE,can_media=FALSE,
+                  can_export=FALSE,can_publish=FALSE,updated_at=now()
+           FROM wine_labels wl WHERE lc.wine_label_id=wl.id AND wl.winery_id=%s
+             AND lc.collaborator_user_id=%s AND lc.active""",
+        (winery_id, studio_id),
+    )
+    cur.execute("DELETE FROM studio_clients WHERE winery_id=%s AND studio_user_id=%s", (winery_id, studio_id))
+    return True, False
+
+
+def _close_label(cur, *, invite: Mapping[str, Any], label_id: int, user_id: int) -> tuple[bool, bool]:
+    cur.execute(
+        "SELECT created_at FROM label_collaborators WHERE wine_label_id=%s AND collaborator_user_id=%s AND active FOR UPDATE",
+        (label_id, user_id),
+    )
+    assignment = cur.fetchone()
+    if not assignment:
+        return False, False
+    cur.execute(
+        """SELECT i.permissions_json FROM invites i
+           WHERE i.id<>%s AND i.status='accepted' AND i.invite_type='label' AND i.label_id=%s AND i.accepted_by_user_id=%s
+             AND (EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id AND g.active)
+                  OR (NOT EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id)
+                      AND i.audit_metadata->>'legacy_table' IS DISTINCT FROM 'studio_invites'))
+             AND (%s::timestamptz IS NULL OR i.accepted_at >= %s::timestamptz - make_interval(secs => %s))""",
+        (invite["id"], label_id, user_id, assignment["created_at"], assignment["created_at"], SAME_MOMENT_SECONDS),
+    )
+    remaining = _remaining_permissions(cur.fetchall())
+    if remaining:
+        cur.execute(
+            """UPDATE label_collaborators SET can_edit=can_edit AND %s,can_media=can_media AND %s,updated_at=now()
+               WHERE wine_label_id=%s AND collaborator_user_id=%s AND active""",
+            (remaining["can_edit"], remaining["can_edit"], label_id, user_id),
+        )
+        return False, True
+    cur.execute(
+        """UPDATE label_collaborators SET active=FALSE,can_view=FALSE,can_edit=FALSE,can_media=FALSE,
+                  can_publish=FALSE,can_export=FALSE,updated_at=now()
+           WHERE wine_label_id=%s AND collaborator_user_id=%s AND active""",
+        (label_id, user_id),
+    )
+    return True, False
+
+
+def _historic_scope(invite: Mapping[str, Any]) -> tuple[str, int] | None:
+    """Ambito di un invito accettato prima di invitation_grants; None se non si può stabilire."""
+    kind = invite["invite_type"]
+    if not invite.get("accepted_by_user_id"):
+        return None
+    if kind in {"studio", "winery"} and invite.get("winery_id"):
+        return "winery", int(invite["winery_id"])
+    if kind == "label" and invite.get("label_id"):
+        return "label", int(invite["label_id"])
+    if kind == "wine" and invite.get("wine_id") and _from_studio_invites(invite):
+        return "wine", int(invite["wine_id"])
+    return None
+
+
 def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dict[str, Any]:
-    actor_id=int(actor.get("id") or 0)
+    """Toglie gli accessi concessi dall'invito; 409 se non ce n'era nessuno da togliere.
+
+    `access_retained` compare nel risultato quando un altro invito valido concede ancora l'accesso.
+    """
+    actor_id = int(actor.get("id") or 0)
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE",(invite_id,)); invite=cur.fetchone()
-            if not invite or int(invite["inviter_user_id"])!=actor_id: raise HTTPException(404,"Invito non trovato")
-            if invite["status"]!="accepted": raise HTTPException(409,"Accesso non attivo")
-            cur.execute("UPDATE invitation_grants SET active=FALSE,revoked_at=now(),revoked_by_user_id=%s WHERE invitation_id=%s AND active RETURNING user_id,scope_type,scope_id",(actor_id,invite_id)); grants=cur.fetchall()
+            cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (invite_id,))
+            invite = cur.fetchone()
+            if not invite or int(invite["inviter_user_id"]) != actor_id:
+                raise HTTPException(404, "Invito non trovato")
+            if invite["status"] != "accepted":
+                raise HTTPException(409, "Accesso non attivo")
+            cur.execute(
+                """UPDATE invitation_grants SET active=FALSE,revoked_at=now(),revoked_by_user_id=%s
+                   WHERE invitation_id=%s AND active RETURNING user_id,scope_type,scope_id""",
+                (actor_id, invite_id),
+            )
+            grants = cur.fetchall()
+            historic = not grants
+            if historic:
+                cur.execute("SELECT 1 FROM invitation_grants WHERE invitation_id=%s LIMIT 1", (invite_id,))
+                scope = None if cur.fetchone() else _historic_scope(invite)
+                if not scope:
+                    raise HTTPException(409, NOTHING_REVOKED)
+                # La riga già chiusa ricorda la revoca: un secondo clic non tocca collegamenti successivi.
+                cur.execute(
+                    """INSERT INTO invitation_grants(invitation_id,user_id,scope_type,scope_id,permissions,
+                                                     active,revoked_at,revoked_by_user_id)
+                       VALUES(%s,%s,%s,%s,%s::jsonb,FALSE,now(),%s) RETURNING user_id,scope_type,scope_id""",
+                    (invite_id, invite["accepted_by_user_id"], *scope,
+                     json.dumps(normalize_permissions(invite.get("permissions_json"))), actor_id),
+                )
+                grants = cur.fetchall()
+
+            closed = retained = False
             for grant in grants:
-                if grant["scope_type"]=="label":
-                    cur.execute("UPDATE label_collaborators SET active=FALSE,can_view=FALSE,can_edit=FALSE,can_media=FALSE,can_publish=FALSE,can_export=FALSE,updated_at=now() WHERE wine_label_id=%s AND collaborator_user_id=%s AND active",(grant["scope_id"],grant["user_id"]))
-                elif grant["scope_type"]=="winery" and invite["invite_type"]=="studio":
-                    cur.execute("DELETE FROM studio_clients WHERE winery_id=%s AND studio_user_id=%s",(grant["scope_id"],grant["user_id"]))
-            _audit(cur,"invitation_access_revoked",actor_id,invite_id,{"grant_count":len(grants)})
+                results = []
+                if grant["scope_type"] == "label":
+                    results.append(_close_label(cur, invite=invite, label_id=grant["scope_id"], user_id=grant["user_id"]))
+                elif grant["scope_type"] == "winery" and invite["invite_type"] in {"studio", "winery"}:
+                    results.append(_close_winery_link(cur, invite=invite, winery_id=grant["scope_id"],
+                                                      studio_id=_linked_studio(invite) or int(grant["user_id"])))
+                elif not historic:
+                    # Collaboratore e singolo vino: la concessione è solo la riga appena chiusa.
+                    results.append((True, False))
+                if historic and grant["scope_type"] != "winery" and _from_studio_invites(invite) and invite.get("winery_id"):
+                    results.append(_close_winery_link(cur, invite=invite, winery_id=int(invite["winery_id"]),
+                                                      studio_id=_linked_studio(invite), only_if_created_by_invite=True))
+                closed = closed or any(result[0] for result in results)
+                retained = retained or any(result[1] for result in results)
+            _audit(cur, "invitation_access_revoked" if closed or retained else "invitation_access_already_closed",
+                   actor_id, invite_id, {"grant_count": len(grants), "access_retained": retained, "historic": historic})
         conn.commit()
-    return {"id":invite_id,"grants_revoked":len(grants)}
+    if not closed and not retained:
+        raise HTTPException(409, NOTHING_REVOKED)
+    result = {"id": invite_id, "grants_revoked": len(grants)}
+    if retained:
+        result["access_retained"] = True
+    return result
