@@ -64,17 +64,17 @@ def _save_logo(upload, qr_item_id: int) -> str:
     if data is None:
         raise ContentError("Il logo supera i 5 MB.")
     try:
-        image = Image.open(io.BytesIO(data))
+        image = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP"))
         fmt = (image.format or "").upper()
         image.verify()
     except Exception as exc:
         raise ContentError("Il logo deve essere un'immagine JPG, PNG o WebP.") from exc
     if fmt not in ("JPEG", "PNG", "WEBP"):
         raise ContentError("Il logo deve essere un'immagine JPG, PNG o WebP.")
-    width, height = Image.open(io.BytesIO(data)).size
+    width, height = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")).size
     if width * height > MAX_LOGO_PIXELS:
         raise ContentError("Il logo è troppo grande: usa un'immagine sotto i 5000 × 5000 pixel.")
-    image = Image.open(io.BytesIO(data))
+    image = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP"))
     image = ImageOps.exif_transpose(image)
     image.thumbnail((512, 512))
     image = image.convert("RGBA")

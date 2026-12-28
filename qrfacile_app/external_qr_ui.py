@@ -1,5 +1,7 @@
+import secrets
 from html import escape
 from qrfacile_app.external_target import external_destination
+from typing import Annotated
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Request, Form, HTTPException
@@ -12,6 +14,7 @@ from qrfacile_app.db import pg
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.ui_shell import esc, page
 from qrfacile_app.util import new_slug
+from qrfacile_app.modules.drafts import form_slug
 from qrfacile_app.modules.switches import is_enabled
 
 router = APIRouter()
@@ -76,6 +79,7 @@ def new_external_get(request: Request, msg: str = "", err: str = ""):
       <div class="p" style="margin-top:8px">QR link creati finora: <b>{n_ext}</b></div>
 
       <form method="post" action="/app/new-external/create" style="margin-top:14px">
+        <input type="hidden" name="operation" value="{secrets.token_hex(16)}">
         <label>Indirizzo a cui porta il QR</label>
         <input aria-label="Indirizzo a cui porta il QR" class="input" name="target_url" placeholder="https://..." required>
 
@@ -104,8 +108,12 @@ def new_external_get(request: Request, msg: str = "", err: str = ""):
     ))
 
 
+def _created(qr_id: int) -> RedirectResponse:
+    return RedirectResponse(f"/app/external/{int(qr_id)}?msg=QR%20creato", status_code=303)
+
+
 @router.post("/app/new-external/create")
-def new_external_create(request: Request, target_url: str = Form(...)):
+def new_external_create(request: Request, target_url: str = Form(...), operation: Annotated[str, Form()] = ""):
     require_csrf_or_same_origin(request)
     u = require_any_role(request, ("winery", "studio", "admin"))
     if is_enabled("link"):
@@ -122,6 +130,15 @@ def new_external_create(request: Request, target_url: str = Form(...)):
     from .shield import urls as shield
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            # One creation at a time per user: the same form sent twice finds the QR already there.
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('external-create'), %s)", (uid,))
+            slug = form_slug("external", uid, operation) or new_slug()
+            cur.execute("SELECT id, owner_user_id, qr_type, payload FROM qr_items WHERE slug=%s", (slug,))
+            sent = cur.fetchone()
+            if sent:
+                if (sent["owner_user_id"], sent["qr_type"], sent["payload"]) == (uid, "external", {"url": target_url}):
+                    return _created(sent["id"])
+                slug = new_slug()
             if not shield.rate(cur,u,None,"CREATE") or not shield.check(cur,uid,None,uid,target_url,"CREATE"):
                 return RedirectResponse("/app/new-external?err=" + quote(ADDRESS_REFUSED),303)
             cur.execute(
@@ -144,7 +161,6 @@ def new_external_create(request: Request, target_url: str = Form(...)):
                     conn.rollback()
                     return RedirectResponse("/app/billing?err=" + quote(NO_LINK_CREDIT), status_code=303)
 
-            slug = new_slug()
             public_path = f"/d/{slug}"
 
             cur.execute(
@@ -177,7 +193,7 @@ def new_external_create(request: Request, target_url: str = Form(...)):
 
             conn.commit()
 
-    return RedirectResponse(f"/app/external/{qr_id}?msg=QR%20creato", status_code=303)
+    return _created(qr_id)
 
 
 @router.get("/app/external/{qr_id}", response_class=HTMLResponse)

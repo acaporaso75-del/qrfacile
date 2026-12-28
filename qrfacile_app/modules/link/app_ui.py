@@ -8,8 +8,10 @@ type the customer filled in, so switching type never loses work:
 from __future__ import annotations
 
 import json
+import secrets
 import time
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -27,6 +29,7 @@ from qrfacile_app.legal_core import LINK_TERMS_SUMMARY, has_link_acceptance, rec
 from qrfacile_app.media import in_image_thread
 from qrfacile_app.modules import switches
 from qrfacile_app.modules.content_types import CONTENT_TYPES, ContentError
+from qrfacile_app.modules.drafts import form_slug
 from qrfacile_app.modules.public import _content
 from qrfacile_app.modules.qr_files import QR_FORMATS, module_qr_url, qr_download
 from qrfacile_app.modules.stats import STATS_LEVELS, summary
@@ -221,7 +224,7 @@ def link_new_get(request: Request, err: str = ""):
     body = f"""
     <section class="card">
       <form method="post" action="/app/link/new" style="display:grid;gap:14px">
-        {csrf_input(request)}
+        {csrf_input(request)}<input type="hidden" name="operation" value="{secrets.token_hex(16)}">
         <div><label for="link-name">Nome del QR (lo vedi solo tu)</label>
           <input id="link-name" class="input" name="name" maxlength="{MAX_NAME}" required placeholder="Es. Menu del bar"></div>
         <fieldset style="border:1px solid rgba(15,23,42,.14);border-radius:14px;padding:14px">
@@ -237,7 +240,8 @@ def link_new_get(request: Request, err: str = ""):
 
 
 @router.post("/app/link/new")
-def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link")):
+def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link"),
+                  operation: Annotated[str, Form()] = ""):
     require_csrf_or_same_origin(request)
     user = _user(request)
     uid = int(user["id"])
@@ -249,10 +253,19 @@ def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link
         with conn.cursor(row_factory=dict_row) as cur:
             if not _accepted(cur, user):
                 return RedirectResponse("/app/link", status_code=303)
+            # Serialise concurrent creations of the same user (free quota, same form sent twice).
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('link-create'), %s)", (uid,))
+            payload = {"type": kind, "content": {}}
+            slug = form_slug("link", uid, operation) or new_slug()
+            cur.execute("SELECT id, owner_user_id, module, title, payload FROM qr_items WHERE slug=%s", (slug,))
+            sent = cur.fetchone()
+            if sent:
+                if (sent["owner_user_id"], sent["module"], sent["title"], sent["payload"]) == (uid, "link", name, payload):
+                    # Same form and same content (double click, slow network): the first one did the job.
+                    return RedirectResponse(f"/app/link/{int(sent['id'])}", status_code=303)
+                slug = new_slug()
             if not shield.rate(cur,user,None,"CREATE"):
                 return _go("/app/link/new",err="Verifica email o limite di sicurezza.")
-            # Serialise concurrent creations of the same user (free quota).
-            cur.execute("SELECT pg_advisory_xact_lock(hashtext('link-create'), %s)", (uid,))
             cur.execute(
                 """SELECT COUNT(*) AS c FROM qr_items q
                    WHERE owner_user_id=%s AND (to_jsonb(q)->>'module'='link' OR qr_type='external')""",
@@ -260,7 +273,6 @@ def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link
             )
             paid = int((cur.fetchone() or {}).get("c") or 0) >= FREE_LINK_QR
             from qrfacile_app.module_plans import allocate
-            slug = new_slug()
             if paid and allocate(conn, uid, "link", slug, legacy_link=True):
                 paid = False
             if paid:
@@ -279,7 +291,7 @@ def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link
                 VALUES (%s, NULL, 'external', 'link', 'none', 'bozza', %s, %s, 0, %s, %s::jsonb, %s, %s)
                 RETURNING id
                 """,
-                (uid, slug, name, f"/d/{slug}", json.dumps({"type": kind, "content": {}}), ts, ts),
+                (uid, slug, name, f"/d/{slug}", json.dumps(payload), ts, ts),
             )
             qr_id = int(cur.fetchone()["id"])
             if paid:
