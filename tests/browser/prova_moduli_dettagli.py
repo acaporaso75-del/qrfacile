@@ -7,7 +7,7 @@ import pytest
 from ambiente import BASE, crea_account
 from playwright.sync_api import expect
 from prova_moduli_comuni import entra, nuova_bozza, pubblica
-from strumenti_moduli import accendi, compila, larghezza_in_piu, riga, righe
+from strumenti_moduli import accendi, compila, larghezza_in_piu, rete_lenta, riga, righe
 
 pytestmark = pytest.mark.area("moduli_dettagli")
 
@@ -213,9 +213,10 @@ def prova_inviti_e_conferme(nav, db, evento_con_inviti):
 def prova_inviti_doppio_clic(nav, db, evento_con_inviti):
     page = nav.page
     page.goto(f"/app/events/{evento_con_inviti['id']}/invites")
-    with nav.controllo("/app/events/…/invites", "Genera codici", "doppio clic: esistono solo i codici mostrati"):
+    with nav.controllo("/app/events/…/invites", "Genera codici", "doppio clic con la rete lenta: esistono solo i codici mostrati"):
         page.get_by_label("Numero di inviti").fill("3")
-        page.get_by_role("button", name="Genera codici", exact=True).click(click_count=2)
+        with rete_lenta(page):
+            page.get_by_role("button", name="Genera codici", exact=True).click(click_count=2, delay=150)
         expect(page.locator("li code")).to_have_count(3)
         page.wait_for_timeout(500)
         assert len(inviti(db, evento_con_inviti)) == 3
@@ -248,7 +249,8 @@ def prova_magazzino_giacenza(nav, db, cantina):
         assert movimenti(db, numero) == []
     with nav.controllo("/app/warehouse/…/stock", "Registra movimento", "carico con doppio clic: registrato una volta sola"):
         registra(page, "in", "10", "Arrivo <fornitore>")
-        page.get_by_role("button", name="Registra movimento", exact=True).click(click_count=2)
+        with rete_lenta(page):
+            page.get_by_role("button", name="Registra movimento", exact=True).click(click_count=2, delay=150)
         expect(page.get_by_text("Giacenza attuale 10 unità")).to_be_visible()
         expect(page.get_by_text("Arrivo <fornitore>")).to_be_visible()
         assert movimenti(db, numero) == [10]

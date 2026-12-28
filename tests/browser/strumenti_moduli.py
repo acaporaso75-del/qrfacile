@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import re
+from contextlib import contextmanager
 from html import escape
 
 import psycopg
@@ -78,6 +79,23 @@ def navigazioni_chieste(page):
     sessione.send("Page.enable")
     sessione.on("Page.frameRequestedNavigation", lambda evento: chieste.append(evento["url"]))
     return chieste
+
+
+@contextmanager
+def rete_lenta(page, millisecondi=700):
+    """Le risposte arrivano in ritardo, come con un telefono che prende poco: il server riceve comunque subito."""
+    sessione = page.context.new_cdp_session(page)
+    sessione.send("Network.enable")
+
+    def ritardo(latenza):
+        sessione.send("Network.emulateNetworkConditions",
+                      {"offline": False, "latency": latenza, "downloadThroughput": -1, "uploadThroughput": -1})
+
+    ritardo(millisecondi)
+    try:
+        yield
+    finally:
+        ritardo(0)
 
 
 def attendi(page, condizione, per="condizione non raggiunta"):

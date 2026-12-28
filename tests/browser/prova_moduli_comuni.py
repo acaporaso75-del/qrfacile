@@ -8,7 +8,7 @@ import pytest
 from ambiente import BASE, crea_account
 from playwright.sync_api import expect
 from strumenti import leggi_file, scarica
-from strumenti_moduli import accendi, compila, larghezza_in_piu, riga, righe
+from strumenti_moduli import accendi, compila, larghezza_in_piu, rete_lenta, riga, righe
 
 pytestmark = pytest.mark.area("moduli_comuni")
 
@@ -211,13 +211,15 @@ def prova_doppio_clic(nav, db, cantina, modulo):
     entra(nav, cantina)
     page.goto(f"/app/{modulo}/new")
     compila(page, {m["titolo"]: "Una sola volta", **m["campi"]})
-    with nav.controllo(f"/app/{modulo}/new", "Salva la bozza", "doppio clic: una sola bozza"):
-        page.get_by_role("button", name="Salva la bozza", exact=True).click(click_count=2)
+    with nav.controllo(f"/app/{modulo}/new", "Salva la bozza", "doppio clic con la rete lenta: una sola bozza"):
+        with rete_lenta(page):
+            page.get_by_role("button", name="Salva la bozza", exact=True).click(click_count=2, delay=150)
         expect(page.get_by_text("Bozza salvata.")).to_be_visible()
         page.wait_for_timeout(500)
         assert len(righe(db, cantina, modulo)) == 1
-    with nav.controllo(f"/app/{modulo}/…", m["pubblica"], "doppio clic: pubblicato una volta, nessun errore"):
-        page.get_by_role("button", name=m["pubblica"], exact=True).click(click_count=2)
+    with nav.controllo(f"/app/{modulo}/…", m["pubblica"], "doppio clic con la rete lenta: pubblicato una volta, nessun errore"):
+        with rete_lenta(page):
+            page.get_by_role("button", name=m["pubblica"], exact=True).click(click_count=2, delay=150)
         expect(page).to_have_url(re.compile(r"/app/warehouse/qr/\w+$" if modulo == "warehouse" else rf"/app/{modulo}/\d+$"))
         assert [r["status"] for r in righe(db, cantina, modulo)] == ["attiva"]
 

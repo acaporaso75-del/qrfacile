@@ -23,7 +23,7 @@ def prova_registrazione_collegamenti(nav):
         with nav.controllo("/register-business", nome, f"si apre {percorso} in un'altra scheda", "visitatore"):
             page.goto("/register-business")
             with nav.contesto.expect_page() as nuova:
-                page.get_by_role("link", name=nome, exact=True).click()
+                page.locator("#main-content").get_by_role("link", name=nome, exact=True).click()
             expect(nuova.value).to_have_url(f"{BASE}{percorso}")
             expect(nuova.value).to_have_title(titolo)
             nuova.value.close()
@@ -44,7 +44,7 @@ def prova_condizioni_ed_elenco(nav, db, azienda):  # noqa: F811
         with nav.controllo("/app/link", nome, f"si apre {percorso} in un'altra scheda", "business"):
             page.goto("/app/link")
             with nav.contesto.expect_page() as nuova:
-                page.locator("main").get_by_role("link", name=nome, exact=True).click()
+                page.locator("#main-content").get_by_role("link", name=nome, exact=True).click()
             expect(nuova.value).to_have_url(f"{BASE}{percorso}")
             expect(nuova.value).to_have_title(titolo)
             nuova.value.close()
@@ -130,6 +130,11 @@ def prova_anteprime_delle_bozze(nav, db, azienda):  # noqa: F811
         nuova.value.wait_for_load_state()
         assert nuova.value.locator("img").evaluate_all("i => i.length === 1 && i[0].naturalWidth > 0")
         nuova.value.close()
+
+
+def prova_anteprima_del_pdf(nav, azienda):  # noqa: F811
+    page = nav.page
+    entra_nel_modulo(nav, azienda)
     numero, documento = nuovo(page, "pdf"), pdf()
     page.locator("#pdf-file").set_input_files({"name": "listino.pdf", "mimeType": "application/pdf", "buffer": documento})
     page.get_by_role("button", name="Usa PDF e salva").click()

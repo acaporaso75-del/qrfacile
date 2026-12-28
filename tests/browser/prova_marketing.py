@@ -10,7 +10,7 @@ import pytest
 from ambiente import BASE, crea_account
 from playwright.sync_api import expect
 from strumenti import leggi_file, scarica
-from strumenti_moduli import attendi, compila, immagine, indirizzo_pubblico, larghezza_in_piu, siti_finti
+from strumenti_moduli import attendi, compila, immagine, indirizzo_pubblico, larghezza_in_piu, rete_lenta, siti_finti
 
 pytestmark = pytest.mark.area("marketing")
 PUBBLICO = "https://campagne.example.test"
@@ -296,14 +296,16 @@ def prova_doppio_clic(nav, db, cantina, pulsante):
     entra(nav, cantina)
     page.goto("/app/marketing/new")
     compila(page, DATI)
-    with nav.controllo("/app/marketing/new", pulsante, "doppio clic: una sola campagna"):
-        page.get_by_role("button", name=pulsante, exact=True).click(click_count=2)
+    with nav.controllo("/app/marketing/new", pulsante, "doppio clic con la rete lenta: una sola campagna"):
+        with rete_lenta(page):
+            page.get_by_role("button", name=pulsante, exact=True).click(click_count=2, delay=150)
         expect(page).to_have_url(re.compile("/app/marketing/[0-9a-f]{24}$"))
         page.wait_for_timeout(500)
         assert len(campagne(db, cantina)) == 1
-    with nav.controllo("/app/marketing/…", pulsante, "doppio clic su una campagna esistente: salvata, nessuna pagina d'errore"):
+    with nav.controllo("/app/marketing/…", pulsante, "doppio clic con la rete lenta su una campagna esistente: salvata, nessuna pagina d'errore"):
         compila(page, {"title": "Titolo nuovo"})
-        page.get_by_role("button", name=pulsante, exact=True).click(click_count=2)
+        with rete_lenta(page):
+            page.get_by_role("button", name=pulsante, exact=True).click(click_count=2, delay=150)
         attendi(page, lambda: campagne(db, cantina)[0]["draft"]["title"] == "Titolo nuovo")
         page.wait_for_timeout(500)
         expect(page.locator('[name="title"]')).to_have_value("Titolo nuovo")

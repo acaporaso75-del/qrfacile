@@ -6,12 +6,14 @@ import re
 import zipfile
 from urllib.parse import unquote
 
+import pypdfium2
 import pytest
+import zxingcpp
 from ambiente import BASE
 from area_biglietti import PUBBLICO
 from PIL import Image
 from playwright.sync_api import expect
-from strumenti import leggi_file, leggi_pdf, leggi_qr, scarica
+from strumenti import leggi_file, leggi_qr, scarica
 from strumenti_moduli import (
     attendi, compila, immagine, indirizzo_pubblico, larghezza_in_piu, navigazioni_chieste, siti_finti,
 )
@@ -72,14 +74,18 @@ def pubblicato(nav, db, account, dati=None, foto=False):
     return biglietti(db, account)[-1]["slug"]
 
 
-def attiva_prova(page):
-    page.goto(RADICE)
-    page.get_by_role("button", name="Attiva 90 giorni gratis", exact=True).click()
-    expect(page.get_by_text("Prova attiva fino al")).to_be_visible()
-
-
-def premi_link(page, nome):
-    page.get_by_role("link", name=nome, exact=True).click()
+def leggi_stampa(dati):
+    """Fronte e retro alla misura con l'abbondanza (91 x 61 mm): il QR e' su una sola faccia."""
+    documento = pypdfium2.PdfDocument(dati)
+    try:
+        assert len(documento) == 2
+        for faccia in documento:
+            assert [round(v * 25.4 / 72) for v in faccia.get_size()] == [91, 61]
+        trovati = [codice.text for faccia in documento for codice in zxingcpp.read_barcodes(faccia.render(scale=6).to_pil().convert("RGB"))]
+        assert len(trovati) == 1, trovati
+        return trovati[0]
+    finally:
+        documento.close()
 
 
 def prova_scheda_dalla_bozza_alla_pubblicazione(nav, db, cantina):
@@ -175,6 +181,8 @@ def prova_pagina_pubblica(nav, db, cantina, lingua):
         with nav.controllo("/c/…", nome, f"{lingua}: chiede {arrivo}", "visitatore"):
             telefono.goto(pagina)
             chieste.clear()
+            if not arrivo.startswith("https:"):  # il computer della CI non ha un telefono ne' una posta: basta la richiesta
+                nav.ammetti(f"richiesta esterna non riuscita: {arrivo}")
             telefono.get_by_role("link", name=nome, exact=True).click()
             assert unquote(attendi(telefono, lambda: chieste, f"nessuna richiesta per {nome}")[0]) == arrivo
             if arrivo.startswith("https:"):
@@ -202,15 +210,15 @@ def prova_qr_stampa_e_sospensione(nav, db, cantina):
         with nav.controllo(f"{RADICE}/…", f"Scarica QR {formato}", "file valido con l'indirizzo del biglietto"):
             nome, dati = scarica(page, page.get_by_role("link", name=f"Scarica QR {formato}", exact=True))
             assert leggi_file(nav, nome, dati) == pubblico
-    with nav.controllo(f"{RADICE}/…", "Scarica PDF tipografia", "una pagina con il QR giusto"):
+    with nav.controllo(f"{RADICE}/…", "Scarica PDF tipografia", "fronte e retro alla misura giusta, con il QR giusto"):
         nome, dati = scarica(page, page.get_by_role("link", name="Scarica PDF tipografia", exact=True))
-        assert nome.endswith(".pdf") and leggi_pdf(dati) == pubblico
+        assert nome.endswith(".pdf") and leggi_stampa(dati) == pubblico
     with nav.controllo(f"{RADICE}/…", "Anteprima PDF", "stesso PDF, da vedere senza scaricarlo"):
         with page.expect_response(re.compile(r"/stampa\.pdf\?preview=1")) as risposta:
             page.get_by_role("link", name="Anteprima PDF", exact=True).click()
         assert risposta.value.headers["content-disposition"].startswith("inline")
         corpo = nav.contesto.request.get(f"{BASE}{RADICE}/{slug}/stampa.pdf?preview=1").body()
-        assert leggi_pdf(corpo) == pubblico
+        assert leggi_stampa(corpo) == pubblico
     page.goto(f"{RADICE}/{slug}")
     with nav.controllo(f"{RADICE}/…", "Apri pubblicazione", "si apre la pagina del QR"):
         page.get_by_role("link", name="Apri pubblicazione", exact=True).click()
