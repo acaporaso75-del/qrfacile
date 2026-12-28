@@ -42,6 +42,18 @@ AND (
 )
 LIMIT 1
 """
+# One round trip for enrolled redirects. Legacy URLs still check live denials.
+_SHIELD_LOOKUP = """
+SELECT q.id,q.status,q.payload,q.qr_type,q.module,q.stats_level,v.digest AS approved,v.host_digest,
+       v.valid_until>now() AS valid,
+       EXISTS (SELECT 1 FROM shield_rules r WHERE r.tenant IN (0,q.owner_user_id)
+         AND r.digest IN (v.digest,v.host_digest) AND r.decision='BLOCKED' AND r.expires>now()) AS blocked
+FROM qr_items q LEFT JOIN LATERAL
+    (SELECT digest,host_digest,valid_until FROM shield_versions
+     WHERE qr=q.id AND tenant=q.owner_user_id ORDER BY id DESC LIMIT 1) v ON true
+WHERE q.slug=%s AND (q.module='link' OR (q.qr_type='external' AND NULLIF(q.module,'') IS NULL))
+LIMIT 1
+"""
 _TYPED_LOOKUP = _LOOKUP + """
 AND to_jsonb(q)->>'module'=%s AND q.qr_type=%s
 LIMIT 1
@@ -114,16 +126,23 @@ def _active_row(slug: str, module: str) -> dict | None:
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             if legacy_link:
-                cur.execute(_LINK_LOOKUP, (slug,))
+                from ..shield.urls import allowed, mode, digest, normalize
+                enforce = mode() == "ENFORCE"
+                cur.execute(_SHIELD_LOOKUP if enforce else _LINK_LOOKUP, (slug,))
             else:
                 cur.execute(_TYPED_LOOKUP, (slug, module, module))
             row = cur.fetchone()
-            if legacy_link and row:
-                from ..shield.urls import allowed, mode
-                if mode()=="ENFORCE":
-                    data=row.get("payload")
-                    resolved=_content(data) if isinstance(data,dict) else None
-                    if resolved and resolved[0] in ("link","review") and not allowed(cur,row["id"],resolved[1].get("url")):
+            if legacy_link and row and enforce:
+                data = row.get("payload")
+                resolved = _content(data) if isinstance(data, dict) else None
+                if resolved and resolved[0] in ("link", "review"):
+                    target = normalize(resolved[1].get("url"))
+                    if not target or row["blocked"]:
+                        return None
+                    if row["approved"] is None or not row["host_digest"]:
+                        if not allowed(cur, row["id"], target):
+                            return None
+                    elif not row["valid"] or row["approved"] != digest(target):
                         return None
     if not row or str(row.get("status") or "").lower() != "attiva":
         return None

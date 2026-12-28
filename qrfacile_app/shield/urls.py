@@ -190,14 +190,15 @@ def check(
             )
             return bool(cur.rowcount)
         cur.execute(
-            """INSERT INTO shield_versions(tenant,qr,actor,target,digest,reason,kind,valid_until)
-         VALUES(%s,%s,%s,%s,%s,%s,%s,now()+%s*interval '1 hour')""",
+            """INSERT INTO shield_versions(tenant,qr,actor,target,digest,host_digest,reason,kind,valid_until)
+         VALUES(%s,%s,%s,%s,%s,%s,%s,%s,now()+%s*interval '1 hour')""",
             (
                 tenant,
                 qr,
                 actor,
                 target,
                 fingerprint,
+                digest("host:" + urlsplit(target).hostname),
                 operation,
                 kind,
                 int(os.getenv("SHIELD_VALID_HOURS", "24")),

@@ -201,6 +201,8 @@ def action(
                     actor,
                 ),
             )
+            if action == "block" and qr:
+                recheck(cur, qr)
         else:
             raise HTTPException(422)
         emit(

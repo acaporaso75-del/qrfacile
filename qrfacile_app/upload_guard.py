@@ -170,6 +170,8 @@ class UploadGuard:
                             if size
                             else None
                         )
+                        if size and not uid:
+                            raise Refused(401, "Sessione richiesta.")
                         for name, upload in form.multi_items():
                             if isinstance(upload, UploadFile) and upload.size:
                                 if upload.size > MAX_FILE:
@@ -198,7 +200,7 @@ class UploadGuard:
                     log.warning("upload_blocked status=%d", error.status)
                     from .shield import mode
 
-                    if mode() == "ENFORCE" or error.status in (400, 413, 429):
+                    if mode() == "ENFORCE" or error.status in (400, 413, 429, 451):
                         return await PlainTextResponse(error.message, error.status)(
                             scope, receive, send
                         )

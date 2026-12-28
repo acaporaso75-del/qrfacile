@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS shield_versions (
  ts timestamptz DEFAULT now(), target text NOT NULL, digest text NOT NULL,
  reason text NOT NULL, kind text NOT NULL, valid_until timestamptz NOT NULL
 );
+ALTER TABLE shield_versions ADD COLUMN IF NOT EXISTS host_digest text;
 CREATE INDEX IF NOT EXISTS shield_versions_qr ON shield_versions(tenant,qr,id DESC);
 CREATE INDEX IF NOT EXISTS shield_versions_latest ON shield_versions(qr,id DESC);
 CREATE TABLE IF NOT EXISTS shield_rules (
