@@ -193,7 +193,8 @@ def test_pages_have_a_real_title_and_plain_words(site):
     for path in ("/app/wine/71", "/app/wine/71/review", "/app/wine/71/complete"):
         page = site.get(path)
         assert page.count("<h1") == 1, path
-        assert not re.search(r">[^<]*\b([Pp]review|Overview|Export|Step)\b[^<]*<", page), path
+        visible = re.sub(r"<(script|style)\b.*?</\1>", "", page, flags=re.S)
+        assert not re.search(r">[^<]*\b([Pp]review|Overview|Export|Step)\b[^<]*<", visible), path
     assert "Passo 6 di 7" in site.get("/app/wine/71/review")
 
 
