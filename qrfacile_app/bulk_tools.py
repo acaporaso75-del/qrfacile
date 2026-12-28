@@ -2,6 +2,7 @@ import io
 import json
 import re
 import time
+from html import escape
 from typing import List
 
 from fastapi import APIRouter, Request, Form, HTTPException
@@ -48,6 +49,27 @@ def _qr_png_bytes(url: str) -> bytes:
     bio = io.BytesIO()
     img.save(bio, format="PNG")
     return bio.getvalue()
+
+
+def skipped_reasons(without_qr: int, not_opening: int) -> list[str]:
+    """Why some labels are not in a print file, in plain words."""
+    reasons = []
+    if without_qr:
+        reasons.append(f"Etichette senza QR: {without_qr}")
+    if not_opening:
+        reasons.append(f"Etichette con un QR che non apre nessuna pagina: {not_opening}")
+    return reasons
+
+
+def _skipped_page(request: Request, printable: int, reasons: list[str]) -> HTMLResponse:
+    query = str(request.url.include_query_params(avviso_letto=1).query)
+    items = "".join(f"<li>{escape(reason)}</li>" for reason in reasons)
+    return HTMLResponse(f"""<!doctype html><html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>QRFacile · PDF per la tipografia</title>
+<link rel="stylesheet" href="/static/app.css"></head><body><main class="container"><div class="card">
+<h1 class="h1">Alcune etichette non saranno nel PDF</h1><ul>{items}</ul><p>QR nel PDF: {printable}</p>
+<p><a class="btn btn-primary" href="/app/labels/printpack.pdf?{escape(query)}">Scarica il PDF</a>
+<a class="btn" href="/app/labels/search">Torna alle etichette</a></p></div></main></body></html>""")
 
 
 def _sanitize(s: str) -> str:
@@ -322,9 +344,11 @@ def printpack_pdf(
     language: str = "",
     winery_id: int = 0,
     limit: int = 200,
+    avviso_letto: int = 0,
 ):
     """
     Genera PDF multipagina con griglia 3x4 (12 QR per pagina) + titolo su ogni cella.
+    Se qualche etichetta resta fuori, prima mostra un avviso a schermo.
     Rispetta ACL macro e micro (studio).
     """
     user = require_any_role(request, ["winery", "studio", "admin"])
@@ -373,7 +397,7 @@ def printpack_pdf(
               JOIN qr_wines qw ON qw.id=wl.wine_id
               JOIN wineries w ON w.id=wl.winery_id
               JOIN qr_items qi ON qi.id=wl.qr_item_id AND qi.id=qw.qr_item_id
-              WHERE {where}
+              WHERE {where} AND COALESCE(qi.slug,'')<>''
               ORDER BY wl.id DESC
               LIMIT %s
             """, params + [limit])
@@ -381,18 +405,21 @@ def printpack_pdf(
 
             # /e/{slug} finds its page through qr_wines.qr_item_id: other codes are not printed.
             cur.execute(f"""
-              SELECT COUNT(*) AS n
+              SELECT COUNT(*) FILTER (WHERE COALESCE(qi.slug,'')='') AS without_qr,
+                     COUNT(*) FILTER (WHERE COALESCE(qi.slug,'')<>'' AND qi.id IS DISTINCT FROM qw.qr_item_id) AS not_opening
               FROM wine_labels wl
               JOIN qr_wines qw ON qw.id=wl.wine_id
               JOIN wineries w ON w.id=wl.winery_id
-              JOIN qr_items qi ON qi.id=wl.qr_item_id AND qi.id IS DISTINCT FROM qw.qr_item_id
+              LEFT JOIN qr_items qi ON qi.id=wl.qr_item_id
               WHERE {where}
             """, params)
-            skipped = int(cur.fetchone()["n"])
+            counts = cur.fetchone()
+            reasons = skipped_reasons(int(counts["without_qr"]), int(counts["not_opening"]))
 
     if not rows:
-        reason = f". QR saltati perché non aprono nessuna pagina: {skipped}" if skipped else ""
-        raise HTTPException(404, f"Nessun QR da stampare con questi filtri{reason}")
+        raise HTTPException(404, ". ".join(["Nessun QR da stampare con questi filtri", *reasons]))
+    if reasons and not avviso_letto:
+        return _skipped_page(request, len(rows), reasons)
 
     # Build PDF
     buf = io.BytesIO()
@@ -430,16 +457,11 @@ def printpack_pdf(
         draw_cell(ix, iy, title, qr_png)
 
     c.showPage()
-    if skipped:
-        c.setFont("Helvetica", 12)
-        c.drawString(margin_x, H - margin_y - 12, f"Nota: pagina da non stampare. QR saltati: {skipped}")
-        c.drawString(margin_x, H - margin_y - 30, "Non sono in questo file perché non aprono nessuna pagina.")
-        c.showPage()
     c.save()
     buf.seek(0)
 
     return StreamingResponse(
         buf,
         media_type="application/pdf",
-        headers={"Content-Disposition": 'inline; filename="qrfacile_printpack.pdf"', "X-QR-Saltati": str(skipped)},
+        headers={"Content-Disposition": 'inline; filename="qrfacile_printpack.pdf"'},
     )

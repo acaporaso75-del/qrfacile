@@ -1,6 +1,5 @@
 import io
 import re
-import unicodedata
 from email.message import EmailMessage
 
 from fastapi import APIRouter, Request, Form, HTTPException
@@ -16,8 +15,8 @@ from qrfacile_app.db import pg
 from qrfacile_app.services.transactional_email import send_email_message
 from qrfacile_app.audit import audit_log
 from qrfacile_app.export_qr_ui import (
-    EMAIL_LIMIT_MESSAGE, STUDIO_EMAIL_MESSAGE, _require_export_access, _valid_email,
-    release_email_send, reserve_email_send,
+    EMAIL_LIMIT_MESSAGE, STUDIO_EMAIL_MESSAGE, _normalize_email, _require_export_access,
+    plain_text_line, release_email_send, reserve_email_send,
 )
 from qrfacile_app import ui
 
@@ -88,14 +87,9 @@ def _send_mail(to_email: str, subject: str, body: str, filename: str, data: byte
 
 
 def _clean_note(note: str) -> str:
-    """Normalize the optional note to one line of plain text."""
     if len(note or "") > NOTE_MAX_LENGTH:
         raise HTTPException(422, f"La nota può avere al massimo {NOTE_MAX_LENGTH} caratteri")
-    text = "".join(" " if ch.isspace() else ch for ch in note or "" if ch.isspace() or unicodedata.category(ch)[0] != "C")
-    text = " ".join(text.split())
-    if re.search(r"https?:|www\.", text, re.I):
-        raise HTTPException(422, "La nota non può contenere link")
-    return text
+    return plain_text_line(note)
 
 
 def _require_email_access(request: Request, wine_id: int) -> None:
@@ -202,8 +196,8 @@ def send_post(
         info = _check_access(cur, user, slug)
     _require_email_access(request, int(info["wine_id"]))
 
-    to_email = (to_email or "").strip().lower()
-    if len(to_email) > 254 or not _valid_email(to_email):
+    to_email = _normalize_email(to_email)
+    if not to_email:
         raise HTTPException(422, "Inserisci un solo indirizzo email valido")
     note = _clean_note(note)
 
@@ -228,15 +222,19 @@ def send_post(
     subject = f"QRFACILE — QR per stampa ({wine})"
     body = f"""In allegato il QR richiesto.
 
-Cantina: {info['winery_name']}
-Vino: {info['wine_name']}
-Annata: {info.get('vintage','')}
-Lotto: {info.get('lot_override','')}
+Cantina: {plain_text_line(info['winery_name'])}
+Vino: {plain_text_line(info['wine_name'])}
+Annata: {plain_text_line(info.get('vintage'))}
+Lotto: {plain_text_line(info.get('lot_override'))}
 Tipo: {info.get('label_type','')}
 Lingua: {info.get('language','')}
 Slug: {slug}
-
-Nota scritta dal cliente: {note or '-'}
+"""
+    if note:
+        body += f"""
+--- Nota scritta dal cliente, non da QRFacile ---
+> {note}
+--- Fine della nota del cliente ---
 """
 
     reservation = reserve_email_send(int(user["id"]))

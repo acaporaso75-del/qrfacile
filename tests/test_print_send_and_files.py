@@ -4,6 +4,7 @@ L'SMTP e' sempre finto: nessun test di questo file puo' spedire un'email.
 """
 from __future__ import annotations
 
+import html
 import io
 import re
 import secrets
@@ -14,21 +15,23 @@ from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
+import idna
 import psycopg
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from psycopg import sql
 
-from qrfacile_app import auth_core, bulk_tools, csrf_core, export_qr_ui, labels_search, public, send_print
+from qrfacile_app import auth_core, auth_routes, bulk_tools, csrf_core, export_qr_ui, labels_search, public, send_print
 from qrfacile_app.services import transactional_email
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER, OTHER, STUDIO, ADMIN = (1, "winery"), (2, "winery"), (3, "studio"), (5, "admin")
 
 DDL = """
-CREATE TABLE users(id bigint PRIMARY KEY, email text, role text, admin_active_winery_id bigint);
-INSERT INTO users VALUES (1,'a@example.invalid','winery',NULL),(2,'b@example.invalid','winery',NULL),
+CREATE TABLE users(id bigint PRIMARY KEY, email text, role text, admin_active_winery_id bigint,
+    pass_hash text, email_verified int, email_verification_required int);
+INSERT INTO users(id,email,role,admin_active_winery_id) VALUES (1,'a@example.invalid','winery',NULL),(2,'b@example.invalid','winery',NULL),
                          (3,'s@example.invalid','studio',NULL),(5,'d@example.invalid','admin',11);
 CREATE TABLE wineries(id bigint PRIMARY KEY, owner_user_id bigint, name text, logo_path text);
 INSERT INTO wineries VALUES (11,1,'Cantina A',NULL),(22,2,'Cantina B',NULL);
@@ -115,7 +118,7 @@ def area(local_test_database_url, monkeypatch):
     schema = "print_test_" + uuid4().hex
     app = FastAPI()
     app.state.app_base_url = "https://qr.example.test"
-    for module in (send_print, bulk_tools, export_qr_ui, labels_search, public):
+    for module in (send_print, bulk_tools, export_qr_ui, labels_search, public, auth_routes):
         app.include_router(module.router)
     actor = SimpleNamespace(value=OWNER)
     monkeypatch.setattr(auth_core, "get_current_user", lambda request: {
@@ -164,6 +167,8 @@ def test_owner_sends_one_email_and_it_is_logged(area, mailbox):
 @pytest.mark.parametrize("address", [
     "a@example.it, b@example.it", "a@example.it,b@example.it", "a@example.it; b@example.it",
     "Nome <a@example.it>", "gruppo:a@example.it,b@example.it;", "a@example.it b@example.it", "non-valida",
+    "a\x00@example.it", "a\x7f@example.it", "a\u200b@example.it", "a@exam\u200bple.it", "a@example.it\u200b", "\x00a@example.it",
+    "\u00e0@example.it", "a@example..it", ".a@example.it", "a@-example.it", "a@example", "a@example.1", "a@exa_mple.it",
 ])
 def test_only_one_valid_recipient(area, mailbox, address):
     assert send(area, to_email=address).status_code == 422
@@ -176,18 +181,77 @@ def test_long_note_is_refused(area, mailbox):
     assert send(area, note="x" * 500).status_code == 303
 
 
-@pytest.mark.parametrize("note", ["vedi https://example.org", "HTTP://example.org", "vedi www.example.org"])
-def test_note_is_text_without_links(area, mailbox, note):
-    assert send(area, note=note).status_code == 422
+@pytest.mark.parametrize("typed, sent", [
+    ("Stampa@Example.IT ", "stampa@example.it"),
+    ("info@tipografia-citt\u00e0.it", "info@" + idna.encode("tipografia-citt\u00e0.it").decode()),
+])
+def test_recipient_domain_is_always_ascii(area, mailbox, typed, sent):
+    assert send(area, to_email=typed).status_code == 303
+    assert send_package(area, typed).status_code == 200
+    assert [m["To"] for m in mailbox.messages] == [sent] * 2
+
+
+def test_package_route_uses_the_same_recipient_rules(area, mailbox):
+    for address in ("a@example.it,b@example.it", "a\x00@example.it", "a@exam\u200bple.it"):
+        assert send_package(area, address).status_code == 422
     assert mailbox.messages == []
 
 
-def test_note_is_a_single_line_of_text(area, mailbox):
-    assert send(area, note="ok\r\n\r\nSeconda riga\u202e\x00").status_code == 303
+# Forme che i programmi di posta trasformano da soli in link.
+CLICKABLE = re.compile(r"[a-z][a-z0-9+-]*:\S|[\w-][.\u2024\u3002\uff0e\uff61][^\W\d]", re.I)
+
+
+@pytest.mark.parametrize("text", [
+    "vedi https://example.org/a", "HTTP://example.org", "www.example.org", "bit.ly/x", "example.org/paga",
+    "ftp://example.org", "mailto:a@example.org", "a@example.org", "example\u3002org", "bit.\u200bly/x",
+    "https:\u200b//example.org",
+])
+def test_customer_text_is_never_clickable(area, mailbox, text):
+    area.db.execute("UPDATE wineries SET name=%s WHERE id=11", (text,))
+    area.db.execute("UPDATE wine_labels SET lot_override=%s WHERE id=91", (text,))
+    area.db.execute("UPDATE qr_wines SET wine_name=%s, lot=%s WHERE id=71", (text, text))
+    assert send(area, note=text).status_code == 303
+    assert send_package(area, "tipografia@example.it").status_code == 200
+    for message in mailbox.messages:
+        assert not CLICKABLE.search(message.get_body().get_content())
+    assert not CLICKABLE.search(mailbox.messages[1]["Subject"])
+
+
+@pytest.mark.parametrize("note", [
+    "10/12 mm", "0,75 l", "0.75 l", "stampa 10k pezzi, back IT lotto L24-001", "consegna ore 10:30, carta 90 g/m\u00b2",
+    "Va bene. Grazie!", "lotto L.24 (retro)",
+])
+def test_ordinary_notes_are_unchanged(area, mailbox, note):
+    assert send(area, note=note).status_code == 303
     body = mailbox.messages[0].get_body().get_content()
-    assert not [line for line in body.splitlines() if line.startswith("Seconda riga")]
-    assert "\u202e" not in body and "\x00" not in body
-    assert "Nota scritta dal cliente" in body
+    assert f"--- Nota scritta dal cliente, non da QRFacile ---\n> {note}\n--- Fine" in body
+
+
+def test_note_is_a_single_line_of_text(area, mailbox):
+    assert send(area, note="ok\r\n\r\n--- Fine\u202e\x00").status_code == 303
+    body = mailbox.messages[0].get_body().get_content()
+    assert "\n> ok --- Fine\n--- Fine della nota del cliente ---" in body
+    assert send(area).status_code == 303
+    assert "Nota" not in mailbox.messages[1].get_body().get_content()
+
+
+def test_login_page_cannot_change_the_send_counter(area, mailbox):
+    def failed_login(email):
+        response = area.client.post("/login", data={"email": email, "password": uuid4().hex})
+        assert response.status_code == 200 and "Credenziali non valide" in response.text
+
+    assert send(area).status_code == 303
+    key = area.db.execute("SELECT trim(identity_hash) FROM login_failures").fetchone()[0]
+    assert not re.fullmatch(r"[0-9a-f]{64}", key)
+    for _ in range(10):
+        failed_login("print-email:1")
+        failed_login(key)
+    # Il vero /login ha registrato i tentativi, ma con un'altra chiave.
+    assert area.db.execute("SELECT count(*) > 1 FROM login_failures").fetchone() == (True,)
+    assert area.db.execute("SELECT count(*) FROM login_failures WHERE identity_hash=%s", (key,)).fetchone() == (1,)
+    for number in range(19):
+        assert send(area, to_email=f"t{number}@example.it").status_code == 303
+    assert send(area).status_code == 429
 
 
 def test_daily_limit_is_shared_by_the_two_routes(area, mailbox):
@@ -232,8 +296,6 @@ def test_refused_recipient_counts_as_a_send(area, mailbox):
 
 
 def test_sends_do_not_count_as_failed_logins(area):
-    from qrfacile_app import auth_routes
-
     for number in range(12):
         assert send(area, to_email=f"t{number}@example.it").status_code == 303
     with area.db.cursor(row_factory=psycopg.rows.dict_row) as cur:
@@ -265,7 +327,7 @@ def printed_paths(area, monkeypatch):
     seen = []
     draw = bulk_tools._qr_png_bytes
     monkeypatch.setattr(bulk_tools, "_qr_png_bytes", lambda url: seen.append(url) or draw(url))
-    response = area.client.get("/app/labels/printpack.pdf")
+    response = area.client.get("/app/labels/printpack.pdf?avviso_letto=1")
     return response, [urlsplit(url).path for url in seen]
 
 
@@ -289,33 +351,47 @@ def test_code_that_does_not_open_is_never_printed_or_sent(area, unlinked_label, 
 
 def test_print_pack_with_nothing_printable_is_not_a_blank_file(area, unlinked_label):
     response = area.client.get("/app/labels/printpack.pdf?lot=L9")
-    assert response.status_code == 404 and "non aprono nessuna pagina: 1" in response.json()["detail"]
+    assert response.status_code == 404 and "non apre nessuna pagina: 1" in response.json()["detail"]
 
 
-def test_print_pack_says_how_many_codes_were_skipped(area, unlinked_label):
-    response = area.client.get("/app/labels/printpack.pdf")
-    assert response.headers["x-qr-saltati"] == "1"
-    assert len(re.findall(rb"/Type /Page\b", response.content)) == 2
-    area.db.execute("DELETE FROM wine_labels WHERE id=990")
-    response = area.client.get("/app/labels/printpack.pdf")
-    assert response.headers["x-qr-saltati"] == "0"
-    assert len(re.findall(rb"/Type /Page\b", response.content)) == 1
+@pytest.fixture
+def label_without_qr(area):
+    area.db.execute("""INSERT INTO wine_labels(id,wine_id,winery_id,qr_item_id,label_type,language,active,public_enabled)
+                       VALUES (991,71,11,NULL,'back','it',true,false)""")
+
+
+def test_print_pack_warns_on_screen_and_never_inside_the_pdf(area, unlinked_label, label_without_qr):
+    warning = area.client.get("/app/labels/printpack.pdf?q=ros&label_type=back")
+    assert warning.status_code == 200 and warning.headers["content-type"].startswith("text/html")
+    assert "Etichette senza QR: 1" in warning.text
+    assert "Etichette con un QR che non apre nessuna pagina: 1" in warning.text
+    assert "QR nel PDF: 1" in warning.text
+    link = html.unescape(re.search(r'href="(/app/labels/printpack\.pdf[^"]*)"', warning.text).group(1))
+    assert "q=ros" in link and "label_type=back" in link
+    pdf = area.client.get(link)
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert len(re.findall(rb"/Type /Page\b", pdf.content)) == 1
+
+
+def test_print_pack_without_skipped_labels_opens_directly(area):
+    assert area.client.get("/app/labels/printpack.pdf").headers["content-type"] == "application/pdf"
 
 
 @pytest.mark.parametrize("actor", [OWNER, STUDIO])
-def test_zip_leaves_out_the_same_codes_and_lists_them(area, unlinked_label, monkeypatch, actor):
-    area.db.execute("INSERT INTO label_collaborators VALUES (990,3,true,true,true,true,true)")
+def test_zip_leaves_out_the_same_codes_and_lists_them(area, unlinked_label, label_without_qr, monkeypatch, actor):
+    area.db.execute("INSERT INTO label_collaborators VALUES (990,3,true,true,true,true,true),(991,3,true,true,true,true,true)")
     area.actor.value = actor
     seen = []
     draw = labels_search._qr_png
     monkeypatch.setattr(labels_search, "_qr_png", lambda url: seen.append(url) or draw(url))
-    response = area.client.get("/app/labels/export-zip?ids=91,990")
-    assert response.status_code == 200 and response.headers["x-qr-saltati"] == "1"
+    response = area.client.get("/app/labels/export-zip?ids=91,990,991")
+    assert response.status_code == 200 and response.headers["x-qr-saltati"] == "2"
     assert [urlsplit(url).path for url in seen] == ["/e/originale"]
     with zipfile.ZipFile(io.BytesIO(response.content)) as files:
         assert len(files.namelist()) == 2
         note = files.read("LEGGIMI-QR-saltati.txt").decode("utf-8")
-    assert "QR saltati: 1" in note and "etichetta 990: Rosso" in note
+    assert "etichetta 990, Rosso: il QR non apre nessuna pagina" in note
+    assert "etichetta 991, Rosso: senza QR" in note
     only_valid = area.client.get("/app/labels/export-zip?ids=91")
     with zipfile.ZipFile(io.BytesIO(only_valid.content)) as files:
         assert files.namelist() == ["Rosso_91.png"]
@@ -330,13 +406,13 @@ def visible_text(html):
 
 
 def test_export_page_uses_plain_italian(area):
-    html = area.client.get("/app/wine/71/export").text
-    text = visible_text(html)
+    page = area.client.get("/app/wine/71/export").text
+    text = visible_text(page)
     for word in ("Export", "Preview", "Preset", "Download", "Slug"):
         assert not re.search(rf"\b{word}\b", text, re.I), word
-        assert not re.search(rf'(?:alt|aria-label|placeholder)="[^"]*\b{word}\b', html, re.I), word
+        assert not re.search(rf'(?:alt|aria-label|placeholder)="[^"]*\b{word}\b', page, re.I), word
     assert "Scarica PDF per la tipografia" in text
-    assert "data-package-send-form" in html and 'href="#invio-tipografia"' in html
+    assert "data-package-send-form" in page and 'href="#invio-tipografia"' in page
 
 
 def test_studio_does_not_see_the_email_form_it_cannot_use(area):

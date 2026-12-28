@@ -1,15 +1,15 @@
-import hashlib
 import io
 import re
 import time
+import unicodedata
 import zipfile
-from email.utils import parseaddr
 from email.message import EmailMessage
 from threading import Lock
 from time import monotonic
 
 from fastapi import APIRouter, Request, Query, HTTPException, Body
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, JSONResponse
+import idna
 from pydantic import BaseModel, ConfigDict
 from psycopg.rows import dict_row
 
@@ -56,18 +56,46 @@ STUDIO_EMAIL_MESSAGE = "L’invio per email è riservato alla cantina. Scarica i
 
 
 def _valid_email(value: str) -> bool:
-    email = (value or "").strip().lower()
-    parsed = parseaddr(email)[1]
-    return bool(parsed == email and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email))
+    return bool(_normalize_email(value))
+
+
+def _normalize_email(value: str) -> str:
+    """One plain address with an ASCII domain (IDN converted), or an empty string."""
+    value = value or ""
+    if any(unicodedata.category(ch)[0] == "C" for ch in value):
+        return ""
+    local, _, domain = value.strip().lower().rpartition("@")
+    if not re.fullmatch(r"[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*", local):
+        return ""
+    try:
+        domain = idna.encode(domain, uts46=True, std3_rules=True).decode("ascii").lower()
+    except (idna.IDNAError, UnicodeError):
+        return ""
+    email = f"{local}@{domain}"
+    if len(local) > 64 or len(email) > 254 or not re.fullmatch(r"([a-z0-9-]+\.)+[a-z][a-z0-9-]*[a-z0-9]", domain):
+        return ""
+    return email
+
+
+def plain_text_line(value) -> str:
+    """Customer text as one plain line that mail programs do not turn into links."""
+    text = "".join(
+        " " if ch.isspace() else ch for ch in str(value or "")
+        if ch.isspace() or unicodedata.category(ch)[0] != "C"
+    )
+    # A space after "name." and "scheme:" is enough. Numbers such as 0.75 or 10:12 stay as they are.
+    text = re.sub(r"([.\u2024\u3002\uff0e\uff61])(?=[^\s\d.,;:!?)\]/'\"])", r"\1 ", text)
+    text = re.sub(r"(?<=[^\W\d_])([:\uff1a])(?=\S)", r"\1 ", text)
+    return " ".join(text.split())
 
 
 def reserve_email_send(user_id: int) -> int | None:
     """Reserve one of the user's daily emails to printers, or return None.
 
-    Shares table and lock with the login limiter (rows expire after 24 hours). The
-    prefixed key keeps these rows separate from logins. Call it before every send.
+    Shares table and lock with the login limiter (rows expire after 24 hours). Logins
+    always store 64 hexadecimal digits: this readable key can never be one of them.
     """
-    key = hashlib.sha256(f"print-email:{int(user_id)}".encode("utf-8")).hexdigest()
+    key = f"print-email:{int(user_id)}"
     now = int(time.time())
     with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
         _lock_login_rate_limit(cur, key, "")
@@ -1054,11 +1082,12 @@ def export_send(
     if role == "studio":
         return _send_error(STUDIO_EMAIL_MESSAGE, 403)
 
-    to_email = ((payload.to_email if payload else "") or "").strip().lower()
-    if not to_email:
+    to_email = (payload.to_email if payload else "") or ""
+    if not to_email.strip():
         return _send_error("Inserisci l’indirizzo email del destinatario", 400)
     if not _valid_email(to_email):
         return _send_error("Inserisci un indirizzo email valido", 422)
+    to_email = _normalize_email(to_email)
 
     name = _safe_filename(name)
 
@@ -1082,11 +1111,11 @@ def export_send(
     zip_bytes = _build_zip_bundle(url, name)
     zip_name = f"{name}_bundle.zip"
 
-    subject = f"QRFacile · QR per la stampa · {w['winery_name']} · {w['wine_name']}"
+    subject = f"QRFacile · QR per la stampa · {plain_text_line(w['winery_name'])} · {plain_text_line(w['wine_name'])}"
     body = f"""Ciao,
 in allegato trovi i file QR pronti per la stampa.
 
-Lotto: {w.get('lot') or '-'}
+Lotto: {plain_text_line(w.get('lot')) or '-'}
 Codice pagina: {w.get('slug')}
 
 Grazie.
