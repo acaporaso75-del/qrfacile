@@ -204,7 +204,7 @@ def admin_mark_paid(request: Request, payout_id: int, note: str = Form("")):
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT * FROM payout_requests WHERE id=%s LIMIT 1", (int(payout_id),))
+            cur.execute("SELECT * FROM payout_requests WHERE id=%s FOR UPDATE", (int(payout_id),))
             pr = cur.fetchone()
             if not pr or (pr.get("status") or "").lower() != "requested":
                 return RedirectResponse("/admin/payouts?err=Stato%20non%20valido", status_code=303)
@@ -242,7 +242,7 @@ def admin_reject(request: Request, payout_id: int, note: str = Form("")):
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT * FROM payout_requests WHERE id=%s LIMIT 1", (int(payout_id),))
+            cur.execute("SELECT * FROM payout_requests WHERE id=%s FOR UPDATE", (int(payout_id),))
             pr = cur.fetchone()
             if not pr or (pr.get("status") or "").lower() != "requested":
                 return RedirectResponse("/admin/payouts?err=Stato%20non%20valido", status_code=303)

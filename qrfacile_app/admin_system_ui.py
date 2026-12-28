@@ -1,6 +1,5 @@
 import platform
 import shutil
-import subprocess
 import time
 
 from fastapi import APIRouter, Request
@@ -9,25 +8,22 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
+from qrfacile_app.health import get_release_revision
+from qrfacile_app.runtime_config import get_runtime_config
+from qrfacile_app.ui_shell import esc
 
 
 router = APIRouter(prefix="/admin", tags=["admin-system"])
 
 START_TIME = time.time()
-APP_ROOT = "/opt/qrfacile-staging"
 
 
 def get_git_commit() -> str:
+    """La versione in uso, la stessa dichiarata da /healthz."""
     try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=APP_ROOT,
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=3,
-        ).strip()
+        return get_release_revision(get_runtime_config(validate=False))[:12]
     except Exception:
-        return "unknown"
+        return "non disponibile"
 
 
 def format_uptime(seconds: int) -> str:
@@ -108,6 +104,7 @@ def admin_system(request: Request):
     except Exception:
         database_status = "ERROR"
 
+    config = get_runtime_config(validate=False)
     disk = shutil.disk_usage("/")
     uptime_seconds = int(time.time() - START_TIME)
 
@@ -288,7 +285,7 @@ def admin_system(request: Request):
             <div>
                 <h1>Stato sistema QRFacile</h1>
                 <div class="subtitle">
-                    Ambiente staging · Accesso: {admin_name}
+                    Ambiente {esc(config.environment)} · Accesso: {esc(str(admin_name))}
                 </div>
             </div>
 
@@ -368,7 +365,7 @@ def admin_system(request: Request):
                 </tr>
                 <tr>
                     <th>Directory applicazione</th>
-                    <td>{APP_ROOT}</td>
+                    <td>{esc(str(config.app_root))}</td>
                 </tr>
             </table>
         </div>
