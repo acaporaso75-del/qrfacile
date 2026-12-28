@@ -318,6 +318,10 @@ def prova_social_prova_gratuita_e_kit(nav, db, cantina):
         posta.get_by_role("link", name=f"Salva il contatto · {pubblico}", exact=True).click()
         expect(posta).to_have_url(pubblico)
         expect(posta.get_by_role("heading", level=1)).to_have_text("Anna Verdi")
+    with nav.controllo(f"{RADICE}/…/social/…/firma.html", "immagine della firma", "anche dall'immagine si apre il biglietto"):
+        posta.set_content(dati.decode())
+        posta.get_by_role("img", name="Anna Verdi", exact=True).click()
+        expect(posta).to_have_url(pubblico)
         posta.close()
     with nav.controllo(f"{RADICE}/…/social", "Copia link", "indirizzo del biglietto negli appunti"):
         page.get_by_role("button", name="Copia link", exact=True).click()

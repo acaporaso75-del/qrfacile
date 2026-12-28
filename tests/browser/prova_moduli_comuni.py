@@ -240,3 +240,32 @@ def prova_sessione_scaduta_e_permessi(nav, db, cantina, modulo):
         page.get_by_role("button", name="Salva la bozza", exact=True).click()
         expect(page).to_have_url(re.compile("/login"))
         assert riga(db, numero)["title"] == "Dati riservati"
+
+
+@pytest.mark.parametrize("ruolo, nome", [("studio", "studio"), ("collaborator", "collaboratore"), ("business", "business"), ("admin", "admin")])
+def prova_altri_ruoli_ammessi(nav, db, ruolo, nome):
+    """Gli stessi passi principali per chi non e' una cantina, in tutti e quattro i moduli."""
+    page, account = nav.page, crea_account(db, ruolo)
+    nav.entra(account["email"], account["parola"])
+    expect(page).not_to_have_url(re.compile("/login"))
+    for modulo, m in MODULI.items():
+        radice = f"/app/{modulo}"
+        page.goto(radice)
+        with nav.controllo(radice, m["crea"], f"{nome}: si apre la scheda vuota", nome):
+            page.get_by_role("link", name=m["crea"], exact=True).click()
+            expect(page.get_by_role("heading", name=m["bozza"], exact=True)).to_be_visible()
+        with nav.controllo(f"{radice}/new", "Salva la bozza", f"{nome}: bozza sua, con i dati scritti", nome):
+            compila(page, {m["titolo"]: f"Di {nome}", **m["campi"]})
+            page.get_by_role("button", name="Salva la bozza", exact=True).click()
+            expect(page.get_by_text("Bozza salvata.")).to_be_visible()
+            assert [r["title"] for r in righe(db, account, modulo)] == [f"Di {nome}"]
+        with nav.controllo(f"{radice}/…", m["anteprima"], f"{nome}: anteprima privata", nome):
+            page.get_by_role("link", name=m["anteprima"], exact=True).click()
+            expect(page.get_by_role("heading", level=1)).to_have_text(f"Di {nome}")
+        with nav.controllo(f"{radice}/…/preview", "Torna alla bozza", f"{nome}: si torna alla scheda", nome):
+            page.get_by_role("link", name="Torna alla bozza", exact=True).click()
+            expect(page.locator(f'[name="{m["titolo"]}"]')).to_have_value(f"Di {nome}")
+        with nav.controllo(f"{radice}/…", m["pubblica"], f"{nome}: contenuto attivo", nome):
+            page.get_by_role("button", name=m["pubblica"], exact=True).click()
+            expect(page).to_have_url(re.compile(r"/app/warehouse/qr/\w+$" if modulo == "warehouse" else rf"{radice}/\d+$"))
+            assert [r["status"] for r in righe(db, account, modulo)] == ["attiva"]
