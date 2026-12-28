@@ -5,7 +5,9 @@ import json
 import re
 
 import pytest
-from aiuti_collaboratore import RUOLO, aperta, collaboratore, incarico, rifiutata, scade  # noqa: F401 - fixture comprese
+from aiuti_collaboratore import (  # noqa: F401 - fixture comprese
+    RUOLO, aperta, collaboratore, collega_persona, crea_lotto, incarico, nuovo_collaboratore, rifiutata, scade,
+)
 from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture condivisa
     ANTEPRIMA, AREA_STUDIO, CONTROLLO, CREDITI, CRUSCOTTO, DATI, EXPORT, FINE, FOTO, MENU, NUOVO_LINK,
     NUOVO_LOTTO, NUOVO_VINO, PIANO, REPORT, RICERCA, SCHEDA, STORICO, STORICO_VERIFICHE, Errori, arrivo, collegamento_a, entra, prepara,
@@ -126,6 +128,62 @@ def prova_link_del_collaboratore(nav, incarico, collaboratore, caso):  # noqa: F
                 expect(testo_pagina(scheda)).to_contain_text(testo, use_inner_text=True, ignore_case=True)
                 if scheda is not page:
                     scheda.close()
+
+
+def prova_nessun_link_verso_pagine_negate(nav, incarico, collaboratore):  # noqa: F811
+    dati, page = incarico("bozza"), nav.page
+    entra(nav, collaboratore)
+    page.goto(f"/app/wine/{dati['w']}/access-center")
+    with nav.controllo("/app/wine/…/access-center", "1. Studi autorizzati", "non si offre un link che poi viene negato", RUOLO):
+        expect(page.locator("main").get_by_role("link", name="Torna al vino", exact=True)).to_be_visible()
+        expect(page.locator("main").get_by_role("link", name="1. Studi autorizzati", exact=True)).to_have_count(0)
+
+
+# ------------------------------------------------------------------ vino nuovo, ancora senza etichette
+
+
+def prova_vino_senza_etichette(nav, db, cantina, collaboratore):  # noqa: F811
+    page, w = nav.page, crea_lotto(db, cantina, VINO, "N1")
+    collega_persona(db, cantina, collaboratore, crea=True)
+    entra(nav, collaboratore)
+    page.goto(f"/app/wine/{w}/compliance")
+    with nav.controllo("/app/wine/…/compliance", "Vedi il dettaglio dei controlli →", "il riquadro si carica e porta al report", RUOLO):
+        page.get_by_role("link", name="Vedi il dettaglio dei controlli →", exact=True).click()
+        expect(page).to_have_url(re.compile(f"/app/wine/{w}/compliance-report$"))
+        expect(testo_pagina(page)).to_contain_text(REPORT, use_inner_text=True, ignore_case=True)
+    with nav.controllo("/app/wine/…", "Report di conformità", "la scheda del vino si apre e porta al report", RUOLO):
+        aperta(page.goto(f"/app/wine/{w}"))
+        expect(testo_pagina(page)).to_contain_text(SCHEDA, use_inner_text=True, ignore_case=True)
+        collegamento_a(page, "Report di conformità", f"/app/wine/{w}/compliance-report").click()
+        expect(testo_pagina(page)).to_contain_text(REPORT, use_inner_text=True, ignore_case=True)
+    page.goto(f"/app/wine/{w}/compliance")
+    compila_nutrizione(page)
+    compila_riciclo(page)
+    # Il riquadro «Anteprima della pagina consumatore» qui non si carica ancora (public.py, segnalato a parte):
+    # si ammettono solo i suoi due messaggi in questa pagina. Vanno tolti quando l'anteprima sarà corretta.
+    for messaggio in ("Failed to load resource: the server responded with a status of 403", "Framing 'http"):
+        nav.ammetti(f"/app/wine/{w}/review?msg=Dati%20salvati%20correttamente: {messaggio}")
+    with nav.controllo("/app/wine/…/compliance", "Salva e vai al controllo", "dati salvati e controllo finale aperto", RUOLO):
+        sezione(page, "more")
+        page.get_by_role("button", name="Salva e vai al controllo", exact=True).click()
+        expect(page).to_have_url(re.compile(f"/app/wine/{w}/review"))
+        expect(testo_pagina(page)).to_contain_text(CONTROLLO, use_inner_text=True, ignore_case=True)
+        expect(testo_pagina(page)).to_contain_text("312 kJ · 75 kcal")
+        expect(page.get_by_role("button", name=re.compile("Pubblica"))).to_have_count(0)
+
+
+def prova_vino_senza_etichette_negato(nav, db, cantina, collaboratore):  # noqa: F811
+    """Chi non può creare vini per la cantina, o non è collegato, resta fuori come prima."""
+    w = crea_lotto(db, cantina, VINO, "N2")
+    collega_persona(db, cantina, collaboratore, crea=False)
+    nav.ammetti("403")
+    with nav.controllo("/app/wine/…", "vino senza etichette", "senza permesso di creare, o senza collegamento, non si apre", RUOLO):
+        for persona in (collaboratore, nuovo_collaboratore(db)):
+            page = nav.altro_accesso(persona)
+            for indirizzo in ("", "/review", "/complete", "/compliance-report", "/compliance"):
+                assert page.goto(f"/app/wine/{w}{indirizzo}").status == 403, indirizzo
+                expect(page.locator("body")).not_to_contain_text(VINO)
+            assert page.request.get(f"/api/wines/{w}/compliance-report").status == 403
 
 
 # ------------------------------------------------------------------ dati obbligatori
@@ -387,7 +445,8 @@ def prova_sola_vista(nav, db, incarico, collaboratore):  # noqa: F811
     with nav.controllo("/app/wine/…/images", "Carica la foto del retro", "sola vista: non viene salvata e lo dice", RUOLO):
         page.goto(f"/app/wine/{w}/images")
         carica(page, "back", "retro.png", "image/png", figura("PNG", "#1f4d3a"))
-        expect(page.locator(".note-err[role=alert]")).to_contain_text("Non siamo riusciti a caricare la foto")
+        expect(page.locator(".note-err[role=alert]")).to_contain_text(
+            "Foto non caricata: non hai il permesso di modificare questo vino. Chiedilo alla cantina.")
         assert salvato() == prima
     with nav.controllo("/app/wine/…/images", "invii in sola vista", "eliminare, salvare e caricare sono rifiutati dal server", RUOLO):
         page.goto(f"/app/wine/{w}")

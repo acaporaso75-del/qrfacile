@@ -1457,6 +1457,35 @@ def _lock_label_creation(cur, user: dict, wine: dict) -> None:
     )
 
 
+def _created_label(cur, wine: dict, creation: str) -> int | None:
+    """The label already created by the same form, read under the lock of _lock_label_creation."""
+    cur.execute(
+        """
+        SELECT wl.id
+        FROM qr_items qi
+        JOIN wine_labels wl ON wl.id=(qi.payload->'label_creations'->>%s)::bigint AND wl.wine_id=%s
+        WHERE qi.id=%s
+        """,
+        (creation, int(wine["wine_id"]), int(wine["qr_item_id"])),
+    )
+    row = cur.fetchone()
+    return int(row["id"]) if row else None
+
+
+def _mark_label_creation(cur, wine: dict, creation: str, label_id: int) -> None:
+    """Like the lot, the mark lives in qr_items.payload: no extra table or column is needed."""
+    cur.execute(
+        """
+        UPDATE qr_items
+        SET payload=COALESCE(payload, '{}'::jsonb) || jsonb_build_object(
+            'label_creations',
+            COALESCE(payload->'label_creations', '{}'::jsonb) || jsonb_build_object(%s::text, %s::bigint))
+        WHERE id=%s
+        """,
+        (creation, int(label_id), int(wine["qr_item_id"])),
+    )
+
+
 @router.get("/app/new-label", response_class=HTMLResponse)
 def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
     user = require_any_role(request, ("winery", "studio", "admin"))
@@ -1626,6 +1655,7 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
       </div>
 
       <form class="card newWineForm" method="post" action="/app/new-label/create">
+        <input type="hidden" name="creation_key" value="{secrets.token_urlsafe(24)}" autocomplete="off">
         <div class="newWineSectionTitle">
           <span>1</span>
           <div>
@@ -1894,6 +1924,7 @@ def new_label_create(
     studio_work_mode: str = Form("self"),
     assigned_studio_user_id: int = Form(0),
     invite_studio_email: str = Form(""),
+    creation_key: str = Form(""),
 ):
     require_csrf_or_same_origin(request)
     user = require_any_role(request, ("winery", "studio", "admin"))
@@ -1922,11 +1953,25 @@ def new_label_create(
     tovr = (title_override or "").strip()[:120] or None
     ts = now()
 
+    if creation_key and not re.fullmatch(r"[A-Za-z0-9_-]{20,80}", creation_key):
+        raise HTTPException(422, "La pagina non era più valida. Torna indietro, ricaricala e riprova.")
+
+    # Same form and same data = same request sent twice, as for the new lot.
+    creation = ""
+    if creation_key:
+        creation = hashlib.sha256(json.dumps([
+            creation_key, int(user["id"]), lt, lang, tovr, studio_work_mode, assigned_studio_user_id, invite_studio_email,
+        ]).encode()).hexdigest()
+
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             lock_wine_invitations(cur, int(wine["wine_id"]))
             _lock_label_creation(cur, user, wine)
             _require_label_assignment(cur, user, int(wine["wine_id"]))
+            existing_id = _created_label(cur, wine, creation) if creation else None
+            if existing_id:
+                conn.rollback()
+                return RedirectResponse(f"/app/label/{existing_id}", status_code=303)
             cur.execute(
                 """
                 INSERT INTO wine_labels
@@ -1985,6 +2030,8 @@ def new_label_create(
                     label_id=int(label_id),
                 )
 
+            if creation:
+                _mark_label_creation(cur, wine, creation, label_id)
             conn.commit()
 
     return RedirectResponse(f"/app/label/{label_id}", status_code=303)

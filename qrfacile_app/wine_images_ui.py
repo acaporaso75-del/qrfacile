@@ -471,6 +471,9 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
             try {{response=await fetch(form.action,{{method:'POST',body:new FormData(form),credentials:'same-origin'}})}}
             catch (_) {{return fail('Non siamo riusciti a caricare la foto. Controlla la connessione e riprova.')}}
             const type=response.headers.get('content-type')||'';
+            if(response.status===403) return fail((await response.text()).includes('Pagina scaduta')
+              ?'Foto non caricata: la pagina è rimasta aperta troppo a lungo. Ricaricala e riprova.'
+              :'Foto non caricata: non hai il permesso di modificare questo vino. Chiedilo alla cantina.');
             if(!response.ok) return fail(type.includes('text/plain')?await response.text():'Non siamo riusciti a caricare la foto. Riprova.');
             last=response.url;
             if(new URL(last).pathname!==location.pathname) return fail('Foto non caricata: la sessione è scaduta. Accedi di nuovo in un’altra scheda, poi riprova qui.');

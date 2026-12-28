@@ -84,6 +84,8 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
         </article>
         """)
 
+    # Only the winery and the admin can open the page of the authorized studios.
+    studios_link = "<a class='btn' href='/app/winery/settings'>1. Studi autorizzati</a>" if role in {"winery", "admin"} else ""
     empty = "<div class='card'><div class='p'>Nessuna etichetta disponibile per questo vino.</div></div>" if not rows else ""
     return f"""
     <style>
@@ -115,7 +117,7 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
         <div class='h1'>Chi lavora su ogni etichetta</div>
         <div class='p'>Tre passaggi semplici: autorizza lo studio alla cantina, assegnagli una singola etichetta, poi la cantina controlla e pubblica.</div>
         <div class='row' style='margin-top:14px'>
-          <a class='btn' href='/app/winery/settings'>1. Studi autorizzati</a>
+          {studios_link}
           <a class='btn' href='/app/wine/{int(wine_id)}'>Torna al vino</a>
         </div>
       </div>

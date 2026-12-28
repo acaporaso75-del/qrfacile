@@ -19,7 +19,9 @@ from qrfacile_app.guided_flow import (
     without_problems,
 )
 from qrfacile_app.publish_routes import _publication_missing_fields
-from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
+from qrfacile_app.services.collaboration_access import (
+    EXPORT_NOTE, require_studio_wine_assignment, studio_exportable_wines,
+)
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 from qrfacile_app.wine_compliance_engine_ui import _load_payload
@@ -119,7 +121,14 @@ def _studio_can_access_wine(cur, studio_user_id: int, wine_id: int) -> bool:
         """,
         (int(wine_id), int(studio_user_id)),
     )
-    return bool(cur.fetchone())
+    if cur.fetchone():
+        return True
+    # A new wine has no labels yet: same rule as its data and photo pages.
+    try:
+        require_studio_wine_assignment({"id": int(studio_user_id), "role": "studio"}, int(wine_id), "view")
+    except HTTPException:
+        return False
+    return True
 
 
 def _wine_assets(cur, wine_id: int) -> dict:

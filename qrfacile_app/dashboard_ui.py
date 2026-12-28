@@ -735,6 +735,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
     rows = []
     allowed_winery_ids = []
     master_count = 0
+    can_create = True
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -932,7 +933,19 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 work = "all"
 
             if role == "studio":
-                master_count = 0
+                # A studio starts lots only for the wineries that let it create.
+                cur.execute(
+                    """
+                    SELECT COUNT(DISTINCT sc.winery_id)::int AS wineries, COUNT(wm.id)::int AS n
+                    FROM studio_clients sc /* security-review: selection-only */
+                    LEFT JOIN wines_master wm ON wm.winery_id=sc.winery_id
+                    WHERE sc.studio_user_id=%s AND sc.can_view=TRUE AND sc.can_create=TRUE
+                    """,
+                    (uid,),
+                )
+                found = cur.fetchone() or {}
+                can_create = int(found.get("wineries") or 0) > 0
+                master_count = int(found.get("n") or 0)
             else:
                 cur.execute(
                     """
@@ -1126,6 +1139,10 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
           Crea prima una <b>etichetta/prodotto</b>: i lotti si collegano sempre a una etichetta esistente.
         </div>
         """
+        if not can_create:
+            no_master_notice = """
+            <div class="note" style="margin-top:12px">Per creare un lotto chiedi alla cantina il permesso di creare.</div>
+            """
 
     qr_definitive_notice = """
     <div class="note" style="margin-top:14px">

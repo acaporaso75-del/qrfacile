@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
 from qrfacile_app.services import wine_ingredients
-from qrfacile_app.services.collaboration_access import require_wine_access
+from qrfacile_app.services.collaboration_access import require_wine_access, require_studio_wine_assignment
 from qrfacile_app.services.recycling_catalog import normalize_recycling_items
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 from qrfacile_app.ui_shell import esc, page
@@ -19,7 +19,12 @@ router = APIRouter(tags=["wine-compliance-engine"])
 
 
 def _load_payload(wine_id: int, user: dict) -> dict:
-    require_wine_access(user, wine_id, "view")
+    if str(user.get("role") or "").strip().lower() == "studio":
+        # Same rule as the data and photo pages: it also covers a new wine without labels.
+        require_studio_wine_assignment(user, wine_id, "view")
+    else:
+        # That rule does not check owners and admins: here nobody else has done it.
+        require_wine_access(user, wine_id, "view")
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(

@@ -5,16 +5,20 @@ import re
 
 import pytest
 from aiuti_collaboratore import (  # noqa: F401 - fixture comprese
-    RUOLO, affida, altra_cantina, collaboratore, collega_persona, crea_lotto, incarico, scade,
+    RUOLO, affida, altra_cantina, collaboratore, collega_persona, crea_lotto, incarico, rifiutata, scade,
 )
-from aiuti_etichette import crea_etichetta, crea_vino, entra, prepara  # noqa: F401 - prepara e' una fixture
+from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture
+    CRUSCOTTO, NUOVO_LOTTO, crea_etichetta, crea_vino, entra, prepara, testo_pagina,
+)
 from ambiente import VINO
+from biglietti_comuni import doppio_invio
 from playwright.sync_api import expect
-from strumenti import crediti
+from strumenti import crediti, vino
 
 pytestmark = pytest.mark.area("collaboratore_lotti")
 LOTTO, MASTER, ETICHETTA = "/app/new-wine", "/app/new-wine-master", "/app/new-label"
 CREA = "Crea il lotto (usa 1 QR)"
+CHIEDI = "Per creare un lotto chiedi alla cantina il permesso di creare."
 
 
 @pytest.fixture
@@ -66,6 +70,31 @@ def prova_crea_il_vino(nav, db, cantina, creatore):
         assert lotti(db, cantina) == [] and crediti(db, cantina) == 3
 
 
+def prova_crea_il_lotto(nav, db, cantina, creatore):
+    page = nav.page
+    crea_vino(db, cantina)
+    entra(nav, creatore)
+    page.goto(f"{LOTTO}?winery_id={cantina['cantina_id']}")
+    with nav.controllo(LOTTO, CREA, "anche con un doppio clic: un lotto solo e un solo QR, della cantina", RUOLO):
+        page.get_by_label("Codice lotto").fill("C-01")
+        page.get_by_label("Volume in ml").fill("750")
+        page.get_by_label("Annata (se dichiarata in etichetta)").fill("2025")
+        page.get_by_role("button", name=CREA).dblclick()
+        expect(page).to_have_url(re.compile(r"/app/wine/\d+/compliance#ingredienti$"))
+        assert len(lotti(db, cantina)) == 1 and crediti(db, cantina) == 2
+        riga = vino(db, lotti(db, cantina)[0]["id"])
+        assert (riga["wine_name"], riga["lot"], riga["vintage"], riga["status"]) == (VINO, "C-01", "2025", "bozza")
+        titolare = db.execute("SELECT owner_user_id FROM qr_items WHERE id=%s", (riga["qr_item_id"],)).fetchone()
+        assert titolare["owner_user_id"] == cantina["id"]
+        assert db.execute("SELECT count(*) AS n FROM credit_ledger WHERE user_id=%s", (creatore["id"],)).fetchone()["n"] == 0
+        # Il riquadro dei controlli si carica anche se il lotto non ha ancora etichette.
+        expect(page.locator("#qrf-score-widget")).to_contain_text(re.compile(r"Mancano \d+ dat"))
+    with nav.controllo(LOTTO, "Indietro del browser", "tornando indietro il lotto non si crea due volte", RUOLO):
+        page.go_back()
+        expect(testo_pagina(page)).to_contain_text(NUOVO_LOTTO)
+        assert len(lotti(db, cantina)) == 1 and crediti(db, cantina) == 2
+
+
 def prova_crea_l_etichetta(nav, db, cantina, creatore):
     page, wine_id = nav.page, crea_lotto(db, cantina, VINO, "E1")
     entra(nav, creatore)
@@ -98,11 +127,19 @@ def prova_scelta_della_cantina(nav, db, cantina, altra_cantina, creatore):  # no
     with nav.controllo(LOTTO, "Cantina", "dove non può creare, i QR della cantina non si vedono", RUOLO):
         scegli_cantina(page, altra_cantina)
         expect(page.locator(".newWineCreditValue")).to_have_count(0)
+    with nav.controllo(LOTTO, CREA, "dove non può creare il pulsante è spento e dice a chi chiedere", RUOLO):
+        expect(page.get_by_role("button", name=CREA)).to_be_disabled()
+        expect(page.get_by_text(CHIEDI)).to_be_visible()
+        expect(page.get_by_role("link", name="Crea il vino", exact=True)).to_have_count(0)
+    permesso = "UPDATE studio_clients SET can_create=%s WHERE winery_id=%s"
+    db.execute(permesso, (True, altra_cantina["cantina_id"]))
+    page.reload()
     with nav.controllo(LOTTO, "Crea il vino", "cantina senza vini: il lotto è bloccato e si va a creare il vino", RUOLO):
         expect(page.get_by_role("button", name=CREA)).to_be_disabled()
         page.get_by_role("link", name="Crea il vino", exact=True).click()
         expect(page).to_have_url(re.compile(f"{MASTER}$"))
         expect(page.get_by_label("Nome etichetta/prodotto", exact=True)).to_be_visible()
+    db.execute(permesso, (False, altra_cantina["cantina_id"]))
     nav.ammetti("403")
     with nav.controllo(MASTER, "Crea etichetta", "per la cantina senza permesso di creare: rifiutato, niente salvato", RUOLO):
         page.get_by_label("Cantina", exact=True).select_option(str(altra_cantina["cantina_id"]))
@@ -131,12 +168,16 @@ def prova_qr_finiti(nav, db, cantina, creatore):
         expect(page.get_by_role("alert")).to_contain_text("La cantina non ha abbastanza QR vino: chiedile di acquistarne.")
         expect(page.get_by_label("Codice lotto")).to_have_value("Q-25")
         assert lotti(db, cantina) == [] and crediti(db, cantina) == 1
-    toglie_qr(db, cantina, 1)
+    with nav.controllo(LOTTO, CREA, "con la durata di 10 anni il QR rimasto basta", RUOLO):
+        page.get_by_label("Durata QR vino").select_option("10")
+        page.get_by_role("button", name=CREA).click()
+        expect(page).to_have_url(re.compile(r"/app/wine/\d+/compliance#ingredienti$"))
+        assert len(lotti(db, cantina)) == 1 and crediti(db, cantina) == 0
     page.goto(f"{LOTTO}?winery_id={cantina['cantina_id']}")
     with nav.controllo(LOTTO, CREA, "QR finiti: lo spiega e non crea", RUOLO):
         page.get_by_role("button", name=CREA).click()
         expect(page.get_by_role("alert")).to_contain_text("La cantina non ha QR vino disponibili: chiedile di acquistarne.")
-        assert lotti(db, cantina) == [] and crediti(db, cantina) == 0
+        assert len(lotti(db, cantina)) == 1 and crediti(db, cantina) == 0
 
 
 def prova_senza_permesso_di_creare(nav, db, cantina, incarico, collaboratore):  # noqa: F811
@@ -152,8 +193,11 @@ def prova_senza_permesso_di_creare(nav, db, cantina, incarico, collaboratore):  
         assert vini(db, cantina) == [VINO]
     page.goto(f"{LOTTO}?winery_id={cantina['cantina_id']}")
     with nav.controllo(LOTTO, CREA, "senza permesso di creare: nessun lotto e nessun QR usato", RUOLO):
-        page.get_by_role("button", name=CREA).click()
-        expect(negato).to_be_visible()
+        expect(page.get_by_role("button", name=CREA)).to_be_disabled()
+        expect(page.get_by_text(CHIEDI)).to_be_visible()
+        # Il pulsante spento non basta: anche il server rifiuta un invio completo.
+        numero = db.execute("SELECT id FROM wines_master WHERE winery_id=%s", (cantina["cantina_id"],)).fetchone()["id"]
+        rifiutata(page, LOTTO, {"winery_id": str(cantina["cantina_id"]), "wine_master_id": str(numero), "volume_ml": "750"})
         assert len(lotti(db, cantina)) == 1 and crediti(db, cantina) == 3
     page.goto(f"{ETICHETTA}?wine_id={dati['w']}")
     with nav.controllo(ETICHETTA, "Crea etichetta", "senza permesso di creare: nessuna etichetta in più", RUOLO):
@@ -191,3 +235,45 @@ def prova_elenco_dei_lotti_per_l_etichetta(nav, db, cantina, creatore):
         valori = [o.get_attribute("value") for o in page.get_by_label("Lotto", exact=True).locator("option").all()]
         assert valori == [str(affidato)]
         expect(page.locator("details.newWineStudioDetails")).to_have_count(0)
+
+
+def prova_etichetta_doppio_clic(nav, db, cantina, creatore):
+    page = nav.page
+    wine_id = crea_lotto(db, cantina, VINO, "D1")
+
+    def etichette():
+        return db.execute("SELECT count(*) AS n FROM wine_labels WHERE wine_id=%s", (wine_id,)).fetchone()["n"]
+
+    entra(nav, creatore)
+    page.goto(f"{ETICHETTA}?wine_id={wine_id}")
+    with nav.controllo(ETICHETTA, "Crea etichetta", "il doppio clic crea una sola etichetta", RUOLO):
+        doppio_invio(page, page.get_by_role("button", name="Crea etichetta", exact=True), "/app/new-label/create")
+        expect(page).to_have_url(re.compile(r"/app/label/\d+$"))
+        assert etichette() == 1
+    page.goto(f"{ETICHETTA}?wine_id={wine_id}")
+    with nav.controllo(ETICHETTA, "Crea etichetta", "riaprendo la pagina se ne crea un'altra uguale, se voluta", RUOLO):
+        page.get_by_role("button", name="Crea etichetta", exact=True).click()
+        expect(page).to_have_url(re.compile(r"/app/label/\d+$"))
+        assert etichette() == 2
+
+
+def prova_nuovo_lotto_dal_cruscotto(nav, incarico, collaboratore):  # noqa: F811
+    page = nav.page
+    incarico("bozza", crea=True)
+    entra(nav, collaboratore)
+    for zona in (".dashboardHeroActions", ".dashboardToolbarActions"):
+        page.goto("/app/dashboard")
+        expect(testo_pagina(page)).to_contain_text(CRUSCOTTO)
+        with nav.controllo("/app/dashboard", "Nuovo lotto", f"la cantina ha già un vino: {zona} offre il nuovo lotto", RUOLO):
+            page.locator(zona).get_by_role("link", name="Nuovo lotto", exact=True).click()
+            expect(testo_pagina(page)).to_contain_text(NUOVO_LOTTO)
+
+
+def prova_cruscotto_senza_permesso_di_creare(nav, incarico, collaboratore):  # noqa: F811
+    page = nav.page
+    incarico("bozza")
+    entra(nav, collaboratore)
+    page.goto("/app/dashboard")
+    with nav.controllo("/app/dashboard", "Nuovo lotto", "senza permesso di creare resta spento e dice a chi chiederlo", RUOLO):
+        expect(page.locator(".dashboardHeroActions").get_by_role("link", name="Nuovo lotto", exact=True)).to_have_count(0)
+        expect(testo_pagina(page)).to_contain_text(CHIEDI)
