@@ -249,7 +249,7 @@ def gate(cur, row, user, kind, content, operation):
         return True
     tenant = row["owner_user_id"]
     actor = user["id"]
-    if not rate(cur, user, row.get("winery_id"), operation):
+    if not rate(cur, user, row.get("winery_id") or -int(tenant), operation):
         return False
     if kind in ("link", "review"):
         return check(cur, tenant, row["id"], actor, content.get("url"), operation, kind)
@@ -264,7 +264,7 @@ def profile(tenant, actor, data, operation, org=None):
         return
     with pg() as db:
         cur = db.cursor()
-        ok = rate(cur, {"id": actor}, org, operation) and all(
+        ok = rate(cur, {"id": actor}, org or -int(tenant), operation) and all(
             check(cur, tenant, None, actor, url, operation, version=False)
             for url in set(targets(data))
         )

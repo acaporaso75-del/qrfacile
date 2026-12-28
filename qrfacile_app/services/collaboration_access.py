@@ -42,6 +42,7 @@ def get_label_permission(user: Mapping[str, Any], label_id: int) -> EffectiveLab
                 SELECT wl.id AS label_id, wl.winery_id, wl.wine_id, w.owner_user_id
                 FROM wine_labels wl
                 JOIN wineries w ON w.id=wl.winery_id
+                JOIN qr_wines qw ON qw.id=wl.wine_id AND qw.winery_id=wl.winery_id
                 WHERE wl.id=%s
                 LIMIT 1
                 """,
@@ -141,13 +142,13 @@ def require_wine_access(user: Mapping[str, Any], wine_id: int, permission: str =
                 JOIN studio_clients sc
                   ON sc.studio_user_id=lc.collaborator_user_id
                  AND sc.winery_id=wl.winery_id
-                WHERE wl.wine_id=%s AND lc.collaborator_user_id=%s
+                WHERE wl.wine_id=%s AND wl.winery_id=%s AND lc.collaborator_user_id=%s
                   AND lc.active=TRUE AND lc.can_view=TRUE AND sc.can_view=TRUE
                   AND {required_column}=TRUE
                   AND (%s='view' OR sc.can_edit=TRUE)
                 LIMIT 1
                 """,
-                (int(wine_id), uid, permission),
+                (int(wine_id), wine["winery_id"], uid, permission),
             )
             if not cur.fetchone():
                 raise HTTPException(403, "Nessuna etichetta del vino assegnata con il permesso richiesto")
@@ -171,10 +172,10 @@ def list_wine_access(user: Mapping[str, Any], wine_id: int) -> dict[str, Any]:
                 LEFT JOIN label_collaborators lc ON lc.wine_label_id=wl.id AND lc.active=TRUE
                 LEFT JOIN users u ON u.id=lc.collaborator_user_id
                 LEFT JOIN studios s ON s.user_id=lc.collaborator_user_id
-                WHERE wl.wine_id=%s
+                WHERE wl.wine_id=%s AND wl.winery_id=%s
                 ORDER BY wl.id, lc.id
                 """,
-                (int(wine_id),),
+                (int(wine_id), wine["winery_id"]),
             )
             rows = [dict(row) for row in cur.fetchall()]
 
