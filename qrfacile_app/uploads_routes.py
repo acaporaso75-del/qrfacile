@@ -17,6 +17,7 @@ class VersionedUploadStaticFiles(StaticFiles):
         response = await super().get_response(path, scope)
         query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
         response.headers["Cache-Control"] = _cache_control(bool(query.get("v")))
+        response.headers["X-Content-Type-Options"]="nosniff"
         return response
 
 
@@ -27,7 +28,7 @@ def _serve_upload(path: str, *, versioned: bool = False):
         raise HTTPException(400, "Percorso file non valido")
     if not abs_path.is_file():
         raise HTTPException(404, "Immagine non disponibile")
-    return FileResponse(str(abs_path), headers={"Cache-Control": _cache_control(versioned)})
+    return FileResponse(str(abs_path), headers={"Cache-Control": _cache_control(versioned),"X-Content-Type-Options":"nosniff"})
 
 @router.get("/uploads/{path:path}")
 def uploads_get(request: Request, path: str = Path(...)):

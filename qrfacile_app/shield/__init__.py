@@ -1,4 +1,5 @@
 """Local decisions only. Disabled until explicitly configured."""
+
 import hashlib
 import os
 
