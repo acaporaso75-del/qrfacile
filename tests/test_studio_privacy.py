@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from test_tenant_isolation import DDL
 
-from qrfacile_app import auth_core, dashboard_ui, db as app_db, label_acl_ui, labels_search
+from qrfacile_app import auth_core, dashboard_ui, db as app_db, label_acl_ui, label_hub_ui, labels_search
 from qrfacile_app.modules import switches
 
 ACTORS = {
@@ -51,10 +51,10 @@ def site(local_test_database_url, monkeypatch):
     with psycopg.connect(local_test_database_url, autocommit=True) as db:
         db.execute("SET search_path TO pg_temp")
         db.execute(DDL + EXTRA)
-        for mod in (app_db, auth_core, dashboard_ui, label_acl_ui, labels_search):
+        for mod in (app_db, auth_core, dashboard_ui, label_acl_ui, label_hub_ui, labels_search):
             monkeypatch.setattr(mod, "pg", lambda: nullcontext(db))
         # Le tabelle temporanee non compaiono nello schema public.
-        for mod in (dashboard_ui, labels_search):
+        for mod in (dashboard_ui, label_hub_ui, labels_search):
             monkeypatch.setattr(mod, "_columns", lambda *a: {"source_wine_id", "source_label_id"})
             app.include_router(mod.router)
         app.include_router(label_acl_ui.router)
@@ -69,7 +69,8 @@ def site(local_test_database_url, monkeypatch):
 
 
 @pytest.mark.parametrize("actor", ["studio", "collaboratore"])
-@pytest.mark.parametrize("path", ["/app/label/91/acl", "/app/label/92/acl", "/app/dashboard", "/app/labels/search"])
+@pytest.mark.parametrize("path", ["/app/label/91/acl", "/app/label/92/acl", "/app/dashboard", "/app/labels/search",
+                                  "/app/label/91", "/app/label/92"])
 def test_studio_does_not_see_other_studios(site, actor, path):
     client, login, _ = site
     login(*ACTORS[actor])
@@ -83,6 +84,7 @@ def test_studio_does_not_see_other_studios(site, actor, path):
     ("/app/label/91/acl", "Studio Mio · studio@example.invalid"),
     ("/app/labels/search", "Studio assegnato: Studio Mio"),
     ("/app/dashboard", "Studio Mio"),
+    ("/app/label/91", "Studio Mio"),
 ])
 def test_studio_still_sees_itself(site, path, own):
     client, login, _ = site
@@ -131,3 +133,21 @@ def test_owner_filters_still_work(site, work, present, absent):
     assert f'id="wine-{present}"' in text
     if absent:
         assert f'id="wine-{absent}"' not in text
+
+
+@pytest.mark.parametrize("actor", ["cantina", "admin"])
+@pytest.mark.parametrize("label_id,other", [(91, "Grafica Concorrente"), (92, "senza-nome@example.invalid")])
+def test_label_page_lists_all_studios_to_owner_and_admin(site, actor, label_id, other):
+    client, login, _ = site
+    login(*ACTORS[actor])
+    response = client.get(f"/app/label/{label_id}")
+    assert response.status_code == 200
+    assert "Studio Mio" in response.text and other in response.text
+
+
+def test_label_page_speaks_only_of_the_studio_itself(site):
+    client, login, _ = site
+    login(*ACTORS["studio"])
+    text = client.get("/app/label/91").text
+    assert "Il tuo accesso" in text
+    assert "agli studi grafici" not in text

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import os
+import re
 from urllib.parse import quote
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -10,11 +12,14 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from qrfacile_app.auth_core import get_current_user, require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf
-from qrfacile_app.services.invitations import create_invitation, get_invitation, revoke_invitation_access, revoke_or_resend
+from qrfacile_app.services.invitations import create_invitation, get_invitation, record_delivery, revoke_invitation_access, revoke_or_resend
+from qrfacile_app.services.transactional_email import send_text_email
 from qrfacile_app.ui_shell import esc, page, page_public
 
 router = APIRouter(tags=["invitations"])
 RESUME_COOKIE = "invite_resume"
+SINGLE_EMAIL = re.compile(r"[^@\s,;:<>()\[\]\"\\]+@[^@\s,;:<>()\[\]\"\\]+")
+logger = logging.getLogger("qrfacile.invitations")
 
 
 def _resume_value(invite_id: int) -> str:
@@ -126,18 +131,83 @@ def revoke(request: Request,invite_id:int,csrf_token:str=Form("")):
     return RedirectResponse("/app/invitations?msg=Invito%20revocato",303)
 
 
-@router.post("/app/invitations/{invite_id}/resend")
+def _invite_link(request: Request, result: dict) -> str:
+    base=(getattr(request.app.state,"app_base_url","") or f"{request.url.scheme}://{request.headers.get('host','')}").rstrip('/')
+    return f"{base}/app/invite/{result['invite_type']}/accept/{result.pop('raw_token')}"
+
+
+def _problem_page(user: dict, *, title: str, exc: HTTPException) -> HTMLResponse:
+    return HTMLResponse(page(
+        title=title,
+        subtitle="Centro inviti",
+        body_html=f"<div class='card'><div class='h1'>{esc(title)}</div><div class='p'>{esc(str(exc.detail))}</div><a class='btn' href='/app/invitations'>Centro inviti</a></div>",
+        user_email=str(user.get("email") or ""),
+        role=str(user.get("role") or ""),
+    ),status_code=exc.status_code)
+
+
+def _link_page(user: dict, *, title: str, link: str, notice: str = "") -> HTMLResponse:
+    return HTMLResponse(page(
+        title=title,
+        subtitle="Condivisione sicura dell'accesso",
+        body_html=f"<div class='card'><div class='h1'>{esc(title)}</div>{notice}<div class='p'>Questo link viene mostrato una sola volta.</div><input class='input' readonly aria-label='Link di invito' value='{esc(link)}'><a class='btn' href='/app/invitations'>Centro inviti</a></div>",
+        user_email=str(user.get("email") or ""),
+        role=str(user.get("role") or ""),
+        credits=user.get("credits") if isinstance(user.get("credits"), dict) else None,
+    ),headers={"Cache-Control":"no-store"})
+
+
+def _send_invitation_email(*, invite: dict, link: str) -> bool:
+    recipient=str(invite["invitee_email"])
+    if not SINGLE_EMAIL.fullmatch(recipient): return False
+    winery=None if invite["invite_type"]=="winery" else invite.get("winery_name")
+    sender=" ".join(str(winery or invite["inviter_email"]).split())
+    try:
+        sent,_=send_text_email(
+            to_email=recipient,
+            subject=f"{sender} ti invita a collaborare su QRFACILE",
+            body=f"Buongiorno,\n\n{sender} ti invita a collaborare in QRFACILE.\n\nApri questo link per accettare o rifiutare:\n{link}\n\nIl link scade dopo 14 giorni e sostituisce quello ricevuto in precedenza.\n\nSe non riconosci l'invito, ignoralo.\n",
+        )
+    except Exception as exc:
+        logger.error("invitation email not sent: reason=%s", type(exc).__name__)
+        return False
+    return sent
+
+
+@router.post("/app/invitations/{invite_id}/resend",response_class=HTMLResponse)
 def resend(request: Request,invite_id:int,csrf_token:str=Form("")):
-    require_csrf(request,csrf_token); user=require_any_role(request,("winery","studio")); result=revoke_or_resend(invite_id=invite_id,actor=user,resend=True)
-    # Email delivery adapter consumes raw_token immediately; never persist or audit it.
-    request.app.state.last_invite_delivery = {"invite_id":result["id"]}
-    return RedirectResponse("/app/invitations?msg=Nuovo%20link%20generato",303)
+    require_csrf(request,csrf_token); user=require_any_role(request,("winery","studio"))
+    try:
+        result=revoke_or_resend(invite_id=invite_id,actor=user,resend=True)
+    except HTTPException as exc:
+        if exc.status_code not in (409,429): raise
+        return _problem_page(user,title="Invito non reinviato",exc=exc)
+    # The raw token goes only into this page and the email; never persist, log or audit it.
+    link=_invite_link(request,result)
+    recipient=str(result["invitee_email"])
+    sent=_send_invitation_email(invite=_invite_by_id(result["id"]),link=link)
+    record_delivery(invite_id=result["id"],sent=sent)
+    if sent:
+        notice=f"<div class='note'>Email inviata a <b>{esc(recipient)}</b>. Se non arriva, puoi mandare tu il link qui sotto.</div>"
+    else:
+        notice=f"<div class='note note-err'>Email non inviata a <b>{esc(recipient)}</b>. Copia il link qui sotto e mandalo tu.</div>"
+    return _link_page(user,title="Nuovo link di invito",link=link,notice=notice+"<div class='p'>Il link precedente non funziona più.</div>")
 
 
 @router.post("/app/invitations/{invite_id}/access/revoke")
 def revoke_access(request:Request,invite_id:int,csrf_token:str=Form("")):
-    require_csrf(request,csrf_token); user=require_any_role(request,("winery","studio")); revoke_invitation_access(invite_id=invite_id,actor=user)
-    return RedirectResponse("/app/invitations?msg=Accesso%20revocato",303)
+    require_csrf(request,csrf_token); user=require_any_role(request,("winery","studio"))
+    try:
+        result=revoke_invitation_access(invite_id=invite_id,actor=user)
+    except HTTPException as exc:
+        if exc.status_code!=409: raise
+        return _problem_page(user,title="Nessun accesso revocato",exc=exc)
+    message="Accesso revocato"
+    if result.get("access_retained"):
+        message="Questo invito non dà più accesso, ma un altro invito valido lo concede ancora: revoca anche quello per toglierlo del tutto"
+    if result.get("pending_revoked"):
+        message+=f". Annullati anche gli inviti in attesa: {result['pending_revoked']}"
+    return RedirectResponse("/app/invitations?msg="+quote(message),303)
 
 
 @router.get("/app/invitations",response_class=HTMLResponse)
@@ -148,7 +218,8 @@ def invitation_center(request:Request,msg:str=""):
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("""SELECT i.id,i.invite_type,i.invitee_email,i.status,i.expires_at,i.created_at,
-                         i.inviter_user_id,i.permissions_json,w.name winery_name,u.email inviter_email
+                         i.inviter_user_id,i.permissions_json,w.name winery_name,u.email inviter_email,
+                         (SELECT NOT bool_or(g.active) FROM invitation_grants g WHERE g.invitation_id=i.id) access_closed
                          FROM invites i LEFT JOIN wineries w ON w.id=i.winery_id JOIN users u ON u.id=i.inviter_user_id
                          WHERE i.inviter_user_id=%s OR i.recipient_user_id=%s OR lower(i.invitee_email)=lower(%s)
                          ORDER BY i.created_at DESC LIMIT 200""",(uid,uid,user["email"])); rows=[dict(r) for r in cur.fetchall()]
@@ -156,11 +227,13 @@ def invitation_center(request:Request,msg:str=""):
     for item in rows:
         sent=int(item["inviter_user_id"])==uid
         actions=""
-        if sent and item["status"]=="pending":
-            actions=f"<form method='post' action='/app/invitations/{item['id']}/resend'>{csrf_input(request)}<button class='btn'>Reinvia</button></form><form method='post' action='/app/invitations/{item['id']}/revoke'>{csrf_input(request)}<button class='btn'>Revoca</button></form>"
-        elif sent and item["status"]=="accepted": actions=f"<form method='post' action='/app/invitations/{item['id']}/access/revoke'>{csrf_input(request)}<button class='btn'>Revoca accesso</button></form>"
+        resend_form=f"<form method='post' action='/app/invitations/{item['id']}/resend'>{csrf_input(request)}<button class='btn'>Reinvia</button></form>"
+        if sent and item["status"]=="expired": actions=resend_form
+        elif sent and item["status"]=="pending":
+            actions=resend_form+f"<form method='post' action='/app/invitations/{item['id']}/revoke'>{csrf_input(request)}<button class='btn'>Revoca</button></form>"
+        elif sent and item["status"]=="accepted" and not item["access_closed"]: actions=f"<form method='post' action='/app/invitations/{item['id']}/access/revoke'>{csrf_input(request)}<button class='btn'>Revoca accesso</button></form>"
         elif not sent and item["status"]=="pending": actions="<a class='btn btn-primary' href='/app/invite/resume'>Apri</a>"
-        cards.append(f"<article class='card'><div class='h2'>{esc(item['invite_type'])} · {esc(item.get('winery_name') or 'Cantina da registrare')}</div><div class='p'>Mittente: {esc(item['inviter_email'])}<br>Destinatario: {esc(item['invitee_email'])}<br>Stato: <b>{esc(item['status'])}</b> · scadenza {esc(str(item['expires_at']))}</div><div class='row'>{actions}</div></article>")
+        cards.append(f"<article class='card'><div class='h2'>{esc(item['invite_type'])} · {esc(item.get('winery_name') or 'Cantina da registrare')}</div><div class='p'>Mittente: {esc(item['inviter_email'])}<br>Destinatario: {esc(item['invitee_email'])}<br>Stato: <b>{esc(item['status'])}{' · accesso revocato' if item['access_closed'] else ''}</b> · scadenza {esc(str(item['expires_at']))}</div><div class='row'>{actions}</div></article>")
     create=""
     if str(user.get("role"))=="winery":
         create=f"""<form class='card' method='post' action='/app/invitations'>{csrf_input(request)}<div class='h2'>Nuovo invito</div><input class='input' type='email' name='recipient_email' required aria-label='Email del destinatario' placeholder='email destinatario'><select class='input' name='invite_type' aria-label='Tipo di invito'><option value='studio'>Studio grafico</option><option value='collaborator'>Collaboratore interno</option><option value='wine'>Singolo vino</option><option value='label'>Singola etichetta</option></select><input class='input' type='number' name='wine_id' aria-label='ID vino (se applicabile)' placeholder='ID vino (se applicabile)'><input class='input' type='number' name='label_id' aria-label='ID etichetta (se applicabile)' placeholder='ID etichetta (se applicabile)'><select class='input' name='preset' aria-label='Permessi'><option value='view'>Visualizzazione</option><option value='graphic'>Modifica grafica</option><option value='full'>Creazione e modifica</option></select><button class='btn btn-primary'>Crea invito</button></form>"""
@@ -180,18 +253,10 @@ def invitation_center(request:Request,msg:str=""):
 def create(request:Request,recipient_email:str=Form(...),invite_type:str=Form(...),preset:str=Form("view"),wine_id:int|None=Form(None),label_id:int|None=Form(None),csrf_token:str=Form("")):
     require_csrf(request,csrf_token); user=require_any_role(request,("winery",))
     from qrfacile_app.db import pg
+    from psycopg.rows import dict_row
     with pg() as conn:
-        with conn.cursor() as cur: cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s",(user["id"],)); row=cur.fetchone()
+        with conn.cursor(row_factory=dict_row) as cur: cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s",(user["id"],)); row=cur.fetchone()
     if not row: raise HTTPException(403,"Cantina non trovata")
     profiles={"view":{"can_view":True},"graphic":{"can_view":True,"can_edit":True,"can_manage_labels":True},"full":{"can_view":True,"can_edit":True,"can_create":True,"can_manage_labels":True}}
-    result=create_invitation(invite_type=invite_type,inviter=user,recipient_email=recipient_email,winery_id=int(row[0]),wine_id=wine_id,label_id=label_id,permissions=profiles.get(preset,{}))
-    base=(getattr(request.app.state,"app_base_url","") or f"{request.url.scheme}://{request.headers.get('host','')}").rstrip('/')
-    link=f"{base}/app/invite/{result['invite_type']}/accept/{result.pop('raw_token')}"
-    return HTMLResponse(page(
-        title="Invito creato",
-        subtitle="Condivisione sicura dell'accesso",
-        body_html=f"<div class='card'><div class='h1'>Invito creato</div><div class='p'>Questo link viene mostrato una sola volta.</div><input class='input' readonly aria-label='Link di invito' value='{esc(link)}'><a class='btn' href='/app/invitations'>Centro inviti</a></div>",
-        user_email=str(user.get("email") or ""),
-        role=str(user.get("role") or ""),
-        credits=user.get("credits") if isinstance(user.get("credits"), dict) else None,
-    ))
+    result=create_invitation(invite_type=invite_type,inviter=user,recipient_email=recipient_email,winery_id=int(row["id"]),wine_id=wine_id,label_id=label_id,permissions=profiles.get(preset,{}))
+    return _link_page(user,title="Invito creato",link=_invite_link(request,result))

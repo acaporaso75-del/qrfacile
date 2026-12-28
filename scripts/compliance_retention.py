@@ -30,7 +30,7 @@ def execute(dry_run: bool) -> dict[str, int | bool | str]:
         "executed_at": datetime.now(timezone.utc).isoformat(),
     }
     statements = {
-        "audit_log": "DELETE FROM audit_log WHERE occurred_at < now() - (%s * interval '1 day')",
+        "audit_log": "DELETE FROM audit_log WHERE created_at < now() - (%s * interval '1 day')",
         "ai_usage_log": "DELETE FROM ai_usage_log WHERE created_at < now() - (%s * interval '1 day')",
         "legal_acceptances": "DELETE FROM legal_acceptances WHERE accepted_at < now() - (%s * interval '1 day')",
         "compliance_incidents": "DELETE FROM compliance_incidents WHERE status='closed' AND closed_at < now() - (%s * interval '1 day')",
