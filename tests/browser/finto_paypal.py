@@ -32,6 +32,9 @@ from playwright.sync_api import expect
 API, SITO = "api-m.sandbox.paypal.com", "www.sandbox.paypal.com"
 UFFICIO = "fatture@example.test"
 PARTITA_IVA = "12345678903"
+ANNULLATO = "Pagamento annullato. Non ti è stato addebitato nulla."
+IN_ATTESA = "Stiamo verificando il pagamento. Non pagare di nuovo"
+RIFIUTATO = "Pagamento rifiutato da PayPal: non ti è stato addebitato nulla."
 
 
 class _Risposte(BaseHTTPRequestHandler):

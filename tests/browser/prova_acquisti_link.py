@@ -7,7 +7,7 @@ import psycopg
 import pytest
 from ambiente import crea_account
 from finto_paypal import (
-    PARTITA_IVA, accrediti, chromium, dai_dati_fattura, dai_profilo_fiscale, entra, fatture, ordini, paypal,  # noqa: F401
+    ANNULLATO, PARTITA_IVA, accrediti, chromium, dai_dati_fattura, dai_profilo_fiscale, entra, fatture, ordini, paypal,  # noqa: F401
     saldo, su_paypal, testo_xml,
 )
 from playwright.sync_api import expect
@@ -63,7 +63,8 @@ def prova_annullato_poi_doppio_clic(nav, db, paypal, azienda):  # noqa: F811
         page.get_by_role("button", name=LINK, exact=True).click()
         su_paypal(page, "29,00")
         page.get_by_role("link", name="Annulla e torna").click()
-        expect(page).to_have_url(re.compile("/app/billing$"))
+        expect(page).to_have_url(re.compile(r"/app/billing\?msg="))
+        expect(page.get_by_role("status").filter(has_text=ANNULLATO)).to_be_visible()
         assert ordini(db, azienda)[0]["status"] == "cancelled" and saldo(db, azienda, "generic") == 0
     with nav.controllo("/app/billing", LINK, "doppio clic: un solo ordine; avviso ripetuto: crediti una volta sola", "business"):
         page.get_by_role("button", name=LINK, exact=True).dblclick()

@@ -12,7 +12,7 @@ import psycopg
 import pytest
 from ambiente import crea_account
 from finto_paypal import (
-    PARTITA_IVA, chromium, dai_dati_fattura, due_clic_lenti, entra, fatture, ordini, paypal, saldo, su_paypal, testo_xml,  # noqa: F401
+    ANNULLATO, RIFIUTATO, PARTITA_IVA, chromium, dai_dati_fattura, due_clic_lenti, entra, fatture, ordini, paypal, saldo, su_paypal, testo_xml,  # noqa: F401
 )
 from playwright.sync_api import expect
 
@@ -143,16 +143,18 @@ def prova_dati_mancanti_e_casella(nav, db, paypal, nuovo_studio):  # noqa: F811
 
 def prova_annullato_e_rifiutato(nav, db, posta, paypal, entrata):  # noqa: F811
     page = nav.page
-    with nav.controllo("/app/piani", PAGA_LINK, "annullato: nessun piano", "business"):
+    with nav.controllo("/app/piani", PAGA_LINK, "annullato: si torna al piano scelto, nessun piano attivo", "business"):
         compra(page)
         page.get_by_role("link", name="Annulla e torna").click()
-        expect(page).to_have_url(re.compile("/app/billing$"))
+        expect(page).to_have_url(re.compile(r"/app/piani\?sku=link&msg="))
+        expect(page.get_by_role("status").filter(has_text=ANNULLATO)).to_be_visible()
+        expect(page.get_by_role("button", name=PAGA_LINK, exact=True)).to_be_visible()
         assert ordini(db, entrata)[0]["status"] == "cancelled" and attivi(db, entrata) == []
     with nav.controllo("/app/piani", PAGA_LINK, "rifiutato: errore, nessun piano e nessuna fattura", "business"):
         compra(page)
         paypal.guasto = "rifiuta"
         page.get_by_role("link", name="Paga ora").click()
-        expect(page.get_by_role("alert").filter(has_text="Conferma del pagamento in attesa.")).to_be_visible()
+        expect(page.get_by_role("alert").filter(has_text=RIFIUTATO)).to_be_visible()
         assert attivi(db, entrata) == []
         fatture(posta, ordini(db, entrata)[1]["id"], 0)
 

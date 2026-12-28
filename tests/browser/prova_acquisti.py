@@ -6,7 +6,7 @@ import re
 import pytest
 from ambiente import crea_account
 from finto_paypal import (
-    PARTITA_IVA, accrediti, apri_a_paypal, chromium, dai_profilo_fiscale, due_clic_lenti, entra, fatture, ordini, paypal,  # noqa: F401
+    ANNULLATO, IN_ATTESA, PARTITA_IVA, RIFIUTATO, accrediti, apri_a_paypal, chromium, dai_profilo_fiscale, due_clic_lenti, entra, fatture, ordini, paypal,  # noqa: F401
     regole_del_browser, saldo, su_paypal, testo_xml,
 )
 from playwright.sync_api import expect
@@ -16,7 +16,6 @@ START = "Acquista ora · Start · 20 crediti Wine · Totale 29€"
 START_PREZZI = "Acquista · Start · 20 crediti Wine · Totale 29€"
 FATTO = "Pagamento completato, crediti caricati"
 GIA_FATTO = "Pagamento già registrato"
-IN_ATTESA = "Conferma del pagamento in attesa."
 
 
 @pytest.fixture
@@ -118,7 +117,8 @@ def prova_acquisto_annullato(nav, db, posta, paypal, compratrice):  # noqa: F811
     with nav.controllo("/app/billing", START, "annullato su PayPal: ordine annullato, nessun credito e nessuna fattura"):
         fino_a_paypal(page)
         page.get_by_role("link", name="Annulla e torna").click()
-        expect(page).to_have_url(re.compile("/app/billing$"))
+        expect(page).to_have_url(re.compile(r"/app/billing\?msg="))
+        expect(page.get_by_role("status").filter(has_text=ANNULLATO)).to_be_visible()
         ordine, = ordini(db, compratrice)
         assert ordine["status"] == "cancelled" and not paypal.di(ordine["id"])["incassi"]
         assert saldo(db, compratrice, "wine") == 3
@@ -137,7 +137,7 @@ def prova_pagamento_rifiutato(nav, db, posta, paypal, compratrice):  # noqa: F81
         fino_a_paypal(page)
         paypal.guasto = "rifiuta"
         page.get_by_role("link", name="Paga ora").click()
-        expect(page.get_by_role("alert").filter(has_text=IN_ATTESA)).to_be_visible()
+        expect(page.get_by_role("alert").filter(has_text=RIFIUTATO)).to_be_visible()
         ordine, = ordini(db, compratrice)
         assert ordine["status"] == "pending" and not ordine["paid_at"] and paypal.di(ordine["id"])["tentativi"] == 1
         assert saldo(db, compratrice, "wine") == 3
