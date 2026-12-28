@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from qrfacile_app import auth_routes, ui_layout, ui_shell
+from qrfacile_app import auth_routes, marketing_ui, ui_layout, ui_shell
 from qrfacile_app.auth_core import COOKIE
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,5 +72,23 @@ def test_i_punti_comuni_usano_il_modulo_di_uscita():
 
 def test_nessuna_pagina_collega_l_uscita_con_un_link():
     collegamento = re.compile(r"""href=\\?["']/logout""")
-    trovati = [f.name for f in (ROOT / "qrfacile_app").rglob("*.py") if collegamento.search(f.read_text(encoding="utf-8"))]
-    assert trovati == []
+    pagine = [f for cartella in ("qrfacile_app", "templates", "static") for f in (ROOT / cartella).rglob("*")
+              if f.suffix in (".py", ".html", ".js")]
+    assert {".py", ".html", ".js"} == {f.suffix for f in pagine}
+    assert [f.name for f in pagine if collegamento.search(f.read_text(encoding="utf-8"))] == []
+    assert MODULO.findall((ROOT / "templates/app_dashboard.html").read_text(encoding="utf-8")) == ["Logout"]
+
+
+def test_dalle_pagine_private_di_marketing_il_browser_dice_da_dove_parte_l_uscita():
+    """Con no-referrer il browser nasconde l'origine anche al sito stesso, e l'uscita verrebbe rifiutata."""
+    privata = marketing_ui.admin({"email": "a@example.test", "role": "winery"}, "")
+    assert MODULO.findall(privata.body.decode()) == ["Logout"]
+    assert privata.headers["referrer-policy"] == "same-origin"  # agli altri siti non arriva nulla
+    assert privata.headers["cache-control"] == "no-store" and privata.headers["x-robots-tag"] == "noindex, nofollow"
+
+
+@pytest.mark.parametrize("anteprima", [False, True])
+def test_le_pagine_pubbliche_di_marketing_non_dicono_da_dove_si_arriva(anteprima):
+    pagina = marketing_ui.landing(marketing_ui.clean({"brand": "Prova", "title": "Prova"}), preview=anteprima)
+    assert pagina.headers["referrer-policy"] == "no-referrer"
+    assert "/logout" not in pagina.body.decode()
