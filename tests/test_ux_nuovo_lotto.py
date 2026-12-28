@@ -51,6 +51,8 @@ CREATE TABLE label_collaborators(id bigserial PRIMARY KEY,wine_label_id bigint,c
        can_view bool,can_edit bool,can_media bool,can_export bool,can_publish bool,commission_rate numeric,
        active bool,created_at timestamptz,updated_at timestamptz);
 CREATE UNIQUE INDEX ON label_collaborators(wine_label_id,collaborator_user_id) WHERE active;
+CREATE TABLE invitation_grants(id bigserial PRIMARY KEY,invitation_id bigint,user_id bigint,scope_type text,
+       scope_id bigint,permissions jsonb,active bool DEFAULT true,UNIQUE(invitation_id,scope_type,scope_id));
 """
 
 
@@ -535,3 +537,12 @@ def test_only_the_winery_invites_a_studio_from_a_new_lot(shop, role):
     answer = shop.send(shop.form(studio_work_mode=" Invite ", invite_studio_email="nuovo@example.invalid"))
     assert answer.status_code == 403
     assert shop.totals() == (0, 0, 0, 5)
+
+
+@pytest.mark.parametrize("active", [True, False])
+def test_studio_invited_to_the_wine_receives_the_first_label(labels, active):
+    labels.conn.execute("""INSERT INTO invitation_grants(invitation_id,user_id,scope_type,scope_id,permissions,active)
+                           VALUES (50,4,'wine',2,'{"can_view":true,"can_edit":true}',%s)""", (active,))
+    labels.user = dict(WINERY)
+    assert new_label(labels, 2).status_code == 303
+    assert label_state(labels) == (2, [(2, 4)] if active else [])
