@@ -11,6 +11,7 @@ from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app import ui
 from qrfacile_app.media_labels import LabelImageInputError, process_label_image
 from qrfacile_app.services.collaboration_access import EffectiveLabelPermission, require_label_permission
+from qrfacile_app.ui_shell import logout_form
 
 router = APIRouter()
 
@@ -135,7 +136,7 @@ def label_image_page(request: Request, label_id: int, msg: str = "", err: str = 
       <a class="pill" href="/app/label/{int(label_id)}">← Etichetta</a>
       <a class="pill" href="/app/wine/{int(wine_id)}">Vino</a>
       <a class="pill" href="/app/labels/search">Ricerca avanzata</a>
-      <a class="pill" href="/logout">Logout</a>
+      {logout_form("Logout", "pill")}
     </div>
   </div>
 

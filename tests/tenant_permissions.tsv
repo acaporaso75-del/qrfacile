@@ -231,6 +231,7 @@ GET	/guide/retroetichetta	public	ABSCDU-
 GET	/guide/retroetichetta/anteprima.svg	public	ABSCDU-
 GET	/login	public	ABSCDU-
 POST	/login	public	ABSCDU-
+POST	/logout	public	ABSCDU-
 GET	/m/{slug}	public	ABSCDU-
 GET	/paypal/cancel	cancel	A
 GET	/paypal/return	order	A

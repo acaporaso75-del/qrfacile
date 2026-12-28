@@ -5,7 +5,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
-from qrfacile_app.ui_shell import page, esc, pill
+from qrfacile_app.ui_shell import page, esc, logout_form, pill
 
 router = APIRouter()
 
@@ -58,7 +58,7 @@ def studio_commissions(request: Request, msg: str = "", err: str = ""):
 
     actions = f"""
         <a class="btn" href="/app/start">Menu</a>
-        <a class="btn" href="/logout">Logout</a>
+        {logout_form("Logout")}
     """
 
     summary = f"""

@@ -1004,6 +1004,11 @@ def pulito(testo):
     return " ".join(mostra(testo).split())[:160]
 
 
+# Componenti di ui_shell: le loro voci si contano dove sono chiamati, con il testo vero.
+COMUNI = {"top_actions", "logout_form"}
+USCITA = {"tipo": "pulsante di invio", "metodo": "POST", "destinazione": "/logout", "csrf": None}
+
+
 def elementi_python(progetto):
     """Voci grezze da tutti i moduli Python e frammenti che il parser non ha letto."""
     voci, irrisolti = [], []
@@ -1041,14 +1046,21 @@ def elementi_python(progetto):
             if funzione is None:
                 for v in voci[prime:]:
                     v["costante"] = costante_di(m, nodo)
-        for nodo in ast.walk(m.albero):  # top_actions(("/percorso", "Testo"), ...)
-            if isinstance(nodo, ast.Call) and (getattr(nodo.func, "id", "") or getattr(nodo.func, "attr", "")) == "top_actions":
-                _, funzione, _ = progetto.ambito(nodo)
+        for nodo in ast.walk(m.albero):  # top_actions(("/percorso", "Testo"), ...) e logout_form("Testo")
+            chiamata = (getattr(nodo.func, "id", "") or getattr(nodo.func, "attr", "")) if isinstance(nodo, ast.Call) else ""
+            _, funzione, _ = progetto.ambito(nodo) if chiamata in COMUNI else (None, None, None)
+            if funzione and funzione.nome in COMUNI:
+                continue
+            if chiamata == "logout_form":
+                voci.append({**USCITA, "file": m.file, "riga": nodo.lineno, "funzione": funzione,
+                             "testo": progetto.risolvi(nodo.args[0])[0][0]})
+            if chiamata == "top_actions":
                 for a in nodo.args:
                     if isinstance(a, ast.Tuple) and len(a.elts) == 2:
                         for dest, legami in progetto.risolvi(a.elts[0]):
-                            voci.append({"tipo": "link", "file": m.file, "riga": a.lineno, "funzione": funzione, "metodo": "GET",
-                                         "testo": progetto.risolvi(a.elts[1], legami)[0][0], "destinazione": dest, "csrf": None})
+                            come = USCITA if dest == "/logout" else {"tipo": "link", "metodo": "GET", "destinazione": dest, "csrf": None}
+                            voci.append({**come, "file": m.file, "riga": a.lineno, "funzione": funzione,
+                                         "testo": progetto.risolvi(a.elts[1], legami)[0][0]})
                     else:
                         irrisolti.append({"file": m.file, "riga": a.lineno, "motivo": "top_actions con argomento non letterale"})
     return voci, irrisolti
@@ -1283,7 +1295,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             validi.add(v.get("gruppo"))
     for v in voci:
         funzione = v.pop("funzione")
-        if funzione and funzione.nome == "top_actions":
+        if funzione and funzione.nome in COMUNI and v["tipo"] != "modulo":
             continue  # gia' espanso nei punti di chiamata
         dove = sorted(pagine.get(funzione, ())) if funzione else sorted({p for f in usi.get(v.pop("costante", None), ()) for p in pagine.get(f, ())})
         if v["file"].startswith("static/") and v["file"].endswith(".html"):

@@ -44,7 +44,7 @@ def test_l_invio_del_modulo_chiude_la_sessione(client, chiuse):
     risposta = client.post("/logout", headers={"origin": SITO})
     assert (risposta.status_code, risposta.headers["location"]) == (303, "/login")
     assert chiuse == ["sessione-finta"]
-    assert COOKIE not in client.cookies
+    assert f'{COOKIE}=""; ' in risposta.headers["set-cookie"] and "Max-Age=0" in risposta.headers["set-cookie"]
 
 
 def test_si_esce_anche_quando_il_browser_non_ha_piu_la_sessione(client, chiuse):

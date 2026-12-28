@@ -2,7 +2,7 @@
 
 La colonna iniziale descrive la base `65b989e`. Una riga per metodo e percorso FastAPI, comprese le opzioni AI, piani, GS1 e retro. Sono inclusi tutti i POST, i GET parametrizzati e HEAD per i file. Le registrazioni duplicate contano una volta. La [matrice](../../tests/tenant_permissions.tsv) identifica la regola e i profili ammessi nella prova sul ramo della PR.
 
-**270 rotte × 7 profili**. A possiede la cantina 11, B la 22. S è lo studio con lettura e creazione su 11. C è il collaboratore con lettura e modifica su 11. D è admin, U è business, – indica sessione anonima. Nelle 229 rotte protette ogni profilo omesso deve essere respinto o non produrre effetti secondo il [verbale](P0_TENANT_FIX.md). Per le 41 pubbliche tutti ricevono l’esito HTTP indicato con i dati sintetici della prova. Un 404 pubblico verifica che il contenuto richiesto sia indisponibile. Il test confronta le combinazioni con OpenAPI e controlla la rotta effettivamente selezionata.
+**271 rotte × 7 profili**. A possiede la cantina 11, B la 22. S è lo studio con lettura e creazione su 11. C è il collaboratore con lettura e modifica su 11. D è admin, U è business, – indica sessione anonima. Nelle 229 rotte protette ogni profilo omesso deve essere respinto o non produrre effetti secondo il [verbale](P0_TENANT_FIX.md). Per le 42 pubbliche tutti ricevono l’esito HTTP indicato con i dati sintetici della prova. Un 404 pubblico verifica che il contenuto richiesto sia indisponibile. Il test confronta le combinazioni con OpenAPI e controlla la rotta effettivamente selezionata.
 
 Le regole `assigned-view` e `assigned-edit` aggiungono alla delega sulla cantina l’assegnazione di un’etichetta del vino. Per un vino ancora senza etichette vale la delega di creazione. Il rollback dello storico era un GET nella base ed è ora un POST con CSRF. I casi dello studio collegato ma non assegnato sono in [test_label_assignment_acl.py](../../tests/test_label_assignment_acl.py).
 
@@ -243,6 +243,7 @@ GET | `/guide/retroetichetta` | `guide_preview` | Accesso export o lettura del l
 GET | `/guide/retroetichetta/anteprima.svg` | `guide_artwork` | Accesso export o lettura del lotto, contesto amministrativo | Tutti · 200
 GET | `/login` | `login_get` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 200
 POST | `/login` | `login_post` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 200
+POST | `/logout` | `logout` | Chiude solo la sessione di chi invia il modulo | Tutti · 303
 GET | `/m/{slug}` | `public` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 404
 GET | `/paypal/cancel` | `paypal_cancel` | Firma e filtro per utente dell’ordine | A · cancel
 GET | `/paypal/return` | `paypal_return` | Ordine dell’utente | A · order

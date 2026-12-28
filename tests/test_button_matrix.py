@@ -443,3 +443,18 @@ def test_da_provare_elenca_ogni_voce_una_volta_sola(con_esiti, matrice):
     righe = re.findall(r"^\| (E-\S+) \|", testo, re.M)
     numeri = [int(n) for n in re.findall(r"^\| [^|]+ \| (\d+) \|$", testo, re.M)]
     assert len(righe) == len(set(righe)) == numeri[4] and numeri[0] == sum(numeri[1:5])
+
+
+def test_l_uscita_dei_componenti_comuni_e_un_invio(matrice, tmp_path):
+    (tmp_path / "sito_uscita").mkdir()
+    (tmp_path / "sito_uscita/__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "sito_uscita/parti.py").write_text('''
+def logout_form(testo): return f'<form method="post" action="/logout"><button>{testo}</button></form>'
+def top_actions(*voci): return "".join(logout_form(t) if h == "/logout" else f'<a href="{h}">{t}</a>' for h, t in voci)
+def pagina(): return top_actions(("/cose", "Cose"), ("/logout", "Logout")) + logout_form("Esci")
+''', encoding="utf-8")
+    voci, irrisolti = matrice.elementi_python(matrice.Progetto.da_cartella(tmp_path, "sito_uscita"))
+    trovate = {(v["tipo"], v["metodo"], v["testo"], v["destinazione"]) for v in voci if v["funzione"].nome == "pagina"}
+    assert trovate == {("link", "GET", "Cose", "/cose"), ("pulsante di invio", "POST", "Logout", "/logout"),
+                       ("pulsante di invio", "POST", "Esci", "/logout")}
+    assert irrisolti == []

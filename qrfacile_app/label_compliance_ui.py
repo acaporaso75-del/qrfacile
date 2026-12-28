@@ -9,6 +9,7 @@ from qrfacile_app.db import pg
 from qrfacile_app.auth import require_any_role
 from qrfacile_app import ui
 from qrfacile_app.services.collaboration_access import require_label_permission
+from qrfacile_app.ui_shell import logout_form
 
 router = APIRouter()
 
@@ -215,7 +216,7 @@ td:last-child{{border-top-right-radius:12px;border-bottom-right-radius:12px}}
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <a class="pill" href="/app/label/{int(label_id)}">← Etichetta</a>
       <a class="pill" href="/app/labels/search">Ricerca avanzata</a>
-      <a class="pill" href="/logout">Logout</a>
+      {logout_form("Logout", "pill")}
     </div>
   </div>
 

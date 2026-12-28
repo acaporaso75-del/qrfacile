@@ -9,6 +9,7 @@ from qrfacile_app.auth import require_any_role
 from qrfacile_app import ui
 from qrfacile_app.csrf_core import csrf_input, require_csrf
 from qrfacile_app.services.collaboration_access import require_label_permission
+from qrfacile_app.ui_shell import logout_form
 
 router = APIRouter()
 
@@ -134,7 +135,7 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <a class="pill" href="/app/label/{int(label_id)}">← Etichetta</a>
       <a class="pill" href="/app/labels/search">Ricerca avanzata</a>
-      <a class="pill" href="/logout">Logout</a>
+      {logout_form("Logout", "pill")}
     </div>
   </div>
 

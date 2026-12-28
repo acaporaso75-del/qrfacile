@@ -10,7 +10,7 @@ from qrfacile_app.auth_core import get_current_user
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.services.email_verification import create_verification, verify_email
-from qrfacile_app.ui_shell import esc, page_public
+from qrfacile_app.ui_shell import esc, logout_form, page_public
 
 router = APIRouter(tags=["email-verification"])
 
@@ -38,7 +38,7 @@ def _verification_page(request: Request, user: dict, *, next: str, outcome: str 
         <input type='hidden' name='next' value='{esc(next)}'>
         <button class='btn btn-primary' type='submit'>Invia di nuovo l'email</button>
       </form>
-      <div class='row' style='margin-top:12px'><a class='btn' href='/support'>Assistenza</a> <a class='btn' href='/logout'>Esci</a></div>
+      <div class='row' style='margin-top:12px'><a class='btn' href='/support'>Assistenza</a> {logout_form("Esci")}</div>
     </div>
     """
     return HTMLResponse(
