@@ -58,6 +58,30 @@ MIGRAZIONI = (
 
 expect.set_options(timeout=10_000)
 
+# Annota ogni clic vero dell'utente: testo esatto, pagina e destinazione. Passa dalla
+# console, che arriva anche quando il clic cambia subito pagina.
+SEGNO_CLIC = "prove-clic:"
+SPIA_DEI_CLIC = """
+document.addEventListener('click', evento => {
+  if (!evento.isTrusted) return;
+  const e = evento.target.closest('button, a[href], input[type=submit], summary');
+  if (!e) return;
+  const testo = (e.getAttribute('aria-label') || e.innerText || e.value || '').replace(/\\s+/g, ' ').trim();
+  let metodo = '', url = '';
+  if (e.matches('a')) { metodo = 'GET'; url = e.href; }
+  else if (e.form && e.type === 'submit') { metodo = e.form.method.toUpperCase(); url = e.hasAttribute('formaction') ? e.formAction : e.form.action; }
+  console.debug('SEGNO' + JSON.stringify({testo, metodo, url, pagina: location.href}));
+}, true);
+""".replace("SEGNO", SEGNO_CLIC)
+
+
+def percorso(url: str) -> str:
+    """Percorso senza query, con "…" al posto di numeri, slug e codici."""
+    parti = urlsplit(url).path.split("/")
+    prima = [""] + parti[:-1]
+    return "/".join("…" if re.fullmatch(r"\d+|[\w-]{24,}", p) or (p and a in ("e", "d", "preview")) else p
+                    for a, p in zip(prima, parti))
+
 
 class Registro:
     """Una riga per ogni elemento premuto e per l'effetto controllato."""
@@ -66,15 +90,25 @@ class Registro:
         self.righe: list[dict] = []
 
     @contextmanager
-    def controllo(self, pagina: str, elemento: str, atteso: str, *, vista: str, prova: str, ruolo: str = "cantina"):
+    def controllo(self, pagina: str, elemento: str, atteso: str, *, vista: str, prova: str, ruolo: str = "cantina",
+                  destinazione: str = "", clic: list | None = None):
+        clic = [] if clic is None else clic
+        inizio = len(clic)
         riga = {"pagina": pagina, "elemento": elemento, "ruolo": ruolo, "vista": vista,
-                "prova": prova, "atteso": atteso, "esito": "fallita", "ottenuto": ""}
+                "prova": prova, "atteso": atteso, "esito": "fallita", "ottenuto": "",
+                # "destinazione" e' il testo della matrice, scritto nella prova solo dove serve a distinguere
+                # due voci uguali; "destinazione_reale" e "pulsante" sono osservati nel browser.
+                "destinazione": destinazione, "pulsante": "", "destinazione_reale": "", "premuti": []}
         self.righe.append(riga)
         try:
             yield riga
         except BaseException as errore:
             riga["ottenuto"] = str(errore).strip()[:1500] or type(errore).__name__
             raise
+        finally:
+            riga["premuti"] = clic[inizio:]
+            if riga["premuti"]:
+                riga["pulsante"], riga["destinazione_reale"] = (riga["premuti"][-1][k] for k in ("pulsante", "destinazione"))
         riga["esito"] = "riuscita"
         riga["ottenuto"] = riga["ottenuto"] or "come atteso"
 
@@ -247,6 +281,7 @@ class Navigazione:
         self.problemi: list[str] = []
         self.finestre: list[tuple[str, str]] = []
         self.ammessi: list[str] = []
+        self.clic: list[dict] = []
         self.contesti = []
         self.contesto = self.nuovo_contesto()
         self.page = self.contesto.new_page()
@@ -254,6 +289,7 @@ class Navigazione:
     def nuovo_contesto(self):
         contesto = self.browser.new_context(locale="it-IT", base_url=BASE, accept_downloads=True, **VISTE[self.vista])
         contesto.route(re.compile(r"^https?://(?!127\.0\.0\.1:8000/|listino\.example\.test/)"), self._esterna)
+        contesto.add_init_script(SPIA_DEI_CLIC)
         contesto.on("page", self._ascolta)
         contesto.tracing.start(screenshots=True, snapshots=True)
         self.contesti.append(contesto)
@@ -264,11 +300,19 @@ class Navigazione:
         route.abort()
 
     def _ascolta(self, page):
-        page.on("console", lambda m: self.problemi.append(f"console su {page.url}: {m.text}") if m.type == "error" else None)
+        page.on("console", lambda m: self._console(page, m))
         page.on("pageerror", lambda e: self.problemi.append(f"errore JavaScript su {page.url}: {e}"))
         page.on("response", lambda r: self.problemi.append(f"risposta {r.status}: {r.url}") if r.status >= 500 else None)
         page.on("requestfailed", self._non_riuscita)
         page.on("dialog", self._finestra)
+
+    def _console(self, page, messaggio):
+        if messaggio.type == "error":
+            self.problemi.append(f"console su {page.url}: {messaggio.text}")
+        elif messaggio.text.startswith(SEGNO_CLIC):
+            dati = json.loads(messaggio.text.removeprefix(SEGNO_CLIC))
+            destinazione = f"{dati['metodo']} {percorso(dati['url'])}" if dati["metodo"] else ""
+            self.clic.append({"pulsante": dati["testo"], "destinazione": destinazione, "pagina": percorso(dati["pagina"])})
 
     def _non_riuscita(self, richiesta):
         if not richiesta.url.startswith((BASE, SITO_FINTO, "data:", "blob:")):
@@ -285,8 +329,10 @@ class Navigazione:
     def imprevisti(self) -> list[str]:
         return [p for p in self.problemi if not any(a in p for a in self.ammessi)]
 
-    def controllo(self, pagina: str, elemento: str, atteso: str, ruolo: str = "cantina"):
-        return REGISTRO.controllo(pagina, elemento, atteso, vista=self.vista, prova=self.prova, ruolo=ruolo)
+    def controllo(self, pagina: str, elemento: str, atteso: str, ruolo: str = "cantina", destinazione: str = ""):
+        """``elemento`` e' il testo esatto del pulsante premuto; il caso provato va in ``atteso``."""
+        return REGISTRO.controllo(pagina, elemento, atteso, vista=self.vista, prova=self.prova, ruolo=ruolo,
+                                  destinazione=destinazione, clic=self.clic)
 
     def entra(self, email: str, parola: str, page=None) -> None:
         page = page or self.page

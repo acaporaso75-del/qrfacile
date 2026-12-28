@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 import pytest
+from ambiente import BASE, VISTE
 from playwright.sync_api import expect
 from prova_primo_qr import carica, compila_nutrizione, entra, figura, sezione
 
@@ -35,6 +36,7 @@ def prova_modifiche_in_corso_restano_dopo_un_ingrediente_libero(nav, db, cantina
         expect(page.locator("#f-extra_ingredients")).to_have_value("Uva, Tannino di castagno")
         nav.finestre.clear()
         page.get_by_role("button", name="Salva", exact=True).click()
+        expect(page.get_by_text("Dati salvati correttamente")).to_be_visible()
         expect(page.get_by_text("Abbiamo recuperato modifiche non ancora salvate")).to_have_count(0)
         meta = db.execute("SELECT extra_ingredients FROM wine_meta WHERE wine_id=%s", (bozza,)).fetchone()
         assert meta["extra_ingredients"] == "Uva, Tannino di castagno"
@@ -199,3 +201,120 @@ def prova_ogni_pulsante_agisce_sulla_voce_scelta(nav, db, cantina, bozza, dopo_e
         expect(page.locator("#f-story_text")).to_have_value("Vigna alta")
         expect(page.locator("#nutrition-energy-kj")).to_have_value("300" if dopo_errore else "")
         assert nav.finestre == []
+
+
+SALVATE = "Tutte le modifiche sono salvate."
+SALVATO = "Dati salvati correttamente"
+
+
+def testo(db, wine_id):
+    riga = db.execute("SELECT extra_ingredients AS e FROM wine_meta WHERE wine_id=%s", (wine_id,)).fetchone()
+    return riga and riga["e"]
+
+
+def salva(page):
+    page.get_by_role("button", name="Salva", exact=True).click()
+
+
+@pytest.mark.parametrize("guasto", ["sessione", "403", "500", "rete"])
+def prova_un_salvataggio_non_riuscito_non_perde_il_testo(nav, db, cantina, bozza, guasto):
+    page = nav.page
+    entra(nav, cantina)
+    page.goto(f"/app/wine/{bozza}/compliance")
+    page.locator("#f-extra_ingredients").fill("Testo da non perdere")
+    if guasto == "sessione":
+        nav.contesto.clear_cookies()
+    elif guasto == "rete":
+        page.route("**/compliance/save", lambda r: r.abort())
+    else:
+        page.route("**/compliance/save", lambda r: r.fulfill(status=int(guasto), body="guasto simulato"))
+    nav.ammetti("Failed to load resource")
+    nav.ammetti("risposta 500")
+    with nav.controllo("/app/wine/…/compliance", "Salva", f"salvataggio non riuscito ({guasto}): testo conservato e avviso vero"):
+        salva(page)
+        expect(page.locator(".note-err[role=alert]")).to_contain_text("non salvat")
+        expect(page.get_by_text(SALVATE)).to_have_count(0)
+        expect(page.locator("#f-extra_ingredients")).to_have_value("Testo da non perdere")
+        assert not testo(db, bozza)
+    with nav.controllo("/app/wine/…/compliance", "ritorno alla pagina", "il testo viene recuperato e si può salvare"):
+        page.unroute("**/compliance/save")
+        if guasto == "sessione":
+            entra(nav, cantina)
+        page.goto(f"/app/wine/{bozza}/compliance")
+        expect(page.locator("#f-extra_ingredients")).to_have_value("Testo da non perdere")
+        expect(page.get_by_text(SALVATE)).to_have_count(0)
+        salva(page)
+        expect(page.get_by_text(SALVATO)).to_be_visible()
+        expect(page.get_by_text(SALVATE)).to_be_visible()
+        assert testo(db, bozza) == "Testo da non perdere"
+
+
+@pytest.mark.parametrize("modo", ["ricarica", "salva"])
+def prova_due_schede_sullo_stesso_campo(nav, db, cantina, bozza, modo):
+    page = nav.page
+    entra(nav, cantina)
+    page.goto(f"/app/wine/{bozza}/compliance")
+    page.locator("#f-extra_ingredients").fill("Testo della prima scheda")
+    altra = nav.contesto.new_page()
+    altra.goto(f"/app/wine/{bozza}/compliance")
+    altra.locator("#f-extra_ingredients").fill("Testo della seconda scheda")
+    salva(altra)
+    expect(altra.get_by_text(SALVATO)).to_be_visible()
+    with nav.controllo("/app/wine/…/compliance", modo, "avviso di valore cambiato altrove e testo recuperabile"):
+        page.reload() if modo == "ricarica" else salva(page)
+        expect(page.get_by_text("cambiato altrove").first).to_be_visible()
+        expect(page.locator("#f-extra_ingredients")).to_have_value("Testo della seconda scheda")
+        expect(page.get_by_text(SALVATE)).to_have_count(0)
+        assert testo(db, bozza) == "Testo della seconda scheda"
+        page.reload()
+        page.get_by_role("button", name="Usa il mio testo").click()
+        expect(page.locator("#f-extra_ingredients")).to_have_value("Testo della prima scheda")
+        salva(page)
+        expect(page.get_by_text(SALVATO)).to_be_visible()
+        expect(page.get_by_text(SALVATE)).to_be_visible()
+        assert testo(db, bozza) == "Testo della prima scheda"
+
+
+def prova_vino_pubblicato_non_perde_l_ultimo_ingrediente(nav, db, cantina, bozza):
+    page = nav.page
+    db.execute("INSERT INTO wine_meta (wine_id, extra_ingredients) VALUES (%s,'Uva')", (bozza,))
+    db.execute("UPDATE qr_items SET status='attiva' WHERE id=(SELECT qr_item_id FROM qr_wines WHERE id=%s)", (bozza,))
+    entra(nav, cantina)
+    page.goto(f"/app/wine/{bozza}/compliance")
+    with nav.controllo("/app/wine/…/compliance", "Salva", "vino pubblicato: il dato resta e il messaggio dice come correggere"):
+        page.locator("#f-extra_ingredients").fill("")
+        salva(page)
+        expect(page.locator(".note-err[role=alert]")).to_contain_text("pubblicato")
+        assert testo(db, bozza) == "Uva"
+
+
+def prova_la_bozza_non_passa_a_un_altro_utente(nav, db, cantina, bozza):
+    page = nav.page
+    entra(nav, cantina)
+    page.goto(f"/app/wine/{bozza}/compliance")
+    page.locator("#f-extra_ingredients").fill("Testo del primo utente")
+    db.execute(
+        """INSERT INTO users (email, pass_hash, role, created_at, email_verified, email_verification_required)
+           SELECT 'admin-' || email, pass_hash, 'admin', created_at, 1, TRUE FROM users WHERE id=%s""", (cantina["id"],))
+    nav.contesto.clear_cookies()
+    with nav.controllo("/app/wine/…/compliance", "accesso di un altro utente", "non vede il testo non salvato del primo"):
+        nav.entra("admin-" + cantina["email"], cantina["parola"])
+        expect(page).not_to_have_url(re.compile("/login"))
+        page.goto(f"/app/wine/{bozza}/compliance")
+        expect(page.locator("#f-extra_ingredients")).to_have_value("")
+        expect(page.get_by_text(SALVATE)).to_be_visible()
+
+
+def prova_immagini_senza_javascript(nav, cantina, bozza):
+    contesto = nav.browser.new_context(java_script_enabled=False, base_url=BASE, **VISTE[nav.vista])
+    try:
+        entra(nav, cantina)
+        contesto.add_cookies(nav.contesto.cookies())
+        page = contesto.new_page()
+        page.goto(f"/app/wine/{bozza}/images")
+        with nav.controllo("/app/wine/…/images", "Continua senza JavaScript", "la pagina dice che la foto va caricata prima"):
+            expect(page.get_by_text("«Continua» non salva le foto")).to_be_visible()
+            expect(page.get_by_role("link", name="Continua", exact=True)).to_be_visible()
+            expect(page.get_by_text("Salva e continua")).to_have_count(0)
+    finally:
+        contesto.close()

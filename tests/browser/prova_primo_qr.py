@@ -22,9 +22,8 @@ def figura(formato, colore):
     return uscita.getvalue()
 
 
-def entra(nav, cantina):
-    nav.entra(cantina["email"], cantina["parola"])
-    expect(nav.page).to_have_url(re.compile("/app/dashboard"))
+def numero_vino(page):
+    return int(re.search(r"/app/wine/(\d+)", page.url).group(1))
 
 
 def sezione(page, chiave):
@@ -53,7 +52,7 @@ def compila_riciclo(page):
 
 def carica(page, lato, nome, tipo, dati):
     page.locator(f"#image-upload-{lato}").set_input_files({"name": nome, "mimeType": tipo, "buffer": dati})
-    page.locator("form.imagesUploadForm", has=page.locator(f"#image-upload-{lato}")).locator("button[type=submit]").click()
+    page.locator("form.imagesUploadForm", has=page.locator(f"#image-upload-{lato}")).get_by_role("button", name="Carica e mostra anteprima").click()
 
 
 def carica_fronte(nav, wine_id):
@@ -64,8 +63,9 @@ def carica_fronte(nav, wine_id):
 
 def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
     page = nav.page
-    with nav.controllo("/login", "Entra", "dashboard della cantina"):
-        entra(nav, cantina)
+    with nav.controllo("/login", "Entra", "dashboard della cantina", "visitatore"):
+        nav.entra(cantina["email"], cantina["parola"])
+        expect(page).to_have_url(re.compile("/app/dashboard"))
 
     with nav.controllo("/app/new-wine-master", "Crea etichetta", "vino salvato e già scelto nel nuovo lotto"):
         page.locator('a[href="/app/new-wine-master"]:visible').first.click()
@@ -76,20 +76,20 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
         assert [m["name"] for m in master] == [VINO]
         expect(page.locator("#wine-master-id")).to_have_value(str(master[0]["id"]))
 
-    with nav.controllo("/app/new-wine", "Crea lotto + QR", "lotto salvato, QR assegnato, un credito usato"):
+    with nav.controllo("/app/new-wine", "Crea il lotto (usa 1 QR)", "lotto salvato, QR assegnato, un credito usato e passo successivo aperto"):
         page.get_by_label("Annata (se dichiarata in etichetta)").fill("2025")
         page.get_by_label("Codice lotto").fill("L001/7")
         page.get_by_label("Grado alcolico (% vol)").fill("13,5")
-        page.get_by_role("button", name="Crea lotto + QR").click()
-        expect(page).to_have_url(re.compile(r"/app/wine/\d+$"))
-        wine_id = int(page.url.rsplit("/", 1)[1])
+        page.get_by_role("button", name="Crea il lotto (usa 1 QR)").click()
+        expect(page).to_have_url(re.compile(r"/app/wine/\d+/compliance#ingredienti$"))
+        wine_id = numero_vino(page)
         riga = vino(db, wine_id)
         assert (riga["wine_name"], riga["vintage"], riga["lot"], riga["alcohol"], riga["volume_ml"]) == (VINO, "2025", "L001/7", "13,5", 750)
         assert riga["status"] == "bozza" and riga["slug"]
         assert crediti(db, cantina) == 2
     indirizzo = f"{BASE}/e/{riga['slug']}"
 
-    with nav.controllo("/e/…", "pagina pubblica prima della pubblicazione", "non mostra i dati del vino", "consumatore"):
+    with nav.controllo("/e/…", "pagina pubblica prima della pubblicazione", "non mostra i dati del vino", "visitatore"):
         esterno = nav.nuovo_contesto().new_page()
         esterno.goto(indirizzo)
         expect(esterno.get_by_text("Etichetta non ancora pubblicata", exact=True)).to_be_visible()
@@ -110,8 +110,9 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
         expect(page.locator(".complianceChip", has_text="Solfiti")).to_be_visible()
         assert db.execute("SELECT count(*) AS n FROM wine_allergens WHERE wine_id=%s", (wine_id,)).fetchone()["n"] == 1
 
-    with nav.controllo("/app/wine/…/compliance", "Calcola + Usa questi valori", "stima 312 kJ / 75 kcal riportata nel modulo"):
+    with nav.controllo("/app/wine/…/compliance", "Usa questi valori", "stima 312 kJ / 75 kcal riportata nel modulo"):
         compila_nutrizione(page)
+        expect(page.locator("#nutrition-energy-kj")).to_have_value("312")
     with nav.controllo("/app/wine/…/compliance", "scelta rapida dell'imballaggio", "materiali e codici compilati"):
         compila_riciclo(page)
     with nav.controllo("/app/wine/…/compliance", "Salva", "nutrizione e riciclo salvati nel database"):
@@ -127,7 +128,7 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
         ("front", "Fronte", "fronte.png", "image/png", figura("PNG", "#7a1230")),
         ("back", "Retro", "retro.jpg", "image/jpeg", figura("JPEG", "#1f4d3a")),
     ):
-        with nav.controllo("/app/wine/…/images", f"Carica e mostra anteprima ({titolo})", "file validi salvati e anteprima visibile"):
+        with nav.controllo("/app/wine/…/images", "Carica e mostra anteprima", f"{titolo}: file validi salvati e anteprima visibile", destinazione="/app/wine/{wine_id}/images/upload"):
             carica(page, lato, nome, tipo, dati)
             miniatura = page.locator(f'.imagesPreviewBox img[alt="{titolo} – {VINO}"]')
             expect(miniatura).to_be_visible()
@@ -144,11 +145,11 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
         page.get_by_role("link", name="Salva e continua").click()
         expect(page).to_have_url(re.compile(f"/app/wine/{wine_id}/review"))
         expect(page.get_by_text("Stato: Pronto per la pubblicazione")).to_be_visible()
-        expect(page.get_by_text("Nessun dato mancante.")).to_be_visible()
+        expect(page.get_by_text("Tutti i dati obbligatori sono presenti: puoi pubblicare.")).to_be_visible()
         for testo in ("Uva", "Anidride solforosa", "Solfiti", "312 kJ · 75 kcal"):
             expect(page.locator(".card", has_text=testo).first).to_be_visible()
 
-    with nav.controllo("/app/wine/…/review", "Mobile / Desktop dell'anteprima", "l'anteprima mostra il vino e cambia larghezza"):
+    with nav.controllo("/app/wine/…/review", "Desktop", "l'anteprima mostra il vino e cambia larghezza"):
         riquadro = page.locator("[data-preview-frame-wrap]")
         page.get_by_role("button", name="Mobile", exact=True).click()
         assert riquadro.evaluate("e => e.style.maxWidth") == "390px"
@@ -178,17 +179,17 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
         assert nome.endswith(".png")
         letto = leggi_file(nav, nome, dati)
         assert letto == indirizzo
-    with nav.controllo("/app/wine/…/complete", "Esporta PDF", "PDF valido che porta alla pagina giusta"):
-        nome, dati = scarica(page, page.get_by_role("link", name="Esporta PDF"))
+    with nav.controllo("/app/wine/…/complete", "Scarica PDF per la tipografia", "PDF valido e pronto che porta alla pagina giusta"):
+        nome, dati = scarica(page, page.get_by_role("link", name="Scarica PDF per la tipografia"))
         assert nome.endswith(".pdf") and leggi_file(nav, nome, dati) == indirizzo
 
     page.goto(f"/app/wine/{wine_id}/export")
     with nav.controllo("/app/wine/…/export", "Scarica PDF per la tipografia", "PDF valido che porta alla pagina giusta"):
         nome, dati = scarica(page, page.get_by_role("link", name="Scarica PDF per la tipografia"))
         assert nome.endswith("_A4.pdf") and leggi_file(nav, nome, dati) == indirizzo
-    with nav.controllo("/app/wine/…/export", "ZIP completo", "cinque file validi, tutti con lo stesso QR"):
+    with nav.controllo("/app/wine/…/export", "ZIP completo PNG, SVG, PDF e A4 in un pacchetto", "cinque file validi, tutti con lo stesso QR"):
         page.locator("details.exportAdvanced > summary").click()
-        nome, dati = scarica(page, page.locator("a.exportDownloadCard", has_text="ZIP completo"))
+        nome, dati = scarica(page, page.get_by_role("link", name="ZIP completo PNG, SVG, PDF e A4 in un pacchetto"))
         assert nome.endswith(".zip")
         with zipfile.ZipFile(io.BytesIO(dati)) as archivio:
             assert archivio.testzip() is None
@@ -197,7 +198,7 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
             for voce in nomi:
                 assert leggi_file(nav, voce, archivio.read(voce)) == indirizzo, voce
 
-    with nav.controllo("/e/…", "QR letto dal decoder", "un consumatore vede tutti i dati del vino pubblicato", "consumatore"):
+    with nav.controllo("/e/…", "QR letto dal decoder", "un consumatore vede tutti i dati del vino pubblicato", "visitatore"):
         esterno = nav.nuovo_contesto().new_page()
         risposta = esterno.goto(letto)
         assert risposta.status == 200
@@ -218,7 +219,8 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
 
 def prova_pubblicazione_lascia_traccia_nel_registro(nav, db, cantina, vino_completo):
     page, bozza = nav.page, vino_completo
-    entra(nav, cantina)
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(nav.page).to_have_url(re.compile("/app/dashboard"))
     page.goto(f"/app/wine/{bozza}/review")
     with nav.controllo("/app/wine/…/review", "Pubblica etichetta", "l'evento wine_published è scritto in audit_log"):
         page.get_by_role("button", name="Pubblica etichetta").first.click()
@@ -229,22 +231,24 @@ def prova_pubblicazione_lascia_traccia_nel_registro(nav, db, cantina, vino_compl
 
 def prova_bozza_vuota_non_si_pubblica(nav, db, cantina, bozza):
     page = nav.page
-    entra(nav, cantina)
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(nav.page).to_have_url(re.compile("/app/dashboard"))
     page.goto(f"/app/wine/{bozza}/review")
     with nav.controllo("/app/wine/…/review", "controllo finale di una bozza vuota", "dati mancanti elencati e nessun pulsante Pubblica"):
         expect(page.get_by_text("Stato: Dati da completare")).to_be_visible()
-        for regola in ("Ingredienti mancanti", "Valore energetico incompleto", "Informazioni ambientali assenti"):
-            expect(page.get_by_text(regola).first).to_be_visible()
+        for regola in ("Ingredienti", "Allergeni", "Energia kJ", "Imballaggi"):
+            expect(page.locator(".card", has_text="Stato: Dati da completare").get_by_role("link", name=regola, exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="Pubblica etichetta")).to_have_count(0)
-    with nav.controllo("/app/wine/…/review", "Correggi dati", "si apre la pagina dei dati e il vino resta bozza"):
-        page.get_by_role("link", name="Correggi dati").first.click()
+    with nav.controllo("/app/wine/…/review", "Completa i dati", "si apre la pagina dei dati e il vino resta bozza"):
+        page.get_by_role("link", name="Completa i dati").first.click()
         expect(page).to_have_url(re.compile(f"/app/wine/{bozza}/compliance"))
         assert vino(db, bozza)["status"] == "bozza"
 
 
 def prova_ingrediente_libero_non_si_perde(nav, db, cantina, bozza):
     page = nav.page
-    entra(nav, cantina)
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(nav.page).to_have_url(re.compile("/app/dashboard"))
     page.goto(f"/app/wine/{bozza}/compliance")
     with nav.controllo("/app/wine/…/compliance", "Aggiungi ingrediente", "un ingrediente fuori catalogo viene salvato come testo libero"):
         page.get_by_role("textbox", name="Aggiungi ingrediente").fill("Tannino di castagno")
@@ -262,7 +266,8 @@ def prova_ingrediente_libero_non_si_perde(nav, db, cantina, bozza):
 
 def _due_ingredienti(nav, cantina, wine_id):
     page = nav.page
-    entra(nav, cantina)
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(nav.page).to_have_url(re.compile("/app/dashboard"))
     page.goto(f"/app/wine/{wine_id}/compliance")
     for nome in ("Uva", "Anidride solforosa"):
         page.get_by_role("textbox", name="Aggiungi ingrediente").fill(nome)
@@ -278,7 +283,7 @@ def _ingredienti(db, wine_id):
 
 def prova_rimuovere_toglie_l_ingrediente_scelto(nav, db, cantina, bozza):
     _due_ingredienti(nav, cantina, bozza)
-    with nav.controllo("/app/wine/…/compliance", "Rimuovi Anidride solforosa", "viene tolta l'anidride solforosa e resta l'uva"):
+    with nav.controllo("/app/wine/…/compliance", "Rimuovi", "viene tolta l'anidride solforosa e resta l'uva"):
         nav.page.get_by_role("button", name="Rimuovi Anidride solforosa").click()
         expect(nav.page.get_by_text("Ingrediente rimosso")).to_be_visible()
         assert _ingredienti(db, bozza) == ["Uva"]
@@ -287,7 +292,7 @@ def prova_rimuovere_toglie_l_ingrediente_scelto(nav, db, cantina, bozza):
 def prova_spostare_cambia_l_ordine(nav, db, cantina, bozza):
     _due_ingredienti(nav, cantina, bozza)
     assert _ingredienti(db, bozza) == ["Uva", "Anidride solforosa"]
-    with nav.controllo("/app/wine/…/compliance", "Sposta su Anidride solforosa", "l'anidride solforosa passa al primo posto"):
+    with nav.controllo("/app/wine/…/compliance", "↑", "l'anidride solforosa passa al primo posto"):
         nav.page.get_by_role("button", name="Sposta su Anidride solforosa").click()
         expect(nav.page.get_by_text("Ordine aggiornato")).to_be_visible()
         assert _ingredienti(db, bozza) == ["Anidride solforosa", "Uva"]
@@ -295,7 +300,8 @@ def prova_spostare_cambia_l_ordine(nav, db, cantina, bozza):
 
 def prova_aggiungere_un_ingrediente_non_chiede_di_uscire(nav, cantina, bozza):
     page = nav.page
-    entra(nav, cantina)
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(nav.page).to_have_url(re.compile("/app/dashboard"))
     page.goto(f"/app/wine/{bozza}/compliance")
     with nav.controllo("/app/wine/…/compliance", "Aggiungi ingrediente", "nessuna finestra «modifiche non salvate» mentre si salva"):
         page.get_by_role("textbox", name="Aggiungi ingrediente").press_sequentially("Uva")
@@ -306,7 +312,8 @@ def prova_aggiungere_un_ingrediente_non_chiede_di_uscire(nav, cantina, bozza):
 
 def prova_ingredienti_liberi_e_scheda_vino_concordi(nav, db, cantina, bozza):
     page = nav.page
-    entra(nav, cantina)
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(nav.page).to_have_url(re.compile("/app/dashboard"))
     page.goto(f"/app/wine/{bozza}/compliance")
     page.get_by_role("textbox", name="Aggiungi allergene").fill("Solfiti")
     page.get_by_role("button", name="Aggiungi allergene").click()
@@ -328,7 +335,8 @@ def prova_ingredienti_liberi_e_scheda_vino_concordi(nav, db, cantina, bozza):
 
 def _energia_sbagliata(nav, cantina, wine_id):
     page = nav.page
-    entra(nav, cantina)
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(nav.page).to_have_url(re.compile("/app/dashboard"))
     page.goto(f"/app/wine/{wine_id}/compliance")
     sezione(page, "nutrition")
     page.locator("#nutrition-energy-kj").fill("300")
@@ -353,20 +361,21 @@ def prova_energia_incoerente_non_dice_ok(nav, cantina, bozza):
 
 
 def _immagine_finta(nav, cantina, wine_id):
-    entra(nav, cantina)
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(nav.page).to_have_url(re.compile("/app/dashboard"))
     nav.page.goto(f"/app/wine/{wine_id}/images")
     carica(nav.page, "front", "finta.png", "image/png", b"questo non e' un file immagine " * 10)
     return nav.page.locator(".note", has_text="Immagine non valida")
 
 
 def prova_immagine_finta_rifiutata(nav, db, cantina, bozza):
-    with nav.controllo("/app/wine/…/images", "Carica e mostra anteprima (Fronte)", "un file che non è un'immagine viene rifiutato"):
+    with nav.controllo("/app/wine/…/images", "Carica e mostra anteprima", "un file che non è un'immagine viene rifiutato"):
         expect(_immagine_finta(nav, cantina, bozza)).to_be_visible()
         assert db.execute("SELECT 1 FROM wine_assets WHERE wine_id=%s", (bozza,)).fetchone() is None
 
 
 def prova_immagine_finta_non_dice_ok(nav, cantina, bozza):
-    with nav.controllo("/app/wine/…/images", "Carica e mostra anteprima (Fronte)", "l'errore non è presentato come «OK»"):
+    with nav.controllo("/app/wine/…/images", "Carica e mostra anteprima", "l'errore non è presentato come «OK»"):
         avviso = _immagine_finta(nav, cantina, bozza)
         expect(avviso).to_be_visible()
         expect(avviso).not_to_contain_text("OK:", timeout=1000)

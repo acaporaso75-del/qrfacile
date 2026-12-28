@@ -104,7 +104,7 @@ def prova_cantina_invita_dalle_impostazioni(nav, db, posta, cantina, nuovo_studi
         page.get_by_label("Email studio", exact=True).fill(studio["email"])
         page.get_by_label("Permessi iniziali", exact=True).select_option("graphic")
         with page.expect_response(re.compile("/app/settings/studios/invite$")) as attesa:
-            page.locator("#invite-studio button[type=submit]").click()
+            page.get_by_role("button", name="Invita studio", exact=True).click()
         assert attesa.value.status == 303, f"risposta {attesa.value.status} invece dell'invito"
         expect(page.get_by_text("Invito inviato allo studio")).to_be_visible()
         link_invito(posta.attendi(studio["email"])[0].get_content(), "studio")
@@ -125,34 +125,55 @@ def prova_cantina_invita_dal_centro_inviti(nav, db, cantina, nuovo_studio):
         assert db.execute("SELECT status FROM invites WHERE invitee_email=%s", (studio["email"],)).fetchone()["status"] == "pending"
 
 
-def prova_invito_dal_nuovo_lotto_arriva(nav, db, posta, cantina, nuovo_studio):
-    page, studio = nav.page, nuovo_studio()
+def prova_nuovo_lotto_rimanda_agli_inviti(nav, db, cantina):
+    page = nav.page
     db.execute("INSERT INTO wines_master (winery_id, name, created_at, updated_at) VALUES (%s,%s,1,1)", (cantina["cantina_id"], VINO))
     nav.entra(cantina["email"], cantina["parola"])
     page.wait_for_url(re.compile("/app/dashboard"))
     page.goto("/app/new-wine")
-    with nav.controllo("/app/new-wine", "Invita nuovo Studio Grafico + Crea lotto", "lo studio riceve l'invito o la cantina riceve il collegamento"):
+    with nav.controllo("/app/new-wine", "impostazioni della cantina", "nessun invito promesso qui: si apre la pagina che lo spedisce davvero"):
+        expect(page.locator("input[name=invite_studio_email]")).to_have_count(0)
+        page.get_by_role("link", name="impostazioni della cantina").click()
+        expect(page).to_have_url(re.compile("/app/winery/settings"))
+        expect(page.locator("#invite-studio")).to_be_visible()
+
+
+def prova_invito_dalla_nuova_etichetta_si_consegna(nav, db, posta, cantina, nuovo_studio, bozza):
+    page, studio = nav.page, nuovo_studio()
+    nav.entra(cantina["email"], cantina["parola"])
+    page.wait_for_url(re.compile("/app/dashboard"))
+    page.goto(f"/app/new-label?wine_id={bozza}")
+    with nav.controllo("/app/new-label", "Crea etichetta", "con «Invita nuovo Studio» l'invito resta in attesa, come dice la pagina"):
         page.locator("details.newWineStudioDetails > summary").click()
         page.locator("input[name=studio_work_mode][value=invite]").check()
         page.get_by_label("Email Studio Grafico").fill(studio["email"])
-        page.get_by_role("button", name="Crea lotto + QR").click()
-        expect(page).to_have_url(re.compile(r"/app/wine/\d+$"))
+        page.get_by_role("button", name="Crea etichetta", exact=True).click()
+        expect(page).to_have_url(re.compile(r"/app/label/\d+$"))
         assert db.execute("SELECT status FROM invites WHERE invitee_email=%s", (studio["email"],)).fetchone()["status"] == "pending"
-        page.wait_for_timeout(1500)
-        assert posta.per(studio["email"]) or "/app/invite/" in page.content(), "invito salvato, ma nessuna email e nessun collegamento a schermo"
+    with nav.controllo("/app/invitations", "Reinvia", "dal Centro inviti lo studio riceve il collegamento"):
+        page.goto("/app/invitations")
+        page.get_by_role("button", name="Reinvia").click()
+        expect(page.locator("main .h1")).to_have_text("Nuovo link di invito")
+        testo = posta.attendi(studio["email"])[0].get_content()
+        assert re.search(r"/app/invite/(studio|label|wine)/accept/", testo), testo
 
 
 def prova_reinvio_consegna_il_nuovo_collegamento(nav, dsn, posta, cantina, nuovo_studio):
     page, studio = nav.page, nuovo_studio()
-    invito_diretto(dsn, cantina, studio, {"can_view": True})
+    _, vecchio = invito_diretto(dsn, cantina, studio, {"can_view": True})
     nav.entra(cantina["email"], cantina["parola"])
     page.wait_for_url(re.compile("/app/dashboard"))
     page.goto("/app/invitations")
-    with nav.controllo("/app/invitations", "Reinvia", "il nuovo collegamento arriva per email o compare a schermo"):
+    with nav.controllo("/app/invitations", "Reinvia", "il nuovo collegamento arriva per email e a schermo, il vecchio non vale più"):
         page.get_by_role("button", name="Reinvia").click()
-        expect(page.get_by_text("Nuovo link generato")).to_be_visible()
-        page.wait_for_timeout(1500)
-        assert posta.per(studio["email"]) or "/app/invite/studio/accept/" in page.content(), "nessuna email e nessun collegamento a schermo"
+        nuovo = link_invito(posta.attendi(studio["email"])[0].get_content(), "studio")
+        assert nuovo != vecchio
+        expect(page.get_by_label("Link di invito")).to_have_value(nuovo)
+        nav.ammetti("410")
+        altro = nav.altro_accesso(studio)
+        assert altro.goto(vecchio).status == 410
+        altro.goto(nuovo)
+        expect(altro.get_by_role("button", name="Accetta invito")).to_be_visible()
 
 
 def prova_studio_accetta_l_invito(nav, dsn, db, cantina, nuovo_studio):
@@ -163,7 +184,7 @@ def prova_studio_accetta_l_invito(nav, dsn, db, cantina, nuovo_studio):
         altro.goto(link)
         expect(altro.get_by_text("Questo invito è destinato a un altro indirizzo email.")).to_be_visible()
         expect(altro.get_by_role("button", name="Accetta invito")).to_have_count(0)
-    with nav.controllo("/app/invite/studio/accept/…", "Accedi per accettare", "login e ritorno all'invito", "studio"):
+    with nav.controllo("/app/invite/…/accept/…", "Accedi per accettare", "login e ritorno all'invito", "studio"):
         page.goto(link)
         expect(page.get_by_text(cantina["nome"])).to_be_visible()
         page.get_by_role("link", name="Accedi per accettare").click()
@@ -213,7 +234,7 @@ def prova_studio_invita_la_cantina(nav, db, posta, cantina, nuovo_studio):
         page.get_by_role("button", name="Invita una cantina").click()
         expect(page.get_by_text("Invito creato ed email inviata alla cantina")).to_be_visible()
         link = link_invito(posta.attendi(cantina["email"])[0].get_content(), "winery")
-    with nav.controllo("/app/invite/winery/accept/…", "Accetta invito", "cantina e studio collegati"):
+    with nav.controllo("/app/invite/…/accept/…", "Accetta invito", "cantina e studio collegati"):
         altra = nav.altro_accesso(cantina)
         altra.goto(link)
         altra.get_by_role("button", name="Accetta invito").click()
@@ -229,11 +250,12 @@ def prova_assegnazione_e_lavoro_dello_studio(nav, db, cantina, collegati, nuovo_
     with nav.controllo("/app/wine/…", "vino non assegnato", "lo studio collegato non lo apre", "studio"):
         assert lavoro.goto(f"/app/wine/{vino_completo}").status == 403
 
-    with nav.controllo("/app/new-label", "Affida a uno studio collegato + Crea etichetta", "etichetta creata e assegnata allo studio scelto"):
+    with nav.controllo("/app/new-label", "Crea etichetta", "etichetta creata e assegnata allo studio scelto"):
         nav.entra(cantina["email"], cantina["parola"])
         page.wait_for_url(re.compile("/app/dashboard"))
         page.goto(f"/app/wine/{vino_completo}")
-        page.get_by_role("link", name="+ Etichetta").first.click()
+        page.locator("#altre-opzioni > summary").click()
+        page.get_by_role("link", name="+ Etichetta").click()
         page.locator("details.newWineStudioDetails > summary").click()
         page.locator("input[name=studio_work_mode][value=connected]").check()
         page.get_by_label("Studio collegato").select_option(label=studio["nome"])
@@ -265,7 +287,7 @@ def prova_assegnazione_e_lavoro_dello_studio(nav, db, cantina, collegati, nuovo_
         stato = lavoro.evaluate("u => fetch(u, {method: 'POST'}).then(r => r.status)", f"/app/wine/{vino_completo}/publish")
         assert stato == 403 and vino(db, vino_completo)["status"] == "bozza"
 
-    with nav.controllo("/app/wine/…/export", "Export QR", "lo studio scarica il QR giusto", "studio"):
+    with nav.controllo("/studio/winery/…", "Export QR", "lo studio scarica il QR giusto", "studio"):
         lavoro.goto(f"/studio/winery/{cantina['cantina_id']}")
         lavoro.get_by_role("link", name="Export QR").click()
         nome, dati = scarica(lavoro, lavoro.get_by_role("link", name="Scarica PDF per la tipografia"))
@@ -285,9 +307,10 @@ def prova_assegnazione_dalla_scheda_vino(nav, db, cantina, collegati, etichetta,
     nav.entra(cantina["email"], cantina["parola"])
     page.wait_for_url(re.compile("/app/dashboard"))
     page.goto(f"/app/wine/{vino_completo}")
-    with nav.controllo("/app/wine/…", "Gestione grafica: Salva", "studio assegnato al lotto"):
+    with nav.controllo("/app/wine/…", "Salva", "Gestione grafica: studio assegnato al lotto"):
+        page.locator("#altre-opzioni > summary").click()
         page.get_by_label("Gestione grafica").select_option(f"studio:{collegati['id']}")
-        page.locator("form.wineHubManagementPicker button").click()
+        page.get_by_role("button", name="Salva", exact=True).click()
         expect(page.get_by_text(f"Studio assegnato: {collegati['nome']}")).to_be_visible()
     with nav.controllo("/studio/winery/…", "Export QR", "il pulsante offerto allo studio funziona", "studio"):
         lavoro = nav.altro_accesso(collegati)
@@ -296,6 +319,7 @@ def prova_assegnazione_dalla_scheda_vino(nav, db, cantina, collegati, etichetta,
             lavoro.get_by_role("link", name="Export QR").click()
         nav.ammetti("403")
         assert attesa.value.status == 200, f"risposta {attesa.value.status} per il pulsante Export QR"
+        expect(lavoro.get_by_role("link", name="Scarica PDF per la tipografia")).to_be_visible()
 
 
 def prova_gestisce_la_cantina_non_assegna_lo_studio(nav, db, cantina, collegati, bozza):
@@ -303,7 +327,7 @@ def prova_gestisce_la_cantina_non_assegna_lo_studio(nav, db, cantina, collegati,
     nav.entra(cantina["email"], cantina["parola"])
     page.wait_for_url(re.compile("/app/dashboard"))
     page.goto(f"/app/new-label?wine_id={bozza}")
-    with nav.controllo("/app/new-label", "La cantina gestisce direttamente il lavoro", "etichetta creata senza assegnare lo studio"):
+    with nav.controllo("/app/new-label", "Crea etichetta", "con «La cantina gestisce direttamente il lavoro» lo studio non viene assegnato"):
         page.locator("details.newWineStudioDetails > summary").click()
         page.locator("input[name=studio_work_mode][value=self]").check()
         page.get_by_role("button", name="Crea etichetta", exact=True).click()
@@ -318,7 +342,7 @@ def prova_permesso_di_sola_vista(nav, db, cantina, collegati, etichetta, vino_co
     nav.entra(cantina["email"], cantina["parola"])
     page.wait_for_url(re.compile("/app/dashboard"))
     page.goto("/app/winery/settings")
-    with nav.controllo("/app/winery/settings", "Salva permessi (Solo vista)", "permessi ridotti anche sull'etichetta"):
+    with nav.controllo("/app/winery/settings", "Salva permessi", "Solo vista: permessi ridotti anche sull'etichetta"):
         page.get_by_label("Gestisci permessi").select_option("view")
         page.get_by_role("button", name="Salva permessi").click()
         expect(page.get_by_text("Permessi aggiornati e sincronizzati sulle etichette")).to_be_visible()
