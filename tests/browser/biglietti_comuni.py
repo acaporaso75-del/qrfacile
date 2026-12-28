@@ -6,7 +6,7 @@ import json
 import re
 import secrets
 
-from ambiente import BASE
+from ambiente import BASE, USCITA
 from PIL import Image, ImageDraw
 from playwright.sync_api import expect
 
@@ -63,6 +63,28 @@ def biglietti(db, account):
 def accedi(nav, account):
     nav.entra(account["email"], account["parola"])
     expect(nav.page).to_have_url(re.compile("/(app|studio)"))
+
+
+def doppio_invio(page, pulsante, percorso):
+    """Doppio clic con le risposte in ritardo: solo cosi' il secondo invio parte prima che la pagina cambi.
+
+    Il registro dell'app conferma che i due invii sono arrivati: senza questo controllo la prova non dice nulla.
+    """
+    def arrivati():
+        return (USCITA / "app.log").read_text(encoding="utf-8", errors="replace").count(f'"POST {percorso} ')
+
+    prima = arrivati()
+    rete = page.context.new_cdp_session(page)
+    rete.send("Network.enable")
+    condizioni = {"offline": False, "downloadThroughput": -1, "uploadThroughput": -1}
+    rete.send("Network.emulateNetworkConditions", {**condizioni, "latency": 1000})
+    pulsante.click(click_count=2, delay=150)
+    for _ in range(50):
+        if arrivati() - prima >= 2:
+            break
+        page.wait_for_timeout(100)
+    rete.send("Network.emulateNetworkConditions", {**condizioni, "latency": 0})
+    assert arrivati() - prima == 2, "i due invii del doppio clic non sono arrivati all'app"
 
 
 def siti_finti(page):

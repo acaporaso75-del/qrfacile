@@ -12,6 +12,7 @@ from biglietti_comuni import (
     ELENCO,
     accedi,
     crea_biglietto,
+    doppio_invio,
     immagine,
     siti_finti,
 )
@@ -68,7 +69,7 @@ def prova_attiva_la_prova_gratuita(nav, db, cantina):
         apri(page, "SmartCard Social")
         expect(page).to_have_url(f"{BASE}{ELENCO}#smartcard")
     with nav.controllo(ELENCO, "Attiva 90 giorni gratis", "una sola prova di 90 giorni e nessun ordine, anche con doppio clic"):
-        page.get_by_role("button", name="Attiva 90 giorni gratis", exact=True).dblclick()
+        doppio_invio(page, page.get_by_role("button", name="Attiva 90 giorni gratis", exact=True), f"{ELENCO}/social/trial/start")
         expect(page.get_by_text("Prova attiva fino al")).to_be_visible()
         riga = db.execute("SELECT expires_at - started_at AS durata FROM smartcard_trials WHERE owner_id=%s", (cantina["id"],)).fetchall()
         assert [r["durata"].days for r in riga] == [90]

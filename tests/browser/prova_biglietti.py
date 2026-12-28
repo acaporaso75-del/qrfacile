@@ -15,6 +15,7 @@ from biglietti_comuni import (
     biglietto,
     crea_biglietto,
     dati,
+    doppio_invio,
     immagine,
     stato_pubblico,
 )
@@ -283,9 +284,8 @@ def prova_doppio_clic_su_un_biglietto_nuovo(nav, db, cantina):
     page.goto(NUOVO)
     with nav.controllo(NUOVO, BOZZA, "il doppio clic crea un solo biglietto"):
         riempi(page, first_name="Ada", last_name="Prova")
-        page.get_by_role("button", name=BOZZA, exact=True).dblclick()
+        doppio_invio(page, page.get_by_role("button", name=BOZZA, exact=True), NUOVO)
         salvato(page)
-        page.wait_for_timeout(1000)
         assert len(biglietti(db, cantina)) == 1
 
 
@@ -296,8 +296,7 @@ def prova_doppio_clic_su_un_biglietto_salvato(nav, db, cantina):
     page.goto(f"{ELENCO}/{slug}")
     with nav.controllo(SCHEDA, PUBBLICA, "il doppio clic salva e lascia sulla scheda, senza errori"):
         riempi(page, first_name="Bea")
-        page.get_by_role("button", name=PUBBLICA, exact=True).dblclick()
-        page.wait_for_timeout(1000)
+        doppio_invio(page, page.get_by_role("button", name=PUBBLICA, exact=True), f"{ELENCO}/{slug}")
         expect(page.get_by_label("Nome", exact=True)).to_have_value("Bea")
         assert biglietto(db, slug)["published"]["first_name"] == "Bea"
 
