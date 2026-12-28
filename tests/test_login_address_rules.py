@@ -117,6 +117,12 @@ def login(app, address=HOME, password=PASSWORD, email=EMAIL, headers=None):
     return client.post("/login", data={"email": email, "password": password}, headers=headers)
 
 
+def limited(answer):
+    """Tentativo respinto dal limite: nessuna sessione e indicazione su come proseguire."""
+    return (answer.status_code == 200 and "set-cookie" not in answer.headers
+            and "Riprova tra 15 minuti" in answer.text)
+
+
 def fill(db, count, *, email=EMAIL, address=HOME, age=0):
     db.execute("INSERT INTO login_failures(identity_hash,client_ip,created_at) "
                "SELECT %s,%s,%s FROM generate_series(1,%s)",
@@ -132,18 +138,18 @@ def test_errors_from_one_address_do_not_close_the_account_elsewhere(db, site):
     for _ in range(10):
         assert "Credenziali non valide" in login(site, OFFICE, WRONG).text
     refused = login(site, OFFICE)
-    assert refused.status_code == 429 and sessions(db) == 0
-    assert "Riprova" in refused.text and "/forgot-password" in refused.text
+    assert limited(refused) and sessions(db) == 0
+    assert "/forgot-password" in refused.text
     assert login(site, HOME).status_code == 303 and sessions(db) == 1
     # I due indirizzi restano contati separatamente.
-    assert login(site, OFFICE, WRONG).status_code == 429
+    assert limited(login(site, OFFICE, WRONG))
 
 
 @pytest.mark.integration
 def test_clients_behind_the_same_proxy_have_separate_counters(db, site):
     for _ in range(10):
         login(site, PROXY, WRONG, headers={"x-forwarded-for": OFFICE})
-    assert login(site, PROXY, headers={"x-forwarded-for": OFFICE}).status_code == 429
+    assert limited(login(site, PROXY, headers={"x-forwarded-for": OFFICE}))
     assert login(site, PROXY, headers={"x-forwarded-for": HOME}).status_code == 303
     assert {r["client_ip"] for r in db.execute("SELECT client_ip FROM login_failures")} == {OFFICE}
 
@@ -154,17 +160,17 @@ def test_refusal_is_the_same_for_unknown_accounts(db, site):
     fill(db, 10)
     fill(db, 10, email=unknown)
     known, missing = login(site, password=WRONG), login(site, password=WRONG, email=unknown)
-    assert known.status_code == missing.status_code == 429 and known.text == missing.text
+    assert limited(known) and known.text == missing.text
 
 
 @pytest.mark.integration
 def test_limits_per_address_and_for_the_whole_account_still_hold(db, site):
     fill(db, 50, email="altri@example.invalid", address=OFFICE)
-    assert login(site, OFFICE).status_code == 429
+    assert limited(login(site, OFFICE))
     assert login(site, HOME).status_code == 303
     for number in range(20):
         fill(db, 5, address=f"198.51.100.{number + 20}")
-    assert login(site, HOME).status_code == 429
+    assert limited(login(site, HOME))
     db.execute("UPDATE login_failures SET created_at=created_at-901")
     assert login(site, HOME).status_code == 303
 
@@ -173,8 +179,9 @@ def test_limits_per_address_and_for_the_whole_account_still_hold(db, site):
 def test_parallel_attempts_cannot_exceed_the_limit(db, site):
     fill(db, 6)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        codes = sorted(pool.map(lambda _n: login(site, password=WRONG).status_code, range(8)))
-    assert codes == [200] * 4 + [429] * 4
+        refused = list(pool.map(lambda _n: limited(login(site, password=WRONG)), range(8)))
+    assert sorted(refused) == [False] * 4 + [True] * 4
+    assert db.execute("SELECT count(*) AS n FROM login_failures").fetchone()["n"] == 10
 
 
 @pytest.mark.integration
@@ -209,7 +216,7 @@ def test_password_recovery_reopens_the_account(db, site):
     token, renewed = secrets.token_urlsafe(32), secrets.token_urlsafe(16)
     db.execute("INSERT INTO password_reset_tokens(user_id,token_hash,created_at,expires_at) VALUES (1,%s,%s,%s)",
                (auth_routes._token_hash(token), auth_routes.now(), auth_routes.now() + 600))
-    assert login(site).status_code == 429
+    assert limited(login(site))
     client = TestClient(site, client=(HOME, 1), follow_redirects=False)
     done = client.post("/reset-password", data={"token": token, "password": renewed, "password_confirm": renewed})
     assert done.headers["location"] == "/login?reset=1"

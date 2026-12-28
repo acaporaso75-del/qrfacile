@@ -47,7 +47,8 @@ def client_address(request: Request) -> str | None:
     if peer and current is None:
         return peer[:80]
     # No peer address means a local socket, which only a proxy on this machine can use.
-    hops = ",".join(request.headers.getlist("x-forwarded-for")).split(",")
+    # items() keeps repeated headers, which together form one list.
+    hops = ",".join(v for name, v in request.headers.items() if name.lower() == "x-forwarded-for").split(",")
     while hops and (current is None or any(current in network for network in networks)):
         previous = _address(hops.pop())
         if previous is None:

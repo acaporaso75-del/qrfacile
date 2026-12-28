@@ -37,7 +37,10 @@ LOGIN_FAILURE_RETENTION_SECONDS = 24 * 60 * 60
 LOGIN_PAIR_MAX_FAILURES = 10  # same account from the same address
 LOGIN_IP_MAX_FAILURES = 50
 LOGIN_IDENTITY_MAX_FAILURES = 100  # same account from any address
-LOGIN_LIMITED_MSG = "Troppi tentativi di accesso. Riprova tra 15 minuti, oppure usa «Password dimenticata?»."  # pragma: allowlist secret
+LOGIN_LIMITED_MSG = (
+    "Credenziali non valide o troppi tentativi. "
+    "Riprova tra 15 minuti oppure usa «Password dimenticata?»."
+)
 INVALID_LOGIN_HASH = "$pbkdf2-sha256$29000$lBLi/D.HsBYCIERIKaVUqg$Zy8JIhNq.YFMAYcld2I4LY0UhNxNTY2/KPs6E7XkZxs"  # pragma: allowlist secret
 
 
@@ -983,9 +986,7 @@ def login_post(
         conn.commit()
 
     if limited:
-        response = login_get(request, err=LOGIN_LIMITED_MSG, next=next)
-        response.status_code = 429
-        return response
+        return login_get(request, err=LOGIN_LIMITED_MSG, next=next)
 
     # Verify a real hash even for unknown identities so the response
     # does not expose account existence through a cheap timing path.
