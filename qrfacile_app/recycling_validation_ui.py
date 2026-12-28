@@ -12,12 +12,14 @@ from qrfacile_app.db import pg
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.recycling_catalog import is_recycling_item_filled, validate_recycling_items
 from qrfacile_app.services.recycling_persistence import RecyclingPersistenceError, persist_recycling_component
-from qrfacile_app.services.nutrition_validation import validate_nutrition_form
+from qrfacile_app.services.nutrition_validation import errors_sentence, validate_nutrition_form
+from qrfacile_app.wine_compliance_ui import COMPONENTS as LABELLED_COMPONENTS
 from qrfacile_app.wine_compliance_ui import _upsert_meta, _upsert_nutrition, _wine
 
 router = APIRouter(tags=["recycling-validation"])
 
 COMPONENTS = ("bottle", "closure", "capsule", "label", "box", "other")
+COMPONENT_LABELS = dict(LABELLED_COMPONENTS)
 BASE_FIELDS = (
     "energy_kj",
     "energy_kcal",
@@ -33,12 +35,17 @@ BASE_FIELDS = (
 )
 
 
-def _redirect_error(wine_id: int, message: str) -> RedirectResponse:
+def _redirect_error(wine_id: int, message: str, anchor: str = "riciclabilita") -> RedirectResponse:
+    """Back to the form, with the section (or the field) to correct open."""
     return RedirectResponse(
-        # Every error raised here concerns packaging: reopen that section.
-        f"/app/wine/{int(wine_id)}/compliance?msg={quote(message)}#riciclabilita",
+        f"/app/wine/{int(wine_id)}/compliance?err={quote(message)}#{anchor}",
         status_code=303,
     )
+
+
+def _names(components) -> str:
+    wanted = set(components)
+    return ", ".join(label for key, label in LABELLED_COMPONENTS if key in wanted)
 
 
 def _text(form, name: str, default: str = "") -> str:
@@ -80,45 +87,50 @@ async def validated_compliance_save(request: Request, wine_id: int):
 
     validation = validate_recycling_items(recycle)
     if validation["missing_codes"]:
-        components = ", ".join(validation["missing_codes"])
         return _redirect_error(
             wine_id,
-            f"Codice ambientale mancante per: {components}",
+            f"Dati non salvati. Manca il codice di riciclo per: {_names(validation['missing_codes'])}.",
         )
 
     if validation["mismatches"]:
-        components = sorted({item.get("component", "") for item in validation["mismatches"]})
-        labels = ", ".join(component for component in components if component)
+        wrong = _names(item.get("component", "") for item in validation["mismatches"])
         return _redirect_error(
             wine_id,
-            f"Materiale e codice riciclabilità non coerenti per: {labels}",
+            f"Dati non salvati. Materiale e codice di riciclo non vanno d’accordo per: {wrong}.",
         )
 
-    nutrition = validate_nutrition_form({field: _text(form, field) for field in (
+    raw_nutrition = {field: _text(form, field) for field in (
         "energy_kj", "energy_kcal", "fat", "saturates", "carbs", "sugars", "protein", "salt",
-    )})
-    if nutrition.errors:
-        first = nutrition.errors[0]
-        return RedirectResponse(
-            f"/app/wine/{int(wine_id)}/compliance?msg={quote('Errore bloccante: ' + first.message)}#nutrizione",
-            status_code=303,
-        )
+    )}
+    nutrition = validate_nutrition_form(raw_nutrition)
+    nutrition_stored = False
 
     try:
         with pg() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                _upsert_nutrition(
-                    cur, int(wine_id), nutrition.values["energy_kj"], nutrition.values["energy_kcal"],
-                    *(nutrition.values[field] for field in ("fat", "saturates", "carbs", "sugars", "protein", "salt")),
-                )
-                _upsert_meta(
-                    cur,
-                    int(wine_id),
-                    _text(form, "extra_ingredients").strip(),
-                    _text(form, "story_text").strip(),
-                    _text(form, "public_theme", "minimal").strip() or "minimal",
-                )
+                if nutrition.errors:
+                    # The declaration is stored whole or not at all: a blank must never
+                    # become a zero. The other sections are saved, and the publication
+                    # gate keeps asking for the values that are missing.
+                    cur.execute("SELECT 1 FROM wine_nutrition WHERE wine_id=%s LIMIT 1", (int(wine_id),))
+                    nutrition_stored = cur.fetchone() is not None
+                else:
+                    _upsert_nutrition(
+                        cur, int(wine_id), nutrition.values["energy_kj"], nutrition.values["energy_kcal"],
+                        *(nutrition.values[field] for field in ("fat", "saturates", "carbs", "sugars", "protein", "salt")),
+                    )
+                # A field that was not sent is not a field emptied by the user.
+                if any(field in form for field in ("extra_ingredients", "story_text", "public_theme")):
+                    _upsert_meta(
+                        cur,
+                        int(wine_id),
+                        _text(form, "extra_ingredients").strip(),
+                        _text(form, "story_text").strip(),
+                        _text(form, "public_theme", "minimal").strip() or "minimal",
+                    )
                 for component in COMPONENTS:
+                    if not any(f"rec_{component}_{part}" in form for part in ("product", "code", "extra", "note")):
+                        continue
                     persist_recycling_component(cur, int(wine_id), component, {
                         "product": _text(form, f"rec_{component}_product"),
                         "code": _text(form, f"rec_{component}_code"),
@@ -127,15 +139,27 @@ async def validated_compliance_save(request: Request, wine_id: int):
                     })
             conn.commit()
     except RecyclingPersistenceError as exc:
-        return _redirect_error(wine_id, str(exc))
+        name = COMPONENT_LABELS.get(exc.component, exc.component)
+        return _redirect_error(wine_id, f"Dati non salvati. Problema con l’imballaggio: {name}. Riprova.")
 
-    custom = validation["custom_codes"]
-    continue_to = _text(form, "continue_to")
-    target = f"/app/wine/{int(wine_id)}/review" if continue_to == "review" else f"/app/wine/{int(wine_id)}/compliance"
-    if custom:
-        codes = ", ".join(item["code"] for item in custom)
-        return RedirectResponse(f"{target}?msg={quote(f'Codice personalizzato salvato: {codes}; verificare con il fornitore')}", status_code=303)
+    not_started = not nutrition_stored and not any(value.strip() for value in raw_nutrition.values())
+    if nutrition.errors and not not_started:
+        kept = " Restano validi quelli salvati prima." if nutrition_stored else ""
+        first_field = nutrition.errors[0].field.split(",")[0].replace("_", "-")
+        return _redirect_error(
+            wine_id,
+            f"I valori nutrizionali non sono stati salvati.{kept} {errors_sentence(nutrition.errors)}"
+            " Le altre sezioni sono salvate.",
+            f"nutrition-{first_field}",
+        )
+
     message = "Dati salvati correttamente"
+    if not_started:
+        message += ". Mancano ancora i valori nutrizionali: servono per pubblicare"
+    if validation["custom_codes"]:
+        codes = ", ".join(item["code"] for item in validation["custom_codes"])
+        message += f". Codice personalizzato salvato: {codes}; verificare con il fornitore"
     if nutrition.warnings:
         message += ". Avviso: " + nutrition.warnings[0].message
-    return RedirectResponse(f"{target}?msg={quote(message)}", status_code=303)
+    target = "review" if _text(form, "continue_to") == "review" else "compliance"
+    return RedirectResponse(f"/app/wine/{int(wine_id)}/{target}?msg={quote(message)}", status_code=303)

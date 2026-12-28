@@ -14,7 +14,7 @@ def test_all_seven_steps_and_expected_ctas_are_visible():
     hub = (ROOT / "qrfacile_app" / "wine_hub_ui.py").read_text(encoding="utf-8")
     for label in ("Dati vino", "Immagini", "Ingredienti e allergeni", "Valori nutrizionali", "Riciclabilità", "Controllo finale", "Preview e pubblicazione"):
         assert label in flow
-    for cta in ("Salva e continua", "Salva", "Indietro", "Apri preview"):
+    for cta in ("Salva e vai al controllo", "Salva", "Indietro", "Apri anteprima"):
         assert cta in compliance
     for cta in ("Etichetta pronta per la pubblicazione", "Continua compilazione", "Apri pagina pubblica", "Scarica QR"):
         assert cta in hub
