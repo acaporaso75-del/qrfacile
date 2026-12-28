@@ -144,6 +144,37 @@ def test_revocation_matches_winery_settings(db):
     assert results == [([], []), ([], [])]
 
 
+def close_from(place, db, invite):
+    if place == "invitations":
+        return revoke(invite)
+    link = db.execute("SELECT id FROM studio_clients WHERE studio_user_id=2").fetchone()["id"]
+    return revoke_studio_connection(actor=OWNER, studio_client_id=link)
+
+
+@pytest.mark.parametrize("place", ["invitations", "settings"])
+def test_both_revocations_leave_the_same_final_state(db, place):
+    migrate(db)
+    other = {"id": 3, "role": "studio", "email": "altro@example.invalid"}
+    invite, label, stranger = accepted(), accepted("label", label_id=10), accepted(user=other)
+    close_from(place, db, invite)
+    assert [r["studio_user_id"] for r in links(db)] == [3] and active_labels(db) == []
+    grants = db.execute("""SELECT invitation_id,active,revoked_by_user_id,revoked_at IS NOT NULL AS closed
+                           FROM invitation_grants ORDER BY 1""").fetchall()
+    assert [tuple(r.values()) for r in grants] == [
+        (invite, False, 1, True), (label, False, 1, True), (stranger, True, None, False)]
+
+
+@pytest.mark.parametrize("place", ["invitations", "settings"])
+def test_both_revocations_close_historic_invites_for_good(db, place):
+    old = historic(db)
+    close_from(place, db, old)
+    accepted()
+    with pytest.raises(HTTPException) as error:
+        revoke(old)
+    assert error.value.status_code == 409
+    assert len(links(db)) == 1
+
+
 def historic(db, *, inviter=1, used_by=2, label=None, link_age=0):
     db.execute("""INSERT INTO studio_invites(token,inviter_user_id,studio_email,winery_id,can_view,can_edit,can_create,
         created_at,expires_at,used_at,used_by_user_id,source_label_id)
