@@ -109,8 +109,8 @@ GET	/app/label/{label_id}/image	label	ASCD
 POST	/app/label/{label_id}/image	media	ACD
 POST	/app/label/{label_id}/management/set	manage	AD
 POST	/app/label/{label_id}/rollback/{history_id}	rollback	ACD
-GET	/app/labels/export-zip	search	ASCD
-GET	/app/labels/printpack.pdf	search	ASCD
+GET	/app/labels/export-zip	search	ACD
+GET	/app/labels/printpack.pdf	search	ACD
 GET	/app/labels/search	search	ASCD
 GET	/app/link	role	ABSCDU
 POST	/app/link/accept	role	ABSCDU
