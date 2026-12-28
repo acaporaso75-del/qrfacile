@@ -5,6 +5,8 @@ from datetime import date
 
 from fastapi import Request
 
+from qrfacile_app.client_address import client_address as client_ip
+
 
 REQUIRED_LEGAL_DOCUMENTS = {
     "terms": "2026-12-09",
@@ -30,14 +32,6 @@ LINK_TERMS_SUMMARY = (
 
 def registration_version_label(document_key: str) -> str:
     return date.fromisoformat(REQUIRED_LEGAL_DOCUMENTS[document_key]).strftime("%d/%m/%Y")
-
-
-def client_ip(request: Request) -> str | None:
-    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    if forwarded:
-        return forwarded
-    client = getattr(request, "client", None)
-    return client.host if client else None
 
 
 def record_registration_acceptances(cur, *, user_id: int, request: Request) -> None:
