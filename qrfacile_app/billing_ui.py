@@ -184,17 +184,17 @@ def _subscription_box(sub: dict) -> str:
         alert = "Scadenza imminente."
     elif days_left <= 30:
         cls = "warn"
-        alert = "Il piano legacy scade entro 30 giorni."
+        alert = "Il vecchio piano scade entro 30 giorni."
     elif days_left <= 60:
         cls = "soft"
-        alert = "Il piano legacy scade entro 60 giorni."
+        alert = "Il vecchio piano scade entro 60 giorni."
 
     alert_html = f"<div class='billingSubscriptionAlert'>{esc(alert)}</div>" if alert else ""
 
     return f"""
     <div class="billingSubscriptionBox {cls}">
       <div>
-        <span>Piano legacy attivo</span>
+        <span>Vecchio piano attivo</span>
         <b>{esc(plan)}</b>
         <small>Valido fino al {esc(expires_txt)}</small>
       </div>
@@ -254,16 +254,38 @@ def _delta_html(delta: int) -> str:
 
 def _reason_label(reason: str) -> str:
     r = (reason or "").strip().lower()
+    for prefix, label in (("admin_manual_load", "Crediti aggiunti dall'assistenza"),
+                          ("admin_manual_adjust", "Crediti corretti dall'assistenza")):
+        if r.startswith(prefix):
+            note = (reason or "").strip()[len(prefix):].lstrip(":").strip()
+            return f"{label}: {note}" if note else label
     labels = {
         "seed": "Crediti iniziali",
         "purchase": "Acquisto crediti",
         "annual_purchase": "Acquisto unità annuali (vedi scadenza)",
-        "admin_adjust": "Caricamento admin",
+        "admin_adjust": "Modifica dell'assistenza",
         "new_wine": "Creazione lotto vino",
         "wine_lot_create": "Creazione QR vino",
-        "new_external": "Creazione QR link",
+        "new_external": "Creazione QR Link",
+        "simple_qr_extra": "Creazione QR Link",
     }
-    return labels.get(r, reason or "-")
+    return labels.get(r, "Altro movimento")
+
+
+def _credit_label(credit_type: str) -> str:
+    value = (credit_type or "").strip().lower()
+    return {"wine": "QR vino", "generic": "QR Link"}.get(value, "-")
+
+
+def _reference_label(table: str, number) -> str:
+    name = {"qr_wines": "Lotto", "qr_items": "QR", "orders": "Ordine"}.get((table or "").strip().lower())
+    return f"{name} n. {number}" if name and number else "-"
+
+
+def _order_status(status: str) -> str:
+    # Uno stato imprevisto non va mostrato com'è, ma nemmeno spacciato per pagato o annullato.
+    labels = {"pending": "In attesa", "paid": "Pagato", "cancelled": "Annullato"}
+    return labels.get((status or "").strip().lower(), "In verifica")
 
 
 def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: str = "") -> str:
@@ -282,11 +304,11 @@ def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: st
     generic = int(pack.get("generic_credits") or 0)
 
     if wine >= 999999:
-        credits_line = "QR vino illimitati / gestione admin"
+        credits_line = "QR vino illimitati"
     elif wine:
-        credits_line = f"{wine} crediti wine"
+        credits_line = f"{wine} QR vino"
     elif generic:
-        credits_line = f"{generic} crediti generic"
+        credits_line = f"{generic} QR Link"
     else:
         credits_line = "Pacchetto operativo"
 
@@ -373,19 +395,17 @@ def billing(request: Request, msg: str = "", err: str = ""):
 
     ledger_rows = ""
     for r in ledger:
-        credit_type = esc(r.get("credit_type") or "")
+        credit_type = esc(_credit_label(r.get("credit_type") or ""))
         delta = _delta_html(int(r.get("delta") or 0))
         reason = esc(_reason_label(r.get("reason") or ""))
-        ref = ""
-        if r.get("ref_table") or r.get("ref_id"):
-            ref = f"{esc(r.get('ref_table') or '')} #{esc(str(r.get('ref_id') or ''))}"
+        ref = esc(_reference_label(r.get("ref_table"), r.get("ref_id")))
         created = esc(_fmt_ts(int(r.get("created_at") or 0)))
         ledger_rows += f"""
         <tr>
           <td><span class="billingType">{credit_type}</span></td>
           <td>{delta}</td>
           <td>{reason}</td>
-          <td>{esc(ref or "-")}</td>
+          <td>{ref}</td>
           <td>{created}</td>
         </tr>
         """
@@ -405,7 +425,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
         data = o.get("commercial_snapshot") or {}
         pack_label = data.get("name") or pack_key
         amount = esc(_fmt_money(o.get("amount_cents"), o.get("currency") or "EUR"))
-        status = esc(o.get("status") or "-")
+        status = esc(_order_status(o.get("status")))
         created = esc(_fmt_ts(int(o.get("created_at") or 0)))
         order_cards += f"""
         <div class="billingOrderRow">
@@ -430,22 +450,22 @@ def billing(request: Request, msg: str = "", err: str = ""):
       <div class="billingHero">
         <div>
           <div class="billingEyebrow">Crediti QR</div>
-          <h1 class="h1" style="margin:0">Billing</h1>
+          <h1 class="h1" style="margin:0">Crediti e acquisti</h1>
           <div class="p">
-            Nuovi crediti Wine senza scadenza. Prezzi Wine IVA inclusa. Nessun abbonamento obbligatorio
+            Nuovi crediti QR vino senza scadenza. Prezzi dei QR vino IVA inclusa. Nessun abbonamento obbligatorio
             e nessun rinnovo automatico. I QR già creati restano online per la durata scelta.
           </div>
         </div>
         <div class="billingHeroCards">
           <div class="billingHeroCard billingWine">
-            <span>Crediti wine</span>
+            <span>QR vino</span>
             <b>{int(balances.get("wine", 0))}</b>
             <small>10 anni = 1 credito · 25 anni = 2 crediti</small>
           </div>
           <div class="billingHeroCard billingGeneric">
-            <span>Crediti generic</span>
+            <span>QR Link</span>
             <b>{int(balances.get("generic", 0))}</b>
-            <small>QR link esterni/generici</small>
+            <small>QR verso siti, PDF e altri contenuti</small>
           </div>
         </div>
       </div>
@@ -471,9 +491,9 @@ def billing(request: Request, msg: str = "", err: str = ""):
           <div>
             <div class="h2">Come funzionano i crediti</div>
             <div class="billingRules">
-              <div><b>Wine credits</b><span>Servono per creare QR vino/lotti: 1 credito = QR da 10 anni, 2 crediti = QR da 25 anni.</span></div>
+              <div><b>Crediti QR vino</b><span>Servono per creare i QR dei lotti: 1 credito = QR da 10 anni, 2 crediti = QR da 25 anni.</span></div>
               <div><b>Tutte le bottiglie della referenza</b><span>Puoi ristampare lo stesso QR sullo stesso vino, annata e lotto. Per una referenza differente devi creare un nuovo QR.</span></div>
-              <div><b>Generic credits</b><span>Servono per QR link esterni o contenuti non vino.</span></div>
+              <div><b>Crediti QR Link</b><span>Servono per i QR verso siti o altri contenuti non legati al vino.</span></div>
               <div><b>Pubblicazione</b><span>La pubblicazione può essere bloccata se mancano dati obbligatori.</span></div>
               <div><b>Pagamento</b><span>Il pagamento online carica automaticamente i crediti acquistati. I servizi assistiti non caricano crediti.</span></div>
             </div>
@@ -500,7 +520,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
             <thead>
               <tr>
                 <th>Tipo</th>
-                <th>Delta</th>
+                <th>Variazione</th>
                 <th>Motivo</th>
                 <th>Riferimento</th>
                 <th>Data</th>
@@ -583,7 +603,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
     """
 
     return HTMLResponse(page(
-        title="QRFACILE · Billing",
+        title="QRFACILE · Crediti e acquisti",
         subtitle="Crediti QR",
         body_html=body,
         actions_html=actions,

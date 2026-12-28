@@ -942,7 +942,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
           <div class="wineHubActionButtons">
             {public_action}
             {'' if is_published or not can_export else f'<a class="btn" href="/app/wine/{int(wine_id)}/export">Scarica QR</a>'}
-            {f'<a class="btn" href="/app/wine/{int(wine_id)}/stampa">Stampa GS1</a>' if getattr(getattr(request.scope.get("app"), "state", None), "gs1_print", False) else ""}
+            {f'<a class="btn" href="/app/wine/{int(wine_id)}/stampa">Stampa GS1</a>' if can_export and getattr(getattr(request.scope.get("app"), "state", None), "gs1_print", False) else ""}
             {new_label_action}
             {unpublish_action}
           </div>

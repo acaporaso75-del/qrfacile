@@ -31,6 +31,7 @@ from qrfacile_app.business_card import (
     vcard,
 )
 from qrfacile_app.csrf_core import require_csrf
+from qrfacile_app.media import in_image_thread
 
 router = APIRouter()
 PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"}
@@ -425,7 +426,8 @@ async def save(request: Request, slug: str):
             for key in MEDIA:
                 upload = values.get(key)
                 if isinstance(upload, UploadFile) and upload.filename:
-                    d[key] = image_data(await upload.read(MAX_IMAGE + 1))
+                    raw = await upload.read(MAX_IMAGE + 1)
+                    d[key] = await in_image_thread(image_data, raw)
                 elif previous.get(key) and values.get("remove_" + key) != "1":
                     d[key] = previous[key]
         except ValueError as exc:

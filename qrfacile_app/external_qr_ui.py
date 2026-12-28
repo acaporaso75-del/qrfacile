@@ -1,6 +1,6 @@
 from html import escape
 from qrfacile_app.external_target import external_destination
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -15,6 +15,9 @@ from qrfacile_app.util import new_slug
 from qrfacile_app.modules.switches import is_enabled
 
 router = APIRouter()
+
+NO_LINK_CREDIT = "Hai usato i 3 QR Link gratuiti e non hai crediti QR Link. Acquista un pacchetto per crearne altri."
+ADDRESS_REFUSED = "Non è stato possibile usare questo indirizzo: non ha superato il controllo di sicurezza o hai fatto troppi tentativi. Controllalo e riprova più tardi."
 
 
 def now() -> int:
@@ -65,16 +68,16 @@ def new_external_get(request: Request, msg: str = "", err: str = ""):
     """
 
     body = f"""
-    <div class="h1" style="margin-top:14px">QR Link</div>
-    <div class="p">Hai <b>3</b> QR link gratuiti. Dal 4° si scala <b>1 credito generic</b>.</div>
+    <h1 class="h1" style="margin-top:14px">QR Link</h1>
+    <div class="p">Hai <b>3</b> QR link gratuiti. Dal 4° si usa <b>1 credito QR Link</b>.</div>
 
     <div class="card" style="margin-top:14px;max-width:980px">
       <div class="h2">Crea un QR per un link</div>
       <div class="p" style="margin-top:8px">QR link creati finora: <b>{n_ext}</b></div>
 
       <form method="post" action="/app/new-external/create" style="margin-top:14px">
-        <label>URL destinazione</label>
-        <input aria-label="URL destinazione" class="input" name="target_url" placeholder="https://..." required>
+        <label>Indirizzo a cui porta il QR</label>
+        <input aria-label="Indirizzo a cui porta il QR" class="input" name="target_url" placeholder="https://..." required>
 
         <div class="row" style="margin-top:14px">
           <button class="btn btn-primary" type="submit">Crea QR Link</button>
@@ -83,7 +86,7 @@ def new_external_get(request: Request, msg: str = "", err: str = ""):
       </form>
 
       <div class="note" style="margin-top:14px">
-        Usa URL completi <span class="mono">https://</span>. Il QR punta a un URL pubblico stabile.
+        Scrivi l'indirizzo completo, con <span class="mono">https://</span>. Potrai cambiarlo senza ristampare il QR.
       </div>
     </div>
     """
@@ -112,7 +115,7 @@ def new_external_create(request: Request, target_url: str = Form(...)):
 
     target_url = external_destination(target_url.strip())
     if target_url is None:
-        return RedirectResponse("/app/new-external?err=URL%20non%20valida", status_code=303)
+        return RedirectResponse("/app/new-external?err=" + quote("Indirizzo non valido. Scrivilo completo, per esempio https://www.esempio.it"), status_code=303)
 
     ts = now()
 
@@ -120,7 +123,7 @@ def new_external_create(request: Request, target_url: str = Form(...)):
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             if not shield.rate(cur,u,None,"CREATE") or not shield.check(cur,uid,None,uid,target_url,"CREATE"):
-                return RedirectResponse("/app/new-external?err=Verifica%20Shield",303)
+                return RedirectResponse("/app/new-external?err=" + quote(ADDRESS_REFUSED),303)
             cur.execute(
                 "SELECT COUNT(*) AS c FROM qr_items WHERE owner_user_id=%s AND qr_type='external'",
                 (uid,),
@@ -139,7 +142,7 @@ def new_external_create(request: Request, target_url: str = Form(...)):
                 bal = int((cur.fetchone() or {}).get("balance") or 0)
                 if bal < 1:
                     conn.rollback()
-                    return RedirectResponse("/app/billing?error=crediti_insufficienti", status_code=303)
+                    return RedirectResponse("/app/billing?err=" + quote(NO_LINK_CREDIT), status_code=303)
 
             slug = new_slug()
             public_path = f"/d/{slug}"
@@ -160,7 +163,7 @@ def new_external_create(request: Request, target_url: str = Form(...)):
             qr_id = int(cur.fetchone()["id"])
             if not shield.check(cur,uid,qr_id,uid,target_url,"PUBLISH"):
                 conn.rollback()
-                return RedirectResponse("/app/new-external?err=Verifica%20Shield",303)
+                return RedirectResponse("/app/new-external?err=" + quote(ADDRESS_REFUSED),303)
 
             if external_count >= 3:
                 cur.execute(
@@ -306,7 +309,7 @@ def external_update_target(request: Request, qr_id: int, target_url: str = Form(
                 cur.execute("SELECT id FROM qr_items WHERE id=%s FOR UPDATE",(qr_id,))
             record = _owned_external(cur, qr_id, u)
             if not shield.gate(cur,record,u,"link",{"url":target_url},"EDIT"):
-                return RedirectResponse(f"/app/external/{int(qr_id)}?err=Verifica%20Shield",303)
+                return RedirectResponse(f"/app/external/{int(qr_id)}?err=" + quote(ADDRESS_REFUSED),303)
             cur.execute(
                 # Merge: PDF / mini-page content of module rows must survive.
                 """

@@ -6,6 +6,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
+from starlette.concurrency import run_in_threadpool
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
@@ -115,7 +116,7 @@ async def billing_profile_post(request: Request):
         return RedirectResponse(f"{back}err={quote(str(exc.detail))}", status_code=303)
     profile["vies_valid"] = None
     if profile["country"] != "IT" and profile["country"] in EU_VAT_RATES and profile.get("vat_number"):
-        profile["vies_valid"] = vies_check(profile["country"], profile["vat_number"])
+        profile["vies_valid"] = await run_in_threadpool(vies_check, profile["country"], profile["vat_number"])
     with pg() as conn:
         with conn.cursor() as cur:
             save_billing_profile(cur, int(user["id"]), profile)

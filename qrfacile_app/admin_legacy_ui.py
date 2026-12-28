@@ -71,7 +71,7 @@ def admin_legacy_pages(request: Request, q: str = ""):
           </div>
 
           <div class="legacyActions">
-            <a class="btn btn-primary" href="/{esc(slug)}/" target="_blank">Apri nuovo</a>
+            {f'<a class="btn btn-primary" href="/{esc(slug)}/" target="_blank">Apri nuovo</a>' if active else ''}
             {f'<a class="btn" href="{esc(source_url)}" target="_blank">Apri vecchio</a>' if source_url else ''}
           </div>
         </div>
@@ -105,7 +105,7 @@ def admin_legacy_pages(request: Request, q: str = ""):
 
         <div class="legacyHeroBox">
           <span>Legacy attive</span>
-          <b>{len(rows)}</b>
+          <b>{sum(bool(r.get("active")) for r in rows)}</b>
         </div>
       </div>
 

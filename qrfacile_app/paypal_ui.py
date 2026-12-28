@@ -1,6 +1,8 @@
 # /opt/qrfacile/qrfacile_app/paypal_ui.py
 
+import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 import hashlib
 import hmac
@@ -112,7 +114,52 @@ def _paypal_post(url: str, **kwargs):
     raise RuntimeError("unreachable")  # pragma: no cover
 
 
+_monotonic = time.monotonic
+_TOKEN_MARGIN_SECONDS = 120  # longer than one call with its connection retries
+_token_cache: tuple[tuple[str, str], str, float] | None = None
+
+
+def _remember_token(token: str, expires_in: object) -> None:
+    """Keep the token only when PayPal declared a usable expiry."""
+    global _token_cache
+    if isinstance(expires_in, bool) or not isinstance(expires_in, (int, float)):
+        return
+    if expires_in > _TOKEN_MARGIN_SECONDS:
+        _token_cache = (
+            (PAYPAL_BASE, PAYPAL_CLIENT_ID), token, _monotonic() + expires_in - _TOKEN_MARGIN_SECONDS,
+        )
+
+
+class _TokenNotRenewed(RuntimeError):
+    """PayPal refused the request (401) and no new token could be obtained."""
+
+
+def _with_token(send, token: str | None = None):
+    """Send a PayPal request; renew the token once if PayPal no longer accepts it.
+
+    A 401 means that the request was not processed, so sending the same request
+    again (same PayPal-Request-Id) is safe.
+    """
+    global _token_cache
+    token = token or _paypal_token()
+    response = send(token)
+    if response.status_code != 401:
+        return response
+    cached = _token_cache
+    if cached and cached[1] == token:
+        _token_cache = None
+    try:
+        token = _paypal_token()
+    except (HTTPException, RuntimeError) as exc:
+        raise _TokenNotRenewed("Autenticazione PayPal non rinnovata") from exc
+    return send(token)
+
+
 def _paypal_token() -> str:
+    cached = _token_cache
+    if cached and cached[0] == (PAYPAL_BASE, PAYPAL_CLIENT_ID) and _monotonic() < cached[2]:
+        return cached[1]
+
     if not PAYPAL_CLIENT_ID or not PAYPAL_SECRET:
         raise HTTPException(
             500,
@@ -147,6 +194,7 @@ def _paypal_token() -> str:
             "PayPal non ha restituito access_token",
         )
 
+    _remember_token(token, data.get("expires_in"))
     return token
 
 
@@ -184,7 +232,10 @@ def _checkout_error(order_id: int, exc: Exception) -> RedirectResponse:
 
 def _capture_error(order_id: int, exc: Exception) -> RedirectResponse:
     logger.warning("Conferma PayPal fallita per ordine %s: %s", order_id, type(exc).__name__)
-    message = "Conferma del pagamento in attesa. Riapri il ritorno PayPal per verificarne lo stato o contatta l'assistenza."
+    message = (
+        "Stiamo verificando il pagamento. Non pagare di nuovo: controlla questa pagina "
+        "tra qualche minuto o scrivi all'assistenza."
+    )
     return RedirectResponse(
         f"/app/billing?err={quote_plus(message)}",
         status_code=303,
@@ -403,11 +454,12 @@ def _verify_paypal_webhook(event: dict, headers) -> bool:
         return False
 
     token = _paypal_token()
-    try:
-        response = _paypal_post(
+
+    def send(access_token):
+        return _paypal_post(
             f"{PAYPAL_BASE}/v1/notifications/verify-webhook-signature",
             headers={
-                "Authorization": f"Bearer {token}",
+                "Authorization": f"Bearer {access_token}",
                 "Content-Type": "application/json",
             },
             json={
@@ -417,6 +469,9 @@ def _verify_paypal_webhook(event: dict, headers) -> bool:
             },
             timeout=30,
         )
+
+    try:
+        response = _with_token(send, token)
     except requests.RequestException as exc:
         raise HTTPException(503, "Verifica webhook PayPal non disponibile") from exc
     if response.status_code >= 400:
@@ -439,11 +494,30 @@ _PAYPAL_MANUAL_REVIEW_EVENTS = {
 }
 
 
+_WEBHOOK_MAX_BYTES = 262_144
+# Notifications wait for PayPal and the database here, never on the event loop
+# nor in the threads shared by the ordinary pages.
+_webhook_workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="paypal-webhook")
+
+
+async def _read_webhook_body(request: Request) -> bytes:
+    """Read the body, stopping as soon as it exceeds the limit."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdecimal() and int(declared[:20]) > _WEBHOOK_MAX_BYTES:
+        raise HTTPException(413, "Payload webhook non valido")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > _WEBHOOK_MAX_BYTES:
+            raise HTTPException(413, "Payload webhook non valido")
+        raw += chunk
+    if not raw:
+        raise HTTPException(413, "Payload webhook non valido")
+    return bytes(raw)
+
+
 @router.post("/paypal/webhook")
 async def paypal_webhook(request: Request):
-    raw = await request.body()
-    if not raw or len(raw) > 262_144:
-        raise HTTPException(413, "Payload webhook non valido")
+    raw = await _read_webhook_body(request)
     try:
         event = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -455,7 +529,13 @@ async def paypal_webhook(request: Request):
     event_type = str(event.get("event_type") or "").strip().upper()
     if not event_id or len(event_id) > 128 or not event_type or len(event_type) > 128:
         raise HTTPException(400, "Identità webhook non valida")
-    if not _verify_paypal_webhook(event, request.headers):
+    return await asyncio.get_running_loop().run_in_executor(
+        _webhook_workers, _process_webhook, raw, event, event_id, event_type, request.headers,
+    )
+
+
+def _process_webhook(raw: bytes, event: dict, event_id: str, event_type: str, headers) -> JSONResponse:
+    if not _verify_paypal_webhook(event, headers):
         raise HTTPException(400, "Firma webhook PayPal non valida")
 
     payload_sha256 = hashlib.sha256(raw).hexdigest()
@@ -793,7 +873,6 @@ def paypal_start(
             conn.commit()
 
     try:
-        token = _paypal_token()
         return_url = f"{base}/paypal/return?order_id={order_id}"
         cancel_url = f"{base}/paypal/cancel?order_id={order_id}&signature={_cancel_signature(request, order_id)}"
         amount = {"currency_code": "EUR", "value": f"{total_cents / 100:.2f}"}
@@ -802,7 +881,7 @@ def paypal_start(
                 "item_total": {"currency_code": "EUR", "value": f"{snapshot['net_cents'] / 100:.2f}"},
                 "tax_total": {"currency_code": "EUR", "value": f"{snapshot['vat_cents'] / 100:.2f}"},
             }
-        r = _paypal_post(
+        r = _with_token(lambda token: _paypal_post(
             f"{PAYPAL_BASE}/v2/checkout/orders",
             headers={
                 "Authorization": f"Bearer {token}",
@@ -826,7 +905,7 @@ def paypal_start(
                 },
             },
             timeout=30,
-        )
+        ))
         if r.status_code >= 400:
             raise RuntimeError("Creazione ordine PayPal non disponibile")
         pp = r.json()
@@ -893,7 +972,11 @@ def paypal_cancel(request: Request, order_id: int, signature: str):
                 AND status='pending' AND paid_at IS NULL AND paypal_capture_requested_at IS NULL
                 AND payment_environment=%s
             """, (order_id, int(user["id"]), PAYPAL_MODE))
-    return RedirectResponse("/app/billing", status_code=303)
+            cancelled = getattr(cur, "rowcount", 0) == 1
+    # No capture was ever requested for this order, so nothing was charged.
+    # Any other state (paid, being captured) gets no such promise.
+    message = "?msg=" + quote_plus("Pagamento annullato. Non ti è stato addebitato nulla.") if cancelled else ""
+    return RedirectResponse(f"/app/billing{message}", status_code=303)
 
 
 @router.get("/paypal/return")
@@ -986,12 +1069,15 @@ def paypal_return(
 
     try:
         endpoint = f"{PAYPAL_BASE}/v2/checkout/orders/{paypal_order_id}"
-        headers = {"Authorization": f"Bearer {token_api}"}
-        if reconcile:
-            r = requests.get(endpoint, headers=headers, timeout=30)
-        else:
+
+        def send(access_token):
+            headers = {"Authorization": f"Bearer {access_token}"}
+            if reconcile:
+                return requests.get(endpoint, headers=headers, timeout=30)
             headers.update({"Content-Type": "application/json", "PayPal-Request-Id": f"qrfacile-capture-{int(order['id'])}"})
-            r = _paypal_post(endpoint + "/capture", headers=headers, timeout=30)
+            return _paypal_post(endpoint + "/capture", headers=headers, timeout=30)
+
+        r = _with_token(send, token_api)
         if r.status_code >= 400:
             raise RuntimeError("Capture PayPal non disponibile")
         capture_data = r.json()
@@ -1002,9 +1088,13 @@ def paypal_return(
             raise RuntimeError("Pagamento PayPal non completato")
         capture_id = validate_capture(capture_data, order)
     except (HTTPException, RuntimeError, requests.RequestException, ValueError) as exc:
-        # No capture was dispatched on a definite connection failure. A later
-        # return may reserve it again; ambiguous failures remain reserved.
-        if not reconcile and isinstance(exc, requests.RequestException) and _request_not_sent(exc):
+        # No capture was dispatched on a definite connection failure, nor executed
+        # on a 401 whose token could not be renewed. A later return may reserve it
+        # again; ambiguous failures remain reserved.
+        if not reconcile and (
+            isinstance(exc, _TokenNotRenewed)
+            or isinstance(exc, requests.RequestException) and _request_not_sent(exc)
+        ):
             with pg() as conn:
                 with conn.cursor() as cur:
                     cur.execute("""UPDATE orders SET paypal_capture_requested_at=NULL
