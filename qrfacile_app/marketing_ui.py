@@ -475,7 +475,7 @@ def stats(request: Request, slug: str, download: bool = False):
                 "Content-Disposition": 'attachment; filename="aperture.csv"',
             },
         )
-    top = max(1, *counts.values())
+    top = max([1, *counts.values()])
     bars = "".join(
         f'<span title="{day} · {n}" style="height:{100 * n / top:.1f}%"></span>'
         for day, n in series

@@ -139,6 +139,11 @@ def prova_collegamenti_fra_le_pagine_e_statistiche(nav, db, cantina):
     page = nav.page
     entra(nav, cantina)
     slug = campagna_pubblicata(nav, db, cantina, DATI)["slug"]
+    with nav.controllo("/app/marketing/…", "Statistiche", "campagna mai aperta: si vede zero, senza errori"):
+        page.get_by_role("link", name="Statistiche", exact=True).click()
+        expect(page.get_by_text("0 aperture negli ultimi 30 giorni · 0 oggi")).to_be_visible()
+        page.get_by_role("link", name="← Campagna", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/app/marketing/{slug}")
     db.execute("INSERT INTO marketing_days (campaign, day, openings) VALUES (%s, (now() AT TIME ZONE 'Europe/Rome')::date, 7)", (slug,))
     with nav.controllo("/app/marketing/…", "← Tutte le campagne", "elenco con stato e aperture"):
         page.get_by_role("link", name="← Tutte le campagne", exact=True).click()
