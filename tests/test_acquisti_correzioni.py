@@ -92,25 +92,29 @@ def _return_with(monkeypatch, response, pack="link"):
 
 
 DECLINED = {"name": "UNPROCESSABLE_ENTITY", "details": [{"issue": "INSTRUMENT_DECLINED"}]}
+NOT_APPROVED = {"name": "UNPROCESSABLE_ENTITY", "details": [{"issue": "ORDER_NOT_APPROVED"}]}
 
 
+@pytest.mark.parametrize("payload", [DECLINED, NOT_APPROVED])
 @pytest.mark.parametrize("pack,expected", [("link", "/app/piani"), ("generic_10", "/app/billing")])
-def test_declined_card_says_that_nothing_was_charged(monkeypatch, pack, expected):
-    state, path, query = _return_with(monkeypatch, _ProviderResponse(422, DECLINED), pack)
+def test_declined_card_says_that_nothing_was_charged(monkeypatch, pack, expected, payload):
+    state, path, query = _return_with(monkeypatch, _ProviderResponse(422, payload), pack)
     assert path == expected and "rifiutato" in query["err"] and "non ti è stato addebitato nulla" in query["err"]
     changes = [sql for sql, _ in state["queries"] if sql.startswith("UPDATE orders")]
-    assert "paypal_capture_requested_at=NULL" in changes[-1]
+    # The order is closed, not reopened: the customer starts a new one, and this one is never captured again.
+    assert "status='cancelled'" in changes[-1]
+    assert not any("paypal_capture_requested_at=NULL" in sql for sql in changes)
     assert not any("status='paid'" in sql or "INSERT INTO" in sql for sql, _ in state["queries"])
 
 
 @pytest.mark.parametrize("status,payload", [
-    (500, DECLINED), (504, {}), (422, {"details": [{"issue": "ORDER_NOT_APPROVED"}]}), (422, {}),
+    (500, DECLINED), (504, {}), (422, {"details": [{"issue": "ORDER_ALREADY_CAPTURED"}]}), (422, {}),
     (422, []), (422, {"details": None}), (422, {"details": [None]}),
 ])
 def test_any_other_answer_stays_uncertain(monkeypatch, status, payload):
     state, path, query = _return_with(monkeypatch, _ProviderResponse(status, payload))
     assert path == "/app/billing" and query["err"].startswith("Stiamo verificando il pagamento.")
-    assert not any("paypal_capture_requested_at=NULL" in sql for sql, _ in state["queries"])
+    assert not any("paypal_capture_requested_at=NULL" in sql or "status='cancelled'" in sql for sql, _ in state["queries"])
 
 
 @pytest.mark.parametrize("pack,expected", [

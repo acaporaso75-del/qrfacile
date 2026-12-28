@@ -35,6 +35,8 @@ CREATE TEMP TABLE label_collaborators(id serial, wine_label_id int, collaborator
 CREATE UNIQUE INDEX ON label_collaborators(wine_label_id, collaborator_user_id) WHERE active;
 INSERT INTO label_collaborators(wine_label_id,collaborator_user_id,can_view,can_edit,can_media,can_export,active) VALUES
  (91,3,true,false,false,false,true),(91,4,true,true,true,true,true),(91,7,true,true,true,true,false);
+CREATE TEMP TABLE invitation_grants(id serial, invitation_id int, user_id int, scope_type text,
+ scope_id int, permissions jsonb, active bool, created_at timestamptz);
 CREATE TEMP TABLE users(id int, email text, role text);
 INSERT INTO users VALUES (1,'a@example.invalid','winery'),(6,'s@example.invalid','studio'),(8,'t@example.invalid','studio');
 CREATE TEMP TABLE studios(user_id int, company_name text);

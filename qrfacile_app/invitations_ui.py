@@ -237,7 +237,7 @@ def revoke_access(request:Request,invite_id:int,csrf_token:str=Form("")):
         return _problem_page(user,title="Nessun accesso revocato",exc=exc)
     message="Accesso revocato"
     if result.get("access_retained"):
-        message="Questo invito non dà più accesso, ma un altro invito valido lo concede ancora: revoca anche quello per toglierlo del tutto"
+        message="Questo invito non dà più accesso, ma un altro invito valido o una tua assegnazione lo concede ancora: togli anche quello per chiuderlo del tutto"
     if result.get("pending_revoked"):
         message+=f". Annullati anche gli inviti in attesa: {result['pending_revoked']}"
     return RedirectResponse("/app/invitations?msg="+quote(message),303)

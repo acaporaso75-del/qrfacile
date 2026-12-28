@@ -139,9 +139,23 @@ def prova_pagamento_rifiutato(nav, db, posta, paypal, compratrice):  # noqa: F81
         page.get_by_role("link", name="Paga ora").click()
         expect(page.get_by_role("alert").filter(has_text=RIFIUTATO)).to_be_visible()
         ordine, = ordini(db, compratrice)
-        assert ordine["status"] == "pending" and not ordine["paid_at"] and paypal.di(ordine["id"])["tentativi"] == 1
+        assert ordine["status"] == "cancelled" and not ordine["paid_at"] and paypal.di(ordine["id"])["tentativi"] == 1
         assert saldo(db, compratrice, "wine") == 3
         fatture(posta, ordine["id"], 0)
+    with nav.controllo("/paypal/return", "ritorno dopo il rifiuto", "stesso avviso e nessun altro tentativo di incasso"):
+        page.goto(paypal.di(ordine["id"])["ritorno"])
+        expect(page.get_by_role("alert").filter(has_text=RIFIUTATO)).to_be_visible()
+        assert paypal.di(ordine["id"])["tentativi"] == 1
+    with nav.controllo("/app/billing", START, "dopo il rifiuto si ricompra subito: un solo incasso e crediti una volta sola"):
+        paypal.guasto = ""
+        fino_a_paypal(page)
+        page.get_by_role("link", name="Paga ora").click()
+        expect(page.get_by_text(FATTO)).to_be_visible()
+        primo, secondo = ordini(db, compratrice)
+        assert (primo["status"], secondo["status"]) == ("cancelled", "paid")
+        assert not paypal.di(primo["id"])["incassi"] and len(paypal.di(secondo["id"])["incassi"]) == 1
+        assert accrediti(db, primo["id"]) == [] and saldo(db, compratrice, "wine") == 23
+        fatture(posta, secondo["id"])
 
 
 def prova_ritorno_ripetuto(nav, db, posta, paypal, compratrice):  # noqa: F811

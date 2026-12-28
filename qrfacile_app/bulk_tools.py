@@ -12,6 +12,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
+from qrfacile_app.services.invitations import assign_wine_invitees
 from qrfacile_app.util import now_epoch, new_slug
 
 # QR generation (PNG for PDF)
@@ -324,7 +325,7 @@ def bulk_clone_post(request: Request, label_id: int = Form(...), lots: str = For
                     ts, ts,
                     int(user["id"]) if role == "studio" else None
                 ))
-                _ = cur.fetchone()["id"]
+                assign_wine_invitees(cur, wine_id=int(src["wine_id"]), label_id=int(cur.fetchone()["id"]))
                 created += 1
 
         conn.commit()
