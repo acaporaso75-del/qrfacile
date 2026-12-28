@@ -16,7 +16,7 @@ from ambiente import BASE, PORTA, RADICE, USCITA, VINO
 from playwright.sync_api import expect
 from sito import (ARRIVI, CORNICE, LINGUE, assoluto, attendi_file, collegamenti, controlla_contenuto, nomi, premi,
                   raccogli_file, siti_esterni)
-from strumenti import vino
+from strumenti import menu_dal_telefono, vino
 
 pytestmark = pytest.mark.area("sito_retro")
 GTIN = "09506000134352"  # codice di esempio di GS1
@@ -227,7 +227,10 @@ def prova_collegamenti_dal_lotto(nav, lotto):
         for nome, arrivo, testo in (("Menu", "/app/start", "Centro Moduli"), ("Dashboard", "/app/dashboard", "Etichette e lotti")):
             with nav.controllo(segnata, nome, f"dalla testata apre {arrivo}", destinazione=arrivo):
                 page.goto(pagina)
-                page.locator(".topbar-actions").get_by_role("link", name=nome, exact=True).click()
+                link = page.locator(".topbar-actions").get_by_role("link", name=nome, exact=True)
+                if nome == "Menu":
+                    link = menu_dal_telefono(page) or link
+                link.click()
                 expect(page).to_have_url(BASE + arrivo)
                 expect(page.locator("main").get_by_text(testo).first).to_be_visible()
 

@@ -6,6 +6,7 @@ import io
 import pypdfium2
 import zxingcpp
 from PIL import Image
+from playwright.sync_api import expect
 
 
 def leggi_qr(immagine):
@@ -47,6 +48,18 @@ def leggi_file(nav, nome, dati):
         return leggi_pdf(dati)
     assert nome.endswith(".svg"), nome
     return leggi_svg(nav, dati)
+
+
+def menu_dal_telefono(page):
+    """Sul telefono «Menu» della testata porta al menu in fondo alla pagina: restituisce il suo pulsante «Menu».
+
+    None dove quel salto non c'e' (computer e pagine senza menu laterale): li' vale il link della testata."""
+    salto = page.locator("a.menuJump")
+    if not salto.is_visible():
+        return None
+    salto.click()
+    expect(page.locator("#menu")).to_be_in_viewport()
+    return page.locator("#menu .sidebarButtons").get_by_role("link", name="Menu", exact=True)
 
 
 def vino(db, wine_id):

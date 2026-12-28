@@ -5,7 +5,7 @@ import re
 
 import pytest
 from aiuti_etichette import (  # noqa: F401 - prepara e amministratore sono fixture condivise
-    ANTEPRIMA, CONTROLLO, CREDITI, CRUSCOTTO, DATI, EXPORT, FINE, FOTO, MENU, NUOVA_ETICHETTA, NUOVO_LINK, NUOVO_LOTTO,
+    ANTEPRIMA, AREA_STUDIO, CONTROLLO, CREDITI, CRUSCOTTO, DATI, EXPORT, FINE, FOTO, MENU, NUOVA_ETICHETTA, NUOVO_LINK, NUOVO_LOTTO,
     NUOVO_VINO, PIANO, PRIMO_VINO, REPORT, RICERCA, SCHEDA, STORICO_VERIFICHE, Errori, amministratore, arrivo, assegna,
     collega, collegamento_a, crea_etichetta, entra, prepara, segui, testo_pagina,
 )
@@ -183,7 +183,7 @@ def prova_cruscotto_dello_studio_senza_cantine(nav, nuovo_studio):
     entra(nav, nuovo_studio())
     with Errori() as errori:
         for elemento, href, testo in (
-            ("Vai ad Area Studio", "/studio", "Gestisci cantine, inviti e workspace"), ("Area Studio", "/studio", "Gestisci cantine, inviti e workspace"),
+            ("Vai ad Area Studio", "/studio", AREA_STUDIO), ("Area Studio", "/studio", AREA_STUDIO),
             ("Crediti e piani", "/app/billing", CREDITI), ("Impostazioni Studio", "/studio/settings", "Profilo Studio"),
             ("Torna al menu", "/app/start", MENU),
         ):

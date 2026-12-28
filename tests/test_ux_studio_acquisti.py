@@ -35,9 +35,7 @@ def studio_home(privacy_site, monkeypatch):  # noqa: F811
     conn.execute("""
         ALTER TABLE wineries ADD logo_path text;
         ALTER TABLE studio_clients ADD recommended_pack text;
-        ALTER TABLE studio_invites ADD token text, ADD inviter_user_id int, ADD recommended_pack text, ADD created_at bigint;
-        ALTER TABLE invites ADD winery_id int, ADD invitee_email text, ADD status text, ADD invite_type text,
-          ADD expires_at timestamptz;
+        ALTER TABLE invites ADD invite_type text;
         INSERT INTO qr_items(id,slug) VALUES (64,'terzo');
         INSERT INTO qr_wines(id,winery_id,qr_item_id,wine_name) VALUES (73,11,64,'Vino Riservato');
         INSERT INTO wine_labels VALUES (94,73,11,64,'front','it',true,0,1,null,null);

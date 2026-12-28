@@ -7,7 +7,7 @@ import re
 
 import pytest
 from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture condivisa
-    CRUSCOTTO, DATI, MENU, NUOVO_LINK, PRIMO_VINO, SCHEDA, Errori, assegnato, collega, collegamento_a, entra, prepara,
+    AREA_STUDIO, CRUSCOTTO, DATI, MENU, NUOVO_LINK, PRIMO_VINO, SCHEDA, Errori, assegnato, collega, collegamento_a, entra, prepara,
     segui, testo_pagina,
 )
 from ambiente import BASE, VINO
@@ -120,11 +120,15 @@ def prova_scelta_del_modulo(nav, cantina, modulo, arrivo, testo):
         expect(testo_pagina(page)).to_contain_text(testo, use_inner_text=True, ignore_case=True)
     with nav.controllo("/app/start", "moduli non attivi", "non si possono premere"):
         page.goto("/app/start")
-        expect(page.locator("button.start-tile", has_text="In arrivo").first).to_be_disabled()
+        expect(page.get_by_role("heading", name="In arrivo", exact=True)).to_be_visible()
+        spenti = page.locator("#in-arrivo + .start-grid button.start-tile")
+        expect(spenti).not_to_have_count(0)
+        for spento in spenti.all():
+            expect(spento).to_be_disabled()
 
 
 @pytest.mark.parametrize("modulo,arrivo,testo", [
-    ("studio_area", "/studio", "Gestisci cantine, inviti e workspace"), ("studio_comm", "/studio/commissions", "Riepilogo Commissioni"),
+    ("studio_area", "/studio", AREA_STUDIO), ("studio_comm", "/studio/commissions", "Riepilogo Commissioni"),
 ])
 def prova_scelta_dello_studio(nav, db, nuovo_studio, modulo, arrivo, testo):
     page = nav.page

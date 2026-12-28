@@ -230,11 +230,13 @@ def prova_lingue_dell_etichetta(nav, db, cantina, vino_completo):
 
 
 def prova_pacchetto_non_acquistabile(nav, db, persona, cantina):
-    page = nav.page
-    accedi(nav, persona("studio"))
-    with nav.controllo("/studio/winery/…", "Pacchetto legacy non acquistabile online", "spento: premuto non crea ordini", "studio"):
+    """Il pulsante spento resta solo dove lo studio aveva suggerito il vecchio pacchetto."""
+    page, studio = nav.page, persona("studio")
+    db.execute("UPDATE studio_clients SET recommended_pack='unlimited' WHERE studio_user_id=%s", (studio["id"],))
+    accedi(nav, studio)
+    with nav.controllo("/studio/winery/…", "Vecchio pacchetto non acquistabile online", "spento: premuto non crea ordini", "studio"):
         page.goto(f"/studio/winery/{cantina['cantina_id']}")
-        pulsante = page.get_by_role("button", name="Pacchetto legacy non acquistabile online")
+        pulsante = page.get_by_role("button", name="Vecchio pacchetto non acquistabile online")
         expect(pulsante).to_be_disabled()
         pulsante.click(force=True)
         expect(page).to_have_url(f"{BASE}/studio/winery/{cantina['cantina_id']}")
