@@ -213,7 +213,7 @@ def prova_uscita_dai_crediti(nav, db, cantina, azienda, ruolo):
     ("Scopri di più", 0, "/register-winery", "QRFACILE · Registrazione Cantina"),
     ("Scopri di più", 1, "/register-winery", "QRFACILE · Registrazione Cantina"),
     ("Inizia gratis", 0, "/register-winery", "QRFACILE · Registrazione Cantina"),
-    ("Crea un account QRFacile Link", 0, "/register-business", "QRFACILE · Registrazione Link"),
+    ("Crea un account QRFacile Link", 0, "/register-business", "QRFACILE · Registrazione aziende"),
 ])
 def prova_collegamenti_dei_prezzi(nav, collegamento, numero, arrivo, titolo):
     page = nav.page

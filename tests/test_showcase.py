@@ -36,7 +36,7 @@ def test_restricted():
 @pytest.mark.parametrize("key",["menu","marketing","warehouse","events","quiz","wine","link","vcard"])
 def test_direct_registration(key):
     panel = render(key).split(f'id="sample-{key}"')[1].split('</article>')[0]
-    assert ('href="/register-business"' in panel) == (key not in {"wine", "vcard"})
+    assert ('href="/register-business"' in panel) == (key != "wine")
     assert ('href="/register-winery"' in panel) == (key in {"wine","vcard"})
     assert ('href="/register-studio"' in panel) == (key=="vcard")
     assert ('href="/pricing"' in panel) == (key in {"wine","link"})

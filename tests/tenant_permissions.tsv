@@ -64,8 +64,8 @@ POST	/app/billing-profile	role	ABSCDU
 POST	/app/billing/request-plan	role	ABD
 GET	/app/bulk/clone	clone	ASD
 POST	/app/bulk/clone	clone	ASD
-GET	/app/business-cards	role	ABSCD
-POST	/app/business-cards/social/trial/start	role	ABSCD
+GET	/app/business-cards	role	ABSCDU
+POST	/app/business-cards/social/trial/start	role	ABSCDU
 GET	/app/business-cards/{slug}	card	A
 POST	/app/business-cards/{slug}	card	A
 GET	/app/business-cards/{slug}/colleague	card	A

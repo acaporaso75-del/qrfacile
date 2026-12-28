@@ -14,7 +14,7 @@ MODULES = {
     "wine": ("Wine", "Dalla bottiglia alla scheda del vino", "Chi scansiona l’etichetta legge ingredienti, allergeni e valori nutrizionali.", "Crea un’etichetta", "/register-winery", "3 QR gratuiti · Poi crediti Wine"),
     "link": ("Link", "Il catalogo cambia, il QR resta", "Aggiorna il PDF della tua carta dei vini senza ristampare i segnatavolo.", "Crea un QR Link", "/register-business", "3 QR gratuiti · Poi crediti Link"),
     "marketing": ("Marketing", "Un buono per tornare in cantina", "Mostra un’offerta a chi scansiona la locandina e consulta le aperture della campagna.", "Apri Marketing", "/app/marketing", ""),
-    "vcard": ("Biglietti", "Dal biglietto alla rubrica", "Il cliente salva il tuo contatto sul telefono. Se cambi numero, aggiorni la scheda.", "Apri Biglietti", "/app/business-cards", "Per cantine e studi"),
+    "vcard": ("Biglietti", "Dal biglietto alla rubrica", "Il cliente salva il tuo contatto sul telefono. Se cambi numero, aggiorni la scheda.", "Apri Biglietti", "/app/business-cards", "Per aziende, professionisti, cantine e studi"),
     "menu": ("Menù", "Il piatto del giorno è già in tavola", "Il cliente consulta prezzi e allergeni dal tavolo, in italiano o in inglese.", "Apri Menù", "/app/menu", ""),
     "events": ("Eventi", "Tutto il programma in tasca", "I tuoi ospiti ritrovano orari e sale sullo stesso invito anche se cambia il programma.", "Apri Eventi", "/app/events", ""),
     "quiz": ("Quiz", "Una sfida tra i calici", "Dopo la degustazione, i partecipanti rispondono dal telefono e scoprono le soluzioni.", "Apri Quiz", "/app/quiz", ""),
@@ -33,7 +33,11 @@ def gallery(selected, beta_end):
             note = f"Beta gratuita fino al {escape(beta_end)} (Italia). Nessun rinnovo automatico."
         secondary = '<a href="/pricing">Prezzi e crediti</a>'
         if key == "vcard":
-            secondary = '<a href="/register-winery">Registrati come cantina</a><a href="/register-studio">Registrati come studio</a>'
+            secondary = (
+                '<a href="/register-business">Registrati come azienda o professionista</a>'
+                '<p>Hai una cantina o uno studio grafico? <a href="/register-winery">Registrati come cantina</a>'
+                ' o <a href="/register-studio">come studio</a>.</p>'
+            )
         elif key in ("menu", "marketing", "events", "warehouse", "quiz"):
             secondary = (
                 '<a href="/register-business">Crea un account aziendale</a>'

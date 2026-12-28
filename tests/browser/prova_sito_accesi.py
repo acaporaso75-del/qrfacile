@@ -28,7 +28,8 @@ ARRIVI_QUI = {
 REGISTRA_LINK = "/register-business"
 VOCI = {
     "/": {**CORNICE, **LINGUE, "Prezzi": "/pricing", "Accedi": "/login", "Scegli il tuo QR": "#scegli",
-          "Prova gratis per 90 giorni →": "/login?next=/app/business-cards", "Prova Marketing gratis →": "/login?next=/app/marketing",
+          "Prova gratis per 90 giorni →": "/login?next=/app/business-cards", "Registrati gratis": REGISTRA_LINK,
+          "Prova Marketing gratis →": "/login?next=/app/marketing",
           "QRFacile Wine": "/wine", "Tutti i moduli": "#mktModules", "Inizia con Wine": "/register-winery", "Scopri Wine": "/wine",
           "Inizia": REGISTRA_LINK, "Apri Menu": "/login?next=/app/menu", "Apri Quiz e formazione": "/login?next=/app/quiz",
           "Apri Magazzino": "/login?next=/app/warehouse", "Apri Eventi": "/login?next=/app/events",
@@ -44,7 +45,7 @@ VOCI = {
 
 def controlla(page, arrivo):
     if arrivo == REGISTRA_LINK:
-        expect(page).to_have_title("QRFACILE · Registrazione Link")
+        expect(page).to_have_title("QRFACILE · Registrazione aziende")
         expect(page.get_by_label("Nome dell'attività o tuo nome")).to_be_visible()
     else:
         controlla_contenuto(page, arrivo, ARRIVI_QUI)
@@ -105,8 +106,8 @@ GALLERIA = {
     "link": ("Link", "Il catalogo cambia, il QR resta", {"Crea un QR Link →": REGISTRA_LINK, "Prezzi e crediti": "/pricing"}),
     "marketing": ("Marketing", "Un buono per tornare in cantina", {"Apri Marketing →": "/login?next=/app/marketing"}),
     "vcard": ("Biglietti", "Dal biglietto alla rubrica", {
-        "Apri Biglietti →": "/login?next=/app/business-cards", "Registrati come cantina": "/register-winery",
-        "Registrati come studio": "/register-studio"}),
+        "Apri Biglietti →": "/login?next=/app/business-cards", "Registrati come azienda o professionista": REGISTRA_LINK,
+        "Registrati come cantina": "/register-winery", "come studio": "/register-studio"}),
     "menu": ("Menù", "Il piatto del giorno è già in tavola", {"Apri Menù →": "/login?next=/app/menu"}),
     "events": ("Eventi", "Tutto il programma in tasca", {"Apri Eventi →": "/login?next=/app/events"}),
     "quiz": ("Quiz", "Una sfida tra i calici", {"Apri Quiz →": "/login?next=/app/quiz"}),

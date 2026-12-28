@@ -56,10 +56,19 @@ def customers():
     return os.getenv("QRFACILE_VCARD_CUSTOMERS") == "1"
 
 
+def roles():
+    """Con l'apertura ai clienti i biglietti valgono per ogni attività, non solo per il vino."""
+    return ("admin", "winery", "studio", "business") if customers() else ("admin",)
+
+
+def colleague_roles():
+    """Ruoli salvati nel database: il collaboratore vale come uno studio."""
+    allowed = [role for role in roles() if role != "admin"]
+    return allowed + ["collaborator"] if "studio" in allowed else allowed
+
+
 def available(role):
-    return enabled() and (
-        role == "admin" or (customers() and role in ("studio", "winery"))
-    )
+    return enabled() and role in roles()
 
 
 def guard():
@@ -74,8 +83,7 @@ def owner(request):
         raise HTTPException(503, "Configurazione amministrativa incompleta")
     from qrfacile_app.auth_core import require_any_role
 
-    roles = ("admin", "winery", "studio") if customers() else ("admin",)
-    user = require_any_role(request, roles)
+    user = require_any_role(request, roles())
     uid = int(user["id"])
     if user["role"] != "admin" and not getattr(request.state, "_cards_verified", False):
         with db() as conn, conn.cursor() as cur:
@@ -253,8 +261,8 @@ async def delegate(request: Request, slug: str):
         if email:
             cur.execute(
                 """SELECT id FROM users WHERE lower(email)=lower(%s) AND email_verified=1
-                           AND role IN ('winery','studio','collaborator') AND id<>%s LIMIT 2""",
-                (email, uid),
+                           AND role=ANY(%s) AND id<>%s LIMIT 2""",
+                (email, colleague_roles(), uid),
             )
             matches = cur.fetchall()
             supplied = str(values.get("editor_code", "")).strip().lower()
