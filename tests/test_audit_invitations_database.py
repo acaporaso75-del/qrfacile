@@ -92,7 +92,13 @@ def revoke(invite_id, actor=OWNER):
 
 # --- registro -------------------------------------------------------------
 
-def test_audit_event_is_really_written(db):
+@pytest.mark.parametrize("setting,ip,user_agent", [
+    (None, None, None), ("", None, None), ("0", None, None), ("true", None, None),
+    ("1", "192.0.2.1", "prova" * 40)])
+def test_audit_event_is_really_written(db, monkeypatch, setting, ip, user_agent):
+    monkeypatch.delenv("AUDIT_CLIENT_DETAILS", raising=False)
+    if setting is not None:
+        monkeypatch.setenv("AUDIT_CLIENT_DETAILS", setting)
     request = Request({"type": "http", "headers": [(b"user-agent", b"prova" * 100), (b"x-request-id", b"r1"),
                                                    (b"x-forwarded-for", b"203.0.113.9")],
                        "client": ("192.0.2.1", 1)})
@@ -105,8 +111,7 @@ def test_audit_event_is_really_written(db):
     assert row is not None
     assert (row["user_id"], row["role"], row["action"], row["entity_type"], row["entity_id"]) == (
         1, "winery", "prova", "studio_invite", None)
-    assert row["ip"] == "192.0.2.1"
-    assert row["user_agent"] == "prova" * 40
+    assert (row["ip"], row["user_agent"]) == (ip, user_agent)
     assert row["meta"] == {"winery_id": 100, "email_sent": True, "old_studio": {"studio_user_id": 2},
                            "reason": "scrivere a [email]", "outcome": "success", "resource_id_text": "abc", "request_id": "r1"}
 

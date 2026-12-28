@@ -15,6 +15,7 @@ from qrfacile_app.ui_shell import esc, page, top_actions
 from qrfacile_app.db import pg
 from qrfacile_app.services.transactional_email import send_email_message
 from qrfacile_app.audit import audit_log
+from qrfacile_app.audit_core import client_details
 from qrfacile_app.export_qr_ui import (
     EMAIL_LIMIT_MESSAGE, STUDIO_EMAIL_MESSAGE, _normalize_email, _require_export_access,
     plain_text_line, release_email_send, reserve_email_send,
@@ -270,8 +271,7 @@ Slug: {slug}
             raise HTTPException(404, "Destinatario non trovato")
         raise HTTPException(503, "Invio non riuscito. Riprova.")
     audit_log(user, "print_send_email", "label", int(info["label_id"]),
-              request.client.host if request.client else "",
-              request.headers.get("user-agent", ""),
+              *client_details(request),
               {"to": to_email, "fmt": fmt})
     done = urlencode({"slug": slug, "back": safe_local_path(back), "sent": "1"})
     return RedirectResponse(f"/app/print/send?{done}", status_code=303)
