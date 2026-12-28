@@ -9,7 +9,7 @@ import subprocess
 import pytest
 from ambiente import BASE, crea_account
 from playwright.sync_api import expect
-from strumenti import leggi_file, scarica
+from strumenti import leggi_file, pulsante_uscita, scarica
 from strumenti_moduli import attendi, compila, immagine, indirizzo_pubblico, larghezza_in_piu, rete_lenta, siti_finti
 
 pytestmark = pytest.mark.area("marketing")
@@ -139,6 +139,11 @@ def prova_collegamenti_fra_le_pagine_e_statistiche(nav, db, cantina):
     page = nav.page
     entra(nav, cantina)
     slug = campagna_pubblicata(nav, db, cantina, DATI)["slug"]
+    with nav.controllo("/app/marketing/…", "Statistiche", "campagna mai aperta: si vede zero, senza errori"):
+        page.get_by_role("link", name="Statistiche", exact=True).click()
+        expect(page.get_by_text("0 aperture negli ultimi 30 giorni · 0 oggi")).to_be_visible()
+        page.get_by_role("link", name="← Campagna", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/app/marketing/{slug}")
     db.execute("INSERT INTO marketing_days (campaign, day, openings) VALUES (%s, (now() AT TIME ZONE 'Europe/Rome')::date, 7)", (slug,))
     with nav.controllo("/app/marketing/…", "← Tutte le campagne", "elenco con stato e aperture"):
         page.get_by_role("link", name="← Tutte le campagne", exact=True).click()
@@ -180,6 +185,28 @@ def prova_collegamenti_fra_le_pagine_e_statistiche(nav, db, cantina):
         page.get_by_role("link", name="← Centro moduli", exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/start")
         expect(page).to_have_title("QRFACILE · Centro Moduli")
+
+
+@pytest.mark.parametrize("pagina, indirizzo", [
+    ("/app/marketing", "/app/marketing"), ("/app/marketing/new", "/app/marketing/new"),
+    ("/app/marketing/…", "/app/marketing/{slug}"), ("/app/marketing/…/stats", "/app/marketing/{slug}/stats"),
+])
+def prova_uscita_dalle_pagine_private(nav, db, cantina, pagina, indirizzo):
+    page = nav.page
+    entra(nav, cantina)
+    partenza = indirizzo.format(slug=campagna_pubblicata(nav, db, cantina, DATI)["slug"])
+    page.goto(partenza)
+    with nav.controllo(pagina, "Logout", "sessione chiusa: né Indietro né l'indirizzo riaprono la pagina"):
+        with page.expect_response(lambda r: r.request.method == "POST" and r.url == f"{BASE}/logout") as risposta:
+            pulsante_uscita(page, "Logout", ".sidebar").click()
+        assert risposta.value.status == 303
+        expect(page).to_have_url(f"{BASE}/login")
+        assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (cantina["id"],)).fetchone()["n"] == 0
+        assert not [c for c in nav.contesto.cookies() if c["name"] == "session_token"]
+        page.go_back()
+        expect(page).to_have_url(re.compile(r"/login\?next="))
+        page.goto(partenza)
+        expect(page).to_have_url(re.compile(r"/login\?next="))
 
 
 def prova_pagina_pubblica(nav, db, cantina):

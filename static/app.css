@@ -459,6 +459,15 @@ img{ max-width:100%; }
 
 form{ width:100%; }
 
+/* The logout button looks like the links next to it; :where keeps .btn and .pill in charge. */
+:where(.logoutForm button){
+  margin:0;
+  color:inherit;
+  font-size:inherit;
+  line-height:inherit;
+  cursor:pointer;
+}
+
 label{
   display:block;
   margin:12px 0 7px;

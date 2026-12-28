@@ -6,8 +6,9 @@ import secrets
 import time
 
 import pytest
-from ambiente import BASE
+from ambiente import BASE, USCITA
 from playwright.sync_api import expect
+from strumenti import pulsante_uscita, stesso_aspetto
 
 pytestmark = pytest.mark.area("accesso")
 FATTO = re.compile(r"/app/dashboard")
@@ -252,7 +253,7 @@ def prova_uscita(nav, db, cantina):
     expect(page).to_have_url(FATTO)
     vecchi = nav.contesto.cookies()
     with nav.controllo("/app/dashboard", "Logout / Esci", "sessione cancellata e ritorno al login"):
-        page.locator('a[href="/logout"]:visible').first.click()
+        page.locator('form[method="post"][action="/logout"] button:visible').first.click()
         expect(page).to_have_url(re.compile("/login"))
         assert sessioni(db, cantina["id"]) == 0
         assert not [c for c in nav.contesto.cookies() if c["name"] == "session_token"]
@@ -263,6 +264,42 @@ def prova_uscita(nav, db, cantina):
         nav.contesto.add_cookies(vecchi)
         page.goto("/app/dashboard")
         expect(page).to_have_url(re.compile("/login"))
+
+
+def prova_uscita_dal_vecchio_indirizzo(nav, db, cantina):
+    page = nav.page
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(page).to_have_url(FATTO)
+    with nav.controllo("/logout", "Resta collegato", "aprire la pagina non chiude la sessione"):
+        page.goto("/logout")
+        expect(page.get_by_role("heading", name="Vuoi uscire dal tuo account?")).to_be_visible()
+        assert sessioni(db, cantina["id"]) == 1
+        stesso_aspetto(pulsante_uscita(page, "Esci dall’account", "main"), page.get_by_role("link", name="Resta collegato"))
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=USCITA / f"uscita-conferma-{nav.vista}.png")
+        page.get_by_role("link", name="Resta collegato").click()
+        expect(page).to_have_url(re.compile("/app/start$"))
+    with nav.controllo("/logout", "Esci dall’account", "sessione cancellata e ritorno al login"):
+        page.goto("/logout")
+        pulsante_uscita(page, "Esci dall’account", "main").click()
+        expect(page).to_have_url(re.compile("/login$"))
+        assert sessioni(db, cantina["id"]) == 0
+
+
+def prova_uscita_con_sessione_scaduta(nav, db, cantina):
+    page = nav.page
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(page).to_have_url(FATTO)
+    page.goto("/app/dashboard?view=full")
+    stesso_aspetto(pulsante_uscita(page, "Logout", ".topbar"), page.locator('.topbar-actions a[href="/app/billing"]'))
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.screenshot(path=USCITA / f"uscita-dashboard-{nav.vista}.png")
+    page.locator(".sidebarFooter").screenshot(path=USCITA / f"uscita-menu-{nav.vista}.png")
+    db.execute("DELETE FROM sessions WHERE user_id=%s", (cantina["id"],))
+    with nav.controllo("/app/dashboard", "Logout", "a sessione gia' scaduta esce senza errori"):
+        pulsante_uscita(page, "Logout", ".topbar").click()
+        expect(page).to_have_url(re.compile("/login$"))
+        assert not [c for c in nav.contesto.cookies() if c["name"] == "session_token"]
 
 
 def link_recupero(messaggio):

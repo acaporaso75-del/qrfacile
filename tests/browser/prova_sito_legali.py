@@ -8,6 +8,7 @@ import pytest
 from ambiente import BASE, crea_account
 from playwright.sync_api import expect
 from sito import CORNICE, assoluto, collegamenti, controlla_contenuto, nomi, posta_ammessa, premi, siti_esterni
+from strumenti import pulsante_uscita
 
 pytestmark = pytest.mark.area("sito_legali")
 
@@ -147,7 +148,7 @@ def prova_email_da_verificare(nav, db, posta, ruolo):
         controlla_contenuto(page, "/support")
     with nav.controllo("/verify-email-required", "Esci", "chiude la sessione e riporta all'accesso", persona):
         attesa()
-        page.get_by_role("link", name="Esci", exact=True).click()
+        pulsante_uscita(page, "Esci", "main").click()
         expect(page).to_have_url(f"{BASE}/login")
         controlla_contenuto(page, "/login")
         assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (account["id"],)).fetchone()["n"] == 0

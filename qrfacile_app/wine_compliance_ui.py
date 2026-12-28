@@ -1129,6 +1129,8 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         // On document, so that the packaging check has already had its say.
         document.addEventListener('submit',event=>{{
           if(event.defaultPrevented) return;
+          // Logging out is leaving the page: the unsaved changes warning below must still appear.
+          if(event.target.getAttribute('action')==='/logout') return;
           if(saving) {{event.preventDefault(); return}}
           if(event.target===form) {{event.preventDefault(); save(event.submitter); return}}
           leaving=true; remember(event.target.action.endsWith('/add-ingredient'));

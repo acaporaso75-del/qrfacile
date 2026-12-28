@@ -9,7 +9,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role, get_current_user
 from qrfacile_app.db import pg
 from qrfacile_app.services.transactional_email import send_text_email
-from qrfacile_app.ui_shell import page, top_actions, esc, pill
+from qrfacile_app.ui_shell import page, top_actions, esc, logout_form, pill
 
 router = APIRouter()
 
@@ -198,7 +198,7 @@ def _studio_invite_public_page(
     elif show_logout_cta:
         ctas = f"""
         <div class="row" style="margin-top:18px;gap:10px;flex-wrap:wrap">
-          <a class="btn btn-primary" href="/logout">Esci e accedi con l'account corretto</a>
+          {logout_form("Esci e accedi con l'account corretto", "btn btn-primary")}
           <a class="btn" href="{register_url}">Registrati come Studio</a>
         </div>
         """

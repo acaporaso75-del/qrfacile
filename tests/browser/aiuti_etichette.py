@@ -10,7 +10,7 @@ from ambiente import VINO, crea_account
 from PIL import Image
 from playwright.sync_api import Error as ErrorePlaywright
 from playwright.sync_api import expect
-from strumenti import menu_dal_telefono, vino
+from strumenti import menu_dal_telefono, pulsante_uscita, vino
 
 # Un testo proprio di ogni pagina di arrivo: l'indirizzo da solo non dimostra che sia quella giusta.
 MENU, CREDITI, RICERCA = "Centro Moduli", "Nuovi crediti QR vino senza scadenza", "Ricerca etichette"
@@ -54,7 +54,11 @@ def entra(nav, account: dict) -> None:
 
 
 def collegamento_a(page, elemento: str, href: str, dove: str = "main"):
-    """Il link con questo testo e questa destinazione, aprendo il riquadro chiuso che lo contiene."""
+    """Il link con questo testo e questa destinazione, aprendo il riquadro chiuso che lo contiene.
+
+    L'uscita non e' un link: per "/logout" vale il pulsante del suo modulo."""
+    if href == "/logout":
+        return pulsante_uscita(page, elemento, dove)
     link = page.locator(f'{dove} a[href="{href}"]').and_(
         page.get_by_role("link", name=elemento, exact=True, include_hidden=True)).first
     expect(link, f"manca il link «{elemento}» verso {href}").to_be_attached()

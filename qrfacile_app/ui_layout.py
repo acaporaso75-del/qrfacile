@@ -1,6 +1,8 @@
 import html
 from typing import Optional
 
+from qrfacile_app.ui_shell import logout_form
+
 def esc(s: str) -> str:
     return html.escape(s or "")
 
@@ -74,7 +76,7 @@ def error_page(code: int, title: str, detail: str, back_href: str = "/app/dashbo
           <div class="p" style="margin-top:10px">{esc(detail)}</div>
           <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
             <a class="btn btn-primary" href="{esc(back_href)}">Torna</a>
-            <a class="btn" href="/logout">Logout</a>
+            {logout_form("Logout")}
           </div>
         </div>
         """

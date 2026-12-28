@@ -33,6 +33,9 @@ PRIVATE = {
     "X-Robots-Tag": "noindex, nofollow",
     "Referrer-Policy": "no-referrer",
 }
+# Pagine con il menu dell'account: agli altri siti non dicono nulla, al nostro si',
+# altrimenti il server non riconosce i moduli del menu, come l'uscita.
+PRIVATE_PAGE = {**PRIVATE, "Referrer-Policy": "same-origin"}
 ASSETS = '<link rel="stylesheet" href="/static/marketing.css">'
 ROLES = ("business", "admin", "winery", "studio", "collaborator")
 
@@ -101,7 +104,7 @@ def admin(user, body):
             user_email=user["email"],
             role=user["role"],
         ),
-        headers=PRIVATE,
+        headers=PRIVATE_PAGE,
     )
 
 
@@ -472,7 +475,7 @@ def stats(request: Request, slug: str, download: bool = False):
                 "Content-Disposition": 'attachment; filename="aperture.csv"',
             },
         )
-    top = max(1, *counts.values())
+    top = max([1, *counts.values()])
     bars = "".join(
         f'<span title="{day} · {n}" style="height:{100 * n / top:.1f}%"></span>'
         for day, n in series

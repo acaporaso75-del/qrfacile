@@ -34,15 +34,32 @@ def pill(text: str, kind: str = "") -> str:
     return f"<span class='{cls}'>{esc(text)}</span>"
 
 
+def logout_form(label: str, css_class: str = "btn") -> str:
+    """Pulsante di uscita: un invio POST, con l'aspetto dei link che gli stanno accanto.
+
+    Niente token: una pagina aperta prima che la sessione scadesse ne avrebbe uno
+    vecchio e non farebbe uscire. Il server controlla da dove arriva l'invio.
+    """
+    # display resta nel tag: vale anche con un app.css gia' in cache nel browser.
+    return (
+        '<form class="logoutForm" method="post" action="/logout" style="display:contents">'
+        f'<button class="{esc(css_class)}" type="submit">{esc(label)}</button></form>'
+    )
+
+
 def top_actions(*links: tuple[str, str]) -> str:
     """
     Compatibilità: alcuni moduli importano top_actions.
     Uso: top_actions(('/login','Login'),('/','Home'))
+    La voce '/logout' diventa il pulsante di uscita.
     """
     out = []
 
     for href, label in links:
-        out.append(f"<a class='btn' href='{esc(href)}'>{esc(label)}</a>")
+        if href == "/logout":
+            out.append(logout_form(label))
+        else:
+            out.append(f"<a class='btn' href='{esc(href)}'>{esc(label)}</a>")
 
     return " ".join(out)
 
@@ -310,7 +327,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
 
       <div class="sidebarButtons">
         <a class="btn" href="{home}">Menu</a>
-        <a class="btn btn-danger-soft" href="/logout">Logout</a>
+        {logout_form("Logout", "btn btn-danger-soft")}
       </div>
     </div>
     """

@@ -19,11 +19,11 @@ from passlib.hash import pbkdf2_sha256
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import COOKIE, SESSION_COOKIE_MAX_AGE_SECONDS
 from qrfacile_app.client_address import client_address
-from qrfacile_app.csrf_core import _secret as csrf_secret
+from qrfacile_app.csrf_core import _secret as csrf_secret, require_csrf_or_same_origin
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
 from qrfacile_app.services.transactional_email import send_text_email
-from qrfacile_app.ui_shell import page, top_actions, esc
+from qrfacile_app.ui_shell import esc, logout_form, page, page_public, top_actions
 
 router = APIRouter()
 logger = logging.getLogger("qrfacile.auth_routes")
@@ -1032,8 +1032,30 @@ def login_post(
     return resp
 
 
-@router.get("/logout")
+@router.get("/logout", response_class=HTMLResponse)
+def logout_page():
+    """Segnalibri e vecchie pagine arrivano qui: la visita non chiude la sessione, chiede conferma."""
+    return HTMLResponse(page_public(
+        title="QRFACILE · Uscita",
+        subtitle="Uscita",
+        body_html=f"""
+        <div class="card" style="max-width:560px;margin:0 auto">
+          <h1 class="h1">Vuoi uscire dal tuo account?</h1>
+          <div class="p" style="margin-top:10px">Premi il pulsante per chiudere la sessione su questo dispositivo.</div>
+          <div class="row" style="margin-top:16px;gap:10px;flex-wrap:wrap">
+            {logout_form("Esci dall’account", "btn btn-primary")}
+            <a class="btn" href="/app/start">Resta collegato</a>
+          </div>
+        </div>
+        """,
+        actions_html=top_actions(("/", "Home"), ("/support", "Assistenza")),
+        robots="noindex,nofollow",
+    ), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/logout")
 def logout(request: Request):
+    require_csrf_or_same_origin(request)
     token = (request.cookies.get(COOKIE) or "").strip()
     _delete_session(token)
 

@@ -11,6 +11,7 @@ from finto_paypal import (
     saldo, su_paypal, testo_xml,
 )
 from playwright.sync_api import expect
+from strumenti import pulsante_uscita
 
 pytestmark = pytest.mark.area("acquisti_link")
 LINK = "Acquista ora · QR Link 10 · 10 crediti Link · Totale 29€"
@@ -198,7 +199,7 @@ def prova_uscita_dai_crediti(nav, db, cantina, azienda, ruolo):
     entra(nav, account)
     page.goto("/app/billing")
     with nav.controllo("/app/billing", "Logout", "sessione chiusa e pagina non più raggiungibile", ruolo):
-        page.locator(".topbar").get_by_role("link", name="Logout", exact=True).click()
+        pulsante_uscita(page, "Logout", ".topbar").click()
         expect(page).to_have_url(re.compile("/login"))
         assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (account["id"],)).fetchone()["n"] == 0
         page.goto("/app/billing")
