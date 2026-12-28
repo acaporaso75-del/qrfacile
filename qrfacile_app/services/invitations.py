@@ -268,7 +268,34 @@ def _remaining_permissions(rows: list) -> dict[str, bool] | None:
     return {key: any(p[key] for p in valid) for key in valid[0]} if valid else None
 
 
-def _close_winery_link(cur, *, invite: Mapping[str, Any], winery_id: int, studio_id: int,
+def close_studio_invitation_grants(cur, *, winery_id: int, studio_id: int, actor_id: int) -> None:
+    """Dopo la chiusura del legame con la cantina nessun invito di quello studio deve risultare attivo.
+
+    Usata da entrambe le revoche (Centro inviti e impostazioni cantina). Gli inviti storici senza
+    concessione ricevono una riga già chiusa, così non possono toccare collegamenti successivi.
+    """
+    party = """i.status='accepted' AND i.winery_id=%s
+               AND CASE WHEN i.invite_type='winery' OR i.inviter_role='studio' THEN i.inviter_user_id
+                        ELSE i.accepted_by_user_id END=%s"""
+    cur.execute(
+        f"""UPDATE invitation_grants g SET active=FALSE,revoked_at=now(),revoked_by_user_id=%s
+            FROM invites i WHERE g.invitation_id=i.id AND g.active AND {party}""",
+        (actor_id, winery_id, studio_id),
+    )
+    cur.execute(
+        f"""INSERT INTO invitation_grants(invitation_id,user_id,scope_type,scope_id,permissions,
+                                          active,revoked_at,revoked_by_user_id)
+            SELECT i.id,i.accepted_by_user_id,
+                   CASE WHEN i.invite_type IN ('label','wine') THEN i.invite_type ELSE 'winery' END,
+                   CASE i.invite_type WHEN 'label' THEN i.label_id WHEN 'wine' THEN i.wine_id ELSE i.winery_id END,
+                   COALESCE(i.permissions_json,'{{}}'::jsonb),FALSE,now(),%s
+            FROM invites i WHERE {party} AND i.accepted_by_user_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id)""",
+        (actor_id, winery_id, studio_id),
+    )
+
+
+def _close_winery_link(cur, *, actor_id: int, invite: Mapping[str, Any], winery_id: int, studio_id: int,
                        only_if_created_by_invite: bool = False) -> tuple[bool, bool]:
     """Chiude cantina ed etichette come le impostazioni cantina. Restituisce (chiuso, mantenuto da altri inviti)."""
     # Il blocco della riga precede la ricerca degli altri inviti: un'accettazione contemporanea resta visibile.
@@ -317,6 +344,7 @@ def _close_winery_link(cur, *, invite: Mapping[str, Any], winery_id: int, studio
         (winery_id, studio_id),
     )
     cur.execute("DELETE FROM studio_clients WHERE winery_id=%s AND studio_user_id=%s", (winery_id, studio_id))
+    close_studio_invitation_grants(cur, winery_id=winery_id, studio_id=studio_id, actor_id=actor_id)
     return True, False
 
 
@@ -410,13 +438,13 @@ def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dic
                 if grant["scope_type"] == "label":
                     results.append(_close_label(cur, invite=invite, label_id=grant["scope_id"], user_id=grant["user_id"]))
                 elif grant["scope_type"] == "winery" and invite["invite_type"] in {"studio", "winery"}:
-                    results.append(_close_winery_link(cur, invite=invite, winery_id=grant["scope_id"],
+                    results.append(_close_winery_link(cur, actor_id=actor_id, invite=invite, winery_id=grant["scope_id"],
                                                       studio_id=_linked_studio(invite) or int(grant["user_id"])))
                 elif not historic:
                     # Collaboratore e singolo vino: la concessione è solo la riga appena chiusa.
                     results.append((True, False))
                 if historic and grant["scope_type"] != "winery" and _from_studio_invites(invite) and invite.get("winery_id"):
-                    results.append(_close_winery_link(cur, invite=invite, winery_id=int(invite["winery_id"]),
+                    results.append(_close_winery_link(cur, actor_id=actor_id, invite=invite, winery_id=int(invite["winery_id"]),
                                                       studio_id=_linked_studio(invite), only_if_created_by_invite=True))
                 closed = closed or any(result[0] for result in results)
                 retained = retained or any(result[1] for result in results)

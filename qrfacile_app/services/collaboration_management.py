@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
+from qrfacile_app.services.invitations import close_studio_invitation_grants
 
 
 PERMISSION_PROFILES = {
@@ -231,5 +232,8 @@ def revoke_studio_connection(*, actor: Mapping[str, Any], studio_client_id: int)
             )
             labels_revoked = cur.rowcount
             cur.execute("DELETE FROM studio_clients WHERE id=%s", (int(studio_client_id),))
+            close_studio_invitation_grants(
+                cur, winery_id=int(link["winery_id"]), studio_id=int(link["studio_user_id"]), actor_id=uid
+            )
         conn.commit()
     return {"winery_id": int(link["winery_id"]), "studio_user_id": int(link["studio_user_id"]), "labels_revoked": int(labels_revoked or 0)}
