@@ -9,10 +9,12 @@ from psycopg.rows import dict_row
 from starlette.concurrency import run_in_threadpool
 
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.auth_routes import registration_error, registration_form, registration_response
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.db import pg
 from qrfacile_app.pricing_config import EU_VAT_RATES
 from qrfacile_app.services.billing_profile import (
+    FIELDS,
     load_billing_profile,
     normalize_billing_profile,
     save_billing_profile,
@@ -21,6 +23,7 @@ from qrfacile_app.services.billing_profile import (
 from qrfacile_app.ui_shell import esc, page
 
 router = APIRouter()
+PATH = "/app/billing-profile"
 ROLES = ("admin", "winery", "studio", "collaborator", "business")
 TYPE_LABELS = {"company": "Azienda o professionista con Partita IVA", "private": "Privato", "association": "Associazione o ente"}
 
@@ -50,6 +53,10 @@ def billing_profile_get(request: Request, msg: str = "", err: str = "", next: st
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             profile = load_billing_profile(cur, int(user["id"])) or {}
+    typed = registration_form(request, PATH, FIELDS, err=err, field="")
+    if err and typed.values:
+        # What was just typed, not what was saved before.
+        profile = typed.values
     kind = profile.get("customer_type") or "company"
     types = "".join(
         f'<option value="{k}"{" selected" if kind == k else ""}>{esc(v)}</option>' for k, v in TYPE_LABELS.items()
@@ -90,7 +97,7 @@ def billing_profile_get(request: Request, msg: str = "", err: str = "", next: st
       </form>
     </section>
     """
-    return HTMLResponse(page(
+    return registration_response(page(
         title="QRFACILE · Dati fattura",
         subtitle="Chi riceve la fattura degli acquisti",
         body_html=body,
@@ -99,7 +106,7 @@ def billing_profile_get(request: Request, msg: str = "", err: str = "", next: st
         role=user.get("role", ""),
         user_email=user.get("email", ""),
         credits=None,
-    ))
+    ), typed, PATH)
 
 
 @router.post("/app/billing-profile")
@@ -109,11 +116,13 @@ async def billing_profile_post(request: Request):
     form = await request.form()
     data = {key: str(form.get(key) or "") for key in form.keys()} if hasattr(form, "keys") else dict(form)
     next_url = _safe_next(data.get("next", ""))
-    back = f"/app/billing-profile?next={quote(next_url)}&" if next_url else "/app/billing-profile?"
     try:
         profile = normalize_billing_profile(data)
     except HTTPException as exc:
-        return RedirectResponse(f"{back}err={quote(str(exc.detail))}", status_code=303)
+        # The typed data come back with the page, never through the address.
+        return registration_error(
+            request, PATH, str(exc.detail), values={key: data.get(key, "") for key in FIELDS}, next=next_url
+        )
     profile["vies_valid"] = None
     if profile["country"] != "IT" and profile["country"] in EU_VAT_RATES and profile.get("vat_number"):
         profile["vies_valid"] = await run_in_threadpool(vies_check, profile["country"], profile["vat_number"])
