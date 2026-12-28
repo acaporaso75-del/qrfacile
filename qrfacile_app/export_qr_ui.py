@@ -185,7 +185,7 @@ def _admin_active_winery_id(cur, user_id: int) -> int | None:
 def _studio_can_export_wine(cur, studio_user_id: int, wine_id: int) -> bool:
     """
     Studio può esportare SOLO se è assegnato ad almeno una label di quel lotto
-    con can_export=TRUE.
+    con can_view=TRUE e can_export=TRUE, come per gli altri file di stampa.
     """
     cur.execute(
         """
@@ -195,6 +195,7 @@ def _studio_can_export_wine(cur, studio_user_id: int, wine_id: int) -> bool:
         WHERE wl.wine_id=%s
           AND lc.collaborator_user_id=%s
           AND lc.active=TRUE
+          AND lc.can_view=TRUE
           AND lc.can_export=TRUE
         LIMIT 1
         """,
@@ -207,7 +208,7 @@ def _require_export_access(request: Request, wine_id: int) -> dict:
     """
     Regole:
     - winery: owner della cantina del lotto
-    - studio: studio_clients.can_view sulla cantina + label_collaborators.can_export su almeno una label del lotto
+    - studio: studio_clients.can_view sulla cantina + label_collaborators.can_view e can_export su almeno una label del lotto
     - admin: SOLO con contesto cantina attivo (users.admin_active_winery_id) e match winery_id del lotto
     """
     u = require_any_role(request, ("winery", "studio", "admin"))
