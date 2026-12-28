@@ -870,7 +870,7 @@ def paypal_start(
                         foreign_enabled=not service and is_enabled("link_sales_foreign"),
                     )
                 except HTTPException as exc:
-                    return RedirectResponse(f"/app/billing?err={quote_plus(str(exc.detail))}", status_code=303)
+                    return RedirectResponse(_shop_url(pack, err=str(exc.detail)), status_code=303)
                 snapshot = {
                     "version": "service-2026-12-28" if service else "link-2026-11-22",
                     "kind": "assisted_service" if service else "link",

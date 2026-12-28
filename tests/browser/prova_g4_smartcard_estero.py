@@ -14,7 +14,7 @@ pytestmark = pytest.mark.area("g4_smartcard_estero")
 
 def prova_preventivo_rifiutato(nav, db, paypal, cliente):  # noqa: F811
     page = nav.page
-    db.execute("UPDATE billing_profiles SET country='DE', vat_number='DE123456789' WHERE user_id=%s", (cliente["id"],))
+    db.execute("UPDATE billing_profiles SET country='DE', vat_number='DEPROVA1' WHERE user_id=%s", (cliente["id"],))
     with nav.controllo(ELENCO, PAGA, "preventivo rifiutato: spiegazione nella stessa pagina e nessun ordine"):
         prepara(page).click()
         expect(page).to_have_url(re.compile(re.escape(ELENCO) + r"\?err="))

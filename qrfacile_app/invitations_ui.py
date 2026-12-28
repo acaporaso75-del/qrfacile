@@ -262,13 +262,15 @@ def invitation_center(request:Request,msg:str=""):
     cards=[]; resume_id=_resume_id(request)
     for item in rows:
         sent=int(item["inviter_user_id"])==uid
+        # Reinvio e revoca sono riservati a cantina e studio: all'admin darebbero solo "accesso negato".
+        manage=sent and str(user.get("role"))!="admin"
         status=current_status(item)
         actions=""
         resend_form=f"<form method='post' action='/app/invitations/{item['id']}/resend'>{csrf_input(request)}<button class='btn'>Reinvia</button></form>"
-        if sent and status=="expired": actions=resend_form
-        elif sent and status=="pending":
+        if manage and status=="expired": actions=resend_form
+        elif manage and status=="pending":
             actions=resend_form+f"<form method='post' action='/app/invitations/{item['id']}/revoke'>{csrf_input(request)}<button class='btn'>Revoca</button></form>"
-        elif sent and status=="accepted" and not item["access_closed"]: actions=f"<form method='post' action='/app/invitations/{item['id']}/access/revoke'>{csrf_input(request)}<button class='btn'>Revoca accesso</button></form>"
+        elif manage and status=="accepted" and not item["access_closed"]: actions=f"<form method='post' action='/app/invitations/{item['id']}/access/revoke'>{csrf_input(request)}<button class='btn'>Revoca accesso</button></form>"
         elif not sent and status=="pending":
             # Senza il riferimento lasciato dal link ricevuto l'invito non si può aprire: meglio dirlo.
             if resume_id==int(item["id"]): actions="<a class='btn btn-primary' href='/app/invite/resume'>Apri</a>"

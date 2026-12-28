@@ -184,7 +184,7 @@ def test_link_switched_on_is_offered_to_everyone(start, role):
 @pytest.mark.integration
 def test_refused_quote_returns_to_the_smartcard_page(site, shop):  # noqa: F811
     fields = shop.form()
-    site.sql("UPDATE billing_profiles SET country='DE', vat_number='DE123456789' WHERE user_id=1")
+    site.sql("UPDATE billing_profiles SET country='DE', vat_number='DEPROVA1' WHERE user_id=1")
     answer = site.send("/paypal/start", fields)
     target = urlsplit(answer.headers["location"])
     assert (answer.status_code, target.path) == (303, CARDS)

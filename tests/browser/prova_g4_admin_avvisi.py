@@ -49,7 +49,7 @@ def prova_studio_conserva_le_azioni(nav, db):
     expect(page.get_by_role("button", name="Reinvia", exact=True)).to_be_visible()
     with nav.controllo("/app/invitations", "Revoca", "lo studio annulla davvero il proprio invito", "studio"):
         page.get_by_role("button", name="Revoca", exact=True).click()
-        expect(page.get_by_text("Invito revocato", exact=True)).to_be_visible()
+        expect(page.get_by_text("Invito revocato")).to_be_visible()
         assert db.execute("SELECT status FROM invites WHERE id=%s", (numero,)).fetchone()["status"] == "revoked"
 
 

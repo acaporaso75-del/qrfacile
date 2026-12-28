@@ -265,30 +265,11 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
         </tr>
         """
 
-    body = f"""
-    <section class="studioConsole">
-      <div class="studioHero card">
-        <div>
-          <div class="studioKicker">Studio grafico</div>
-          <h1 class="h1">Area Studio</h1>
-          <div class="p">
-            Le cantine con cui lavori, le etichette che ti hanno assegnato e i tuoi inviti.
-          </div>
-          <div class="studioHeroActions">
-            <a class="btn btn-primary" href="#studio-invite-form">Invita una cantina</a>
-            <a class="btn" href="/studio/settings">Profilo Studio</a>
-          </div>
-        </div>
-
-        <div class="studioHeroStats">
-          <div><span>Cantine collegate</span><b>{total_wineries}</b></div>
-          <div><span>Inviti in attesa</span><b>{active_invites}</b></div>
-          <div><span>Etichette pubblicate</span><b>{total_public_labels}</b></div>
-          <div><span>Piano suggerito</span><b>{esc(suggested_plan)}</b></div>
-        </div>
-      </div>
-
-      <details class="studioGuide card">
+    # Solo uno studio può invitare: all'admin il modulo risponderebbe sempre con un errore.
+    invite_button = invite_html = ""
+    if role != "admin":
+        invite_button = '<a class="btn btn-primary" href="#studio-invite-form">Invita una cantina</a>'
+        invite_html = f"""      <details class="studioGuide card">
         <summary>Guida rapida inviti e collegamento cantina</summary>
         <div class="p" style="margin-top:10px;line-height:1.55">
           Crea l’invito: QRFACILE manda l’email e ti mostra il link una sola volta, da copiare.
@@ -328,7 +309,32 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
         <div class="note" style="margin-top:12px">
           La cantina si collega al tuo studio quando accetta l’invito dal link ricevuto.
         </div>
+      </div>"""
+
+    body = f"""
+    <section class="studioConsole">
+      <div class="studioHero card">
+        <div>
+          <div class="studioKicker">Studio grafico</div>
+          <h1 class="h1">Area Studio</h1>
+          <div class="p">
+            Le cantine con cui lavori, le etichette che ti hanno assegnato e i tuoi inviti.
+          </div>
+          <div class="studioHeroActions">
+            {invite_button}
+            <a class="btn" href="/studio/settings">Profilo Studio</a>
+          </div>
+        </div>
+
+        <div class="studioHeroStats">
+          <div><span>Cantine collegate</span><b>{total_wineries}</b></div>
+          <div><span>Inviti in attesa</span><b>{active_invites}</b></div>
+          <div><span>Etichette pubblicate</span><b>{total_public_labels}</b></div>
+          <div><span>Piano suggerito</span><b>{esc(suggested_plan)}</b></div>
+        </div>
       </div>
+
+{invite_html}
 
       <div class="studioSectionHead studioSectionTop">
         <div>
