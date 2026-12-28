@@ -955,42 +955,23 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 like = f"%{q.lower()}%"
                 params.extend([like, like, like])
 
-            invite_cols = set() if role == "studio" else _columns(cur, "studio_invites")
+            invite_cols = set() if role == "studio" else _columns(cur, "invites")
             only_studio_id = uid if role == "studio" else None
-            has_source_wine = "source_wine_id" in invite_cols
-            has_source_label = "source_label_id" in invite_cols
 
             pending_select = "0::int AS pending_invite_count"
             pending_join = ""
             pending_exists = "FALSE"
-            if has_source_wine or has_source_label:
-                pending_parts = []
-                if has_source_wine:
-                    pending_parts.append("si.source_wine_id = qw.id")
-                if has_source_label:
-                    pending_parts.append("si.source_label_id IN (SELECT wl_p.id FROM wine_labels wl_p WHERE wl_p.wine_id = qw.id)")
-                pending_condition = " OR ".join(pending_parts)
+            if {"label_id", "wine_id", "status"} <= invite_cols:
+                pending = """
+                  FROM invites i
+                  WHERE i.winery_id = qw.winery_id
+                    AND i.status = 'pending' AND i.expires_at > now()
+                    AND (i.wine_id = qw.id
+                         OR i.label_id IN (SELECT wl_p.id FROM wine_labels wl_p WHERE wl_p.wine_id = qw.id))
+                """
                 pending_select = "COALESCE(pinv.pending_invite_count, 0) AS pending_invite_count"
-                pending_join = f"""
-                LEFT JOIN LATERAL (
-                  SELECT COUNT(*)::int AS pending_invite_count
-                  FROM studio_invites si
-                  WHERE si.winery_id = qw.winery_id
-                    AND si.used_at IS NULL
-                    AND (si.expires_at IS NULL OR si.expires_at >= EXTRACT(EPOCH FROM now())::bigint)
-                    AND ({pending_condition})
-                ) pinv ON TRUE
-                """
-                pending_exists = f"""
-                EXISTS (
-                  SELECT 1
-                  FROM studio_invites si
-                  WHERE si.winery_id = qw.winery_id
-                    AND si.used_at IS NULL
-                    AND (si.expires_at IS NULL OR si.expires_at >= EXTRACT(EPOCH FROM now())::bigint)
-                    AND ({pending_condition})
-                )
-                """
+                pending_join = "LEFT JOIN LATERAL (SELECT COUNT(*)::int AS pending_invite_count" + pending + ") pinv ON TRUE"
+                pending_exists = "EXISTS (SELECT 1" + pending + ")"
 
             assigned_exists = """
             EXISTS (

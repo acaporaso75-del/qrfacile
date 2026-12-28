@@ -129,15 +129,13 @@ def _columns(cur, table: str) -> set[str]:
 
 
 def _pending_invites_for_label(cur, label_id: int) -> int:
-    if "source_label_id" not in _columns(cur, "studio_invites"):
+    if not {"label_id", "status"} <= _columns(cur, "invites"):
         return 0
     cur.execute(
         """
         SELECT COUNT(*)::int AS cnt
-        FROM studio_invites
-        WHERE source_label_id=%s
-          AND used_at IS NULL
-          AND (expires_at IS NULL OR expires_at >= EXTRACT(EPOCH FROM now())::bigint)
+        FROM invites
+        WHERE label_id=%s AND status='pending' AND expires_at > now()
         """,
         (int(label_id),),
     )

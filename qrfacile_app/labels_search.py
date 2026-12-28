@@ -344,30 +344,26 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                 )
             """
 
-            invite_cols = set() if role == "studio" else _columns(cur, "studio_invites")
+            invite_cols = set() if role == "studio" else _columns(cur, "invites")
             only_studio_id = uid if role == "studio" else None
-            has_source_label = "source_label_id" in invite_cols
+            has_pending = {"label_id", "status"} <= invite_cols
             pending_select = "0::int AS pending_invite_count"
             pending_join = ""
             pending_exists = "FALSE"
-            if has_source_label:
+            if has_pending:
                 pending_select = "COALESCE(pinv.pending_invite_count, 0) AS pending_invite_count"
                 pending_join = """
               LEFT JOIN LATERAL (
                 SELECT COUNT(*)::int AS pending_invite_count
-                FROM studio_invites si
-                WHERE si.source_label_id = wl.id
-                  AND si.used_at IS NULL
-                  AND (si.expires_at IS NULL OR si.expires_at >= EXTRACT(EPOCH FROM now())::bigint)
+                FROM invites i
+                WHERE i.label_id = wl.id AND i.status = 'pending' AND i.expires_at > now()
               ) pinv ON TRUE
                 """
                 pending_exists = """
                 EXISTS (
                     SELECT 1
-                    FROM studio_invites si
-                    WHERE si.source_label_id = wl.id
-                      AND si.used_at IS NULL
-                      AND (si.expires_at IS NULL OR si.expires_at >= EXTRACT(EPOCH FROM now())::bigint)
+                    FROM invites i
+                    WHERE i.label_id = wl.id AND i.status = 'pending' AND i.expires_at > now()
                 )
                 """
 
