@@ -1,0 +1,67 @@
+# P0_TENANT_FIX · SEC-001
+
+28 dicembre 2026 · QRFACILE_INDEPENDENT_AUDIT_2026-12-28 · Sprint 0, attività 0.2
+
+[PR #23 in bozza](https://github.com/acaporaso75-del/qrfacile/pull/23) sul ramo `codex/s0-tenant-isolation`. Base `main` al commit `65b989ee20538b89f19a8fcedd86bc55210029d3`. Revisione e merge riservati al titolare. Nessun intervento in produzione.
+
+## Evidenze e limiti
+
+- Nel commit di test `2d78d39`, B ha ottenuto HTTP 303 cancellando l’immagine di A. Da una riga e tre file si è passati a zero righe e zero file. Alcuni altri casi RED hanno raggiunto dipendenze fuori dalla fixture ridotta e non dimostrano autonomamente una scrittura.
+- Da `de1c950`, il controllo centrale confronta insieme ID della cantina e proprietario. Per le deleghe usa il permesso richiesto in studio_clients e passa il ruolo effettivo studio ai successivi controlli, senza cambiare la sessione. Le ACL più restrittive e il contesto amministrativo restano in vigore.
+- Il controllo della pagina da solo non copriva i file. Su staging con `de1c950` la miniatura di una bozza sintetica di A era ancora leggibile da B con HTTP 200. I due test in `087615a` lo confermano sia con mount statico sia con router di fallback. La correzione in `0fcbde6` protegge anche GET e HEAD. Solo miniature e immagini ottimizzate registrate per il QR attivo restano pubbliche tra i file wine_assets. Per labels serve il permesso di lettura dell’etichetta. Le copie già memorizzate da cache esterne non sono state invalidate.
+- [Inventario](tenant-routes-inventory.md) di 266 combinazioni metodo e percorso. Comprende anche filtri, moduli opzionali, operazioni riservate, pagine pubbliche e form senza un ID di risorsa. La matrice specifica SEC-001 copre 19 combinazioni con cinque ruoli e 124 con B. Per le altre 123 manca una prova mirata in questa matrice. L’esito non certifica la copertura integrale richiesta.
+- Per la matrice positiva delle 17 rotte applicative la prova termina dopo il controllo reale di autorizzazione. File diretti e cancellazione sono provati anche negli effetti. I casi negativi confrontano dati sintetici e contenuto dei file. Il test di annullamento PayPal usa una firma non valida. Nessun pagamento o invio di posta.
+- I controlli pubblici e amministrativi hanno requisiti differenti. Per esempio una pagina pubblicata è leggibile da B e una cantina proprietaria non ottiene privilegi amministrativi.
+
+## 27 combinazioni con controlli modificati
+
+| Ambito | Numero | Intervento |
+|---|---:|---|
+| Immagini e conformità vino | 7 | Controllo proprietà centrale per pagina, upload, cancellazione, ingredienti, allergeni e salvataggio |
+| Creazione lotto, etichetta e anagrafica | 3 | Verifica prima di creare o addebitare. Anagrafica estranea rifiutata |
+| Formati GS1 | 5 | Verifica sulla cantina indicata, inclusi template e import |
+| Moduli nuovo lotto e anagrafica | 2 | Controllo anche in GET |
+| Hub vino e gestione etichetta | 2 | Verifica prima dei redirect per scheda e invito |
+| Clonazione, ricerca e PDF multiplo | 3 | Verifica origine o filtro esplicito |
+| Export compatibile e invio tipografia | 3 | ACL di esportazione prima del redirect, del modulo e dell’invio |
+| File diretti | 2 | GET e HEAD con controllo prima della lettura e cache privata per i file riservati |
+
+Il conteggio riguarda i controlli modificati, non 27 violazioni riprodotte. I due gestori di caricamento statico e fallback contano una volta per metodo. Il conteggio esclude gli effetti indiretti della normalizzazione del ruolo.
+
+## Verifica retrospettiva riservata al titolare
+
+Lo script [check_cross_tenant_changes.py](../../scripts/check_cross_tenant_changes.py) non è stato eseguito. Il titolare può eseguirlo con `python scripts/check_cross_tenant_changes.py` in un ambiente protetto con `DATABASE_URL` già impostata e utenza di sola lettura. Non inserire la stringa di connessione nella riga di comando.
+
+La transazione è di sola lettura. Il risultato aggrega le sei tabelle richieste per fonte, senza stampare nomi, email, indirizzi o metadati. Non sommare fonti sovrapposte. Un autore diverso dal proprietario attuale può essere un amministratore o un delegato legittimo. Il campo user_id di credit_ledger indica il conto, non prova chi ha agito. Il collegamento dei crediti usa il riferimento al lotto. Sono escluse le righe già cancellate e le azioni senza corrispondenza tra tipo di entità, chiave semplice e azione di modifica nota. Un risultato vuoto non esclude accessi impropri.
+
+## Verbale di staging · 28 dicembre 2026, Europe/Rome
+
+Il servizio di staging usa una release applicativa separata dal checkout della directory di lavoro. Prima del primo aggiornamento sono stati confrontati i 220 sorgenti Python con la base di main. Per ciascun deploy è stata preparata una copia separata della release attiva con la sola differenza applicativa del ramo, verificata contro i 220 file del commit destinazione. Nessuna migrazione e nessuna modifica in produzione.
+
+| Passaggio | Prima | Dopo | Backup verificato |
+|---|---|---|---|
+| 1 | `65b989e` | `de1c950` | `sec001-20261228-073612` |
+| 2 | `de1c950` | `0fcbde6` | `sec001-20261228-074515` |
+
+Per entrambi i backup sono stati controllati il database di staging, l’elenco del dump, la lettura completa con pg_restore verso il dispositivo nullo, la leggibilità del tar e i checksum SHA-256 prima del cambio. Il tar comprende applicazione, upload e configurazione del servizio. Verifica di integrità senza prova di ripristino. Le release precedenti e la configurazione per il ripristino sono conservate sul server. In caso di regressione, ripristinare il drop-in salvato della release precedente, ricaricare systemd, riavviare solo il servizio di staging e verificare ambiente e SHA tramite healthz. Il ritorno a de1c950 riaprirebbe l’accesso diretto ai file delle bozze.
+
+La prima prova ha ottenuto 10 rifiuti su 10 nelle pagine e nei form. Il controllo aggiuntivo della miniatura ha riprodotto HTTP 200 da B, corretto nel secondo deploy. Un primo tentativo di verifica del secondo deploy si è interrotto per una variabile riutilizzata nello script di collaudo. Sono state rimosse e ricontrollate le sole fixture di quel tentativo, poi la prova è stata ripetuta integralmente.
+
+### Risultato finale alle 07:48
+
+`/healthz` ha confermato staging, OK e release `0fcbde65ceac5817428cca2ba4ee3af00325eeed`. Richieste HTTP al servizio locale di staging, senza seguire i redirect e senza passare attraverso cache o proxy esterni. Due account cantina sintetici, login separati, lotto in bozza di A. Nessun dato di clienti usato nelle prove.
+
+| Soggetto | Operazione | Risultato |
+|---|---|---|
+| A | Login, creazione anagrafica, pagina immagini, upload | 303, 303 con riga confermata, 200, 303 con una riga e tre file |
+| B | Moduli anagrafica, lotto ed etichetta, scheda immagini via tab, pagina immagini, pagina conformità | 6 GET su 6 con 403 |
+| B | Cancellazione, upload, ingrediente, allergene, salvataggio, creazione lotto con anagrafica valida di A, nuova anagrafica, etichetta | 8 POST su 8 con 403 |
+| B e anonimo | Originale, ottimizzata e miniatura della bozza, GET e HEAD | 6 su 6 con 403 per ciascun soggetto |
+| A | Stessi file GET e HEAD | 6 su 6 con 200 e no-store, hash corretti sui GET |
+| A | Cancellazione | 303, zero righe immagine e zero file |
+
+Per ogni tentativo di B sono stati confrontati gli hash dei tre file e le righe sintetiche in wine_assets, wine_ingredients, wine_allergens, wine_nutrition, wine_recycle_items, wine_meta, wine_labels, qr_wines, qr_items, wines_master e credit_ledger. Nessuna variazione. Account, sessioni, risorse e file di prova rimossi. Ricontrollo finale senza account residui del collaudo.
+
+### Automazione
+
+[CI della release](https://github.com/acaporaso75-del/qrfacile/actions/runs/52241925772) con PostgreSQL 16 superata. Suite completa di 1.654 test e 4 sottotest. Seconda esecuzione dedicata di 157 test SEC-001, tutti superati. Esecuzione locale prevista con `QRFACILE_TEST_DATABASE_URL` sul solo database locale di test e `pytest -q -p no:cacheprovider`. Lo script retrospettivo non fa parte delle prove.
