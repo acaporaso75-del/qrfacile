@@ -142,7 +142,7 @@ def prova_collegamenti_dell_elenco_e_della_scheda(nav, db, cantina):
     accedi(nav, cantina)
     page.goto(ELENCO)
     for partenza, nome, arrivo, titolo in (
-        (ELENCO, "Centro moduli", r"/app/start$", None),
+        (ELENCO, "Centro moduli", r"/app/start$", "Centro Moduli"),
         (ELENCO, "Gestisci", rf"/{slug}$", "Biglietto digitale"),
         (SCHEDA, "Tutti i biglietti", rf"{ELENCO}$", "Biglietti da visita digitali"),
         (SCHEDA, "Anteprima bozza", rf"/{slug}/preview$", "Ada Prova"),
@@ -152,10 +152,7 @@ def prova_collegamenti_dell_elenco_e_della_scheda(nav, db, cantina):
         with nav.controllo(partenza, nome, "si apre la pagina giusta"):
             apri(page, nome)
             expect(page).to_have_url(re.compile(arrivo))
-            if titolo:
-                expect(page.get_by_role("heading", level=1)).to_have_text(titolo)
-            else:
-                expect(page.get_by_role("link", name="Gestisci biglietti")).to_be_visible()
+            expect(page.get_by_role("heading", level=1)).to_have_text(titolo)
     for partenza in (ELENCO, SCHEDA):
         page.goto(partenza.replace("…", slug))
         with nav.controllo(partenza, "SmartCard Social", "si apre il kit del biglietto giusto"):
@@ -242,7 +239,7 @@ def prova_bozza_condivisa_con_un_collaboratore(nav, db, cantina, nuovo_studio):
     with nav.controllo(ELENCO, "Modifica bozza condivisa", "il collaboratore apre la bozza e non puo' pubblicare", "studio"):
         apri(altro, "Modifica bozza condivisa")
         expect(altro).to_have_url(re.compile(rf"/{slug}$"))
-        expect(altro.get_by_role("button")).to_have_text([BOZZA])
+        expect(altro.locator("button")).to_have_text([BOZZA])
     with nav.controllo(SCHEDA, BOZZA, "il collaboratore cambia la bozza, non la pagina pubblicata", "studio"):
         riempi(altro, first_name="Bea")
         with altro.expect_navigation():
@@ -334,6 +331,9 @@ def prova_sessione_scaduta_e_permesso_mancante(nav, db, cantina, nuovo_studio):
             expect(altra.get_by_text("Ada")).to_have_count(0)
     accedi(nav, cantina)
     page.goto(f"{ELENCO}/{slug}")
+    # L'anteprima si carica quando diventa visibile: deve farlo prima che la sessione finisca.
+    page.locator("iframe.device").scroll_into_view_if_needed()
+    expect(page.frame_locator("iframe.device").get_by_role("heading", level=1)).to_have_text("Ada Prova")
     db.execute("DELETE FROM sessions WHERE user_id=%s", (cantina["id"],))
     with nav.controllo(SCHEDA, PUBBLICA, "sessione scaduta: si torna al login e non cambia nulla"):
         riempi(page, first_name="Bea")

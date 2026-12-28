@@ -42,10 +42,6 @@ def scheda(request, nav, db, cantina):
 def prova_ogni_contatto(nav, scheda, lingua):
     page, (indirizzo, pagina, ruolo) = nav.page, scheda
     partenza = f"{BASE}{indirizzo}?lang={lingua}"
-    # Il browser delle prove non ha programmi per telefono e posta: dice quale indirizzo ha provato ad aprire.
-    lanci = []
-    page.on("console", lambda m: lanci.append(m.text) if m.text.startswith("Failed to launch") else None)
-    nav.ammetti("does not have a registered handler")
     page.goto(partenza)
     for italiano, inglese, destinazione in CONTATTI:
         nome = italiano if lingua == "it" else inglese
@@ -59,9 +55,10 @@ def prova_ogni_contatto(nav, scheda, lingua):
                 page.go_back()
                 expect(page).to_have_url(partenza)
             else:
-                with page.expect_console_message(lambda m: m.text.startswith("Failed to launch")):
+                # Il browser delle prove non ha telefono e posta: segnala l'indirizzo esatto che ha provato ad aprire.
+                nav.ammetti(f"richiesta esterna non riuscita: {destinazione}")
+                with page.expect_event("requestfailed", lambda r, attesa=destinazione: r.url == attesa):
                     elemento.click()
-                assert f"'{destinazione}'" in lanci[-1], lanci[-1]
                 expect(page).to_have_url(partenza)
 
 
