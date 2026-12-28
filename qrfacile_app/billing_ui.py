@@ -8,7 +8,8 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
-from qrfacile_app.ui_shell import page, top_actions, pill, esc, quote_request_link
+from qrfacile_app.modules import switches
+from qrfacile_app.ui_shell import business_home, page, top_actions, pill, esc, quote_request_link
 from qrfacile_app.pricing_config import LINK_PACK_KEY, get_purchase_pack, list_billing_packs
 
 router = APIRouter()
@@ -319,6 +320,7 @@ def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: st
         button_class="btn btn-primary billingPackBtn" if not disabled else "btn billingPackBtn",
         disabled=disabled,
         style="margin-top:auto",
+        link_on=switches.is_enabled("link"),
     )
 
     return f"""
@@ -351,9 +353,12 @@ def billing(request: Request, msg: str = "", err: str = ""):
             annual_allowances_html = _annual_allowances(cur, uid)
 
     if role == "business":
+        home = business_home()
+        # Sul telefono la testata nasconde i link al solo /app/start: si punta al riquadro che spiega lo stato di Link.
+        my_qr = "/app/start#link-spento" if home == "/app/start" else home
         actions = (
             pill(f"QR Link disponibili: {balances.get('generic', 0)}", "green") + " " +
-            top_actions(("/app/link", "I miei QR"), ("/app/billing-profile", "Dati fattura"), ("/logout", "Logout"))
+            top_actions((my_qr, "I miei QR"), ("/app/billing-profile", "Dati fattura"), ("/logout", "Logout"))
         )
     else:
         actions = (

@@ -1,4 +1,6 @@
 # /opt/qrfacile/qrfacile_app/start_ui.py
+from urllib.parse import quote
+
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -8,7 +10,7 @@ from qrfacile_app.business_card_ui import available as cards_available
 from qrfacile_app.marketing_ui import enabled as marketing_enabled
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
-from qrfacile_app.ui_shell import page, top_actions, esc
+from qrfacile_app.ui_shell import LINK_OFF, page, top_actions, esc
 from qrfacile_app.ui_layout import pill
 from qrfacile_app.modules import switches
 from qrfacile_app.modules.account import modules_for, remember_module
@@ -263,6 +265,17 @@ def start(request: Request, msg: str = "", err: str = ""):
             "QR Link",
             int(balances.get("generic", 0)),
         ))
+    elif role == "business":
+        # Senza cantina la creazione semplice dei QR è negata: si dice lo stato vero e a chi chiedere.
+        off = _tile(
+            "link",
+            "QRFacile Link",
+            f"{LINK_OFF}: per ora non puoi creare o modificare i QR Link.",
+            "🔗",
+            "Non attivo",
+            disabled=True,
+        )
+        tiles.append(f'''<div class="qr-choice" id="link-spento">{off}<a href="/support" style="display:block;padding:12px;color:#075b54;font-weight:700">Chiedi informazioni all'assistenza →</a></div>''')
     else:
         tiles.append(_tile(
             "qr_link",
@@ -503,6 +516,10 @@ def select_mode(request: Request, mode: str = Form(...)):
     role = (u.get("role") or "").strip().lower()
     mode = (mode or "").strip().lower()
 
+    if mode == "link" and role != "admin" and not switches.is_enabled("link"):
+        # Pagina aperta prima dello spegnimento: vale come il QR Link semplice e non si ricorda il modulo.
+        mode = "qr_link"
+
     if mode == "link":
         remember_module(int(u["id"]), "link")
         return RedirectResponse("/app/link", status_code=303)
@@ -522,6 +539,8 @@ def select_mode(request: Request, mode: str = Form(...)):
         return RedirectResponse("/app/modules/wine/activate", status_code=303)
 
     if role == "business":
+        if mode == "qr_link":
+            return RedirectResponse(f"/app/start?err={quote(LINK_OFF)}", status_code=303)
         # No winery yet: Wine pages need one, so offer the activation instead.
         return RedirectResponse("/app/start", status_code=303)
 

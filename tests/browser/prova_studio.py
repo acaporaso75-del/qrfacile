@@ -7,7 +7,7 @@ import secrets
 
 import psycopg
 import pytest
-from ambiente import VINO, crea_account
+from ambiente import BASE, VINO, crea_account
 from passi_admin_studio import COMMISSIONI, arrivato, due_clic, entra, in_vista, nome, scade_la_sessione, segui, uscito
 from playwright.sync_api import expect
 from strumenti import vino
@@ -71,15 +71,22 @@ def prova_link_della_registrazione_studio(nav, elemento, arrivo, scheda):
 def prova_link_dell_area_studio(nav, db, persona):
     entra(nav, persona)
     ruolo = persona["ruolo"]
-    for elemento, arrivo, zona in (
-        ("Menu", "menu", ".topbar-actions"), ("Crediti", "crediti", ".topbar-actions"),
-        ("Profilo Studio", "profilo", ".topbar-actions"), ("Profilo Studio", "profilo", ".studioHero"),
-        ("Crediti e piani", "crediti", "#studio-invite-form"),
-    ):
+    link = [("Menu", "menu", ".topbar-actions"), ("Crediti", "crediti", ".topbar-actions"),
+            ("Profilo Studio", "profilo", ".topbar-actions"), ("Profilo Studio", "profilo", ".studioHero")]
+    if ruolo != "admin":
+        link.append(("Crediti e piani", "crediti", "#studio-invite-form"))
+    for elemento, arrivo, zona in link:
         with nav.controllo("/studio", elemento, f"apre la pagina giusta: {nome(arrivo)}", ruolo):
             assert arrivato(segui(nav.page, "/studio", elemento, zona), arrivo)
-    with nav.controllo("/studio", "Invita una cantina", "porta al modulo di invito nella stessa pagina", ruolo):
-        assert in_vista(segui(nav.page, "/studio", "Invita una cantina"), "studio-invite-form")
+    if ruolo == "admin":
+        # Per l'amministratore l'invito finiva sempre in errore: la pagina si apre e non lo propone.
+        risposta = nav.page.goto("/studio")
+        assert risposta.status == 200 and arrivato(nav.page, "studio")
+        expect(nav.page.get_by_text("Invita una cantina")).to_have_count(0)
+        expect(nav.page.locator('#studio-invite-form, form[action="/studio/invite"]')).to_have_count(0)
+    else:
+        with nav.controllo("/studio", "Invita una cantina", "porta al modulo di invito nella stessa pagina", ruolo):
+            assert in_vista(segui(nav.page, "/studio", "Invita una cantina"), "studio-invite-form")
     with nav.controllo("/studio", "Centro inviti", "apre l'elenco di tutti gli inviti", ruolo):
         assert arrivato(segui(nav.page, "/studio", "Centro inviti"), ("/app/invitations", "Centro inviti", "Gli inviti che hai mandato e ricevuto"))
     with nav.controllo("/studio", "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
@@ -209,18 +216,21 @@ def prova_suggerimento_del_pacchetto(nav, db, persona, cantina, etichetta):
     page.goto(f"/studio/winery/{cantina['cantina_id']}")
     scelta = page.get_by_label("Pacchetto consigliato per la cantina")
     salva = page.get_by_role("button", name="Salva suggerimento")
-    valore = scelta.locator("option").nth(1).get_attribute("value")
 
     def salvato():
         return [r["recommended_pack"] for r in db.execute("SELECT recommended_pack FROM studio_clients WHERE winery_id=%s", (cantina["cantina_id"],))]
 
     if persona["ruolo"] == "admin":
-        with nav.controllo(pagina, "Salva suggerimento", "all'amministratore dice che lo salva lo studio e non cambia nulla", "admin"):
-            scelta.select_option(valore)
-            salva.click()
-            expect(page.get_by_role("alert")).to_contain_text("va salvato dallo Studio collegato")
-            assert salvato() == []
+        # Per l'amministratore finiva sempre in errore: la pagina non lo propone e il server continua a rifiutarlo.
+        expect(page.get_by_role("heading", level=1)).to_have_text(cantina["nome"])
+        expect(salva).to_have_count(0)
+        expect(scelta).to_have_count(0)
+        risposta = page.request.post(f"/studio/winery/{cantina['cantina_id']}/recommended-pack",
+                                     form={"recommended_pack": ""}, headers={"Origin": BASE})
+        assert "va salvato dallo Studio collegato" in risposta.text()
+        assert salvato() == []
         return
+    valore = scelta.locator("option").nth(1).get_attribute("value")
     with nav.controllo(pagina, "Salva suggerimento", "scelta salvata e mostrata dopo la ricarica, anche premendo due volte", persona["ruolo"]):
         scelta.select_option(valore)
         due_clic(page, salva)

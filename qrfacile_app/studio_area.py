@@ -265,30 +265,11 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
         </tr>
         """
 
-    body = f"""
-    <section class="studioConsole">
-      <div class="studioHero card">
-        <div>
-          <div class="studioKicker">Studio grafico</div>
-          <h1 class="h1">Area Studio</h1>
-          <div class="p">
-            Le cantine con cui lavori, le etichette che ti hanno assegnato e i tuoi inviti.
-          </div>
-          <div class="studioHeroActions">
-            <a class="btn btn-primary" href="#studio-invite-form">Invita una cantina</a>
-            <a class="btn" href="/studio/settings">Profilo Studio</a>
-          </div>
-        </div>
-
-        <div class="studioHeroStats">
-          <div><span>Cantine collegate</span><b>{total_wineries}</b></div>
-          <div><span>Inviti in attesa</span><b>{active_invites}</b></div>
-          <div><span>Etichette pubblicate</span><b>{total_public_labels}</b></div>
-          <div><span>Piano suggerito</span><b>{esc(suggested_plan)}</b></div>
-        </div>
-      </div>
-
-      <details class="studioGuide card">
+    # Solo uno studio può invitare: all'admin il modulo risponderebbe sempre con un errore.
+    invite_button = invite_html = ""
+    if role != "admin":
+        invite_button = '<a class="btn btn-primary" href="#studio-invite-form">Invita una cantina</a>'
+        invite_html = f"""      <details class="studioGuide card">
         <summary>Guida rapida inviti e collegamento cantina</summary>
         <div class="p" style="margin-top:10px;line-height:1.55">
           Crea l’invito: QRFACILE manda l’email e ti mostra il link una sola volta, da copiare.
@@ -328,7 +309,32 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
         <div class="note" style="margin-top:12px">
           La cantina si collega al tuo studio quando accetta l’invito dal link ricevuto.
         </div>
+      </div>"""
+
+    body = f"""
+    <section class="studioConsole">
+      <div class="studioHero card">
+        <div>
+          <div class="studioKicker">Studio grafico</div>
+          <h1 class="h1">Area Studio</h1>
+          <div class="p">
+            Le cantine con cui lavori, le etichette che ti hanno assegnato e i tuoi inviti.
+          </div>
+          <div class="studioHeroActions">
+            {invite_button}
+            <a class="btn" href="/studio/settings">Profilo Studio</a>
+          </div>
+        </div>
+
+        <div class="studioHeroStats">
+          <div><span>Cantine collegate</span><b>{total_wineries}</b></div>
+          <div><span>Inviti in attesa</span><b>{active_invites}</b></div>
+          <div><span>Etichette pubblicate</span><b>{total_public_labels}</b></div>
+          <div><span>Piano suggerito</span><b>{esc(suggested_plan)}</b></div>
+        </div>
       </div>
+
+{invite_html}
 
       <div class="studioSectionHead studioSectionTop">
         <div>
@@ -671,6 +677,32 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
             style="margin-top:12px",
         ) + paypal_checkout_script()
 
+    # Il suggerimento lo salva solo lo studio collegato: all'admin risponderebbe sempre con un errore.
+    plan_html = ""
+    if role != "admin":
+        plan_html = f"""      <div class="card studioPlanCard">
+        <div class="studioSectionHead">
+          <div>
+            <div class="studioKicker">Piano consigliato</div>
+            <div class="h2">Suggerimento commerciale</div>
+          </div>
+          {pill(wine_pack_label(current_pack) or "Da valutare", "blue" if current_pack else "muted")}
+        </div>
+
+        <form method="post" action="/studio/winery/{int(winery_id)}/recommended-pack" style="margin-top:12px">
+          <div class="studioPlanForm">
+            <select name="recommended_pack" aria-label="Pacchetto consigliato per la cantina">
+              <option value="" {_sel_pack("")}>Da valutare</option>
+              {''.join(f'<option value="{key}" {selected}>{esc(wine_pack_label(key))}</option>' for key, selected in options)}
+            </select>
+            <button class="btn btn-primary" type="submit">Salva suggerimento</button>
+          </div>
+        </form>
+
+        <div class="note">La cantina vede il suggerimento nella pagina dei suoi acquisti.</div>
+        {old_pack_html}
+      </div>"""
+
     body = f"""
     <section class="studioWineryWorkspace">
       <div class="card studioWineryHero">
@@ -692,28 +724,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
         </div>
       </div>
 
-      <div class="card studioPlanCard">
-        <div class="studioSectionHead">
-          <div>
-            <div class="studioKicker">Piano consigliato</div>
-            <div class="h2">Suggerimento commerciale</div>
-          </div>
-          {pill(wine_pack_label(current_pack) or "Da valutare", "blue" if current_pack else "muted")}
-        </div>
-
-        <form method="post" action="/studio/winery/{int(winery_id)}/recommended-pack" style="margin-top:12px">
-          <div class="studioPlanForm">
-            <select name="recommended_pack" aria-label="Pacchetto consigliato per la cantina">
-              <option value="" {_sel_pack("")}>Da valutare</option>
-              {''.join(f'<option value="{key}" {selected}>{esc(wine_pack_label(key))}</option>' for key, selected in options)}
-            </select>
-            <button class="btn btn-primary" type="submit">Salva suggerimento</button>
-          </div>
-        </form>
-
-        <div class="note">La cantina vede il suggerimento nella pagina dei suoi acquisti.</div>
-        {old_pack_html}
-      </div>
+{plan_html}
 
       <div class="studioSectionHead studioSectionTop" id="studio-labels">
         <div>
