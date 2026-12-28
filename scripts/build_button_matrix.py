@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import ast
 import csv
+import functools
 import hashlib
 import importlib
 import inspect
@@ -1432,6 +1433,17 @@ class Prove:
             for nodo in ast.walk(ast.parse(testo)):
                 if isinstance(nodo, ast.FunctionDef):
                     self.funzioni[nodo.name].append(nodo)
+        # Il codice letto non cambia: ogni analisi si fa una volta sola, anche con migliaia di controlli.
+        self._controlli, self._clic, self._preme = {}, {}, {}
+
+    def _controlli_di(self, nome):
+        """Tutti i with nav.controllo(...) delle prove con questo nome, con i primi tre argomenti."""
+        if nome not in self._controlli:
+            self._controlli[nome] = [
+                (w, i.context_expr.args[:3]) for f in self.funzioni[nome] for w in ast.walk(f) if isinstance(w, ast.With) for i in w.items
+                if isinstance(i.context_expr, ast.Call) and getattr(i.context_expr.func, "attr", "") == "controllo"
+                and len(i.context_expr.args) >= 3]
+        return self._controlli[nome]
 
     @staticmethod
     def corrisponde(nodo, testo):
@@ -1445,10 +1457,8 @@ class Prove:
     def blocchi(self, riga):
         """I with nav.controllo(pagina, elemento, atteso) da cui puo' nascere la riga."""
         nomi = [n for n in self.funzioni if n.startswith("prova_") and re.match(re.escape(n) + r"(?![A-Za-z0-9_])", riga["prova"])]
-        trovati = [w for n in nomi for f in self.funzioni[n] for w in ast.walk(f) if isinstance(w, ast.With) for i in w.items
-                   if isinstance(i.context_expr, ast.Call) and getattr(i.context_expr.func, "attr", "") == "controllo"
-                   and len(i.context_expr.args) >= 3
-                   and all(map(self.corrisponde, i.context_expr.args, (riga["pagina"], riga["elemento"], riga["atteso"])))]
+        attesi = (riga["pagina"], riga["elemento"], riga["atteso"])
+        trovati = [w for n in nomi for w, argomenti in self._controlli_di(n) if all(map(self.corrisponde, argomenti, attesi))]
         return trovati
 
     @staticmethod
@@ -1470,13 +1480,23 @@ class Prove:
 
     def ultimo_clic(self, corpo):
         """Riga dell'ultimo comando che preme qualcosa, anche con un selettore CSS o tramite funzioni."""
+        chiave = tuple(map(id, corpo))
+        if chiave in self._clic:
+            return self._clic[chiave]
+
         def preme(f, giri=0):
+            if (id(f), giri) not in self._preme:
+                self._preme[id(f), giri] = cerca(f, giri)
+            return self._preme[id(f), giri]
+
+        def cerca(f, giri):
             return any(isinstance(x, ast.Call) and (getattr(x.func, "attr", "") in ("click", "tap", "press")
                        or giri < 3 and any(preme(g, giri + 1) for g in self.chiamate(x))) for x in ast.walk(f))
 
         righe = [x.lineno for i in corpo for x in ast.walk(i) if isinstance(x, ast.Call)
                  and (getattr(x.func, "attr", "") in ("click", "tap", "press") or any(map(preme, self.chiamate(x))))]
-        return max(righe, default=0)
+        self._clic[chiave] = max(righe, default=0)
+        return self._clic[chiave]
 
     def chiamate(self, x):
         nome = getattr(x.func, "attr", "") or getattr(x.func, "id", "")
@@ -1698,6 +1718,7 @@ def richieste_da_log(testo):
     return {(m[1], unquote(m[2].split("?")[0])) for m in re.finditer(r'"([A-Z]+) (/\S*) HTTP/[\d.]+"', testo)}
 
 
+@functools.lru_cache(maxsize=None)
 def prove_da_git(radice, sha):
     """Il codice delle prove allo SHA provato, letto da git."""
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
