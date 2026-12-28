@@ -248,7 +248,8 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
         status = current_status(i)
         label, tone = STATUS_LABELS.get(status, ("Non disponibile", "muted"))
         resend = "-"
-        if status in ("pending", "expired") and int(i["inviter_user_id"]) == uid:
+        # Il reinvio è riservato allo studio: all'admin il pulsante darebbe solo "accesso negato".
+        if role != "admin" and status in ("pending", "expired") and int(i["inviter_user_id"]) == uid:
             resend = f"""
             <form method="post" action="/app/invitations/{int(i['id'])}/resend">
               {csrf_input(request)}<button class="btn" type="submit">Reinvia</button>
