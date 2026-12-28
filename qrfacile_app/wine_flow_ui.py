@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from psycopg.rows import dict_row
 
@@ -17,7 +17,9 @@ from qrfacile_app.guided_flow import (
     without_problems,
 )
 from qrfacile_app.publish_routes import _can_publish, _load_wine, _publication_missing_fields
-from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
+from qrfacile_app.services.collaboration_access import (
+    EXPORT_NOTE, require_studio_wine_assignment, studio_exportable_wines,
+)
 from qrfacile_app.services.recycling_catalog import canonical_recycling_code
 from qrfacile_app.services.storage import verify_saved_asset, versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
@@ -56,7 +58,19 @@ def _context(wine_id: int, user: dict) -> dict:
     return {
         "payload": payload, "report": run_explainable_wine_compliance(payload), "qr": dict(qr),
         "assets": assets, "missing": missing, "can_publish": can_publish,
+        "can_edit": _can_edit(wine_id, user),
     }
+
+
+def _can_edit(wine_id: int, user: dict) -> bool:
+    """The same check made when data and photos are saved; who may open the page is decided before."""
+    try:
+        require_studio_wine_assignment(user, int(wine_id), "edit")
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        return False
+    return True
 
 
 def _can_export(wine_id: int, user: dict) -> bool:
@@ -66,14 +80,15 @@ def _can_export(wine_id: int, user: dict) -> bool:
         return int(wine_id) in studio_exportable_wines(cur, int(user["id"]))
 
 
-def _image_preview(asset: dict, label: str) -> str:
+def _image_preview(asset: dict, label: str, can_edit: bool = True) -> str:
     thumb = asset.get("img_thumb") or ""
     try:
         verify_saved_asset({"thumb": thumb})
         return f'<figure><img src="{esc(versioned_upload_url(thumb, asset.get("updated_at")))}" alt="{esc(label)}" style="width:100%;max-height:280px;object-fit:contain"><figcaption>{esc(label)} disponibile</figcaption></figure>'
     except (OSError, ValueError):
         missing = "Immagine fronte non caricata" if "fronte" in label.lower() else "Immagine retro non caricata"
-        return f'<div class="note"><b>{esc(missing)}</b> Carica o sostituisci il file nel passo Immagini.</div>'
+        help_text = " Carica o sostituisci il file nel passo Immagini." if can_edit else ""
+        return f'<div class="note"><b>{esc(missing)}</b>{help_text}</div>'
 
 
 def _list(items: list[str], empty: str) -> str:
@@ -110,10 +125,14 @@ def review(request: Request, wine_id: int, err: str = ""):
     published = str(qr.get("status") or "").lower() == "attiva"
     role = str(user.get("role") or "").lower()
     can_publish = ctx.get("can_publish", role in ("winery", "admin"))
+    can_edit = ctx.get("can_edit", role in ("winery", "admin"))
     status_label = "Pubblicato" if published else ("Dati da completare" if problems else "Pronto per la pubblicazione")
     if not published and not payload.get("wine", {}).get("wine_name"):
         status_label = "Bozza"
-    if problems:
+    if problems and not can_edit:
+        summary = "Mancano: " + ", ".join(p["label"] for p in problems) + ". Per completare serve il permesso di modifica: chiedilo alla cantina."
+        primary = ""
+    elif problems:
         summary = problems_sentence(problems)
         if published:
             summary = "Il vino è pubblicato, ma mancano dati obbligatori. Completa: " + ", ".join(p["label"] for p in problems) + "."
@@ -138,7 +157,7 @@ def review(request: Request, wine_id: int, err: str = ""):
       <p>Controlla tutti i dati in un’unica pagina. L’anteprima è disponibile anche prima della pubblicazione.</p>
       {render_guided_stepper(wine_id, "review", without_problems(completed_steps(int(wine_id)), problems))}
       <div class="card"><h2 class="h2">Stato: {esc(status_label)}</h2><p>{esc(summary)}</p>{result_rows}<div style="margin-top:12px">{primary}</div></div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin-top:16px">{_image_preview(assets.get('front') or {}, 'Immagine fronte')}{_image_preview(assets.get('back') or {}, 'Immagine retro')}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin-top:16px">{_image_preview(assets.get('front') or {}, 'Immagine fronte', can_edit)}{_image_preview(assets.get('back') or {}, 'Immagine retro', can_edit)}</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin-top:16px">
         <div class="card"><div class="h2">Ingredienti</div>{_list(payload.get('ingredients') or [], 'Nessun ingrediente')}</div>
         <div class="card"><div class="h2">Allergeni</div>{_list(payload.get('allergens') or [], 'Nessun allergene dichiarato')}</div>
@@ -150,7 +169,7 @@ def review(request: Request, wine_id: int, err: str = ""):
         <div data-preview-frame-wrap style="width:100%;max-width:100%;margin:auto;transition:max-width .2s ease"><iframe title="Anteprima pagina pubblica del vino" src="/app/wine/{int(wine_id)}/preview" style="width:100%;height:620px;border:1px solid #ddd;border-radius:14px;background:#fff"></iframe></div>
         <p><a target="_blank" rel="noopener" href="/app/wine/{int(wine_id)}/preview">Apri anteprima in nuova scheda</a></p>
       </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px"><a class="btn" href="/app/wine/{wine_id}/compliance">Torna a correggere</a><a class="btn" target="_blank" rel="noopener" href="/app/wine/{int(wine_id)}/preview">Anteprima</a>{primary}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px"><a class="btn" href="/app/wine/{wine_id}/compliance">{"Torna a correggere" if can_edit else "Guarda i dati"}</a><a class="btn" target="_blank" rel="noopener" href="/app/wine/{int(wine_id)}/preview">Anteprima</a>{primary}</div>
       <script>document.querySelectorAll('[data-preview-width]').forEach(button => button.addEventListener('click', () => {{ document.querySelector('[data-preview-frame-wrap]').style.maxWidth = button.dataset.previewWidth; }}));</script>
     </section>"""
     return HTMLResponse(page(title="QRFACILE · Controllo finale", subtitle="Passo 6 di 7", body_html=body, actions_html="", err=_error_text(err, problems), user_email=user.get("email", ""), role=role, credits={}))

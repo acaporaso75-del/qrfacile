@@ -393,7 +393,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
 
     if can_edit:
         view_note, continue_mark = "", " data-images-continue"
-        intro = "Carica le immagini"
+        intro, photos_hint, data_hint = "Carica le immagini", "Carica fronte e retro", "Compila dati obbligatori"
         photo_help = """<div class="note" style="margin-top:18px">
         Il retro è facoltativo. Le foto non valide, troppo grandi o in un altro formato vengono rifiutate.
       </div>"""
@@ -401,7 +401,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
     else:
         view_note = f'<div class="note" style="margin-top:14px">Qui puoi solo guardare: se vuoi modificare, chiedi alla cantina {winery_name} il permesso di modifica.</div>'
         continue_mark = photo_help = continue_help = ""
-        intro = "Qui trovi le immagini"
+        intro, photos_hint, data_hint = "Qui trovi le immagini", "Guarda fronte e retro", "Guarda i dati del vino"
 
     body = f"""
     <section class="imagesWrap">
@@ -449,13 +449,13 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
         <a class="active" href="/app/wine/{int(wine_id)}/images">
           <span>1</span>
           <b>Immagini</b>
-          <small>Carica fronte e retro</small>
+          <small>{photos_hint}</small>
         </a>
 
         <a href="/app/wine/{int(wine_id)}/compliance">
           <span>2</span>
           <b>Dati obbligatori</b>
-          <small>Compila dati obbligatori</small>
+          <small>{data_hint}</small>
         </a>
 
         {export_step}
