@@ -441,6 +441,11 @@ async def save(request: Request, slug: str):
                 old.get("editor_email") if old else None,
                 str(values.get("source", "")) if not old else "",
             )
+    if intent in ("draft","publish","resume"):
+        from starlette.concurrency import run_in_threadpool
+        from .shield.urls import profile
+        await run_in_threadpool(profile,old["owner_user_id"] if old else uid,uid,
+                                old["published"] if intent=="resume" else d,"CARD")
     with db() as conn, conn.cursor() as cur:
         if slug == "new":
             slug = secrets.token_hex(12)
@@ -460,9 +465,9 @@ async def save(request: Request, slug: str):
         elif shared:
             cur.execute(
                 """UPDATE business_cards SET draft=%s::jsonb,revision=revision+1,updated_at=now()
-                           WHERE slug=%s AND editor_user_id=%s AND revision=%s
+                           WHERE slug=%s AND editor_user_id=%s AND owner_user_id=%s AND revision=%s
                            AND EXISTS (SELECT 1 FROM users WHERE id=%s AND email_verified=1)""",
-                (json.dumps(d), slug, uid, rev, uid),
+                (json.dumps(d), slug, uid, old["owner_user_id"], rev, uid),
             )
         elif intent in ("unpublish", "resume"):
             cur.execute(

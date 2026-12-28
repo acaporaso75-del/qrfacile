@@ -474,12 +474,12 @@ def _require_preview_access(request: Request, cur, qr_row: dict):
             JOIN studio_clients sc
               ON sc.studio_user_id=lc.collaborator_user_id
              AND sc.winery_id=wl.winery_id
-            WHERE wl.wine_id=%s
+            WHERE wl.wine_id=%s AND wl.winery_id=%s
               AND lc.collaborator_user_id=%s
               AND lc.active=TRUE AND lc.can_view=TRUE AND sc.can_view=TRUE
             LIMIT 1
             """,
-            (int(qr_row.get("wine_id") or 0), uid),
+            (int(qr_row.get("wine_id") or 0), winery_id, uid),
         )
         if cur.fetchone():
             return user
@@ -530,6 +530,7 @@ def _render_label_page(
     preview: bool,
     wine_id: int | None = None,
     public_path: str | None = None,
+    capture=None,
 ):
     slug = (slug or "").strip()
     locale = choose_language(request)
@@ -537,11 +538,12 @@ def _render_label_page(
     if not slug and wine_id is None:
         raise HTTPException(404, "Not found")
 
-    with pg() as conn:
+    with (capture or pg()) as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             select_sql = """
                 SELECT
                     qi.id AS qr_item_id,
+                    qi.owner_user_id AS qr_owner,
                     qi.status,
                     qi.slug,
                     qw.id AS wine_id,
@@ -593,6 +595,13 @@ def _render_label_page(
             if not preview and status != "attiva":
                 return _not_published_page(slug)
             is_draft = status != "attiva"
+            if not preview and capture is None and wine_id is None and public_path is None:
+                from .shield import wine as wine_archive
+                if wine_archive.enabled():
+                    approved = wine_archive.current(cur, row, locale)
+                    if approved is not None:
+                        request.state.approved_wine_copy = True
+                        return approved
 
             cur.execute(
                 """
@@ -704,7 +713,8 @@ def _render_label_page(
             )
             image_rows = cur.fetchall() or []
 
-        conn.commit()
+        if capture is None:
+            conn.commit()
 
     pal = theme_palette(row.get("public_theme"))
 
@@ -715,6 +725,8 @@ def _render_label_page(
     alcohol = row.get("alcohol") or ""
     volume_ml = row.get("volume_ml") or ""
     logo_path = row.get("logo_path") or ""
+    if capture is not None:
+        logo_path, image_rows = "", []
 
     ingredient_text = ", ".join([i for i in ingredients if i]) if ingredients else ""
 
@@ -740,6 +752,8 @@ def _render_label_page(
     # neutral notice; the winery sees what is missing in its dashboard. New
     # publications still have to pass the full gate in secure_publish_ui.
     continuity_notice = not preview and not _public_gate_allows(status, public_missing, compliance_report)
+    if capture is not None and (preview or continuity_notice):
+        raise HTTPException(409, 'Etichetta non approvabile')
     if continuity_notice and status != "attiva":
         return _not_published_page(slug)
 
@@ -1736,6 +1750,8 @@ body {{
 </body>
 </html>"""
 
+    if capture is not None:
+        return row, html
     headers = {}
     if preview:
         headers = _preview_response_headers()

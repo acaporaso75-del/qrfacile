@@ -1,0 +1,15 @@
+# Scanner locale
+
+Nel laboratorio Ubuntu isolato sono stati verificati sei pacchetti contro l'indice APT. Il daemon 1.5.5 ha rifiutato il database privo delle firme separate. Non è stato allentato il controllo. Usato servizio indipendente 1.4.7 LTS verificato con SHA-256 della distribuzione ufficiale e firme 28223 trasferite offline. EICAR rilevato in memoria via INSTREAM. FreshClam attivo e abilitato, aggiornamento via Internet fallito nella rete chiusa. Verificare rinnovo, caricamento e data effettiva prima del rilascio.
+
+## Preparazione in staging separato
+
+1. Installare pacchetti firmati clamav, clamav-daemon, clamav-freshclam e clamdscan per la distribuzione scelta. Non sovrascrivere altri servizi. Verificare la disponibilità delle firme compatibili tramite [FreshClam](https://docs.clamav.net/manual/Usage/SignatureManagement.html) e [formati 1.5](https://blog.clamav.net/2025/10/clamav-150-released.html).
+2. Applicare scripts/shield-clamd.conf a un servizio dedicato in foreground sotto utente clamav. Predisporre RuntimeDirectory=shield-av, gruppo clamav, modo 0750, socket 0660. Abilitare avvio e riavvio controllato, journald con retention limitata e rotazione dei log FreshClam del pacchetto. Nessuna porta TCP. Impostare SHIELD_SOCKET=/run/shield-av/clamd.ctl anche per il worker.
+3. Predisporre SHIELD_PRIVATE_DIR assoluta, 0700, proprietario applicativo, volume noexec,nodev,nosuid fuori da codice, statici, alias e upload. Impostare TMPDIR privato, riserva disco, quote, gruppo per il solo socket. Provare lettura e scrittura come utente effettivo. Il mount noexec della quarantena è da confermare nel deployment finale.
+4. Verificare VERSION da utente applicativo, data firme, INSTREAM e [test EICAR](https://www.eicar.org/download-anti-malware-testfile/) solo in laboratorio. Confrontare impronte della configurazione, confermare AlertExceedsMax e timeout. Riesame manuale oltre 48 ore. Il limite lato client è 12 s per operazione socket, il parser PDF separato ha timeout 10 s e limiti Linux. Gli SVG in input sono esclusi.
+5. Installare il timer di esempio dopo aver adattato utente, directory e ambiente. Il processo deve usare il database di staging e solo gli accessi necessari. Misurare risorse con firme correnti e carico realistico. Budget da verificare di 2 vCPU, 4–8 GiB e 30 GiB oltre alla quarantena. Non intervenire su agenti già attivi.
+
+Storico disattivato. scripts/check_upload_archive.py richiede ambiente test o staging, flag dedicato e UPLOADS_DIR puntato a una copia sintetica. Usa clamdscan di sistema con SHIELD_CLAMD_CONFIG per il socket dedicato. Non comprende BLOB, non effettua bonifiche.
+
+Secondo ciclo su copia isolata. FreshClam 1.4.7 esterno al guest ha scaricato e validato da zero main 63, daily 28224 e bytecode 339. Verificati i tre SHA-256 dopo il trasferimento. Copia di sicurezza dei dati locali, caricamento su socket 1.4.7/28224 e nuovo rilevamento EICAR. Nessuna apertura della rete del guest. La prova copre un aggiornamento completo. La continuità del rinnovo periodico va misurata nella rete prevista.

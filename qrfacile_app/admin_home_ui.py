@@ -3,6 +3,7 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
+from qrfacile_app.shield import mode as shield_mode
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
@@ -187,6 +188,7 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
         ("/admin/invoices", "Fatturazione"),
         ("/admin/modules", "Moduli"),
         ("/admin/abuse-reports", "Segnalazioni"),
+        *([("/admin/shield","QRFACILE Shield")] if shield_mode()!="DISABLED" else []),
         ("/logout", "Logout"),
     )
 
