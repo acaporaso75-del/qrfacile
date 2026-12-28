@@ -166,7 +166,7 @@ def download_easyfatt(request: Request, order_id: int):
 
 
 @router.post("/admin/invoices/{order_id}/send")
-def resend_invoice_handoff(request: Request, order_id: int, attempt: int = Form(...)):
+def resend_invoice_handoff(request: Request, order_id: int, attempt: int = Form(-1)):
     require_csrf_or_same_origin(request)
     require_any_role(request, ("admin",))
     # Doppio clic o pagina vecchia: si spedisce solo se nel frattempo non e' partito un altro invio.

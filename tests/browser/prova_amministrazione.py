@@ -10,7 +10,7 @@ import psycopg
 import pytest
 from ambiente import SITO_FINTO, VINO, crea_account
 from area_amministrazione import FATTURE
-from passi_admin_studio import COMMISSIONI, due_clic, entra, scade_la_sessione
+from passi_admin_studio import COMMISSIONI, entra, scade_la_sessione
 from playwright.sync_api import expect
 from psycopg.types.json import Jsonb
 from strumenti import scarica, vino
@@ -276,6 +276,16 @@ def prova_richiesta_di_pagamento_dello_studio(nav, db, admin, richiesta_studio, 
         assert richiesta_studio["stato"]() == (stato, "nota di prova", [commissione])
 
 
+def aspetta_richieste_ferme(db, quante):
+    """Aspetta che l'app abbia davvero quante richieste ferme su un blocco del database."""
+    for _ in range(100):
+        ferme = db.execute("SELECT count(*) AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'").fetchone()["n"]
+        if ferme >= quante:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"attese {quante} richieste ferme sul database, trovate {ferme}")
+
+
 def prova_due_amministratori_sullo_stesso_pagamento(nav, dsn, db, admin, richiesta_studio):
     page, pagina = nav.page, "/admin/payouts"
     entra(nav, admin)
@@ -284,12 +294,7 @@ def prova_due_amministratori_sullo_stesso_pagamento(nav, dsn, db, admin, richies
         with psycopg.connect(dsn) as collega:
             collega.execute("UPDATE payout_requests SET status='rejected' WHERE id=%s", (richiesta_studio["id"],))
             page.locator(f'form[action="/admin/payouts/{richiesta_studio["id"]}/mark-paid"]').get_by_role("button", name="Segna pagato").click(no_wait_after=True)
-            for _ in range(100):
-                if db.execute("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'").fetchone():
-                    break
-                time.sleep(0.05)
-            else:
-                raise AssertionError("la richiesta non è arrivata al database")
+            aspetta_richieste_ferme(db, 1)
         expect(page.get_by_text("Stato non valido")).to_be_visible()
         assert richiesta_studio["stato"]()[0] == "rejected"
 
@@ -372,19 +377,29 @@ def prova_sblocco_gia_deciso(nav, db, admin, sblocco, bozza, primo, dopo, stato)
         assert salvato() == stato and vino(db, bozza)["status"] == "bozza"
 
 
-def prova_crediti_con_dati_sbagliati_e_doppio_clic(nav, db, admin, cantina):
+def prova_crediti_con_dati_sbagliati_e_doppio_clic(nav, dsn, db, admin, cantina):
     page, pagina = nav.page, "/admin/credits"
     entra(nav, admin)
 
     def movimenti():
         return [r["delta"] for r in db.execute("SELECT delta FROM credit_ledger WHERE user_id=%s AND reason LIKE 'admin_manual%%' ORDER BY id", (cantina["id"],))]
 
-    def premi(quantita, clic=None):
+    def premi(quantita, clic=1):
         page.goto(f"{pagina}?q={cantina['id']}")
         modulo = page.locator("form", has=page.locator(f'input[name=target_user_id][value="{cantina["id"]}"]'))
         modulo.locator("input[name=delta]").fill(quantita)
         pulsante = modulo.get_by_role("button", name="Salva movimento")
-        due_clic(page, pulsante) if clic else pulsante.click()
+        if clic == 1:
+            pulsante.click()
+            return
+        # Server lento: il secondo clic arriva mentre il primo invio aspetta ancora il database.
+        pulsante.scroll_into_view_if_needed()
+        area = pulsante.bounding_box()
+        with psycopg.connect(dsn) as blocco:
+            blocco.execute("LOCK TABLE credit_ledger IN SHARE ROW EXCLUSIVE MODE")
+            for in_attesa in (1, 2):
+                page.mouse.click(area["x"] + area["width"] / 2, area["y"] + area["height"] / 2)
+                aspetta_richieste_ferme(db, in_attesa)
 
     nav.ammetti("400")
     nav.ammetti("422")
