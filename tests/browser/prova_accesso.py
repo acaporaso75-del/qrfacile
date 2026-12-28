@@ -72,7 +72,7 @@ def prova_registrazione_verifica_e_primo_accesso(nav, db, posta):
         link = collegamento(messaggio)
         assert len(posta.per(dati["email"])) == 1
 
-    with nav.controllo("/login", "Entra", "prima della verifica l'area riservata resta chiusa"):
+    with nav.controllo("/login", "Entra", "prima della verifica l'area riservata resta chiusa", "visitatore"):
         nav.entra(dati["email"], dati["parola"])
         expect(page).to_have_url(re.compile("/verify-email-required"))
         expect(page.get_by_text(dati["email"])).to_be_visible()
@@ -84,7 +84,7 @@ def prova_registrazione_verifica_e_primo_accesso(nav, db, posta):
         expect(page.get_by_text("Email verificata", exact=True)).to_be_visible()
         assert utente(db, dati["email"])["email_verified"] == 1
 
-    with nav.controllo("/verify-email/…", "Accedi", "login e arrivo sulla dashboard"):
+    with nav.controllo("/verify-email/…", "Accedi", "login e arrivo sulla dashboard", "visitatore"):
         page.locator("main").get_by_role("link", name="Accedi", exact=True).click()
         expect(page).to_have_url(re.compile("/login"))
         nav.entra(dati["email"], dati["parola"])
@@ -139,7 +139,7 @@ def prova_registrazione_campo_vuoto(nav, db, campo):
     page, dati = nav.page, nuova()
     invii = []
     page.on("request", lambda r: invii.append(r.url) if r.method == "POST" else None)
-    with nav.controllo("/register-winery", f"campo {campo} vuoto", "il browser segnala il campo e non invia nulla", "visitatore"):
+    with nav.controllo("/register-winery", "Crea account Cantina", f"campo {campo} vuoto: il browser lo segnala e non invia nulla", "visitatore"):
         compila(page, dati)
         elemento = page.locator(f"input[name={campo}]")
         if elemento.get_attribute("type") == "checkbox":
@@ -172,7 +172,7 @@ def prova_registrazione_errori_del_server(nav, db, posta, cantina):
         expect(page.get_by_role("alert")).to_contain_text(re.compile("Email gi[aà] registrata"))
         assert db.execute("SELECT count(*) AS n FROM users WHERE email=%s", (cantina["email"],)).fetchone()["n"] == 1
         assert not posta.per(cantina["email"])
-    with nav.controllo("/register-winery", "Password", "password corta: il browser non invia il modulo", "visitatore"):
+    with nav.controllo("/register-winery", "Crea account Cantina", "password corta: il browser non invia il modulo", "visitatore"):
         dati = nuova()
         compila(page, dati)
         for nome in ("Password", "Conferma password"):
@@ -186,12 +186,12 @@ def prova_registrazione_errori_del_server(nav, db, posta, cantina):
 def prova_login_giusto_e_sbagliato(nav, db, cantina):
     page = nav.page
     for caso, email in (("password sbagliata", cantina["email"]), ("email sconosciuta", nuova()["email"])):
-        with nav.controllo("/login", f"Entra con {caso}", "errore «Credenziali non valide» e nessuna sessione", "visitatore"):
+        with nav.controllo("/login", "Entra", f"{caso}: errore «Credenziali non valide» e nessuna sessione", "visitatore"):
             nav.entra(email, secrets.token_urlsafe(16))
             expect(page.get_by_role("alert")).to_contain_text("Credenziali non valide")
             assert sessioni(db, cantina["id"]) == 0
             assert not [c for c in nav.contesto.cookies() if c["name"] == "session_token"]
-    with nav.controllo("/login", "Entra", "dashboard aperta e sessione salvata"):
+    with nav.controllo("/login", "Entra", "dashboard aperta e sessione salvata", "visitatore"):
         nav.entra(cantina["email"], cantina["parola"])
         expect(page).to_have_url(FATTO)
         assert sessioni(db, cantina["id"]) == 1
@@ -202,7 +202,7 @@ def prova_login_giusto_e_sbagliato(nav, db, cantina):
 @pytest.mark.parametrize("campo", ["Email", "Password"])
 def prova_login_campo_vuoto(nav, db, cantina, campo):
     page = nav.page
-    with nav.controllo("/login", f"campo {campo} vuoto", "il browser segnala il campo e non invia nulla", "visitatore"):
+    with nav.controllo("/login", "Entra", f"campo {campo} vuoto: il browser lo segnala e non invia nulla", "visitatore"):
         invii = []
         page.on("request", lambda r: invii.append(r.url) if r.method == "POST" else None)
         page.goto("/login")
@@ -228,7 +228,7 @@ def prova_sessione_scaduta(nav, db, cantina):
         page.goto("/app/new-wine-master")
         expect(page).to_have_url(re.compile("/login"))
         expect(page.get_by_text(cantina["email"])).to_have_count(0)
-    with nav.controllo("/login", "Entra", "dopo il login si torna alla pagina chiesta"):
+    with nav.controllo("/login", "Entra", "dopo il login si torna alla pagina chiesta", "visitatore"):
         page.get_by_label("Email", exact=True).fill(cantina["email"])
         page.get_by_label("Password", exact=True).fill(cantina["parola"])
         page.get_by_role("button", name="Entra", exact=True).click()
@@ -248,7 +248,7 @@ def prova_uscita(nav, db, cantina):
     nav.entra(cantina["email"], cantina["parola"])
     expect(page).to_have_url(FATTO)
     vecchi = nav.contesto.cookies()
-    with nav.controllo("/app/dashboard", "Esci / Logout", "sessione cancellata e ritorno al login"):
+    with nav.controllo("/app/dashboard", "Logout / Esci", "sessione cancellata e ritorno al login"):
         page.locator('a[href="/logout"]:visible').first.click()
         expect(page).to_have_url(re.compile("/login"))
         assert sessioni(db, cantina["id"]) == 0
@@ -286,6 +286,10 @@ def sceglie_password(page, parola, conferma=None):
 def prova_recupero_password(nav, db, posta, cantina):
     page, nuova_parola = nav.page, secrets.token_urlsafe(16)
     altrove = nav.altro_accesso(cantina)
+    with nav.controllo("/login", "Password dimenticata?", "si apre la richiesta di recupero", "visitatore"):
+        page.goto("/login")
+        page.get_by_role("link", name="Password dimenticata?").click()
+        expect(page.get_by_role("heading", name="Recupero password")).to_be_visible()
     with nav.controllo("/forgot-password", "Invia link di recupero", "un solo messaggio con il collegamento", "visitatore"):
         chiede_recupero(page, cantina["email"])
         link = link_recupero(posta.attendi(cantina["email"])[0])
@@ -303,10 +307,10 @@ def prova_recupero_password(nav, db, posta, cantina):
         assert sessioni(db, cantina["id"]) == 0
         altrove.goto("/app/dashboard")
         expect(altrove).to_have_url(re.compile("/login"))
-    with nav.controllo("/login", "Entra con la vecchia password", "rifiutata", "visitatore"):
+    with nav.controllo("/login", "Entra", "la vecchia password è rifiutata", "visitatore"):
         nav.entra(cantina["email"], cantina["parola"])
         expect(page.get_by_role("alert")).to_contain_text("Credenziali non valide")
-    with nav.controllo("/login", "Entra con la nuova password", "dashboard aperta"):
+    with nav.controllo("/login", "Entra", "la nuova password apre la dashboard", "visitatore"):
         nav.entra(cantina["email"], nuova_parola)
         expect(page).to_have_url(FATTO)
     with nav.controllo("/reset-password", "collegamento già usato", "rifiutato con un messaggio chiaro", "visitatore"):
@@ -338,7 +342,7 @@ def prova_recupero_password_collegamento_scaduto(nav, db, posta, cantina):
 def prova_collaudo_del_controllo_della_console(nav):
     """Guasti provocati apposta: se il controllo non li vedesse, le altre prove varrebbero poco."""
     page = nav.page
-    with nav.controllo("/login", "guasti provocati apposta", "il controllo vede errore di console, eccezione, risorsa assente e rete esterna", "collaudo"):
+    with nav.controllo("/login", "guasti provocati apposta", "il controllo vede errore di console, eccezione, risorsa assente e rete esterna", "visitatore"):
         page.goto("/login")
         assert nav.imprevisti() == []
         page.evaluate("console.error('guasto-console')")

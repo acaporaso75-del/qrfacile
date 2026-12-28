@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        area: [accesso, primo_qr, ruoli, export, link]
+        area: [accesso, primo_qr, ruoli, export, link, admin]
     services:
       postgres:
         image: postgres:16

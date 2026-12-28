@@ -302,12 +302,28 @@ CREATE TABLE publish_override_requests (
     updated_at BIGINT NOT NULL
 );
 
+CREATE TABLE payout_requests (
+    id BIGSERIAL PRIMARY KEY,
+    studio_user_id BIGINT NOT NULL REFERENCES users(id),
+    amount_eur NUMERIC NOT NULL,
+    iban TEXT,
+    beneficiary TEXT,
+    status TEXT NOT NULL DEFAULT 'requested',
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    decided_at TIMESTAMPTZ,
+    paid_at TIMESTAMPTZ,
+    admin_note TEXT
+);
+
 CREATE TABLE legacy_pages (
+    id BIGSERIAL UNIQUE,
+    wp_id BIGINT,
     slug TEXT PRIMARY KEY,
     title TEXT,
     content_html TEXT,
     source_url TEXT,
-    active BOOLEAN NOT NULL DEFAULT TRUE
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Voci inventate dei cataloghi: quelle di produzione non sono nel repository.
