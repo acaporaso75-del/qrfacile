@@ -51,10 +51,12 @@ CREATE TABLE label_collaborators(id bigserial PRIMARY KEY,wine_label_id bigint,c
        can_view bool,can_edit bool,can_media bool,can_export bool,can_publish bool,commission_rate numeric,
        active bool,created_at timestamptz,updated_at timestamptz);
 CREATE UNIQUE INDEX ON label_collaborators(wine_label_id,collaborator_user_id) WHERE active;
-CREATE TABLE invites(id bigint PRIMARY KEY,status text,invite_type text,label_id bigint,accepted_by_user_id bigint);
+CREATE TABLE invites(id bigint PRIMARY KEY,status text,invite_type text,label_id bigint,accepted_by_user_id bigint,
+       accepted_at timestamptz,audit_metadata jsonb);
 INSERT INTO invites VALUES (50,'accepted','wine',NULL,4);
 CREATE TABLE invitation_grants(id bigserial PRIMARY KEY,invitation_id bigint,user_id bigint,scope_type text,
-       scope_id bigint,permissions jsonb,active bool DEFAULT true,UNIQUE(invitation_id,scope_type,scope_id));
+       scope_id bigint,permissions jsonb,active bool DEFAULT true,created_at timestamptz DEFAULT now(),
+       UNIQUE(invitation_id,scope_type,scope_id));
 """
 
 

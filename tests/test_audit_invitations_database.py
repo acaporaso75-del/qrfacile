@@ -488,6 +488,60 @@ def test_revoking_an_invite_gives_back_what_the_winery_had_assigned_by_hand(db, 
     assert rights(db) == manual and len(link_rows(db)) == 1
 
 
+def take_back(db, label=10):
+    db.execute("UPDATE label_collaborators SET active=false,created_at=now()-interval '1 day' WHERE wine_label_id=%s", (label,))
+    db.execute("UPDATE invites SET accepted_at=now()-interval '1 hour' WHERE status='accepted'")
+    db.execute("UPDATE invitation_grants SET created_at=now()-interval '1 hour'")
+
+
+def test_an_assignment_made_after_an_old_invite_is_given_back(db):
+    migrate(db)
+    accepted("label", label_id=10)
+    take_back(db)
+    assign(db, 10)
+    revoke(accepted("label", label_id=10, edit=False))
+    assert rights(db) == (True, True, True, True)
+
+
+def test_rights_already_taken_back_by_the_winery_do_not_return(db):
+    migrate(db)
+    db.execute("INSERT INTO studio_clients(studio_user_id,winery_id,can_view,can_edit,can_create) VALUES (2,100,true,true,true)")
+    assign(db, 10)
+    old = accepted("label", label_id=10)
+    take_back(db)
+    for invite in (accepted("label", label_id=10, edit=False), accepted("label", label_id=10)):
+        revoke(invite)
+    assert rights(db) is None
+    with pytest.raises(HTTPException):
+        revoke(old)
+    assert rights(db) is None
+
+
+def test_old_studio_invites_do_not_hide_a_manual_assignment(db):
+    migrate(db)
+    accepted()
+    assign(db, 10)
+    db.execute("""INSERT INTO invites(token_hash,invite_type,inviter_user_id,inviter_role,invitee_email,winery_id,label_id,
+                  permissions_json,status,expires_at,created_at,accepted_at,accepted_by_user_id,audit_metadata)
+                  VALUES ('vecchio','label',1,'winery',%s,100,10,'{}','accepted',now(),now(),now(),2,
+                          '{"legacy_table":"studio_invites"}')""", (STUDIO["email"],))
+    revoke(accepted("label", label_id=10))
+    assert rights(db) == (True, True, True, True)
+
+
+def test_edit_invite_works_after_the_link_was_lowered_automatically(db):
+    migrate(db)
+    db.execute("INSERT INTO wine_labels VALUES (12,100,71),(13,100,71)")
+    accepted("label", label_id=10)
+    view = accepted("label", label_id=11, edit=False)
+    accepted("label", label_id=12, edit=False)
+    db.execute("UPDATE label_collaborators SET active=false WHERE wine_label_id=10")
+    revoke(view)
+    assert link_rows(db) == [(2, 100, True, False, False)]
+    accepted("label", label_id=13)
+    assert rights(db, 13)[1] is True and rights(db, 12)[1] is False
+
+
 def test_a_weaker_invite_does_not_lower_a_stronger_one(db):
     migrate(db)
     accepted("wine", wine_id=70)

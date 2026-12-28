@@ -169,13 +169,16 @@ def _assign_label(cur, *, invite_id: int, label_id: int, user_id: int, perms: Ma
         """SELECT lc.can_view,lc.can_edit,lc.can_media,lc.can_export,
                   (SELECT jsonb_build_object('before',g.permissions->'before') FROM invitation_grants g
                    WHERE g.scope_type='label' AND g.scope_id=lc.wine_label_id AND g.user_id=lc.collaborator_user_id
-                     AND g.active ORDER BY g.id LIMIT 1) AS invited,
+                     AND g.active AND (lc.created_at IS NULL OR g.created_at >= lc.created_at - make_interval(secs => %s))
+                   ORDER BY g.id LIMIT 1) AS invited,
                   EXISTS (SELECT 1 FROM invites i WHERE i.status='accepted' AND i.invite_type='label' AND i.id<>%s
                             AND i.label_id=lc.wine_label_id AND i.accepted_by_user_id=lc.collaborator_user_id
+                            AND i.audit_metadata->>'legacy_table' IS DISTINCT FROM 'studio_invites'
+                            AND (lc.created_at IS NULL OR i.accepted_at >= lc.created_at - make_interval(secs => %s))
                             AND NOT EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id)) AS historic
            FROM label_collaborators lc
            WHERE lc.wine_label_id=%s AND lc.collaborator_user_id=%s AND lc.active FOR UPDATE OF lc""",
-        (invite_id, label_id, user_id),
+        (SAME_MOMENT_SECONDS, invite_id, SAME_MOMENT_SECONDS, label_id, user_id),
     )
     current = cur.fetchone()
     before = None
@@ -234,7 +237,10 @@ def _link_for_labels(cur, *, invite: Mapping[str, Any], winery_id: int, user_id:
                       AND NOT EXISTS (SELECT 1 FROM invites i JOIN invitation_grants g ON g.invitation_id=i.id AND g.active
                                       WHERE i.accepted_by_user_id=sc.studio_user_id
                                         AND i.audit_metadata->>'created_link_id'=sc.id::text
-                                        AND (g.permissions->>'can_edit')::boolean)
+                                        AND (g.permissions->>'can_edit')::boolean
+                                        AND (g.scope_type='wine' OR EXISTS (
+                                             SELECT 1 FROM label_collaborators lc WHERE lc.active
+                                               AND lc.wine_label_id=g.scope_id AND lc.collaborator_user_id=g.user_id)))
                     RETURNING id""",
                 (link["id"],),
             )
@@ -584,8 +590,9 @@ def _close_label(cur, *, actor_id: int, invite: Mapping[str, Any], label_id: int
     invited = _remaining_permissions(cur.fetchall())
     cur.execute(
         """SELECT permissions->'before' AS before FROM invitation_grants
-           WHERE invitation_id=%s AND scope_type='label' AND scope_id=%s AND user_id=%s""",
-        (invite["id"], label_id, user_id),
+           WHERE invitation_id=%s AND scope_type='label' AND scope_id=%s AND user_id=%s
+             AND (%s::timestamptz IS NULL OR created_at >= %s::timestamptz - make_interval(secs => %s))""",
+        (invite["id"], label_id, user_id, assignment["created_at"], assignment["created_at"], SAME_MOMENT_SECONDS),
     )
     own = cur.fetchone()
     before = (own or {}).get("before") or {}
@@ -709,6 +716,9 @@ def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dic
                 )
                 grants = cur.fetchall()
 
+            if invite["winery_id"] and invite["invite_type"] in {"label", "wine"}:
+                cur.execute("SELECT 1 FROM studio_clients WHERE winery_id=%s AND studio_user_id=%s FOR UPDATE",
+                            (invite["winery_id"], _linked_studio(invite)))
             closed = retained = False
             pending: list[int] = []
             for grant in grants:

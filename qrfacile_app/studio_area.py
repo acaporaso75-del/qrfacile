@@ -148,7 +148,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
                       TRUE AS can_create,
                       COUNT(DISTINCT qw.id) AS wines_count,
                       COUNT(DISTINCT wl.id) AS labels_count,
-                      COALESCE(SUM(CASE WHEN wl.public_enabled THEN 1 ELSE 0 END),0) AS labels_public
+                      COUNT(DISTINCT wl.id) FILTER (WHERE wl.public_enabled) AS labels_public
                     FROM wineries w
                     LEFT JOIN qr_wines qw ON qw.winery_id = w.id
                     LEFT JOIN wine_labels wl ON wl.winery_id = w.id
@@ -177,7 +177,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
                       sc.can_view, sc.can_edit, sc.can_create, COALESCE(sc.recommended_pack, '') AS recommended_pack,
                       COUNT(DISTINCT qw.id) AS wines_count,
                       COUNT(DISTINCT wl.id) AS labels_count,
-                      COALESCE(SUM(CASE WHEN wl.public_enabled THEN 1 ELSE 0 END),0) AS labels_public
+                      COUNT(DISTINCT wl.id) FILTER (WHERE wl.public_enabled) AS labels_public
                     FROM studio_clients sc
                     JOIN wineries w ON w.id = sc.winery_id
                     LEFT JOIN wine_labels wl ON wl.winery_id = w.id AND (sc.can_create OR EXISTS (
