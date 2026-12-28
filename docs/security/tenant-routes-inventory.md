@@ -120,7 +120,7 @@ POST | `/app/label/{label_id}/management/set` | `safe_label_management_set` | Ru
 POST | `/app/label/{label_id}/rollback/{history_id}` | `label_rollback` | Proprietario o ACL etichetta, gestione riservata | A C D · rollback
 GET | `/app/labels/export-zip` | `labels_export_zip` | Filtro cantine consentite e ACL etichette | A S C D · search
 GET | `/app/labels/printpack.pdf` | `printpack_pdf` | Filtro per cantine autorizzate, filtro estraneo ignorato | A S C D · search
-GET | `/app/labels/search` | `labels_search` | Filtro per cantine autorizzate, filtro estraneo ignorato | A S C D · search
+GET | `/app/labels/search` | `labels_search` | Filtro per cantine autorizzate, cantina estranea o non attiva rifiutata con 403 | A S C D · search
 GET | `/app/link` | `link_list` | Account del modulo, risorsa o delega per utente | A B S C D U · role
 POST | `/app/link/accept` | `link_accept_post` | Account del modulo, risorsa o delega per utente | A B S C D U · role
 GET | `/app/link/new` | `link_new_get` | Account del modulo, risorsa o delega per utente | A B S C D U · role
