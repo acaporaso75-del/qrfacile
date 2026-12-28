@@ -270,8 +270,21 @@ async def delegate(request: Request, slug: str):
             (editor_id, slug, uid, int(values["revision"])),
         )
         if cur.rowcount != 1:
-            raise HTTPException(409, "Ricaricare il biglietto")
-    return RedirectResponse("/app/business-cards/" + slug, status_code=303)
+            # The same form sent twice (double click, slow network): the first one did the job.
+            cur.execute(
+                "SELECT revision,editor_user_id FROM business_cards WHERE slug=%s AND owner_user_id=%s",
+                (slug, uid),
+            )
+            row = cur.fetchone()
+            if (
+                not row
+                or row["revision"] != int(values["revision"]) + 1
+                or row["editor_user_id"] != editor_id
+            ):
+                raise HTTPException(
+                    409, "Il biglietto è stato modificato: ricarica la pagina"
+                )
+    return reopen(slug)
 
 
 @router.get("/app/business-cards/{slug}", response_class=HTMLResponse)
