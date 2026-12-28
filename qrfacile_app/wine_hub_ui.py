@@ -16,6 +16,7 @@ from qrfacile_app.guided_flow import (
     publication_problems,
     render_guided_stepper,
     step_links,
+    without_problems,
 )
 from qrfacile_app.publish_routes import _publication_missing_fields
 from qrfacile_app.services.storage import versioned_upload_url
@@ -142,8 +143,7 @@ def _workflow_snapshot(wine: dict, assets: dict, published: bool, missing_fields
         missing=missing_fields,
         published=published,
     )
-    if problems:
-        completed -= {problem["step"] for problem in problems} | {"review"}
+    completed = without_problems(completed, problems)
     missing = [label for key, label in (("wine", "dati vino"), ("images", "immagine fronte")) if key not in completed]
     missing += [problem["label"] for problem in problems if problem["step"] != "wine"]
     publishable = not missing
@@ -480,6 +480,29 @@ def _safe_return_to(return_to: str, wine_id: int) -> str:
     if return_to.startswith("/app/") and not return_to.startswith("//"):
         return return_to
     return f"/app/wine/{int(wine_id)}#gestione-grafica"
+
+
+# The only messages this page shows. Senders use the code, or the exact sentence
+# when the same redirect can also land on pages that print the text themselves.
+_NOTICES = {
+    "pubblicazione_tolta": "Il vino non è più pubblicato. I dati restano salvati.",
+    "dati_completi": "I dati sono completi: puoi pubblicare normalmente.",
+    "gestione_interna": "Gestione interna attivata",
+    "studio_assegnato": "Studio assegnato al lotto",
+    "invito_accettato": "Invito accettato",
+}
+_ERRORS = {
+    "studio_non_valido": "Studio non valido",
+    "studio_non_collegato": "Studio non collegato alla cantina",
+    "scelta_non_valida": "Scelta gestione non valida",
+}
+
+
+def _known_text(texts: dict[str, str], value: str, unknown: str = "") -> str:
+    """Never print free text taken from the URL."""
+    if not value:
+        return ""
+    return texts.get(value) or (value if value in texts.values() else unknown)
 
 
 def _with_notice(url: str, key: str, message: str) -> str:
@@ -1353,8 +1376,8 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
         title="QRFACILE · Lotto vino",
         subtitle="Riepilogo del lotto",
         body_html=body,
-        msg=request.query_params.get("msg", ""),
-        err=request.query_params.get("err", ""),
+        msg=_known_text(_NOTICES, request.query_params.get("msg", "")),
+        err=_known_text(_ERRORS, request.query_params.get("err", ""), "Operazione non riuscita. Riprova."),
         actions_html=actions,
         user_email=user.get("email", ""),
         role=role,

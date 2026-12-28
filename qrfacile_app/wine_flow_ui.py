@@ -14,6 +14,7 @@ from qrfacile_app.guided_flow import (
     publication_warnings,
     render_guided_stepper,
     step_links,
+    without_problems,
 )
 from qrfacile_app.publish_routes import _can_publish, _load_wine, _publication_missing_fields
 from qrfacile_app.services.recycling_catalog import canonical_recycling_code
@@ -71,6 +72,17 @@ def _list(items: list[str], empty: str) -> str:
     return "<ul>" + "".join(f"<li>{esc(item)}</li>" for item in items) + "</ul>" if items else f"<p>{esc(empty)}</p>"
 
 
+# Only these codes are accepted from the URL: a link can never write its own text.
+_ERRORS = {"verifica_non_registrata": "Pubblicazione non riuscita: non siamo riusciti a registrare la verifica. Riprova tra poco."}
+
+
+def _error_text(code: str, problems: list[dict]) -> str:
+    if code == "dati_mancanti":
+        # Rebuilt from the saved data, so it always matches the list below it.
+        return "Pubblicazione non riuscita. " + problems_sentence(problems) if problems else ""
+    return _ERRORS.get(code, "Operazione non riuscita. Riprova.") if code else ""
+
+
 def _check_rows(wine_id: int, items: list[dict]) -> str:
     links = step_links(wine_id)
     return "<ul>" + "".join(
@@ -81,7 +93,7 @@ def _check_rows(wine_id: int, items: list[dict]) -> str:
 
 
 @router.get("/app/wine/{wine_id}/review", response_class=HTMLResponse)
-def review(request: Request, wine_id: int, msg: str = "", err: str = ""):
+def review(request: Request, wine_id: int, err: str = ""):
     user = require_any_role(request, ("admin", "studio", "winery"))
     ctx = _context(wine_id, user)
     payload, report, qr, assets = ctx["payload"], ctx["report"], ctx["qr"], ctx["assets"]
@@ -116,7 +128,7 @@ def review(request: Request, wine_id: int, msg: str = "", err: str = ""):
     body = f"""
     <section style="max-width:1180px;margin:auto"><h1 class="h1">Controllo finale dell’etichetta</h1>
       <p>Controlla tutti i dati in un’unica pagina. L’anteprima è disponibile anche prima della pubblicazione.</p>
-      {render_guided_stepper(wine_id, "review", completed_steps(int(wine_id)))}
+      {render_guided_stepper(wine_id, "review", without_problems(completed_steps(int(wine_id)), problems))}
       <div class="card"><h2 class="h2">Stato: {esc(status_label)}</h2><p>{esc(summary)}</p>{result_rows}<div style="margin-top:12px">{primary}</div></div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin-top:16px">{_image_preview(assets.get('front') or {}, 'Immagine fronte')}{_image_preview(assets.get('back') or {}, 'Immagine retro')}</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin-top:16px">
@@ -133,7 +145,7 @@ def review(request: Request, wine_id: int, msg: str = "", err: str = ""):
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px"><a class="btn" href="/app/wine/{wine_id}/compliance">Torna a correggere</a><a class="btn" target="_blank" rel="noopener" href="/app/wine/{int(wine_id)}/preview">Anteprima</a>{primary}</div>
       <script>document.querySelectorAll('[data-preview-width]').forEach(button => button.addEventListener('click', () => {{ document.querySelector('[data-preview-frame-wrap]').style.maxWidth = button.dataset.previewWidth; }}));</script>
     </section>"""
-    return HTMLResponse(page(title="QRFACILE · Controllo finale", subtitle="Passo 6 di 7", body_html=body, actions_html="", msg=msg, err=err, user_email=user.get("email", ""), role=role, credits={}))
+    return HTMLResponse(page(title="QRFACILE · Controllo finale", subtitle="Passo 6 di 7", body_html=body, actions_html="", err=_error_text(err, problems), user_email=user.get("email", ""), role=role, credits={}))
 
 
 @router.get("/app/wine/{wine_id}/complete", response_class=HTMLResponse)

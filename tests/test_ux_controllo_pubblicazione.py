@@ -285,6 +285,8 @@ def test_links_cannot_write_messages_in_the_pages(site):
 
 
 def test_management_messages_still_reach_the_hub(site):
+    site.db.execute("""CREATE TEMP TABLE label_collaborators(
+        wine_label_id int,collaborator_user_id int,can_view bool,active bool)""")
     response = site.client.post("/app/wine/71/management/set", data={"management_value": "sconosciuta"})
     assert response.status_code == 303
     assert "Scelta gestione non valida" in site.get(response.headers["location"].split("#")[0])

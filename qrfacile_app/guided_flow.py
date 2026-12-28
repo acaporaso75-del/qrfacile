@@ -89,6 +89,11 @@ def problems_sentence(problems: list[dict]) -> str:
     return "Prima di pubblicare completa: " + ", ".join(p["label"] for p in problems) + "."
 
 
+def without_problems(completed: set[str], problems: list[dict]) -> set[str]:
+    """A step with something to fix, and the final check, are not complete."""
+    return completed - {p["step"] for p in problems} - {"review"} if problems else completed
+
+
 def step_links(wine_id: int) -> dict[str, str]:
     base = f"/app/wine/{int(wine_id)}"
     return {
@@ -156,6 +161,7 @@ def completed_steps(wine_id: int) -> set[str]:
 
         from qrfacile_app.db import pg
         from qrfacile_app.publish_routes import _publication_missing_fields
+        from qrfacile_app.services.recycling_catalog import validate_recycling_items
 
         with pg() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -172,6 +178,15 @@ def completed_steps(wine_id: int) -> set[str]:
                 )
                 row = cur.fetchone()
                 missing = _publication_missing_fields(cur, int(wine_id)) if row else []
+                cur.execute(
+                    "SELECT component, product, code, extra_code, note FROM wine_recycle_items WHERE wine_id=%s",
+                    (int(wine_id),),
+                )
+                packaging = validate_recycling_items({r["component"]: dict(r) for r in cur.fetchall()})
+                # The gate only asks for a component; the engine also refuses
+                # one without a code or with a code of another material.
+                if (packaging["missing_codes"] or packaging["mismatches"]) and "riciclabilità" not in missing:
+                    missing = [*missing, "riciclabilità"]
     except Exception:
         return set()
     if not row:
