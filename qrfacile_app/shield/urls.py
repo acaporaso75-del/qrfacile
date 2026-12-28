@@ -33,8 +33,13 @@ def normalize(value):
 def local(cur, tenant, target):
     cur.execute(
         """SELECT decision,digest FROM shield_rules WHERE tenant IN (0,%s)
-        AND digest IN (%s,%s) AND expires>now() ORDER BY decision LIMIT 1""",
-        (tenant, digest(target), digest("host:" + urlsplit(target).hostname)),
+        AND digest IN (%s,%s) AND expires>now() ORDER BY decision, (digest=%s) DESC LIMIT 1""",
+        (
+            tenant,
+            digest(target),
+            digest("host:" + urlsplit(target).hostname),
+            digest(target),
+        ),
     )
     row = cur.fetchone()
     if row and row["decision"] == "BLOCKED":
@@ -190,17 +195,27 @@ def check(
             )
         return mode() == "MONITOR"
     if qr and version and mode() == "ENFORCE":
+        # A recheck cannot extend an expiring exception, even during an outage.
+        cur.execute(
+            """SELECT least(expires,now()+%s*interval '1 hour') AS deadline
+               FROM shield_rules WHERE tenant IN (0,%s) AND digest=%s
+               AND decision='VERIFIED' AND expires>now() ORDER BY expires LIMIT 1 FOR SHARE""",
+            (int(os.getenv("SHIELD_VALID_HOURS", "24")), tenant, fingerprint),
+        )
+        approval = cur.fetchone()
+        if not approval:
+            return False
         if operation == "RECHECK":
             cur.execute(
-                """UPDATE shield_versions SET valid_until=now()+%s*interval '1 hour'
+                """UPDATE shield_versions SET valid_until=%s
                WHERE id=(SELECT id FROM shield_versions WHERE qr=%s AND tenant=%s ORDER BY id DESC LIMIT 1)
                AND digest=%s""",
-                (int(os.getenv("SHIELD_VALID_HOURS", "24")), qr, tenant, fingerprint),
+                (approval["deadline"], qr, tenant, fingerprint),
             )
             return bool(cur.rowcount)
         cur.execute(
             """INSERT INTO shield_versions(tenant,qr,actor,target,digest,host_digest,reason,kind,valid_until)
-         VALUES(%s,%s,%s,%s,%s,%s,%s,%s,now()+%s*interval '1 hour')""",
+         VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (
                 tenant,
                 qr,
@@ -210,7 +225,7 @@ def check(
                 digest("host:" + urlsplit(target).hostname),
                 operation,
                 kind,
-                int(os.getenv("SHIELD_VALID_HOURS", "24")),
+                approval["deadline"],
             ),
         )
     return True

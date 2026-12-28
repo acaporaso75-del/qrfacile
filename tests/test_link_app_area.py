@@ -359,12 +359,13 @@ def test_shield_enforcement_preserves_approved_link_and_credits(area, monkeypatc
     _create(area)
     row = area.sql("SELECT id,slug FROM qr_items")[0]
     target = "https://approved.example/"
-    area.sql("INSERT INTO shield_rules VALUES(1,%s,'VERIFIED',now()+interval '1 day',8)", (digest(target),))
+    area.sql("INSERT INTO shield_rules VALUES(1,%s,'VERIFIED',now()+interval '10 minutes',8)", (digest(target),))
     def edit(url):
         return asyncio.run(area.ui.link_content_post(_request({"type":"link","link_url":url}), row["id"]))
     assert "err=" not in edit(target).headers["location"]
     area.ui.link_status_post(_request(), row["id"], status="attiva")
     assert public.link_public(_request(), row["slug"]).headers["location"] == target
+    assert area.sql("SELECT bool_and(v.valid_until <= r.expires) AS bounded FROM shield_versions v JOIN shield_rules r USING (tenant,digest)")[0]["bounded"]
     assert "err=" in edit("https://pending.example/").headers["location"]
     assert public.link_public(_request(), row["slug"]).headers["location"] == target
     area.sql("INSERT INTO shield_rules VALUES(1,%s,'BLOCKED','infinity',8)", (digest(target),))
