@@ -230,7 +230,35 @@ def prova_accedi_e_accetta(nav, db, cantina, invitato):
         expect(page.get_by_role("button", name="Accetta invito")).to_have_count(0)
 
 
-# Il doppio clic su «Accetta invito» e «Rifiuta» non e' provato: resta fuori finche' la pagina non lo gestisce.
+@pytest.mark.parametrize("pulsante, risposta, stato, messaggio, collegati", [
+    ("Accetta invito", "accept", "accepted", "Invito accettato correttamente", 1), ("Rifiuta", "reject", "rejected", "Invito rifiutato", 0),
+], ids=["accetta", "rifiuta"])
+def prova_doppio_clic_sulla_risposta(nav, db, cantina, invitato, pulsante, risposta, stato, messaggio, collegati):
+    page = nav.page
+    entra(nav, invitato)
+    page.goto(invitato["link"])
+    vecchia = nav.contesto.new_page()
+    vecchia.goto(invitato["link"])
+    with nav.controllo("/app/invite/studio/accept/…", pulsante, "doppio clic con la rete lenta: stessa conferma e una sola risposta salvata", "studio",
+                       destinazione="/app/invite/decide"):
+        doppio_invio(page, page.get_by_role("button", name=pulsante, exact=True), "/app/invite/decide")
+        expect(page).to_have_url(re.compile("/app/invitations"))
+        expect(page.get_by_text(messaggio)).to_be_visible()
+        assert invito(db, invitato["numero"])["status"] == stato
+        assert (collegamento(db, cantina, invitato) is not None) == bool(collegati)
+        righe = db.execute("SELECT action FROM audit_log WHERE entity_type='invite' AND entity_id=%s AND user_id=%s",
+                           (invitato["numero"], invitato["id"])).fetchall()
+        assert [riga["action"] for riga in righe] == [f"invitation_{stato}"]
+        assert db.execute("SELECT count(*) AS n FROM invitation_grants WHERE invitation_id=%s",
+                          (invitato["numero"],)).fetchone()["n"] == collegati
+    altro = "Rifiuta" if risposta == "accept" else "Accetta invito"
+    nav.ammetti("404")
+    with nav.controllo("/app/invite/studio/accept/…", altro, "da una scheda rimasta indietro: la risposta già data non cambia", "studio",
+                       destinazione="/app/invite/decide"):
+        vecchia.get_by_role("button", name=altro, exact=True).click()
+        expect(vecchia).to_have_url(re.compile("/app/invite/decide"))
+        assert invito(db, invitato["numero"])["status"] == stato
+        assert (collegamento(db, cantina, invitato) is not None) == bool(collegati)
 
 
 @pytest.mark.parametrize("pulsante", ["Accetta invito", "Rifiuta"])
@@ -281,7 +309,7 @@ def _registra_cantina(page, email, parola):
     return "Crea account Cantina"
 
 
-@pytest.mark.parametrize("tipo", ["studio", "winery"])
+@pytest.mark.parametrize("tipo", ["studio", "collaborator", "winery"])
 def prova_registrati_e_accetta(nav, dsn, db, posta, cantina, nuovo_studio, tipo):
     """Tutto il percorso di chi non ha ancora un account: registrazione, email, accesso e invito accettato."""
     os.environ["DATABASE_URL"] = dsn
@@ -289,17 +317,17 @@ def prova_registrati_e_accetta(nav, dsn, db, posta, cantina, nuovo_studio, tipo)
 
     page, grafico = nav.page, nuovo_studio()
     email, parola = f"invitata-{tipo}-{grafico['codice']}@example.test", secrets.token_urlsafe(16)
-    mittente = {"id": cantina["id"], "role": "winery"} if tipo == "studio" else {"id": grafico["id"], "role": "studio"}
+    mittente = {"id": cantina["id"], "role": "winery"} if tipo != "winery" else {"id": grafico["id"], "role": "studio"}
     creato = create_invitation(invite_type=tipo, inviter=mittente, recipient_email=email,
-                               winery_id=cantina["cantina_id"] if tipo == "studio" else None, permissions={"can_view": True})
-    href = "/register-studio" if tipo == "studio" else "/register-winery"
+                               winery_id=cantina["cantina_id"] if tipo != "winery" else None, permissions={"can_view": True})
+    href = "/register-studio" if tipo != "winery" else "/register-winery"
     page.goto(f"/app/invite/{tipo}/accept/{creato['raw_token']}")
     with nav.controllo(f"/app/invite/{tipo}/accept/…", "Registrati per accettare", f"si apre {href} e l'invito resta ricordato", "visitatore",
                        destinazione=f"{href}?next={RIPRENDI}"):
         page.get_by_role("link", name="Registrati per accettare", exact=True).click()
         expect(page).to_have_url(f"{BASE}{href}?next={RIPRENDI}")
         expect(page.locator(f'form[action="{href}"]')).to_have_count(1)
-    crea = (_registra_studio if tipo == "studio" else _registra_cantina)(page, email, parola)
+    crea = (_registra_studio if tipo != "winery" else _registra_cantina)(page, email, parola)
     for casella in ("terms_accepted", "privacy_acknowledged"):
         page.locator(f"input[name={casella}]").check()
     with nav.controllo(href, crea, "account creato: l'accesso ricorda che c'è un invito da aprire", "visitatore"):
@@ -313,7 +341,7 @@ def prova_registrati_e_accetta(nav, dsn, db, posta, cantina, nuovo_studio, tipo)
     page.get_by_label("Password", exact=True).fill(parola)
     page.get_by_role("button", name="Entra", exact=True).click()
     expect(page).to_have_url(BASE + RIPRENDI)
-    with nav.controllo(RIPRENDI, "Accetta invito", "studio e cantina collegati in sola vista", "studio" if tipo == "studio" else "cantina",
+    with nav.controllo(RIPRENDI, "Accetta invito", "studio e cantina collegati in sola vista", "studio" if tipo != "winery" else "cantina",
                        destinazione="/app/invite/decide"):
         page.get_by_role("button", name="Accetta invito", exact=True).click()
         expect(page.get_by_text("Invito accettato correttamente")).to_be_visible()
@@ -321,7 +349,7 @@ def prova_registrati_e_accetta(nav, dsn, db, posta, cantina, nuovo_studio, tipo)
             """SELECT s.studio_user_id, w.owner_user_id, s.can_view, s.can_edit FROM studio_clients s JOIN wineries w ON w.id=s.winery_id
                WHERE s.studio_user_id=%s OR w.owner_user_id=%s""", (mittente["id"], mittente["id"])).fetchall()
         nuovo = db.execute("SELECT id FROM users WHERE email=%s", (email,)).fetchone()["id"]
-        coppia = (nuovo, cantina["id"]) if tipo == "studio" else (grafico["id"], nuovo)
+        coppia = (nuovo, cantina["id"]) if tipo != "winery" else (grafico["id"], nuovo)
         assert [tuple(r.values()) for r in righe] == [(*coppia, True, False)]
 
 
