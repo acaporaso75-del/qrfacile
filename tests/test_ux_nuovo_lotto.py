@@ -3,6 +3,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
+from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
@@ -98,8 +99,6 @@ class Shop:
 
 @pytest.fixture
 def shop(local_test_database_url, monkeypatch):
-    from pathlib import Path
-
     url = local_test_database_url
     schema = "nuovo_lotto_" + uuid4().hex
     with psycopg.connect(url, autocommit=True) as conn:
@@ -327,8 +326,12 @@ def labels(shop):
         INSERT INTO studio_clients VALUES (4,9,true,true,true);
         INSERT INTO qr_items(owner_user_id,winery_id,slug) VALUES (1,9,'uno'),(1,9,'due');
         INSERT INTO qr_wines(qr_item_id,winery_id,wine_name) VALUES (1,9,'Vino riservato'),(2,9,'Vino senza etichette');
-        INSERT INTO wine_labels(wine_id,winery_id,qr_item_id,label_type) VALUES (1,9,1,'front');
+        INSERT INTO wine_labels(wine_id,winery_id,qr_item_id,label_type,created_by_user_id) VALUES (1,9,1,'front',1);
+        ALTER TABLE users ADD email_verified int;
     """)
+    # The real triggers: an assignment never grants more than the winery did.
+    hardening = Path(__file__).resolve().parents[1] / "sql/2026_collaboration_access_hardening.sql"
+    shop.conn.execute(hardening.read_text(encoding="utf-8"))
     shop.user = dict(STUDIO)
     return shop
 
@@ -478,3 +481,57 @@ def test_the_winery_still_chooses_among_its_studios(labels):
     labels.user = dict(WINERY)
     html = open_label_page(labels, 1).text
     assert "Grafica Uno" in html and "Grafica Due" in html
+
+
+COLLABORATOR = {"id": 5, "role": "collaborator", "email": "interno@example.invalid"}
+
+
+@pytest.mark.parametrize("person", [COLLABORATOR, STUDIO], ids=["collaboratore", "studio"])
+@pytest.mark.parametrize("can_edit", [True, False], ids=["modifica", "solo creazione"])
+def test_who_starts_a_wine_can_finish_it_until_revoked(labels, person, can_edit):
+    uid = person["id"]
+    labels.conn.execute("INSERT INTO users VALUES (5,'interno@example.invalid','collaborator')")
+    labels.conn.execute("INSERT INTO studio_clients VALUES (5,9,true,true,true)")
+    labels.conn.execute("UPDATE studio_clients SET can_edit=%s WHERE studio_user_id=%s", (can_edit, uid))
+    labels.user = dict(person)
+
+    assert new_label(labels, 2).status_code == 303
+    assert label_state(labels) == (2, [(2, uid)])
+    rights = "SELECT can_view,can_edit,can_publish FROM label_collaborators WHERE collaborator_user_id=%s"
+    assert labels.conn.execute(rights, (uid,)).fetchall() == [(True, can_edit, False)]
+    assert open_label_page(labels, 2).status_code == 200
+    assert "Vino senza etichette" in open_label_page(labels).text
+    assert new_label(labels, 2).status_code == 303
+    assert label_state(labels) == (3, [(2, uid), (3, uid)])
+
+    # Nothing on the other wines of the same winery.
+    assert new_label(labels, 1).status_code == 403
+    assert open_label_page(labels, 1).status_code == 403
+
+    labels.conn.execute("UPDATE label_collaborators SET active=FALSE")
+    assert new_label(labels, 2).status_code == 403
+    assert open_label_page(labels, 2).status_code == 403
+    assert "Vino senza etichette" not in open_label_page(labels).text
+    assert label_state(labels) == (3, [])
+
+
+def test_starting_a_wine_does_not_override_a_read_only_assignment(labels):
+    assert new_label(labels, 2).status_code == 303
+    labels.conn.execute("UPDATE label_collaborators SET can_edit=FALSE")
+    assert new_label(labels, 2).status_code == 403
+
+
+def test_create_only_studio_cannot_extend_a_wine_started_by_the_winery(labels):
+    labels.conn.execute("UPDATE studio_clients SET can_edit=FALSE WHERE studio_user_id=3")
+    assign(labels)
+    assert new_label(labels, 1).status_code == 403
+    assert label_state(labels) == (1, [(1, 3)])
+
+
+@pytest.mark.parametrize("role", ["studio", "collaborator"])
+def test_only_the_winery_invites_a_studio_from_a_new_lot(shop, role):
+    shop.credits(5)
+    shop.user = {**STUDIO, "role": role}
+    answer = shop.send(shop.form(studio_work_mode=" Invite ", invite_studio_email="nuovo@example.invalid"))
+    assert answer.status_code == 403
+    assert shop.totals() == (0, 0, 0, 5)
