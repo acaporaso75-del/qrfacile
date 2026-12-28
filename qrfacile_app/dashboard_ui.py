@@ -90,6 +90,29 @@ _NEW_WINE_FOR_STUDIO = """
 """
 
 
+def _studio_editable_wines(cur, studio_user_id: int) -> set[int]:
+    """Wines whose data this studio may change: the same rule enforced when they are saved."""
+    cur.execute(
+        """
+        SELECT qw.id
+        FROM qr_wines qw
+        JOIN studio_clients sc ON sc.winery_id=qw.winery_id
+        WHERE sc.studio_user_id=%s AND sc.can_view=TRUE AND sc.can_edit=TRUE
+          AND (
+            EXISTS (
+              SELECT 1 FROM wine_labels wl
+              JOIN label_collaborators lc ON lc.wine_label_id=wl.id
+              WHERE wl.wine_id=qw.id AND wl.winery_id=qw.winery_id AND lc.collaborator_user_id=sc.studio_user_id
+                AND lc.active=TRUE AND lc.can_view=TRUE AND lc.can_edit=TRUE
+            )
+            OR (sc.can_create=TRUE AND NOT EXISTS (SELECT 1 FROM wine_labels wl WHERE wl.wine_id=qw.id))
+          )
+        """,
+        (int(studio_user_id),),
+    )
+    return {int(row["id"]) for row in (cur.fetchall() or [])}
+
+
 def _load_inline_management(cur, wine_ids: list[int], winery_ids: list[int]) -> tuple[dict[int, list[dict]], dict[int, list[dict]]]:
     labels_by_wine = {int(wine_id): [] for wine_id in wine_ids}
     studios_by_winery = {int(winery_id): [] for winery_id in winery_ids}
@@ -268,7 +291,7 @@ def _compliance_state(r: dict) -> tuple[str, list[str], list[str]]:
     return "green", missing, warnings
 
 
-def _compliance_badge_html(r: dict) -> str:
+def _compliance_badge_html(r: dict, can_edit: bool = True) -> str:
     state, missing, warnings = _compliance_state(r)
 
     if state == "green":
@@ -285,12 +308,12 @@ def _compliance_badge_html(r: dict) -> str:
     if state == "yellow":
         if warnings == ["retro etichetta"]:
             # Only the optional back image is missing: the lot is complete.
-            return """
+            return f"""
             <div class="dashboardCompliance dashboardComplianceGreen">
               <span class="dashboardComplianceDot"></span>
               <div>
                 <b>Dati obbligatori completi</b>
-                <small>Facoltativo: aggiungi la foto del retro</small>
+                <small>Facoltativo: {"aggiungi" if can_edit else "manca"} la foto del retro</small>
               </div>
             </div>
             """
@@ -423,14 +446,24 @@ def _can_export(r: dict, role: str) -> bool:
     return role != "studio" or bool(r.get("can_export"))
 
 
+def _can_edit(r: dict, role: str) -> bool:
+    return role != "studio" or bool(r.get("can_edit"))
+
+
 def _primary_lot_cta(r: dict, role: str) -> str:
     wine_id = int(r["wine_id"])
     slug = _h(r.get("slug") or "")
     state, missing, warnings = _compliance_state(r)
     is_published = (r.get("status") or "").strip().lower() == "attiva"
 
+    if missing and not _can_edit(r, role):
+        return f'<a class="btn" href="/app/wine/{wine_id}/compliance">Guarda i dati</a>'
+
     if missing:
         return f'<a class="btn btn-primary" href="/app/wine/{wine_id}/compliance">Completa i dati obbligatori</a>'
+
+    if "fronte etichetta" in warnings and not is_published and not _can_edit(r, role):
+        return f'<a class="btn" href="/app/wine/{wine_id}/images">Guarda le foto</a>'
 
     if "fronte etichetta" in warnings and not is_published:
         return f'<a class="btn btn-primary" href="/app/wine/{wine_id}/images">Carica la foto dell’etichetta</a>'
@@ -449,23 +482,40 @@ def _primary_lot_cta(r: dict, role: str) -> str:
     return f'<a class="btn btn-primary" href="/app/wine/{wine_id}/review">Controllo finale</a>'
 
 
-def _next_step(rows: list[dict], role: str) -> tuple[str, str, str]:
+def _next_step(rows: list[dict], role: str, can_create: bool = True) -> tuple[str, str, str]:
+    """The next useful thing this person may really do: who can only view is never told to change a wine."""
+    if not rows and not can_create:
+        return ("Vedi tutti i vini", "Nessun vino trovato con questa ricerca.", "/app/dashboard")
+
     if not rows:
         return ("Nuova etichetta", "Crea la prima etichetta/prodotto; poi potrai aggiungere i lotti collegati.", "/app/new-wine-master")
 
+    ready, to_look_at = [], None
     for r in rows:
         state, missing, warnings = _compliance_state(r)
         wine_id = int(r["wine_id"])
         name = (r.get("wine_name") or "lotto").strip()
+        published_row = (r.get("status") or "").strip().lower() == "attiva"
+        no_photo = "fronte etichetta" in warnings and not published_row
+
+        if not missing and not no_photo:
+            ready.append(r)
+            continue
+
+        if not _can_edit(r, role):
+            to_look_at = to_look_at or (
+                ("Guarda i dati", f"In {name} mancano: {', '.join(missing)}. Li completa chi ha il permesso di modifica.", f"/app/wine/{wine_id}/compliance")
+                if missing else
+                ("Guarda le foto", f"Per {name} manca la foto del fronte. La carica chi ha il permesso di modifica.", f"/app/wine/{wine_id}/images")
+            )
+            continue
 
         if missing:
             return ("Completa i dati obbligatori", f"Riparti da {name}: mancano {', '.join(missing)}.", f"/app/wine/{wine_id}/compliance")
 
-        published_row = (r.get("status") or "").strip().lower() == "attiva"
-        if "fronte etichetta" in warnings and not published_row:
-            return ("Carica la foto dell’etichetta", f"Per {name} manca la foto del fronte.", f"/app/wine/{wine_id}/images")
+        return ("Carica la foto dell’etichetta", f"Per {name} manca la foto del fronte.", f"/app/wine/{wine_id}/images")
 
-    for r in rows:
+    for r in ready:
         if (r.get("status") or "").strip().lower() != "attiva":
             wine_id = int(r["wine_id"])
             name = (r.get("wine_name") or "lotto").strip()
@@ -473,8 +523,14 @@ def _next_step(rows: list[dict], role: str) -> tuple[str, str, str]:
                 return ("Pubblica pagina ufficiale", f"{name} è completo: puoi procedere alla pubblicazione.", f"/app/wine/{wine_id}/review")
             return ("Anteprima", f"{name} è completo: controlla l’anteprima prima della consegna.", f"/app/wine/{wine_id}/review")
 
+    if to_look_at:
+        return to_look_at
+
     first = rows[0]
     slug = (first.get("slug") or "").strip()
+    if slug and not can_create:
+        return ("Apri pagina pubblica", "I vini che segui sono online.", f"/e/{slug}")
+
     if slug:
         return ("Tutto pronto", "I tuoi vini sono online. Quando hai un nuovo lotto, crealo da qui.", "/app/new-wine")
 
@@ -530,7 +586,7 @@ def _first_wine_checklist(rows: list[dict], master_count: int, role: str, *, ful
     """
 
 
-def _onboarding_html(rows: list[dict], role: str) -> str:
+def _onboarding_html(rows: list[dict], role: str, can_create: bool = True) -> str:
     counts = _dashboard_counts(rows)
     total = counts["total"]
     progress = int(round((counts["complete"] / total) * 100)) if total else 0
@@ -556,7 +612,7 @@ def _onboarding_html(rows: list[dict], role: str) -> str:
         checklist["Pubblicazione"] += 1 if flags["published"] else 0
 
     checks_html = "".join([_onboarding_check(label, done, total) for label, done in checklist.items()])
-    next_label, next_text, next_href = _next_step(rows, role)
+    next_label, next_text, next_href = _next_step(rows, role, can_create)
 
     return f"""
     <section class="dashboardOnboarding card">
@@ -613,7 +669,7 @@ def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | 
     slug_safe = _h(slug)
 
     badge = _status_badge(r.get("status") or "")
-    compliance = _compliance_badge_html(r)
+    compliance = _compliance_badge_html(r, _can_edit(r, role))
     checks = _checks_html(r)
 
     vintage_html = ""
@@ -1128,7 +1184,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             else:
                 labels_by_wine, studios_by_winery = {}, {}
                 exportable = studio_exportable_wines(cur, uid)
-                rows = [{**r, "can_export": int(r["wine_id"]) in exportable} for r in rows]
+                editable = _studio_editable_wines(cur, uid)
+                rows = [{**r, "can_export": int(r["wine_id"]) in exportable, "can_edit": int(r["wine_id"]) in editable} for r in rows]
 
     actions = (
         pill(f"QR vino disponibili: {balances['wine']}", "green") + " " +
@@ -1201,7 +1258,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
         """
 
     counts = _dashboard_counts(rows)
-    onboarding_html = _onboarding_html(rows, role)
+    onboarding_html = _onboarding_html(rows, role, can_create)
     first_wine_html = "" if q else _first_wine_checklist(rows, master_count, role, full=view == "full")
 
     work_filter_html = "" if role == "studio" else f"""

@@ -22,6 +22,9 @@ from strumenti import scarica, vino
 pytestmark = pytest.mark.area("collaboratore_vino")
 S, L = "/app/wine/{w}", "/app/label/{l}"
 MIO = "Il tuo accesso"
+# Chi può solo guardare: titoli delle due pagine e spiegazione.
+DATI_VISTA, FOTO_VISTA = "Qui trovi ingredienti, allergeni", "Qui trovi le immagini dell’etichetta"
+SOLO_GUARDARE = "Qui puoi solo guardare: se vuoi modificare, chiedi alla cantina {nome} il permesso di modifica."
 
 # caso: (stato, indirizzo, pagina nel registro, [(testo del link, destinazione, testo atteso, arrivo se diverso)])
 CASI = {
@@ -420,7 +423,7 @@ def prova_storico_delle_verifiche(nav, db, incarico, collaboratore):  # noqa: F8
 # ------------------------------------------------------------------ sola vista
 
 
-def prova_sola_vista(nav, db, incarico, collaboratore):  # noqa: F811
+def prova_sola_vista(nav, db, cantina, incarico, collaboratore):  # noqa: F811
     page, dati = nav.page, incarico("foto", modifica=False, export=False)
     w, etichetta = dati["w"], dati["l"]
     entra(nav, collaboratore)
@@ -432,25 +435,28 @@ def prova_sola_vista(nav, db, incarico, collaboratore):  # noqa: F811
 
     prima = salvato()
     with nav.controllo("/app/wine/…", "pagine in sola vista", "scheda, dati, foto e controllo si leggono", RUOLO):
-        for indirizzo, testo in ((S, SCHEDA), (S + "/compliance", DATI), (S + "/images", FOTO), (S + "/review", CONTROLLO), (L, MIO),
+        for indirizzo, testo in ((S, SCHEDA), (S + "/compliance", DATI_VISTA), (S + "/images", FOTO_VISTA), (S + "/review", CONTROLLO), (L, MIO),
                                  (L + "/image", VINO), ("/preview/{slug}", ANTEPRIMA)):
             aperta(page.goto(indirizzo.format(**dati)))
             expect(testo_pagina(page)).to_contain_text(testo, use_inner_text=True, ignore_case=True)
-    with nav.controllo("/app/wine/…/compliance", "Aggiungi allergene", "sola vista: rifiutato con la spiegazione, niente salvato", RUOLO):
+    with nav.controllo("/app/wine/…/compliance", "Aggiungi allergene", "sola vista: il comando non c'è, si legge a chi chiedere, dati uguali", RUOLO):
         page.goto(f"/app/wine/{w}/compliance")
-        page.get_by_role("textbox", name="Aggiungi allergene").fill("Latte")
-        page.get_by_role("button", name="Aggiungi allergene").click()
-        expect(page.get_by_role("heading", name="Accesso non consentito")).to_be_visible()
+        expect(page.get_by_text(SOLO_GUARDARE.format(**cantina), exact=True)).to_be_visible()
+        expect(page.get_by_role("textbox", name="Aggiungi allergene")).to_have_count(0)
+        expect(page.get_by_role("button", name="Aggiungi allergene")).to_have_count(0)
+        expect(page.locator('main form[action*="/compliance/"]')).to_have_count(0)
         assert salvato() == prima
-    with nav.controllo("/app/wine/…/images", "Carica la foto del retro", "sola vista: non viene salvata e lo dice", RUOLO):
+    with nav.controllo("/app/wine/…/images", "Carica la foto del retro", "sola vista: il comando non c'è, si legge a chi chiedere, foto uguali", RUOLO):
         page.goto(f"/app/wine/{w}/images")
-        carica(page, "back", "retro.png", "image/png", figura("PNG", "#1f4d3a"))
-        expect(page.locator(".note-err[role=alert]")).to_contain_text(
-            "Foto non caricata: non hai il permesso di modificare questo vino. Chiedilo alla cantina.")
+        expect(page.get_by_text(SOLO_GUARDARE.format(**cantina), exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Carica la foto del retro")).to_have_count(0)
+        expect(page.locator('main input[type=file], main form[action*="/images/"]')).to_have_count(0)
         assert salvato() == prima
     with nav.controllo("/app/wine/…/images", "invii in sola vista", "eliminare, salvare e caricare sono rifiutati dal server", RUOLO):
         page.goto(f"/app/wine/{w}")
         rifiutata(page, f"/app/wine/{w}/images/delete", {"kind": "front"})
+        rifiutata(page, f"/app/wine/{w}/images/upload", {"kind": "back"}, foto="image")
+        rifiutata(page, f"/app/wine/{w}/compliance/add-allergen", {"name": "Latte"})
         rifiutata(page, f"/app/wine/{w}/compliance/save", {"extra_ingredients": "Intruso"})
         rifiutata(page, f"/app/label/{etichetta}/image", foto="image")
         assert salvato() == prima

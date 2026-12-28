@@ -8,9 +8,10 @@ import subprocess
 
 import pytest
 from ambiente import BASE, crea_account
+from biglietti_comuni import doppio_invio
 from playwright.sync_api import expect
 from strumenti import leggi_file, pulsante_uscita, scarica
-from strumenti_moduli import attendi, compila, immagine, indirizzo_pubblico, larghezza_in_piu, rete_lenta, siti_finti
+from strumenti_moduli import attendi, compila, immagine, indirizzo_pubblico, larghezza_in_piu, siti_finti
 
 pytestmark = pytest.mark.area("marketing")
 PUBBLICO = "https://campagne.example.test"
@@ -324,22 +325,20 @@ def prova_doppio_clic(nav, db, cantina, pulsante):
     page.goto("/app/marketing/new")
     compila(page, DATI)
     with nav.controllo("/app/marketing/new", pulsante, "doppio clic con la rete lenta: una sola campagna"):
-        with rete_lenta(page):
-            page.get_by_role("button", name=pulsante, exact=True).click(click_count=2, delay=150)
+        doppio_invio(page, page.get_by_role("button", name=pulsante, exact=True), "/app/marketing/new")
         expect(page).to_have_url(re.compile("/app/marketing/[0-9a-f]{24}$"))
         page.wait_for_timeout(500)
         assert len(campagne(db, cantina)) == 1
+    indirizzo = f"/app/marketing/{campagne(db, cantina)[0]['slug']}"
     with nav.controllo("/app/marketing/…", pulsante, "doppio clic con la rete lenta su una campagna esistente: salvata, nessuna pagina d'errore"):
         compila(page, {"title": "Titolo nuovo"})
-        with rete_lenta(page):
-            page.get_by_role("button", name=pulsante, exact=True).click(click_count=2, delay=150)
+        doppio_invio(page, page.get_by_role("button", name=pulsante, exact=True), indirizzo)
         attendi(page, lambda: campagne(db, cantina)[0]["draft"]["title"] == "Titolo nuovo")
         page.wait_for_timeout(500)
         expect(page.locator('[name="title"]')).to_have_value("Titolo nuovo")
     if pulsante == "Pubblica":
         with nav.controllo("/app/marketing/…", "Sospendi", "doppio clic con la rete lenta: sospesa, nessuna pagina d'errore"):
-            with rete_lenta(page):
-                page.get_by_role("button", name="Sospendi", exact=True).click(click_count=2, delay=150)
+            doppio_invio(page, page.get_by_role("button", name="Sospendi", exact=True), f"{indirizzo}/status")
             expect(page.get_by_role("button", name="Riattiva", exact=True)).to_be_visible()
             page.wait_for_timeout(500)
             expect(page.get_by_text("Sospesa", exact=True)).to_be_visible()
