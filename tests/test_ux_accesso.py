@@ -144,7 +144,7 @@ def test_i_valori_temporanei_sono_protetti_e_mostrati_una_volta_sola(browser, pe
     cookie = risposta.headers["set-cookie"]
     for parte in ("HttpOnly", "Secure", "SameSite=lax", f"Path={percorso}", "Max-Age=600"):
         assert parte in cookie, parte
-    grezzo = cookie.split("=", 1)[1].split(";", 1)[0]
+    grezzo = cookie.split("=", 1)[1].split(";", 1)[0].split(".")[0]
     contenuto = json.loads(base64.urlsafe_b64decode(grezzo + "=" * (-len(grezzo) % 4)))
     assert not {"password", "password_confirm", *CONSENSI} & set(contenuto)
     assert PAROLA not in json.dumps(contenuto)
@@ -228,6 +228,85 @@ def test_errore_fiscale_della_cantina_apre_la_sezione_sul_campo(browser, sbaglia
     assert '<details class="register-fiscal" open' in pagina.testo
 
 
+def _codifica(contenuto):
+    return base64.urlsafe_b64encode(json.dumps(contenuto).encode()).decode().rstrip("=")
+
+
+def _valore(risposta):
+    return risposta.headers["set-cookie"].split("=", 1)[1].split(";", 1)[0]
+
+
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+@pytest.mark.parametrize("valore", [
+    _codifica({"email": "\ud800"}), _codifica({"email": "x"}) + ".1.1", "[" * 2000, "é", ".", "..", "a.b.c.d", "=",
+    _codifica({"email": "x"}) + "." + "9" * 5000 + ".x",
+])
+def test_un_cookie_non_valido_viene_ignorato_e_cancellato(percorso, dati, nome, valore):
+    risposta = _browser().get(percorso, headers={"cookie": f"register_form={valore}".encode()})
+    assert risposta.status_code == 200
+    assert not Pagina(risposta.text).campi["email"].get("value")
+    assert "Max-Age=0" in risposta.headers["set-cookie"] and f"Path={percorso}" in risposta.headers["set-cookie"]
+
+
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+def test_il_cookie_vale_solo_se_firmato_dal_sito_per_quella_pagina_e_per_dieci_minuti(browser, monkeypatch, percorso, dati, nome):
+    valore = _valore(browser.post(percorso, data={**dati, "email": "sbagliata"}))
+    altra = next(p for p, _, _ in MODULI if p != percorso)
+
+    def email(pagina, contenuto):
+        risposta = _browser().get(pagina, headers={"cookie": f"register_form={contenuto}"})
+        return Pagina(risposta.text).campi["email"].get("value")
+
+    assert email(percorso, valore) == "sbagliata"
+    corpo, resto = valore.split(".", 1)
+    assert not email(percorso, _codifica({"email": "altro@example.test"}) + "." + resto)
+    assert not email(percorso, corpo)
+    assert not email(altra, valore)
+    adesso = auth_routes.now()
+    monkeypatch.setattr(auth_routes, "now", lambda: adesso + 601)
+    assert not email(percorso, valore)
+
+
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+@pytest.mark.parametrize("intestazioni", [
+    {"origin": "https://elsewhere.example.test"}, {"origin": "null"}, {"origin": "https://testserver.example.test"},
+    {"referer": "https://elsewhere.example.test/https://testserver/"}, {"referer": "https://testserver.example.test/"},
+])
+def test_un_invio_da_un_altro_sito_non_precompila_il_modulo(browser, percorso, dati, nome, intestazioni):
+    risposta = browser.post(percorso, data={**dati, "email": "sbagliata"}, headers=intestazioni)
+    assert risposta.status_code == 303 and "err=" in risposta.headers["location"]
+    assert "set-cookie" not in risposta.headers
+    assert not Pagina(browser.get(risposta.headers["location"]).text).campi[nome].get("value")
+
+
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+@pytest.mark.parametrize("intestazioni", [{}, {"origin": "https://testserver"}, {"referer": "https://testserver/register"}])
+def test_un_invio_dal_sito_o_senza_origine_conserva_i_dati(browser, percorso, dati, nome, intestazioni):
+    risposta = browser.post(percorso, data={**dati, "email": "sbagliata"}, headers=intestazioni)
+    assert Pagina(browser.get(risposta.headers["location"]).text).campi[nome]["value"] == dati[nome]
+
+
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+@pytest.mark.parametrize("testo", ["x" * 5000, "è" * 200, "😀" * 200, '"' * 250])
+def test_testi_molto_lunghi_non_gonfiano_le_intestazioni(browser, percorso, dati, nome, testo):
+    enormi = {campo: testo for campo in dati if campo not in {"email", "password", "password_confirm", *CONSENSI}}
+    enormi["next"] = "/app/" + testo
+    risposta = browser.post(percorso, data={**dati, **enormi, "password_confirm": "diversa"})  # pragma: allowlist secret
+    assert risposta.status_code == 303
+    assert sum(len(k) + len(v) + 4 for k, v in risposta.headers.multi_items()) < 4096
+    assert len(risposta.headers["set-cookie"]) <= 2048
+    pagina = Pagina(browser.get(risposta.headers["location"]).text)
+    assert pagina.campi["email"]["value"] == dati["email"]
+    assert "Le password non coincidono" in pagina.errore_di("password_confirm")
+
+
+@pytest.mark.parametrize("percorso", [percorso for percorso, _, _ in MODULI])
+def test_un_solo_blocco_dei_consensi(browser, percorso):
+    testo = browser.get(percorso).text
+    for casella in CONSENSI:
+        assert testo.count(f'name="{casella}"') == 1
+
+
 def _database_che_fallisce(monkeypatch, modulo, errore):
     class Cursore:
         def __enter__(self): return self
@@ -239,7 +318,7 @@ def _database_che_fallisce(monkeypatch, modulo, errore):
 
     class Connessione(Cursore):
         def cursor(self, **_): return Cursore()
-        def rollback(self): pass
+        def rollback(self): raise psycopg.OperationalError("the connection is closed")
         def commit(self): raise AssertionError("niente da salvare")
 
     monkeypatch.setattr(modulo, "pg", Connessione)
@@ -264,6 +343,17 @@ def test_un_guasto_del_database_non_diventa_email_gia_registrata(browser, monkey
     _, pagina = _invia(browser, percorso, dati)
     assert "già registrata" not in pagina.testo and "dettaglio interno" not in pagina.testo
     assert "Non siamo riusciti a creare l’account" in pagina.testo
+    assert pagina.campi[nome]["value"] == dati[nome]
+
+
+@pytest.mark.parametrize("percorso,dati,nome,modulo", COPPIE)
+def test_database_irraggiungibile_rimostra_il_modulo(browser, monkeypatch, percorso, dati, nome, modulo):
+    def irraggiungibile():
+        raise psycopg.OperationalError("dettaglio interno")
+
+    monkeypatch.setattr(modulo, "pg", irraggiungibile)
+    _, pagina = _invia(browser, percorso, dati)
+    assert "Non siamo riusciti a creare l’account" in pagina.testo and "dettaglio interno" not in pagina.testo
     assert pagina.campi[nome]["value"] == dati[nome]
 
 
@@ -450,6 +540,21 @@ def test_registrazione_corretta_dopo_un_errore_su_postgresql(vero, percorso, dat
     assert "già registrata" not in pagina.testo and "Non siamo riusciti a creare l’account" in pagina.testo
     assert vero.db.execute(conteggio).fetchone() == (1,)
     assert len(FintoSmtp.spedite) == 1
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+def test_connessione_caduta_durante_la_registrazione(vero, percorso, dati, nome):
+    vero.db.execute("""
+        CREATE FUNCTION cade() RETURNS trigger LANGUAGE plpgsql AS
+          $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); PERFORM pg_sleep(1); RETURN NEW; END $$;
+        CREATE TRIGGER cade BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION cade();
+    """)
+    _, pagina = _invia(vero.browser, percorso, dati)
+    assert "Non siamo riusciti a creare l’account" in pagina.testo
+    assert pagina.campi[nome]["value"] == dati[nome]
+    assert vero.db.execute("SELECT count(*) FROM users").fetchone() == (0,)
+    assert not FintoSmtp.spedite
 
 
 @pytest.mark.integration
