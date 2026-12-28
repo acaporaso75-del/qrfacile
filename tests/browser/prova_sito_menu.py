@@ -108,6 +108,9 @@ def prova_salto_e_uscita(nav, db, persona, ruolo):
         expect(page).to_have_url(f"{BASE}/login")
         controlla_contenuto(page, "/login")
         assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (account["id"],)).fetchone()["n"] == 0
+        page.go_back()
+        expect(page).to_have_url(re.compile(r"/login\?next=/app/start"))
+        expect(page.locator(".sidebar")).to_have_count(0)
         page.goto("/app/billing")
         expect(page).to_have_url(re.compile(r"/login\?next=/app/billing"))
         expect(page.locator(".sidebar")).to_have_count(0)
