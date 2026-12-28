@@ -102,6 +102,9 @@ def _landing(request: Request, invite: dict, token: str | None) -> HTMLResponse:
     else:
         register_path = "/register-winery" if invite["invite_type"] == "winery" else "/register-studio"
         actions = f"<a class='btn btn-primary' href='/login?next=/app/invite/resume'>Accedi per accettare</a> <a class='btn' href='{register_path}?next=/app/invite/resume'>Registrati per accettare</a>"
+        if invite["invite_type"] == "collaborator":
+            # Non esiste una registrazione apposta: l'account studio ha gli stessi diritti di un collaboratore.
+            actions += "<div class='note' style='flex:1 1 100%'>Se non hai un account, la registrazione crea un account Studio: in questa cantina avrai solo i permessi indicati qui sopra.</div>"
     body = f"""<section style='max-width:760px;margin:32px auto'><div class='card'>
       <div class='h1'>Sei stato invitato</div><div class='p'><b>{esc(invite['inviter_email'])}</b> ti invita per: {esc(target)}.</div>
       <div class='note'>Cantina: <b>{esc(invite.get('winery_name') or 'da registrare')}</b><br>Permessi: {esc(', '.join(permission_names) or 'nessuno')}<br>Scadenza: {format_date(invite['expires_at'])}<br>La pubblicazione resta sempre alla cantina.</div>
