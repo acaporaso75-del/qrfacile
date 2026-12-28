@@ -27,7 +27,7 @@
 |21|Blocco selettivo|Solo un QR sospeso|Primo 404 e secondo 302|PASS|QA reputation|
 |22|Etichetta attiva|Rendering indipendente|IT ed EN con dati DB simulati, nessuno script o cookie, servizi vietati|PASS|test_wine_continuity|
 |23|QR approvato|Continuit√† entro finestra|Conferma locale mantenuta in guasto, blocco prioritario|PASS|QA decisions|
-|24|Marta di test|Evento leggibile in Worklist|Due POST mTLS, una attivit‡ BLOCKED riletta dal codice Worklist isolato|PASS|Ricevuta QA 24|
+|24|Marta di test|Evento leggibile in Worklist|Due POST mTLS, una attivit√† BLOCKED riletta dal codice Worklist isolato|PASS|Ricevuta QA 24|
 |25|Marta indisponibile|Retry persistente|Errore trasporto simulato, tentativo registrato|PASS|QA outbox|
 |26|Recupero|Consegna coda|Otto eventi univoci ricevuti dal mock|PASS|QA outbox|
 |27|Deduplica|Una riga logica|Due emissioni restituiscono stesso UUID|PASS|QA outbox|
@@ -53,4 +53,4 @@
 * Correzioni: ripetute le tre prove Git inizialmente fallite su archivio privo di indice, 1.514 test e 4 subtest passati sulla revisione intermedia Linux. Su Windows ripetizione mirata 91 test superati e 2 integrazioni saltate senza DSN, 4 subtest. Sostituito il daemon del solo laboratorio con ramo compatibile. Per pg_ctl usare percorso assoluto dopo il primo riavvio fallito con directory relativa. Ottimizzazione letture descritta in 10.
  * Storico limitato a una copia PNG sintetica. Esito clean=1, rejected=0, errors=0. Nessun file cliente o BLOB pregresso ispezionato.
 
-Le righe 24 e 32, inizialmente bloccate, sono passate in un secondo ciclo sul perimetro isolato descritto in 06 e 12. Il conteggio Ë cumulativo. Ricevitore nativo aziendale e ripristino di un backup aziendale restano BLOCKED. Ripetuti anche controlli scadenza, outbox, scansioni, EICAR e multipart con le nuove firme.
+Le righe 24 e 32, inizialmente bloccate, sono passate in un secondo ciclo sul perimetro isolato descritto in 06 e 12. Il conteggio √® cumulativo. Ricevitore nativo aziendale e ripristino di un backup aziendale restano BLOCKED. Ripetuti anche controlli scadenza, outbox, scansioni, EICAR e multipart con le nuove firme.

@@ -16,4 +16,4 @@ Soglie iniziali per minuto 5 scritture per account nuovo o data ignota, 20 per a
 
 Nessuna misura locale di falsi positivi, recall, SLA o disponibilit√† vendor. Non importare liste di terzi prima di verificare provenienza, aggiornamento, termini, procedura di revoca e falsi positivi.
 
-Il termine di validit‡ di una versione locale Ë il minore tra la durata configurata e la scadenza della regola esatta. La stessa condizione vale al riesame e durante indisponibilit‡ del provider. Prova con eccezione di dieci minuti sia alla pubblicazione sia al controllo periodico.
+Il termine di validit√† di una versione locale √® il minore tra la durata configurata e la scadenza della regola esatta. La stessa condizione vale al riesame e durante indisponibilit√† del provider. Prova con eccezione di dieci minuti sia alla pubblicazione sia al controllo periodico.
