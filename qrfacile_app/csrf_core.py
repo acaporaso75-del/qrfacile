@@ -47,10 +47,12 @@ def require_csrf_or_same_origin(request: Request, supplied: str | None = None) -
         return
     origin = (request.headers.get("origin") or "").strip().rstrip("/")
     referer = (request.headers.get("referer") or "").strip()
-    expected = f"{request.url.scheme}://{request.headers.get('host', '')}".rstrip("/")
+    host = request.headers.get("host", "")
+    # Behind the proxy the app sees http while the browser is on https: same host, both are ours.
+    expected = {f"{request.url.scheme}://{host}", f"https://{host}"}
     if not origin and not referer:
         raise HTTPException(403, "Origine richiesta mancante")
-    if origin and origin != expected:
+    if origin and origin not in expected:
         raise HTTPException(403, "Origine richiesta non autorizzata")
-    if not origin and referer and not referer.startswith(expected + "/"):
+    if not origin and not referer.startswith(tuple(own + "/" for own in expected)):
         raise HTTPException(403, "Origine richiesta non autorizzata")
