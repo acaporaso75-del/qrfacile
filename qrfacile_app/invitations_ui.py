@@ -184,7 +184,7 @@ def create(request:Request,recipient_email:str=Form(...),invite_type:str=Form(..
         with conn.cursor() as cur: cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s",(user["id"],)); row=cur.fetchone()
     if not row: raise HTTPException(403,"Cantina non trovata")
     profiles={"view":{"can_view":True},"graphic":{"can_view":True,"can_edit":True,"can_manage_labels":True},"full":{"can_view":True,"can_edit":True,"can_create":True,"can_manage_labels":True}}
-    result=create_invitation(invite_type=invite_type,inviter=user,recipient_email=recipient_email,winery_id=int(row[0]),wine_id=wine_id,label_id=label_id,permissions=profiles.get(preset,{}))
+    result=create_invitation(invite_type=invite_type,inviter=user,recipient_email=recipient_email,winery_id=int(row["id"]),wine_id=wine_id,label_id=label_id,permissions=profiles.get(preset,{}))
     base=(getattr(request.app.state,"app_base_url","") or f"{request.url.scheme}://{request.headers.get('host','')}").rstrip('/')
     link=f"{base}/app/invite/{result['invite_type']}/accept/{result.pop('raw_token')}"
     return HTMLResponse(page(

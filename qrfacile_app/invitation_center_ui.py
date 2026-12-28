@@ -18,7 +18,7 @@ def _winery_id(user: dict) -> int:
             row = cur.fetchone()
     if not row:
         raise HTTPException(403, "Cantina non trovata")
-    return int(row[0])
+    return int(row["id"])
 
 
 def _status_label(item: dict) -> tuple[str, str]:
