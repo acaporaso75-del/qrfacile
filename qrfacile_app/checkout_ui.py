@@ -4,6 +4,7 @@ import os
 
 from fastapi import Request
 
+from qrfacile_app.auth_core import COOKIE
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.ui_shell import esc
 from qrfacile_app.pricing_config import get_purchase_pack, euro, italian_price_breakdown
@@ -62,6 +63,19 @@ def paypal_checkout_form(
         if total not in label:
             details += f" · Totale {total}"
         accessible = f' aria-label="{esc(details)}"'
+    if not request.cookies.get(COOKIE):
+        # A visitor signs in first and then finds the packs. Posting the order from here
+        # would lead, after the login, to an address that only accepts the checkout form.
+        return f"""
+    <form method="get" action="/login"{style_attr}>
+      <input type="hidden" name="next" value="/app/billing">
+      <input type="hidden" name="pack" value="{esc(pack)}">
+      {fiscal_html}
+      <button class="{esc(button_class)}" type="submit"{disabled_attr}{accessible}>
+        {esc(label)}
+      </button>
+    </form>
+    """
     return f"""
     <form method="post" action="/paypal/start" data-paypal-checkout{style_attr}>
       {csrf_input(request)}
@@ -90,6 +104,7 @@ def paypal_checkout_script() -> str:
       const button = form.querySelector('[data-paypal-submit]');
       const status = form.querySelector('[data-paypal-status]');
       if (button) {
+        button.dataset.label = button.textContent;
         button.disabled = true;
         button.setAttribute('aria-busy', 'true');
         button.textContent = 'Connessione a PayPal...';
@@ -98,6 +113,22 @@ def paypal_checkout_script() -> str:
         status.hidden = false;
         status.textContent = 'Connessione sicura a PayPal in corso.';
       }
+    });
+    // Back from PayPal: the browser may restore this page as it was left, with the button still blocked.
+    window.addEventListener('pageshow', function (event) {
+      if (!event.persisted) return;
+      document.querySelectorAll('form[data-paypal-checkout]').forEach(function (form) {
+        if (form.dataset.submitting !== 'true') return;
+        delete form.dataset.submitting;
+        const button = form.querySelector('[data-paypal-submit]');
+        const status = form.querySelector('[data-paypal-status]');
+        if (button) {
+          button.disabled = false;
+          button.removeAttribute('aria-busy');
+          button.textContent = button.dataset.label;
+        }
+        if (status) status.hidden = true;
+      });
     });
     </script>
     """
