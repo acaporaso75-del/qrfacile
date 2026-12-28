@@ -8,7 +8,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
-from qrfacile_app.ui_shell import page, top_actions, pill, esc, quote_request_link
+from qrfacile_app.ui_shell import business_home, page, top_actions, pill, esc, quote_request_link
 from qrfacile_app.pricing_config import LINK_PACK_KEY, get_purchase_pack, list_billing_packs
 
 router = APIRouter()
@@ -353,7 +353,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
     if role == "business":
         actions = (
             pill(f"QR Link disponibili: {balances.get('generic', 0)}", "green") + " " +
-            top_actions(("/app/link", "I miei QR"), ("/app/billing-profile", "Dati fattura"), ("/logout", "Logout"))
+            top_actions((business_home(), "I miei QR"), ("/app/billing-profile", "Dati fattura"), ("/logout", "Logout"))
         )
     else:
         actions = (

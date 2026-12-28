@@ -245,7 +245,14 @@ def _link_home() -> str:
     return "/app/link" if switches.is_enabled("link") else "/app/new-external"
 
 
-def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
+def business_home() -> str:
+    """Pagina di partenza di un'azienda: con QRFacile Link spento la sua area non esiste."""
+    from qrfacile_app.modules import switches
+
+    return "/app/link" if switches.is_enabled("link") else "/app/start"
+
+
+def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = "/app/link") -> str:
     role = (role or "").lower().strip()
     # Several pages pass None or {} instead of the balance: showing 0 made
     # customers think their QR credits were gone. Load the real value instead.
@@ -265,7 +272,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
         # QRFacile Link customers: no wine entries at all.
         nav = [
             ("/app/start", "🧭", "I miei moduli", "Scegli o attiva un modulo"),
-            ("/app/link", "🔗", "I miei QR", "Link, PDF, mini-pagine"),
+            (link_page, "🔗", "I miei QR", "Link, PDF, mini-pagine"),
             ("/app/billing", "💳", "Crediti", "Pacchetti QR Link"),
             ("/app/billing-profile", "🧾", "Dati di fatturazione", "Per la fattura"),
         ]
@@ -298,7 +305,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
         for (h, i, t, s) in nav
     ])
 
-    home = "/app/link" if role == "business" else "/app/start"
+    home = link_page if role == "business" else "/app/start"
     wine_credit = "" if role == "business" else f"""
           <div class="sidebarCreditItem sidebarCreditWine">
             <span>QR vino</span>
@@ -428,7 +435,7 @@ def page_app(
 <body>
 <a class="skipLink" href="#main-content">Vai al contenuto principale</a>
 <div class="shell">
-  {_sidebar(role=role, user_email=user_email, credits=credits)}
+  {_sidebar(role=role, user_email=user_email, credits=credits, link_page=business_home())}
 
   <main class="content" id="main-content" tabindex="-1">
     {header}

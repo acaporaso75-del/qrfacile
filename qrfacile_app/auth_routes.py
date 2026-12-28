@@ -23,7 +23,7 @@ from qrfacile_app.csrf_core import _secret as csrf_secret, require_csrf_or_same_
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
 from qrfacile_app.services.transactional_email import send_text_email
-from qrfacile_app.ui_shell import esc, logout_form, page, page_public, top_actions
+from qrfacile_app.ui_shell import business_home, esc, logout_form, page, page_public, top_actions
 
 router = APIRouter()
 logger = logging.getLogger("qrfacile.auth_routes")
@@ -500,6 +500,13 @@ def default_landing(role: str, last_module: str | None = None) -> str:
     if role == "winery":
         return "/app/dashboard"
     return "/app/start"
+
+
+def reachable_landing(role: str, path: str) -> str:
+    """Un'azienda che usava QRFacile Link non arriva su una pagina che ora è spenta."""
+    if path == MODULE_HOMES["link"] and (role or "").lower().strip() == "business":
+        return business_home()
+    return path
 
 
 @router.get("/forgot-password", response_class=HTMLResponse)
@@ -1011,6 +1018,7 @@ def login_post(
         # Wineries go straight to their wines; the module chooser is for
         # studios and admins (and stays reachable from the "Menu" link).
         next_url = default_landing(u.get("role") or "", u.get("last_module"))
+        next_url = reachable_landing(u.get("role") or "", next_url)
 
     if (
         (u.get("role") or "").lower().strip() != "admin"

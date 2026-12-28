@@ -677,6 +677,32 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
             style="margin-top:12px",
         ) + paypal_checkout_script()
 
+    # Il suggerimento lo salva solo lo studio collegato: all'admin risponderebbe sempre con un errore.
+    plan_html = ""
+    if role != "admin":
+        plan_html = f"""      <div class="card studioPlanCard">
+        <div class="studioSectionHead">
+          <div>
+            <div class="studioKicker">Piano consigliato</div>
+            <div class="h2">Suggerimento commerciale</div>
+          </div>
+          {pill(wine_pack_label(current_pack) or "Da valutare", "blue" if current_pack else "muted")}
+        </div>
+
+        <form method="post" action="/studio/winery/{int(winery_id)}/recommended-pack" style="margin-top:12px">
+          <div class="studioPlanForm">
+            <select name="recommended_pack" aria-label="Pacchetto consigliato per la cantina">
+              <option value="" {_sel_pack("")}>Da valutare</option>
+              {''.join(f'<option value="{key}" {selected}>{esc(wine_pack_label(key))}</option>' for key, selected in options)}
+            </select>
+            <button class="btn btn-primary" type="submit">Salva suggerimento</button>
+          </div>
+        </form>
+
+        <div class="note">La cantina vede il suggerimento nella pagina dei suoi acquisti.</div>
+        {old_pack_html}
+      </div>"""
+
     body = f"""
     <section class="studioWineryWorkspace">
       <div class="card studioWineryHero">
@@ -698,28 +724,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
         </div>
       </div>
 
-      <div class="card studioPlanCard">
-        <div class="studioSectionHead">
-          <div>
-            <div class="studioKicker">Piano consigliato</div>
-            <div class="h2">Suggerimento commerciale</div>
-          </div>
-          {pill(wine_pack_label(current_pack) or "Da valutare", "blue" if current_pack else "muted")}
-        </div>
-
-        <form method="post" action="/studio/winery/{int(winery_id)}/recommended-pack" style="margin-top:12px">
-          <div class="studioPlanForm">
-            <select name="recommended_pack" aria-label="Pacchetto consigliato per la cantina">
-              <option value="" {_sel_pack("")}>Da valutare</option>
-              {''.join(f'<option value="{key}" {selected}>{esc(wine_pack_label(key))}</option>' for key, selected in options)}
-            </select>
-            <button class="btn btn-primary" type="submit">Salva suggerimento</button>
-          </div>
-        </form>
-
-        <div class="note">La cantina vede il suggerimento nella pagina dei suoi acquisti.</div>
-        {old_pack_html}
-      </div>
+{plan_html}
 
       <div class="studioSectionHead studioSectionTop" id="studio-labels">
         <div>
