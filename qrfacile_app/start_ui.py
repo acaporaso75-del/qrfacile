@@ -76,7 +76,7 @@ def _tile(
     if tag:
         tag_color = "#0f766e"
         tag_bg = "rgba(20,184,166,.10)"
-        if "beta" in tag.lower():
+        if "prova" in tag.lower():
             tag_color = "#1d4ed8"
             tag_bg = "rgba(59,130,246,.10)"
         if "arrivo" in tag.lower():
@@ -206,11 +206,13 @@ def start(request: Request, msg: str = "", err: str = ""):
     uid = int(u["id"])
 
     balances = {"wine": 0, "generic": 0}
+    balances_known = False
 
     try:
         with pg() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 balances = _balances(cur, uid)
+        balances_known = True
     except Exception:
         pass
 
@@ -232,18 +234,18 @@ def start(request: Request, msg: str = "", err: str = ""):
     if owned["wine"]:
         tiles.append(_tile(
             "dashboard",
-            "Wine Compliance",
-            "Modulo per etichette digitali vino, compliance, lotti, immagini, pubblicazione ed export QR per la stampa. 10 anni = 1 credito · 25 anni = 2 crediti.",
+            "Etichette del vino",
+            "Crea l'etichetta digitale, pubblicala e scarica il QR per la stampa. 10 anni = 1 credito · 25 anni = 2 crediti.",
             "📋",
             "Attivo",
-            "Dashboard Wine",
-            "Crediti wine",
+            "Apri i miei vini",
+            "QR vino",
             int(balances.get("wine", 0)),
         ))
     else:
         tiles.append(_tile(
             "wine_activate",
-            "Wine · etichette digitali vino",
+            "Etichette del vino",
             "Valori nutrizionali, ingredienti, allergeni e riciclo in un QR che stampi una volta. 3 QR vino gratuiti per iniziare.",
             "🍷",
             "Da attivare",
@@ -264,12 +266,12 @@ def start(request: Request, msg: str = "", err: str = ""):
     else:
         tiles.append(_tile(
             "qr_link",
-            "QR Link Diretto",
-            "Modulo tecnico per configurare QR dinamici verso link esterni aggiornabili. Primi 3 QR link gratuiti · dal 4° = 1 credito Link.",
+            "QR verso un tuo link",
+            "Un QR che apre il tuo sito o un'altra pagina: puoi cambiare l'indirizzo senza ristampare. Primi 3 QR Link gratuiti · dal 4° = 1 credito QR Link.",
             "🔗",
-            "Beta tecnica",
-            "Configura QR Link",
-            "Crediti Link",
+            "In prova",
+            "Crea o modifica un QR Link",
+            "QR Link",
             int(balances.get("generic", 0)),
         ))
 
@@ -279,7 +281,7 @@ def start(request: Request, msg: str = "", err: str = ""):
             "QRFacile Marketing",
             "Crea pagine promozionali con buoni digitali, WhatsApp e social. Programma le campagne e consulta le aperture.",
             "📣",
-            "Beta gratuita",
+            "Gratis, in prova",
             "Gestisci campagne",
         ))
 
@@ -287,15 +289,40 @@ def start(request: Request, msg: str = "", err: str = ""):
         tiles.append(_tile(
             "vcard", "Biglietti da visita digitali",
             "Gestisci i collaboratori, personalizza i biglietti e scarica il PDF per la stampa.",
-            "👤", "Beta gratuita", "Gestisci biglietti",
+            "👤", "Gratis, in prova", "Gestisci biglietti",
         ))
 
+    coming_tiles = []
     for key, title, subtitle, icon in VERTICALS:
-        live = switches.is_enabled(key)
-        tiles.append(_tile(
-            key, title, subtitle, icon, "Attivo" if live else "In arrivo",
-            "Apri " + title if live else "In arrivo", disabled=not live,
-        ))
+        if switches.is_enabled(key):
+            tiles.append(_tile(key, title, subtitle, icon, "Attivo", "Apri " + title))
+        else:
+            coming_tiles.append(_tile(key, title, subtitle, icon, disabled=True))
+
+    coming_html = ""
+    if coming_tiles:
+        coming_html = f"""
+          <h2 class="h2" id="in-arrivo" style="font-size:22px;margin:30px 0 16px">In arrivo</h2>
+          <div class="start-grid" style="
+            display:grid;
+            grid-template-columns:repeat(2,minmax(0,1fr));
+            gap:16px;
+          ">
+            {''.join(coming_tiles)}
+          </div>
+        """
+
+    hint_html = ""
+    if role == "winery" and owned["wine"] and balances_known and int(balances.get("wine", 0)) <= 0:
+        hint_html = """
+          <div class="note" style="
+            margin-top:18px;
+            background:rgba(255,255,255,.72);
+            border:1px solid rgba(2,8,23,.07);
+          ">
+            Non hai QR vino disponibili: puoi acquistarne in <a href="/app/billing">Crediti e acquisti</a>.
+          </div>
+        """
 
     profile_tiles = []
 
@@ -311,7 +338,7 @@ def start(request: Request, msg: str = "", err: str = ""):
         profile_tiles.append(_tile(
             "studio_comm",
             "Bonus e commissioni",
-            "Riepilogo bonus maturando, clienti collegati e richieste payout.",
+            "Bonus che stai maturando, cantine collegate e richieste di pagamento.",
             "💶",
             "studio",
         ))
@@ -380,7 +407,7 @@ def start(request: Request, msg: str = "", err: str = ""):
         <div class="start-summary">
           <strong>{esc(role_label)}</strong>
           <div class="start-balances" aria-label="Crediti disponibili">
-            <span>Wine <b>{int(balances.get('wine', 0))}</b></span>
+            <span>QR vino <b>{int(balances.get('wine', 0))}</b></span>
             <span>QR Link <b>{int(balances.get('generic', 0))}</b></span>
           </div>
         </div>
@@ -398,13 +425,8 @@ def start(request: Request, msg: str = "", err: str = ""):
 
           {profile_tools_html}
 
-          <div class="note" style="
-            margin-top:18px;
-            background:rgba(255,255,255,.72);
-            border:1px solid rgba(2,8,23,.07);
-          ">
-            <b>Suggerimento:</b> se non hai crediti disponibili, entra nella sezione <b>Crediti</b>.
-          </div>
+          {coming_html}
+          {hint_html}
         </form>
       </div>
 
