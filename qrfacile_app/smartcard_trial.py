@@ -83,7 +83,7 @@ def hero():
     Chi lo scansiona apre il tuo biglietto e può salvarti in rubrica.</p>
     <a class="sc-action" href="/app/business-cards#smartcard">Prova gratis per 90 giorni →</a>
     <p>Per aziende, professionisti, cantine e studi. Non hai un account?
-    <a href="/register-business" style="color:inherit;font-weight:700">Registrati gratis</a>.</p>
+    <a href="/register-business" style="color:inherit;font-weight:700;text-decoration:underline !important;text-underline-offset:.15em">Registrati gratis</a>.</p>
     <p><b>Nessun rinnovo automatico.</b> La prova parte quando la attivi nel tuo account.</p>
     <details><summary>Prezzi e funzionamento</summary>"""
         + PRICES

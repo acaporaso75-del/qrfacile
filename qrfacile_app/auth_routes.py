@@ -847,16 +847,16 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
                 text-transform:uppercase;
                 color:#0f766e;
               ">
-                Etichette digitali
+                Un QR, contenuti sempre aggiornati
               </div>
 
               <div class="h2" style="font-size:28px;margin-top:10px;line-height:1.15">
-                QR professionali per cantine e studi grafici.
+                QR professionali per aziende, professionisti, cantine e studi grafici.
               </div>
 
               <div class="p" style="margin-top:12px;line-height:1.65">
-                Un ambiente unico per creare, aggiornare e gestire le informazioni digitali
-                collegate alle etichette vino.
+                Un ambiente unico per creare, aggiornare e gestire etichette vino,
+                biglietti da visita e QR per la tua attività.
               </div>
 
               <div style="display:grid;gap:12px;margin-top:22px">

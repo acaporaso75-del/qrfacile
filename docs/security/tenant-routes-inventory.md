@@ -73,7 +73,7 @@ POST | `/app/billing-profile` | `billing_profile_post` | Sessione o contesto acc
 POST | `/app/billing/request-plan` | `request_plan` | Sessione o contesto account, filtro per utente | A B D · role
 GET | `/app/bulk/clone` | `bulk_clone_form` | GET precompila senza verifica, POST proprietario o ACL e create | A S D · clone
 POST | `/app/bulk/clone` | `bulk_clone_post` | GET precompila senza verifica, POST proprietario o ACL e create | A S D · clone
-POST | `/app/business-cards/social/trial/start` | `start_trial` | Account del modulo, risorsa o delega per utente | A B S C D · role
+POST | `/app/business-cards/social/trial/start` | `start_trial` | Account del modulo, risorsa o delega per utente | A B S C D U · role
 GET | `/app/business-cards/{slug}` | `edit` | Account del modulo, risorsa o delega per utente | A · card
 POST | `/app/business-cards/{slug}` | `save` | Account del modulo, risorsa o delega per utente | A · card
 GET | `/app/business-cards/{slug}/colleague` | `colleague` | Account del modulo, risorsa o delega per utente | A · card
