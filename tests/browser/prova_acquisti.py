@@ -91,6 +91,28 @@ def prova_servizio_assistito(nav, db, paypal, compratrice, numero, totale):  # n
         assert accrediti(db, ordine["id"]) == [] and saldo(db, compratrice, "wine") == 3
 
 
+def prova_servizio_assistito_messaggio(nav, db, paypal, compratrice):  # noqa: F811
+    page = nav.page
+    page.goto("/app/billing")
+    with nav.controllo("/app/billing", "Acquista ora", "servizio senza crediti: nessuna promessa di crediti"):
+        page.get_by_role("button", name="Acquista ora", exact=True).first.click()
+        page.get_by_role("link", name="Paga ora").click()
+        expect(page).to_have_url(re.compile("/app/billing"))
+        page.wait_for_load_state()
+        expect(page.get_by_text(FATTO)).to_have_count(0)
+        assert ordini(db, compratrice)[0]["status"] == "paid"
+
+
+def prova_servizio_assistito_fattura(nav, db, posta, paypal, compratrice):  # noqa: F811
+    page = nav.page
+    page.goto("/app/billing")
+    with nav.controllo("/app/billing", "Acquista ora", "servizio senza crediti: dati per la fattura all'ufficio"):
+        page.get_by_role("button", name="Acquista ora", exact=True).first.click()
+        page.get_by_role("link", name="Paga ora").click()
+        expect(page).to_have_url(re.compile("/app/billing"))
+        fatture(posta, ordini(db, compratrice)[0]["id"])
+
+
 def prova_acquisto_annullato(nav, db, posta, paypal, compratrice):  # noqa: F811
     page = nav.page
     with nav.controllo("/app/billing", START, "annullato su PayPal: ordine annullato, nessun credito e nessuna fattura"):
@@ -258,6 +280,19 @@ def prova_sessione_scaduta_prima_del_clic(nav, db, compratrice):
         expect(page).to_have_url(re.compile("/login"))
         expect(page.get_by_text("La sessione è scaduta. Accedi di nuovo.")).to_be_visible()
         assert ordini(db, compratrice) == []
+
+
+def prova_sessione_scaduta_prima_del_clic_e_nuovo_accesso(nav, db, compratrice):
+    page = nav.page
+    pulsante = prepara(page)
+    db.execute("DELETE FROM sessions WHERE user_id=%s", (compratrice["id"],))
+    pulsante.click()
+    expect(page).to_have_url(re.compile("/login"))
+    with nav.controllo("/login", "Entra", "dopo il nuovo accesso si arriva a una pagina che esiste"):
+        page.get_by_label("Email", exact=True).fill(compratrice["email"])
+        page.get_by_label("Password", exact=True).fill(compratrice["parola"])
+        page.get_by_role("button", name="Entra", exact=True).click()
+        expect(page).to_have_url(re.compile("/app/"))
 
 
 def prova_sessione_scaduta_su_paypal(nav, db, paypal, compratrice):  # noqa: F811

@@ -12,7 +12,7 @@ import psycopg
 import pytest
 from ambiente import crea_account
 from finto_paypal import (
-    PARTITA_IVA, chromium, dai_dati_fattura, entra, fatture, ordini, paypal, saldo, su_paypal, testo_xml,  # noqa: F401
+    PARTITA_IVA, chromium, dai_dati_fattura, due_clic_lenti, entra, fatture, ordini, paypal, saldo, su_paypal, testo_xml,  # noqa: F401
 )
 from playwright.sync_api import expect
 
@@ -173,11 +173,17 @@ def prova_avviso_doppio_e_ritorno_ripetuto(nav, db, posta, paypal, entrata):  # 
         fatture(posta, ordine["id"])
 
 
-def prova_doppio_clic(nav, db, paypal, entrata):  # noqa: F811
+@pytest.mark.parametrize("lento", [False, True])
+def prova_doppio_clic(nav, db, paypal, entrata, lento):  # noqa: F811
     page = nav.page
+    paypal.attesa = 1.5 if lento else 0
     with nav.controllo("/app/piani", PAGA_LINK, "doppio clic: si arriva a PayPal con un solo ordine", "business"):
         prepara(page)
-        page.get_by_role("button", name=PAGA_LINK, exact=True).dblclick()
+        pulsante = page.get_by_role("button", name=PAGA_LINK, exact=True)
+        if lento:
+            due_clic_lenti(page, pulsante)
+        else:
+            pulsante.dblclick()
         su_paypal(page, "4,90")
         assert len(ordini(db, entrata)) == 1
 
