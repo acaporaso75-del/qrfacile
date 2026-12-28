@@ -18,6 +18,7 @@ from qrfacile_app.guided_flow import (
     step_links,
     without_problems,
 )
+from qrfacile_app.premium_ui import _require_label_assignment
 from qrfacile_app.publish_routes import _publication_missing_fields
 from qrfacile_app.services.collaboration_access import (
     EXPORT_NOTE, require_studio_wine_assignment, studio_exportable_wines,
@@ -126,6 +127,25 @@ def _studio_can_access_wine(cur, studio_user_id: int, wine_id: int) -> bool:
     # A new wine has no labels yet: same rule as its data and photo pages.
     try:
         require_studio_wine_assignment({"id": int(studio_user_id), "role": "studio"}, int(wine_id), "view")
+    except HTTPException:
+        return False
+    return True
+
+
+def _studio_can_add_label(cur, user: dict, wine: dict) -> bool:
+    """The same two checks made when the new label is saved."""
+    cur.execute(
+        """
+        SELECT 1 FROM studio_clients /* security-review: selection-only */
+        WHERE winery_id=%s AND studio_user_id=%s AND can_view=TRUE AND can_create=TRUE
+        LIMIT 1
+        """,
+        (int(wine["winery_id"]), int(user["id"])),
+    )
+    if not cur.fetchone():
+        return False
+    try:
+        _require_label_assignment(cur, user, int(wine["wine_id"]))
     except HTTPException:
         return False
     return True
@@ -282,7 +302,7 @@ def _connected_studio_count(cur, winery_id: int) -> int:
         FROM studio_clients sc /* security-review: selection-only */
         JOIN users u ON u.id = sc.studio_user_id
         WHERE sc.winery_id=%s
-          AND lower(u.role)='studio'
+          AND lower(u.role) IN ('studio', 'collaborator')
           AND sc.can_view=TRUE
         """,
         (int(winery_id),),
@@ -301,7 +321,7 @@ def _connected_studios(cur, winery_id: int) -> list[dict]:
         JOIN users u ON u.id = sc.studio_user_id
         LEFT JOIN studios s ON s.user_id = u.id
         WHERE sc.winery_id=%s
-          AND lower(u.role)='studio'
+          AND lower(u.role) IN ('studio', 'collaborator')
           AND sc.can_view=TRUE
         ORDER BY lower(COALESCE(NULLIF(s.company_name, ''), u.email))
         """,
@@ -794,6 +814,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
             main_published = str(wine.get("qr_status") or "").strip().lower() == "attiva"
             missing_fields = _publication_missing_fields(cur, int(wine_id))
             can_export = role != "studio" or int(wine_id) in studio_exportable_wines(cur, uid)
+            can_add_label = role != "studio" or _studio_can_add_label(cur, user, wine)
 
     report = run_explainable_wine_compliance(_load_payload(int(wine_id), user))
     workflow = _workflow_snapshot(wine, assets, main_published, missing_fields, report)
@@ -851,7 +872,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
         main_action = f'<a class="btn btn-primary" href="{step_links(wine_id)[workflow["next_step"]]}">Continua compilazione</a>'
 
     new_label_action = ""
-    if role in ("winery", "admin"):
+    if can_add_label:
         new_label_action = f"""
         <a class="btn" href="/app/new-label?wine_id={int(wine_id)}">
           + Etichetta

@@ -78,6 +78,18 @@ def _admin_active_winery_name(cur, winery_id: int) -> str:
     return (r.get("name") or "").strip()
 
 
+# A new wine has no labels, so nobody is assigned to it: it is listed to the
+# studios that may create wines for its winery, the same that may open it.
+_NEW_WINE_FOR_STUDIO = """
+  NOT EXISTS (SELECT 1 FROM wine_labels wl_new WHERE wl_new.wine_id=qw.id)
+  AND EXISTS (
+    SELECT 1 FROM studio_clients sc_new /* security-review: selection-only */
+    WHERE sc_new.winery_id=qw.winery_id AND sc_new.studio_user_id=%s
+      AND sc_new.can_view=TRUE AND sc_new.can_create=TRUE
+  )
+"""
+
+
 def _load_inline_management(cur, wine_ids: list[int], winery_ids: list[int]) -> tuple[dict[int, list[dict]], dict[int, list[dict]]]:
     labels_by_wine = {int(wine_id): [] for wine_id in wine_ids}
     studios_by_winery = {int(winery_id): [] for winery_id in winery_ids}
@@ -121,7 +133,7 @@ def _load_inline_management(cur, wine_ids: list[int], winery_ids: list[int]) -> 
             LEFT JOIN studios s ON s.user_id = u.id
             WHERE sc.winery_id = ANY(%s)
               AND sc.can_view=TRUE
-              AND lower(u.role)='studio'
+              AND lower(u.role) IN ('studio', 'collaborator')
             ORDER BY sc.winery_id, lower(COALESCE(NULLIF(s.company_name, ''), u.email))
             """,
             (winery_ids,),
@@ -692,7 +704,7 @@ def _worker_summary_html(r: dict, role: str = "") -> str:
     if role == "studio":
         # Niente gestione mista o inviti: rivelerebbero il lavoro di altri studi.
         tone = "assigned"
-        status = "Studio assegnato"
+        status = "Studio assegnato" if label_count else "Ancora senza etichette"
         detail = names
     elif label_count > 1 and states > 1:
         tone = "mixed"
@@ -794,8 +806,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
 
             elif role == "studio":
                 cur.execute(
-                    """
-                    SELECT DISTINCT wl.winery_id
+                    f"""
+                    SELECT wl.winery_id
                     FROM label_collaborators lc
                     JOIN wine_labels wl ON wl.id=lc.wine_label_id
                     JOIN studio_clients sc
@@ -803,8 +815,10 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                      AND sc.winery_id=wl.winery_id
                     WHERE lc.collaborator_user_id=%s
                       AND lc.active=TRUE AND lc.can_view=TRUE AND sc.can_view=TRUE
+                    UNION
+                    SELECT qw.winery_id FROM qr_wines qw WHERE {_NEW_WINE_FOR_STUDIO}
                     """,
-                    (uid,),
+                    (uid, uid),
                 )
                 allowed_winery_ids = [int(x["winery_id"]) for x in (cur.fetchall() or [])]
 
@@ -913,8 +927,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             where = "qw.winery_id = ANY(%s)"
             params = [allowed_winery_ids]
             if role == "studio":
-                where += """
-                AND EXISTS (
+                where += f"""
+                AND (EXISTS (
                   SELECT 1 FROM wine_labels wl_scope
                   JOIN label_collaborators lc_scope ON lc_scope.wine_label_id=wl_scope.id
                   JOIN studio_clients sc_scope
@@ -924,9 +938,9 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                     AND lc_scope.collaborator_user_id=%s
                     AND lc_scope.active=TRUE AND lc_scope.can_view=TRUE
                     AND sc_scope.can_view=TRUE
-                )
+                ) OR ({_NEW_WINE_FOR_STUDIO}))
                 """
-                params.append(uid)
+                params.extend([uid, uid])
             work = (work or "all").strip().lower()
             # Per uno studio il filtro direbbe se sul vino lavorano o sono invitati altri.
             if role == "studio" or work not in ("all", "self", "assigned", "pending"):
