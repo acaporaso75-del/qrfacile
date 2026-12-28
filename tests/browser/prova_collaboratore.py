@@ -13,6 +13,7 @@ from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture condivisa
     crea_vino, entra, prepara, testo_pagina,
 )
 from ambiente import BASE, VINO
+from biglietti_comuni import doppio_invio
 from passi_admin_studio import COMMISSIONI
 from playwright.sync_api import expect
 from prova_etichette import tabella_storico  # noqa: F401 - fixture automatica
@@ -150,13 +151,13 @@ def prova_uscita(nav, db, incarico, collaboratore, pagina, partenza):  # noqa: F
 # ------------------------------------------------------------------ invito
 
 
-def invita(nav, cantina, email):
+def invita(nav, cantina, email, permessi="graphic"):
     page = nav.page
     entra(nav, cantina)
     page.goto("/app/invitations")
     page.get_by_label("Email del destinatario").fill(email)
     page.get_by_label("Tipo di invito").select_option("collaborator")
-    page.get_by_label("Permessi", exact=True).select_option("graphic")
+    page.get_by_label("Permessi", exact=True).select_option(permessi)
     page.get_by_role("button", name="Crea invito").click()
     expect(page.locator("main .h1")).to_have_text("Invito creato")
     return link_invito(page.get_by_label("Link di invito").input_value(), "collaborator")
@@ -201,6 +202,71 @@ def prova_invito_da_collaboratore(nav, db, posta, cantina, collaboratore):  # no
         assert db.execute("SELECT count(*) AS n FROM invitation_grants WHERE user_id=%s", (collaboratore["id"],)).fetchone()["n"] == 0
         ospite.goto(link)
         expect(ospite.get_by_role("button", name="Accetta invito")).to_have_count(0)
+
+
+def diritti(db, cantina, persona):
+    riga = db.execute("SELECT can_view, can_edit, can_create FROM studio_clients WHERE winery_id=%s AND studio_user_id=%s",
+                      (cantina["cantina_id"], persona["id"])).fetchone()
+    return tuple(riga.values()) if riga else None
+
+
+@pytest.mark.parametrize("permessi, attesi, scritta", [
+    ("view", (True, False, False), "Può vedere"), ("graphic", (True, True, False), "Può vedere e modificare"),
+    ("full", (True, True, True), "Può vedere, modificare e creare"),
+], ids=["vista", "modifica", "completo"])
+def prova_invito_accettato_e_revocato(nav, db, cantina, altra_cantina, collaboratore, permessi, attesi, scritta):  # noqa: F811
+    page = nav.page
+    link = invita(nav, cantina, collaboratore["email"], permessi)
+    interno = nav.altro_accesso(collaboratore)
+    interno.goto(link)
+    with nav.controllo("/app/invite/…/accept/…", "Accetta invito", f"doppio clic con la rete lenta: collegato una volta sola, «{scritta}»", RUOLO,
+                       destinazione="/app/invite/decide"):
+        doppio_invio(interno, interno.get_by_role("button", name="Accetta invito", exact=True), "/app/invite/decide")
+        expect(interno.get_by_text("Invito accettato correttamente")).to_be_visible()
+        assert stato_invito(db, collaboratore["email"]) == "accepted" and diritti(db, cantina, collaboratore) == attesi
+    with nav.controllo("/studio", "cantina dell'invito", "la cantina c'è, con i soli permessi dell'invito; le altre no", RUOLO):
+        interno.goto("/studio")
+        expect(testo_pagina(interno)).to_contain_text(cantina["nome"])
+        expect(interno.get_by_text(scritta, exact=True)).to_be_visible()
+        expect(testo_pagina(interno)).not_to_contain_text(altra_cantina["nome"])
+    if not attesi[2]:
+        nav.ammetti("403")
+    with nav.controllo("/app/new-wine-master", "Crea etichetta", "creata" if attesi[2] else "senza il permesso di creare: rifiutata e niente salvato", RUOLO):
+        interno.goto("/app/new-wine-master")
+        interno.get_by_label("Cantina", exact=True).select_option(str(cantina["cantina_id"]))
+        interno.get_by_label("Nome etichetta/prodotto", exact=True).fill("Fiano di Prova")
+        interno.get_by_role("button", name="Crea etichetta", exact=True).click()
+        if attesi[2]:
+            expect(interno).not_to_have_url(re.compile("/app/new-wine-master"))
+        else:
+            expect(interno.get_by_role("heading", name="Accesso non consentito")).to_be_visible()
+        creati = db.execute("SELECT count(*) AS n FROM wines_master WHERE winery_id=%s", (cantina["cantina_id"],)).fetchone()["n"]
+        assert creati == int(attesi[2])
+    page.goto("/app/invitations")
+    with nav.controllo("/app/invitations", "Revoca accesso", "il collaboratore perde la cantina, anche con la sessione aperta"):
+        page.get_by_role("button", name="Revoca accesso", exact=True).click()
+        expect(page.get_by_text("Accesso revocato").first).to_be_visible()
+        expect(page.get_by_role("button", name="Revoca accesso")).to_have_count(0)
+        assert diritti(db, cantina, collaboratore) is None
+        interno.goto("/studio")
+        expect(interno.get_by_text("Nessuna cantina collegata.")).to_be_visible()
+
+
+def prova_revoca_lascia_i_diritti_dati_a_mano(nav, db, cantina, incarico, collaboratore):  # noqa: F811
+    page, dati = nav.page, incarico("bozza", modifica=False)
+    link = invita(nav, cantina, collaboratore["email"], "full")
+    interno = nav.altro_accesso(collaboratore)
+    interno.goto(link)
+    interno.get_by_role("button", name="Accetta invito", exact=True).click()
+    expect(interno.get_by_text("Invito accettato correttamente")).to_be_visible()
+    assert diritti(db, cantina, collaboratore) == (True, True, True)
+    page.goto("/app/invitations")
+    with nav.controllo("/app/invitations", "Revoca accesso", "tolto solo ciò che dava l'invito: resta la vista data a mano, e la pagina lo dice"):
+        page.get_by_role("button", name="Revoca accesso", exact=True).click()
+        expect(testo_pagina(page)).to_contain_text("una tua assegnazione lo concede ancora")
+        assert diritti(db, cantina, collaboratore) == (True, False, False)
+    with nav.controllo("/app/wine/…", "vino affidato a mano", "si apre ancora", RUOLO):
+        aperta(interno.goto(f"/app/wine/{dati['w']}"))
 
 
 # ------------------------------------------------------------------ ricerca nel cruscotto e nelle etichette
