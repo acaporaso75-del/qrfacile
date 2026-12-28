@@ -66,11 +66,12 @@ jobs:
             echo "Il blocco di rete non funziona"; exit 1
           fi
       - name: Run the browser checks for this area
+        timeout-minutes: 8
         env:
           AREA: ${{ matrix.area }}
           PYTHONPATH: "tests/browser:."
           PROVE_USCITA: ${{ runner.temp }}/prove
-        run: pytest -c tests/browser/pytest.ini --rootdir . -p ambiente -p no:cacheprovider -ra --durations=5 "tests/browser/prova_${AREA}.py"
+        run: pytest -c tests/browser/pytest.ini --rootdir . -p ambiente -p no:cacheprovider -v -o faulthandler_timeout=90 -ra --durations=5 "tests/browser/prova_${AREA}.py"
       - name: Save the results and the evidence of failures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
