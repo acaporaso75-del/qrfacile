@@ -5,6 +5,7 @@ import re
 
 from ambiente import VINO
 from playwright.sync_api import expect
+from strumenti import menu_dal_telefono
 
 # commission_ledger esiste solo in produzione: nel repository non c'e' la sua migrazione.
 # Le colonne sono ricavate dalle query di studio_payout_ui.py e admin_payouts_ui.py.
@@ -20,7 +21,7 @@ ARRIVI = {
     "registra-cantina": ("/register-winery", "QRFACILE · Registrazione Cantina", "Crea account Cantina"),
     "termini": ("/terms", "QRFACILE · Termini di servizio", "Termini di servizio"),
     "privacy": ("/privacy", "QRFACILE · Privacy Policy", "Privacy Policy"),
-    "crediti": ("/app/billing", "QRFACILE · Billing", "Paghi il QR una volta"),
+    "crediti": ("/app/billing", "QRFACILE · Crediti e acquisti", "Paghi il QR una volta"),
     "studio": ("/studio", "QRFACILE · Studio", "Cantine collegate"),
     "profilo": ("/studio/settings", "QRFACILE · Profilo Studio", "Profilo Studio"),
     "admin": ("/admin", "QRFACILE · Admin", "Statistiche piattaforma"),
@@ -54,6 +55,8 @@ def segui(page, da, elemento, zona="main", scheda=False):
     """Apre ``da``, preme il link e restituisce la pagina di arrivo: la stessa o la nuova scheda."""
     page.goto(da)
     link = page.locator(zona).get_by_role("link", name=elemento, exact=True)
+    if elemento == "Menu":
+        link = menu_dal_telefono(page) or link
     if not scheda:
         link.click()
         return page

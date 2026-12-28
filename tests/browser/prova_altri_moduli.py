@@ -23,7 +23,7 @@ def esterni(db, account):
 
 def crea(page, indirizzo):
     page.goto("/app/new-external")
-    page.get_by_label("URL destinazione").fill(indirizzo)
+    page.get_by_label("Indirizzo a cui porta il QR").fill(indirizzo)
     page.get_by_role("button", name="Crea QR Link", exact=True).click()
 
 
@@ -32,11 +32,11 @@ def prova_crea_qr_link(nav, db, cantina):
     entra(nav, cantina)
     with nav.controllo("/app/new-external", "Crea QR Link", "campo vuoto: il browser lo segnala"):
         crea(page, "")
-        assert page.get_by_label("URL destinazione").evaluate("e => e.validity.valueMissing")
+        assert page.get_by_label("Indirizzo a cui porta il QR").evaluate("e => e.validity.valueMissing")
         assert larghezza_in_piu(nav, page) == 0
     with nav.controllo("/app/new-external", "Crea QR Link", "indirizzo non valido: avviso e nessun QR"):
         crea(page, "javascript:alert(1)")
-        expect(page.get_by_role("alert")).to_contain_text("URL non valida")
+        expect(page.get_by_role("alert")).to_contain_text("Indirizzo non valido")
         assert esterni(db, cantina) == []
     with nav.controllo("/app/new-external", "Crea QR Link", "QR attivo con la destinazione scritta"):
         crea(page, f"{SITO_FINTO}/estate")
@@ -82,7 +82,7 @@ def pulsante_in_alto(page, nome):
     return page.locator(".topbar-actions").get_by_role("link", name=nome, exact=True)
 
 
-ARRIVI = {"Crediti": ("/app/billing", "QRFACILE · Billing"), "Dashboard": ("/app/dashboard", "QRFACILE · Dashboard"),
+ARRIVI = {"Crediti": ("/app/billing", "QRFACILE · Crediti e acquisti"), "Dashboard": ("/app/dashboard", "QRFACILE · Dashboard"),
           "Nuovo lotto": ("/app/new-wine", None), "Nuovo QR Link": ("/app/new-external", "QRFACILE")}
 
 
