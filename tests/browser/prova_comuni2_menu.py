@@ -107,12 +107,13 @@ def prova_salti_nella_pagina(nav, account):
             expect(menu).to_be_in_viewport()
         return
     with nav.controllo(PAGINA, "Menu", "un tocco in alto porta al menu", ruolo, "#menu"):
-        # La pagina e' corta: l'inizio del menu si intravede, ma le sue voci no.
-        voce = menu.locator(".navItem").first
-        expect(voce).not_to_be_in_viewport()
+        # La pagina e' corta: l'inizio del menu si intravede in fondo. Dopo il tocco deve stare in cima allo schermo.
+        altezza = page.viewport_size["height"]
+        assert menu.bounding_box()["y"] > altezza / 2
         salto.click()
         expect(page).to_have_url(f"{BASE}{PAGINA}#menu")
-        expect(voce).to_be_in_viewport()
+        page.wait_for_function("alto => Math.abs(document.getElementById('menu').getBoundingClientRect().top) < alto", arg=altezza / 8)
+        expect(menu.locator(".navItem").first).to_be_in_viewport(ratio=1)
 
 
 CORNICE = {
