@@ -34,7 +34,7 @@ LINK = {
     "/admin/modules": [("Admin", "admin")],
     "/admin/abuse-reports": [("Admin", "admin"), ("Moduli", "moduli")],
     "/admin/override-requests": [("Admin", "admin"), ("Dashboard", "bacheca-admin")],
-    "/admin/payouts": [("Menu", "menu"), ("Dashboard", "bacheca-admin")],
+    "/admin/payouts": [("Admin", "admin"), ("Dashboard", "bacheca-admin")],
     "/admin/paypal-webhooks": [("Admin", "admin")],
 }
 CON_USCITA = {"/admin", "/admin/credits", "/admin/legacy", "/admin/override-requests", "/admin/payouts"}
