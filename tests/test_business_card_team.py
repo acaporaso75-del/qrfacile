@@ -1,5 +1,6 @@
 import io
 import os
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -14,6 +15,9 @@ from qrfacile_app.business_card import (
     render_profile,
 )
 from qrfacile_app.business_card_press import press_pdf
+from qrfacile_app.showcase import gallery
+from qrfacile_app.smartcard_trial import hero
+from qrfacile_app.ui_shell import _sidebar
 
 PROFILE = {"first_name": "Èlia", "last_name": "Prova", "company": "Azienda"}
 URL = "https://example.org/c/" + "a" * 24
@@ -26,10 +30,31 @@ def test_feature_switch():
         assert (
             ui.available("winery")
             and ui.available("studio")
+            and ui.available("business")
+            and not ui.available("collaborator")
             and not ui.available("other")
         )
         os.environ["QRFACILE_VCARD_PILOT"] = "0"
         assert not ui.available("winery")
+
+
+@pytest.mark.parametrize("customers,allowed", [("1", True), ("0", False)])
+def test_companies_open_cards_once_customers_are_admitted(customers, allowed):
+    seen = []
+    request = SimpleNamespace(state=SimpleNamespace(_cards_verified=True))
+    env = dict(QRFACILE_VCARD_PILOT="1", QRFACILE_VCARD_CUSTOMERS=customers, CSRF_SECRET="x" * 32)
+    with patch.dict(os.environ, env), patch(
+        "qrfacile_app.auth_core.require_any_role",
+        lambda request, roles: seen.append(roles) or {"id": 9, "role": "business"},
+    ):
+        assert ui.owner(request) == 9
+        assert ("business" in seen[0]) is allowed
+        assert ("/app/business-cards" in _sidebar("business", "", {"generic": 0})) is allowed
+
+
+def test_public_pages_send_companies_to_their_own_registration():
+    assert gallery("vcard", "").split('id="sample-vcard"')[1].split("</article>")[0].count("/register-business") == 1
+    assert "/register-business" in hero()
 
 
 def test_style_validation():

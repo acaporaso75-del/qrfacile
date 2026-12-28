@@ -48,9 +48,9 @@ def register_business_get(request: Request, err: str = "", msg: str = ""):
     _require_link()
     body = f"""
     <section class="card" style="max-width:640px">
-      <h2 class="h2">Crea il tuo account QRFacile Link</h2>
+      <h2 class="h2">Crea il tuo account aziendale</h2>
       <p class="p">Per negozi, ristoranti, professionisti, associazioni: un QR che porta a un link,
-      a un PDF o a una mini-pagina. Puoi cambiare il contenuto quando vuoi, il QR stampato resta lo stesso.</p>
+      a un PDF, a una mini-pagina o al tuo biglietto da visita. Puoi cambiare il contenuto quando vuoi, il QR stampato resta lo stesso.</p>
       <form method="post" action="/register-business" style="display:grid;gap:12px">
         {csrf_input(request)}
         {_input("business_name", "Nome dell'attività o tuo nome", "text", "organization")}
@@ -74,7 +74,7 @@ def register_business_get(request: Request, err: str = "", msg: str = ""):
     </section>
     """
     return HTMLResponse(page(
-        title="QRFACILE · Registrazione Link",
+        title="QRFACILE · Registrazione aziende",
         subtitle="Account per aziende e professionisti",
         body_html=body,
         actions_html=top_actions(("/login", "Accedi")),
