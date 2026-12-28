@@ -190,6 +190,9 @@ def admin_payouts(request: Request, status: str = "requested", msg: str = "", er
         actions_html=actions,
         msg=msg,
         err=err,
+        user_email=user.get("email", ""),
+        role="admin",
+        credits=balances,
     ))
 
 

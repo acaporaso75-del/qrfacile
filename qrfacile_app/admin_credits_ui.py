@@ -1,4 +1,6 @@
 import time
+from urllib.parse import quote
+
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -312,6 +314,15 @@ def admin_credits_load(
                     "&msg=Movimento%20gi%C3%A0%20salvato%20poco%20fa%3A%20non%20%C3%A8%20stato%20ripetuto",
                     status_code=303,
                 )
+
+            if delta_int < 0:
+                # Stesso blocco del trigger sui crediti: il saldo letto qui resta vero fino al salvataggio.
+                cur.execute("SELECT pg_advisory_xact_lock(72825, hashtext(%s))", (str(int(target_user_id)),))
+                available = _balances(cur, int(target_user_id))[credit_type]
+                if available < -delta_int:
+                    err = (f"Non puoi togliere {-delta_int} crediti {credit_type} (disponibili: {available}). "
+                           "Nessun movimento salvato.")
+                    return RedirectResponse(f"/admin/credits?q={int(target_user_id)}&err={quote(err)}", status_code=303)
 
             cur.execute(
                 """
