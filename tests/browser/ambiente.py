@@ -78,8 +78,13 @@ document.addEventListener('click', evento => {
   if (!e) return;
   const testo = (e.getAttribute('aria-label') || e.innerText || e.value || '').replace(/\\s+/g, ' ').trim();
   let metodo = '', url = '';
+  // Gli attributi e non le proprieta': un campo di nome "action" o "method" copre quelle del modulo.
+  const assoluto = a => a ? new URL(a, document.baseURI).href : document.URL;
   if (e.matches('a')) { metodo = 'GET'; url = e.href; }
-  else if (e.form && e.type === 'submit') { metodo = e.form.method.toUpperCase(); url = e.hasAttribute('formaction') ? e.formAction : e.form.action; }
+  else if (e.form && e.type === 'submit') {
+    metodo = (e.getAttribute('formmethod') || e.form.getAttribute('method') || 'get').toUpperCase();
+    url = assoluto(e.hasAttribute('formaction') ? e.getAttribute('formaction') : e.form.getAttribute('action'));
+  }
   console.debug('SEGNO' + JSON.stringify({testo, metodo, url, pagina: location.href}));
 }, true);
 """.replace("SEGNO", SEGNO_CLIC)
