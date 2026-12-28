@@ -11,6 +11,7 @@ from qrfacile_app.ui_shell import page, top_actions, esc
 router = APIRouter()
 
 MAX_DELTA = 2_147_483_647  # massimo della colonna INTEGER credit_ledger.delta
+REPEAT_SECONDS = 10
 
 
 def _now_epoch() -> int:
@@ -293,6 +294,24 @@ def admin_credits_load(
             tgt = cur.fetchone()
             if not tgt:
                 raise HTTPException(404, "Utente non trovato")
+
+            # Un doppio clic manda due volte lo stesso modulo: il secondo non aggiunge altri crediti.
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('admin-credits'), %s)", (admin_id,))
+            cur.execute(
+                """
+                SELECT 1 FROM credit_ledger
+                WHERE user_id=%s AND credit_type=%s AND delta=%s AND reason=%s
+                  AND ref_table='admin_manual' AND ref_id=%s AND created_at >= %s
+                LIMIT 1
+                """,
+                (int(target_user_id), credit_type, delta_int, reason, admin_id, _now_epoch() - REPEAT_SECONDS),
+            )
+            if cur.fetchone():
+                return RedirectResponse(
+                    f"/admin/credits?q={int(target_user_id)}"
+                    "&msg=Movimento%20gi%C3%A0%20salvato%20poco%20fa%3A%20non%20%C3%A8%20stato%20ripetuto",
+                    status_code=303,
+                )
 
             cur.execute(
                 """
