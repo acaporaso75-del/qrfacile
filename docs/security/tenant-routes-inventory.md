@@ -159,8 +159,8 @@ GET | `/app/new-wine-master` | `new_wine_master_get` | Lista cantine consentite,
 POST | `/app/new-wine-master` | `new_wine_master_post` | SEC-001 · create, proprietà assente | A S D · create
 GET | `/app/piani` | `catalog` | Sessione o contesto account, filtro per utente | A B S C D U · role
 POST | `/app/piani` | `activate` | Sessione o contesto account, filtro per utente | A B S C D U · role
-GET | `/app/print/send` | `send_form` | Unpacking errato del gate, ACL slug solo POST | A C D · print
-POST | `/app/print/send` | `send_post` | Unpacking errato del gate, ACL slug solo POST | A C D · print
+GET | `/app/print/send` | `send_form` | Unpacking errato del gate, ACL slug solo POST | A D · mail
+POST | `/app/print/send` | `send_post` | Unpacking errato del gate, ACL slug solo POST | A D · mail
 POST | `/app/quiz/new` | `new_post` | Account del modulo, risorsa o delega per utente | A B S C D U · role
 GET | `/app/quiz/{draft_id}` | `edit_get` | Account del modulo, risorsa o delega per utente | A · draft
 POST | `/app/quiz/{draft_id}` | `edit_post` | Account del modulo, risorsa o delega per utente | A · draft
