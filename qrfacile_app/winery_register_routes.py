@@ -13,6 +13,7 @@ from passlib.hash import pbkdf2_sha256
 from qrfacile_app.auth_routes import (
     ACCOUNT_NOT_CREATED,
     EMAIL_TAKEN,
+    EmailTaken,
     SHOW_HIDE_SCRIPT,
     field_error,
     registration_error,
@@ -169,7 +170,7 @@ def _input(name: str, type_: str, placeholder: str, value: str = "", required: b
 def register_winery_get(request: Request, invite: str = "", err: str = "", msg: str = "", next: str = "", field: str = ""):
     invite = (invite or "").strip()
     next = safe_local_path(next, fallback="")
-    form = registration_form(request, FORM_FIELDS, err=err, field=field)
+    form = registration_form(request, "/register-winery", FORM_FIELDS, err=err, field=field)
     form.login_next = next
     terms_invalid, terms_error = field_error(form, "terms_accepted")
     privacy_invalid, privacy_error = field_error(form, "privacy_acknowledged")
@@ -599,109 +600,110 @@ def register_winery_post(
         message = str(exc.detail)
         return back(message, _fiscal_error_field(message, billing_address))
 
-    with pg() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
+    try:
+        with pg() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
 
-            inv = None
-            if invite:
-                inv = _invite_get(cur, invite)
-                ok, msg = _invite_is_valid(inv)
+                inv = None
+                if invite:
+                    inv = _invite_get(cur, invite)
+                    ok, msg = _invite_is_valid(inv)
 
-                if not ok:
-                    return back(msg)
+                    if not ok:
+                        return back(msg)
 
-            try:
+                try:
+                    cur.execute(
+                        """
+                        INSERT INTO users (
+                          email, pass_hash, role, created_at, email_verified, email_verification_required
+                        )
+                        VALUES (%s,%s,'winery',%s,0,TRUE)
+                        RETURNING id
+                        """,
+                        (email, _hash_pw(password), now()),
+                    )
+                    user_id = int(cur.fetchone()["id"])
+
+                except UniqueViolation as exc:
+                    raise EmailTaken from exc
+
                 cur.execute(
                     """
-                    INSERT INTO users (
-                      email, pass_hash, role, created_at, email_verified, email_verification_required
+                    INSERT INTO wineries (
+                      owner_user_id, name, vat, sdi, pec, phone, city, province,
+                      billing_address, billing_cap, billing_country, created_at
                     )
-                    VALUES (%s,%s,'winery',%s,0,TRUE)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                     RETURNING id
                     """,
-                    (email, _hash_pw(password), now()),
-                )
-                user_id = int(cur.fetchone()["id"])
-
-            except UniqueViolation:
-                conn.rollback()
-                return back(EMAIL_TAKEN, "email")
-            except DatabaseError as exc:
-                conn.rollback()
-                logger.error("Winery account not created: %s", type(exc).__name__)
-                return back(ACCOUNT_NOT_CREATED)
-
-            cur.execute(
-                """
-                INSERT INTO wineries (
-                  owner_user_id, name, vat, sdi, pec, phone, city, province,
-                  billing_address, billing_cap, billing_country, created_at
-                )
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                RETURNING id
-                """,
-                (
-                    user_id,
-                    fiscal["name"],
-                    fiscal["vat"],
-                    fiscal["sdi"],
-                    fiscal["pec"],
-                    (phone or "").strip(),
-                    fiscal["city"],
-                    fiscal["province"],
-                    fiscal["billing_address"],
-                    fiscal["billing_cap"],
-                    fiscal["billing_country"],
-                    now(),
-                ),
-            )
-            winery_id = int(cur.fetchone()["id"])
-
-            # Crediti gratuiti iniziali QRFACILE:
-            # 3 crediti wine = 3 QR vino da 10 anni oppure 1 QR da 25 anni + 1 QR da 10 anni.
-            cur.execute(
-                """
-                INSERT INTO credit_ledger
-                  (user_id, credit_type, delta, reason, ref_table, ref_id, created_at)
-                VALUES
-                  (%s, 'wine', %s, 'seed', 'users', %s, %s)
-                """,
-                (user_id, FREE_WINE_CREDITS_ON_REGISTER, user_id, now()),
-            )
-
-            if inv:
-                studio_user_id = int(inv["inviter_user_id"])
-
-                cur.execute(
-                    """
-                    INSERT INTO studio_clients (studio_user_id, winery_id, can_view, can_edit, can_create, created_at)
-                    VALUES (%s,%s,%s,%s,%s,%s)
-                    ON CONFLICT DO NOTHING
-                    """,
                     (
-                        studio_user_id,
-                        winery_id,
-                        bool(inv.get("can_view")),
-                        bool(inv.get("can_edit")),
-                        bool(inv.get("can_create")),
+                        user_id,
+                        fiscal["name"],
+                        fiscal["vat"],
+                        fiscal["sdi"],
+                        fiscal["pec"],
+                        (phone or "").strip(),
+                        fiscal["city"],
+                        fiscal["province"],
+                        fiscal["billing_address"],
+                        fiscal["billing_cap"],
+                        fiscal["billing_country"],
                         now(),
                     ),
                 )
+                winery_id = int(cur.fetchone()["id"])
 
+                # Crediti gratuiti iniziali QRFACILE:
+                # 3 crediti wine = 3 QR vino da 10 anni oppure 1 QR da 25 anni + 1 QR da 10 anni.
                 cur.execute(
                     """
-                    UPDATE studio_invites
-                    SET used_at=%s,
-                        used_by_user_id=%s,
-                        winery_id=%s
-                    WHERE token=%s
+                    INSERT INTO credit_ledger
+                      (user_id, credit_type, delta, reason, ref_table, ref_id, created_at)
+                    VALUES
+                      (%s, 'wine', %s, 'seed', 'users', %s, %s)
                     """,
-                    (now(), user_id, winery_id, inv["token"]),
+                    (user_id, FREE_WINE_CREDITS_ON_REGISTER, user_id, now()),
                 )
 
-            record_registration_acceptances(cur, user_id=user_id, request=request)
+                if inv:
+                    studio_user_id = int(inv["inviter_user_id"])
 
-            conn.commit()
+                    cur.execute(
+                        """
+                        INSERT INTO studio_clients (studio_user_id, winery_id, can_view, can_edit, can_create, created_at)
+                        VALUES (%s,%s,%s,%s,%s,%s)
+                        ON CONFLICT DO NOTHING
+                        """,
+                        (
+                            studio_user_id,
+                            winery_id,
+                            bool(inv.get("can_view")),
+                            bool(inv.get("can_edit")),
+                            bool(inv.get("can_create")),
+                            now(),
+                        ),
+                    )
+
+                    cur.execute(
+                        """
+                        UPDATE studio_invites
+                        SET used_at=%s,
+                            used_by_user_id=%s,
+                            winery_id=%s
+                        WHERE token=%s
+                        """,
+                        (now(), user_id, winery_id, inv["token"]),
+                    )
+
+                record_registration_acceptances(cur, user_id=user_id, request=request)
+
+                conn.commit()
+    except EmailTaken:
+        return back(EMAIL_TAKEN, "email")
+    except DatabaseError as exc:
+        logger.error("Winery account not created: %s", type(exc).__name__)
+        return back(ACCOUNT_NOT_CREATED)
 
     try:
         base_url = str(getattr(request.app.state, "app_base_url", "") or "").rstrip("/")

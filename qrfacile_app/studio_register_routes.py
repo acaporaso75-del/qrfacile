@@ -12,6 +12,7 @@ from passlib.hash import pbkdf2_sha256
 from qrfacile_app.auth_routes import (
     ACCOUNT_NOT_CREATED,
     EMAIL_TAKEN,
+    EmailTaken,
     SHOW_HIDE_SCRIPT,
     field_error,
     registration_error,
@@ -178,7 +179,7 @@ def register_studio_get(
 
     invite = (invite or "").strip()
     next = safe_local_path(next, fallback="")
-    form = registration_form(request, FORM_FIELDS, err=err, field=field)
+    form = registration_form(request, "/register-studio", FORM_FIELDS, err=err, field=field)
     form.login_next = next or (f"/app/invite/studio/accept/{quote(invite, safe='')}" if invite else "")
     terms_invalid, terms_error = field_error(form, "terms_accepted")
     privacy_invalid, privacy_error = field_error(form, "privacy_acknowledged")
@@ -538,74 +539,75 @@ def register_studio_post(
     ts = now_epoch()
     pass_hash = pbkdf2_sha256.hash(password)
 
-    with pg() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT id FROM users WHERE lower(email)=lower(%s) LIMIT 1",
-                (email,),
-            )
+    try:
+        with pg() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT id FROM users WHERE lower(email)=lower(%s) LIMIT 1",
+                    (email,),
+                )
 
-            if cur.fetchone():
-                return back(EMAIL_TAKEN, "email")
+                if cur.fetchone():
+                    return back(EMAIL_TAKEN, "email")
 
-            inv = None
-            if invite:
-                inv = _studio_invite_get(cur, invite)
-                emsg = _studio_invite_error(inv, email)
-                if emsg:
-                    return back(emsg, "email" if "indirizzo email" in emsg else "")
+                inv = None
+                if invite:
+                    inv = _studio_invite_get(cur, invite)
+                    emsg = _studio_invite_error(inv, email)
+                    if emsg:
+                        return back(emsg, "email" if "indirizzo email" in emsg else "")
 
-            try:
+                try:
+                    cur.execute(
+                        """
+                        INSERT INTO users(
+                          email, pass_hash, role, created_at, email_verified,
+                          email_verification_required, last_qr_type, pref_lock_qr_type
+                        )
+                        VALUES (%s,%s,'studio',%s,0,TRUE,'modulare',0)
+                        RETURNING id
+                        """,
+                        (email, pass_hash, ts),
+                    )
+                    user_id = int(cur.fetchone()["id"])
+                except UniqueViolation as exc:
+                    raise EmailTaken from exc
+
                 cur.execute(
                     """
-                    INSERT INTO users(
-                      email, pass_hash, role, created_at, email_verified,
-                      email_verification_required, last_qr_type, pref_lock_qr_type
+                    INSERT INTO studios(
+                        user_id, company_name, vat, sdi, pec, contact_name, contact_phone,
+                        billing_address, billing_city, billing_cap, billing_province, billing_country, created_at
                     )
-                    VALUES (%s,%s,'studio',%s,0,TRUE,'modulare',0)
-                    RETURNING id
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'IT',%s)
                     """,
-                    (email, pass_hash, ts),
+                    (
+                        user_id,
+                        company_name,
+                        vat,
+                        sdi,
+                        pec,
+                        contact_name,
+                        contact_phone,
+                        billing_address,
+                        billing_city,
+                        billing_cap,
+                        billing_province,
+                        ts,
+                    ),
                 )
-                user_id = int(cur.fetchone()["id"])
-            except UniqueViolation:
-                conn.rollback()
-                return back(EMAIL_TAKEN, "email")
-            except DatabaseError as exc:
-                conn.rollback()
-                logger.error("Studio account not created: %s", type(exc).__name__)
-                return back(ACCOUNT_NOT_CREATED)
 
-            cur.execute(
-                """
-                INSERT INTO studios(
-                    user_id, company_name, vat, sdi, pec, contact_name, contact_phone,
-                    billing_address, billing_city, billing_cap, billing_province, billing_country, created_at
-                )
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'IT',%s)
-                """,
-                (
-                    user_id,
-                    company_name,
-                    vat,
-                    sdi,
-                    pec,
-                    contact_name,
-                    contact_phone,
-                    billing_address,
-                    billing_city,
-                    billing_cap,
-                    billing_province,
-                    ts,
-                ),
-            )
+                if inv:
+                    _accept_studio_invite(cur, inv, user_id, ts)
 
-            if inv:
-                _accept_studio_invite(cur, inv, user_id, ts)
+                record_registration_acceptances(cur, user_id=user_id, request=request)
 
-            record_registration_acceptances(cur, user_id=user_id, request=request)
-
-        conn.commit()
+            conn.commit()
+    except EmailTaken:
+        return back(EMAIL_TAKEN, "email")
+    except DatabaseError as exc:
+        logger.error("Studio account not created: %s", type(exc).__name__)
+        return back(ACCOUNT_NOT_CREATED)
 
     try:
         base_url = str(getattr(request.app.state, "app_base_url", "") or "").rstrip("/")

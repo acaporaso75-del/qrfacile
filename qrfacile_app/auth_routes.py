@@ -1,13 +1,13 @@
 # /opt/qrfacile/qrfacile_app/auth_routes.py
 import base64
-import binascii
+import hmac
 import json
 import time
 import secrets
 import hashlib
 import logging
 from types import SimpleNamespace
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -17,6 +17,7 @@ from passlib.hash import pbkdf2_sha256
 
 from qrfacile_app.db import pg
 from qrfacile_app.auth import COOKIE, SESSION_MAX_AGE_SECONDS
+from qrfacile_app.csrf_core import _secret as csrf_secret
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
 from qrfacile_app.services.transactional_email import send_text_email
@@ -153,9 +154,65 @@ def _base_url(request: Request) -> str:
 
 REGISTER_FORM_COOKIE = "register_form"
 REGISTER_FORM_MAX_AGE_SECONDS = 10 * 60
-REGISTER_FORM_MAX_BYTES = 2700  # base64 included, stays below the 4 KB browser limit
+# Proxies commonly allow 4 KB for all the response headers together.
+REGISTER_FORM_MAX_BYTES = 1200  # JSON; about 1.8 KB as a signed Set-Cookie header
+REGISTER_VALUE_MAX_LENGTH = 254
+REGISTER_INVITE_MAX_LENGTH = 200
+REGISTER_NEXT_MAX_LENGTH = 400
 EMAIL_TAKEN = "Email già registrata."
 ACCOUNT_NOT_CREATED = "Non siamo riusciti a creare l’account. Riprova tra poco."
+
+
+class EmailTaken(Exception):
+    """Raised out of the connection block, so psycopg itself closes the transaction."""
+
+
+def _register_form_signature(path: str, content: str) -> str:
+    # SHA-512 on purpose: csrf_token_for_request() publishes the SHA-256 HMAC of
+    # any session cookie value, so a SHA-256 signature could be obtained from it.
+    message = f"{REGISTER_FORM_COOKIE}|{path}|{content}".encode("utf-8", "surrogatepass")
+    return hmac.new(csrf_secret(), message, hashlib.sha512).hexdigest()[:64]
+
+
+def _read_register_form(raw: str, path: str) -> dict:
+    """Content signed by this site for this page and still fresh, otherwise empty."""
+    content, _, signature = raw.rpartition(".")
+    expected = _register_form_signature(path, content)
+    if not hmac.compare_digest(signature.encode("utf-8", "surrogatepass"), expected.encode()):
+        return {}
+    payload, _, issued = content.rpartition(".")
+    if not 0 <= now() - int(issued) <= REGISTER_FORM_MAX_AGE_SECONDS:
+        return {}
+    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+
+
+def _sent_by_another_site(request: Request) -> bool:
+    """True only when the browser says so: some send neither Origin nor Referer."""
+    own = {f"{request.url.scheme}://{request.headers.get('host', '')}".lower(), _base_url(request).lower()}
+    origin = (request.headers.get("origin") or "").strip().rstrip("/").lower()
+    if origin:
+        return origin not in own
+    referer = (request.headers.get("referer") or "").strip()
+    if not referer:
+        return False
+    try:
+        parts = urlsplit(referer)
+    except ValueError:
+        return True
+    return f"{parts.scheme}://{parts.netloc}".lower() not in own
+
+
+def _kept_values(values: dict) -> dict[str, str]:
+    """Whole values only, in form order, until the size limit is reached."""
+    kept: dict[str, str] = {}
+    for key, value in values.items():
+        value = value.strip() if isinstance(value, str) else ""
+        if not value or len(value) > REGISTER_VALUE_MAX_LENGTH:
+            continue
+        candidate = json.dumps({**kept, key: value}, ensure_ascii=False)
+        if len(candidate.encode("utf-8", "surrogatepass")) <= REGISTER_FORM_MAX_BYTES:
+            kept[key] = value
+    return kept
 
 
 def registration_error(
@@ -164,22 +221,28 @@ def registration_error(
     """Back to the sign-up form keeping what was typed, never the password.
 
     Personal data must not end up in the URL (access logs, history): it travels
-    in a short-lived HttpOnly cookie that the form page reads once and deletes.
+    in a short-lived signed HttpOnly cookie that the form page reads once and
+    deletes. It stays limited to the form path, which rules out the __Host-
+    prefix: that would send personal data along with every other request.
     Callers pass in ``values`` only the fields that may be shown again.
     """
-    query = {"err": err, "field": field, "invite": invite, "next": safe_local_path(next, fallback="")}
+    target = safe_local_path(next, fallback="")
+    query = {
+        "err": err,
+        "field": field,
+        "invite": invite if len(quote(invite, safe="", errors="replace")) <= REGISTER_INVITE_MAX_LENGTH else "",
+        "next": target if len(quote(target, safe="", errors="replace")) <= REGISTER_NEXT_MAX_LENGTH else "",
+    }
     response = RedirectResponse(
-        f"{path}?{urlencode({key: value for key, value in query.items() if value})}", status_code=303
+        f"{path}?{urlencode({key: value for key, value in query.items() if value}, errors='replace')}", status_code=303
     )
-    kept: dict[str, str] = {}
-    for key, value in values.items():
-        value = value.strip() if isinstance(value, str) else ""
-        if value and len(json.dumps({**kept, key: value}, ensure_ascii=False).encode("utf-8")) <= REGISTER_FORM_MAX_BYTES:
-            kept[key] = value
+    kept = {} if _sent_by_another_site(request) else _kept_values(values)
     if kept:
+        encoded = json.dumps(kept, ensure_ascii=False).encode("utf-8", "replace")
+        content = f"{base64.urlsafe_b64encode(encoded).decode().rstrip('=')}.{now()}"
         response.set_cookie(
             key=REGISTER_FORM_COOKIE,
-            value=base64.urlsafe_b64encode(json.dumps(kept, ensure_ascii=False).encode("utf-8")).decode().rstrip("="),
+            value=f"{content}.{_register_form_signature(path, content)}",
             httponly=True,
             max_age=REGISTER_FORM_MAX_AGE_SECONDS,
             samesite="lax",
@@ -189,17 +252,20 @@ def registration_error(
     return response
 
 
-def registration_form(request: Request | None, fields: tuple[str, ...], *, err: str, field: str) -> SimpleNamespace:
+def registration_form(
+    request: Request | None, path: str, fields: tuple[str, ...], *, err: str, field: str
+) -> SimpleNamespace:
     """Values to show again (only the known fields) and the field to correct."""
     values: dict[str, str] = {}
     raw = (getattr(request, "cookies", None) or {}).get(REGISTER_FORM_COOKIE) or ""
     if raw:
+        # Whatever is wrong with it, a cookie must never break the page.
         try:
-            stored = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
-        except (ValueError, binascii.Error, RecursionError):
-            stored = None
-        if isinstance(stored, dict):
+            stored = _read_register_form(raw, path)
             values = {key: stored[key] for key in fields if isinstance(stored.get(key), str)}
+            "".join(values.values()).encode("utf-8")
+        except (ValueError, AttributeError, RecursionError):
+            values = {}
     return SimpleNamespace(values=values, err=err, field=field if err else "", login_next="", had_cookie=bool(raw))
 
 
