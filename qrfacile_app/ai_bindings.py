@@ -3,7 +3,9 @@
 import logging
 import os
 import re
+import secrets
 from html import escape
+from urllib.parse import parse_qsl, urlencode
 from fastapi import HTTPException, Request, Form
 from fastapi.responses import RedirectResponse, HTMLResponse
 from .ai_design import SAMPLES, enabled, palette
@@ -147,6 +149,13 @@ def qr_path(conn, key, uid, slug):
     return f"/app/{key}/{row['id']}/qr.png" if row else None
 
 
+def refresh_url(request, key):
+    """This page with a new address each time: with the same one the browser only scrolls to #grafica."""
+    kept = parse_qsl(request.url.query, keep_blank_values=True) if request else []
+    kept = [(name, value) for name, value in kept if name != "aggiorna"]
+    return f"/app/ai/{key}/prova?{urlencode([*kept, ('aggiorna', secrets.token_hex(6))])}#grafica"
+
+
 def steps(request, conn, key, uid):
     from .module_plan_ui import action
     create = {
@@ -176,7 +185,7 @@ def steps(request, conn, key, uid):
     first = '<a class="btn" href="/app/new-wine-master">Crea la prima etichetta</a> ' if key == "wine" else ""
     return result, f"""<p>{tip}</p>{first}<a class="btn primary" href="{path}">{label} →</a>
         <p>Dopo la pubblicazione, tocca «Riprendi la grafica AI» accanto al QR e conferma lo stile.</p>
-        <a class="btn" href="/app/ai/{key}/prova#grafica">Aggiorna elenco QR</a>"""
+        <a class="btn" href="{escape(refresh_url(request, key))}">Aggiorna elenco QR</a>"""
 
 
 def controls(request, conn, key, uid, head, design):
@@ -267,6 +276,18 @@ def assign(conn, uid, key, slug, previous, design, intent):
         raise HTTPException(422)
 
 
+def already_done(conn, uid, key, slug, design, intent):
+    """The same form sent twice: the page already is as this request wants it, nothing else to do."""
+    row = conn.execute(
+        "SELECT owner_id,design_id FROM ai_page_bindings WHERE module=%s AND slug=%s", (key, slug)
+    ).fetchone()
+    if intent == "apply":
+        return bool(row) and (row["owner_id"], row["design_id"]) == (uid, design["id"])
+    return intent == "remove" and not row and bool(conn.execute(
+        f"SELECT 1 FROM ({targets(key)}) t WHERE t.uid=%s AND t.slug=%s", (uid, slug)
+    ).fetchone())
+
+
 def bind(
     request: Request,
     key: str,
@@ -290,11 +311,6 @@ def bind(
             or not design["prompt"].get("guided")
         ):
             raise HTTPException(409)
-        # The same form sent twice: this graphic is already on this page, nothing else to do.
-        applied = intent == "apply" and conn.execute(
-            "SELECT 1 FROM ai_page_bindings WHERE module=%s AND slug=%s AND owner_id=%s AND design_id=%s",
-            (key, slug, uid, design["id"]),
-        ).fetchone()
-        if not applied:
+        if not already_done(conn, uid, key, slug, design, intent):
             assign(conn, uid, key, slug, previous, design, intent)
     return RedirectResponse(f"{ROOT}/{key}/prova#grafica", 303)
