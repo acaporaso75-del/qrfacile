@@ -145,7 +145,7 @@ def require_any_role(
       ruoli ammessi, esempio ("winery", "studio", "admin")
 
     winery_id:
-      se valorizzato e l'utente è uno studio, controlla i permessi su studio_clients
+      verifica il proprietario o il permesso delegato sulla cantina indicata
 
     need:
       "view" | "edit" | "create"
@@ -179,7 +179,16 @@ def require_any_role(
     if role == "admin":
         return u
 
-    # Controllo permessi studio solo se viene passato winery_id
+    if authorization_role == "winery" and winery_id is not None:
+        with pg() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM wineries WHERE id=%s AND owner_user_id=%s",
+                (int(winery_id), int(u["id"])),
+            )
+            if cur.fetchone() is None:
+                _forbidden()
+
+    # Deleghe e ACL successive devono usare lo stesso ruolo effettivo.
     if authorization_role == "studio" and winery_id is not None:
         _require_studio_permission(
             studio_user_id=int(u["id"]),
@@ -187,7 +196,7 @@ def require_any_role(
             need=need,
         )
 
-    return u
+    return {**u, "role": authorization_role} if role == "collaborator" else u
 
 
 # ---------------------------------------------------------

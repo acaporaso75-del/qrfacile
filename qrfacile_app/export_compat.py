@@ -2,7 +2,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request, Query
 from fastapi.responses import RedirectResponse
-from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.export_qr_ui import _require_export_access
 
 router = APIRouter()
 
@@ -40,7 +40,7 @@ def export_compat(
     old links: /app/export/{id}?fmt=png|svg|pdf|jpg
     new: /app/wine/{id}/export/file?fmt=...
     """
-    require_any_role(request, ["winery"])
+    _require_export_access(request, wine_id)
 
     preset = _legacy_preset(fmt, size_mm, dpi)
     query = urlencode({"preset": preset, "name": str(name or "qrfacile")})

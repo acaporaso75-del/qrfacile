@@ -7,6 +7,7 @@ from fastapi.responses import RedirectResponse, HTMLResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.services.collaboration_access import require_label_permission
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.ui_shell import esc
@@ -79,12 +80,9 @@ def _send_mail(to_email: str, subject: str, body: str, filename: str, data: byte
 
 
 def _check_access(cur, user: dict, slug: str) -> dict:
-    role = (user.get("role") or "").lower()
-
     cur.execute("""
-      SELECT wl.id AS label_id, wl.winery_id, wl.label_type, wl.language,
+      SELECT wl.id AS label_id, wl.label_type, wl.language,
              COALESCE(wl.lot_override,'') AS lot_override,
-             wl.created_by_user_id,
              qw.wine_name, qw.vintage,
              w.name AS winery_name,
              qi.slug
@@ -99,35 +97,16 @@ def _check_access(cur, user: dict, slug: str) -> dict:
     if not r:
         raise HTTPException(404, "Etichetta non trovata")
 
-    if role == "admin":
-        return r
-
-    if role == "winery":
-        cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s", (int(user["id"]),))
-        wrow = cur.fetchone()
-        if not wrow or int(wrow["id"]) != int(r["winery_id"]):
-            raise HTTPException(403, "Non autorizzato")
-        return r
-
-    if role == "studio":
-        if r.get("created_by_user_id") and int(r["created_by_user_id"]) == int(user["id"]):
-            return r
-        cur.execute("""
-          SELECT 1 FROM wine_labels_acl
-          WHERE wine_label_id=%s AND studio_user_id=%s AND can_view=TRUE
-          LIMIT 1
-        """, (int(r["label_id"]), int(user["id"])))
-        if cur.fetchone():
-            return r
-        raise HTTPException(403, "Non autorizzato")
-
-    raise HTTPException(403, "Non autorizzato")
+    require_label_permission(user, int(r["label_id"]), "export")
+    return r
 
 
 @router.get("/app/print/send", response_class=HTMLResponse)
 def send_form(request: Request, slug: str = "", back: str = "/app/dashboard"):
-    user, conn = require_any_role(request, ["winery", "studio", "admin"])
-    conn.close()
+    user = require_any_role(request, ["winery", "studio", "admin"])
+    if slug:
+        with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+            _check_access(cur, user, slug)
     back = safe_local_path(back)
 
     header = ui.header(
@@ -183,8 +162,8 @@ def send_post(
     back: str = Form("/app/dashboard"),
 ):
     require_csrf_or_same_origin(request)
-    user, conn = require_any_role(request, ["winery", "studio", "admin"])
-    try:
+    user = require_any_role(request, ["winery", "studio", "admin"])
+    with pg() as conn:
         fmt = (fmt or "png").lower().strip()
         if fmt not in ("png", "jpg", "svg"):
             raise HTTPException(400, "Formato non valido")
@@ -230,5 +209,3 @@ Note: {note}
                 raise HTTPException(404, "Destinatario non trovato")
             raise HTTPException(503, "Invio non riuscito. Riprova.")
         return RedirectResponse(safe_local_path(back), status_code=303)
-    finally:
-        conn.close()
