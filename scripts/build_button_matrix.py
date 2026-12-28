@@ -17,7 +17,8 @@ prima. Una prova riuscita che verifica soltanto un rifiuto non rende provata l'a
 
 Se testo o destinazione non sono scritti nel codice (il titolo di una scheda, un modulo aperto in un'altra
 stringa), la voce vale solo se e' l'unica della pagina che non si puo' escludere e il posto visto dal browser
-(tag, classi, contenitori) e' esattamente il suo. Il modulo inviato da un pulsante provato e' provato con lui,
+(tag, classi, contenitori) e' esattamente il suo. Dove le etichette di un pulsante non si ricavano tutte dal
+codice, la nota della voce lo dice e il controllo "etichette_non_ricavabili_dal_codice" le raccoglie. Il modulo inviato da un pulsante provato e' provato con lui,
 se il browser lo ha visto intorno al pulsante e la sua voce e' una sola.
 
 Come funziona: le rotte arrivano dall'app FastAPI importata con APP_ENV=test; i
@@ -214,7 +215,7 @@ class Progetto:
                     if f:
                         self.citazioni[f].append(nodo)
         self._riferimenti, self._scritte = {}, {}
-        self._larghe, self._condizioni = {}, {}
+        self._larghe, self._condizioni, self._scritti = {}, {}, {}
         self.segnaposti, self._sopra = {}, {}  # id del pezzo dinamico -> (stringa HTML che lo contiene, tag aperti in quel punto)
         self.letture, self.attributi = defaultdict(list), defaultdict(list)
         for m in self.moduli.values():
@@ -601,7 +602,10 @@ class Progetto:
             rami = [nodo.body] * (vero is not False) + [nodo.orelse] * (vero is not True)
             # "a if righe else b" e "c if righe else d" scelgono insieme, se "righe" non cambia mai.
             chiave = ("prova", id(self.ambito(nodo)[1]), codice_di(nodo.test)) if self._fissa(nodo.test) else None
-            esito = [x for r in rami for x in self.risolvi(r, {**legami, chiave: r is nodo.body} if chiave else legami, livello + 1)]
+            esito = []
+            for r in rami:
+                qui = self.suppone(nodo.test, r is nodo.body, {**legami, chiave: r is nodo.body} if chiave else legami)
+                esito += self.risolvi(r, qui, livello + 1) if qui is not None else []
         elif isinstance(nodo, ast.BoolOp) and isinstance(nodo.op, ast.Or):
             # "x or ''" e "x or 0" sono ripieghi per un dato mancante, non destinazioni.
             utili = [v for v in nodo.values if not (isinstance(v, ast.Constant) and not v.value)]
@@ -614,10 +618,12 @@ class Progetto:
                 return self.risolvi(nodo.args[0], legami, livello + 1)
             f = self.funzione(nodo.func)
             if f and isinstance(f.nodo, ast.FunctionDef):
-                ritorni = [x.value for x in f.nodi if isinstance(x, ast.Return) and x.value is not None]
-                if ritorni and f in self.chiamate:
-                    interni = {**legami, ("chiamata", id(f.nodo)): self.chiamate[f].index(nodo)}
-                    esito = [(t, legami) for r in ritorni for t, _ in self.risolvi(r, interni, livello + 1)]
+                if f in self.chiamate:
+                    esito = self._valore_reso(nodo, f, legami, livello)
+        elif isinstance(nodo, ast.Subscript) and isinstance(nodo.value, (ast.Tuple, ast.List)) and not isinstance(nodo.slice, ast.Slice):
+            # ("Esplora", "Scopri")[i]: uno dei testi scritti
+            if all(isinstance(x, ast.Constant) and isinstance(x.value, str) for x in nodo.value.elts):
+                esito = [(x.value, legami) for x in nodo.value.elts]
         elif isinstance(nodo, ast.Name):
             esito = self._nome(nodo, legami, livello)
             if esito and self._pieno(nodo, legami):
@@ -633,9 +639,9 @@ class Progetto:
         return unici if len(unici) <= MASSIMO else ignoto
 
     def condizioni(self, nodo):
-        """Prove certamente vere o false dove si trova il nodo: {chiave: bool}."""
+        """Prove certamente vere o false dove si trova il nodo: {chiave: bool}, piu' i fatti sulle variabili."""
         _, funzione, catena = self.ambito(nodo)
-        esito, precedente = {}, nodo
+        esito, precedente = dict(self._fatti(nodo) or {}), nodo
         for x in catena:
             if funzione and x is funzione.nodo:
                 break
@@ -648,17 +654,134 @@ class Progetto:
                     if isinstance(p, ast.UnaryOp) and isinstance(p.op, ast.Not):
                         p, vero = p.operand, not dentro
                     esito[("prova", id(funzione), codice_di(p))] = vero
+                    if vero and isinstance(p, ast.Name) and dentro and isinstance(x, ast.If):
+                        # "if b: b = f'<a>{b}</a>'": qui b e' ancora quella controllata, anche se poi cambia
+                        prima = itertools.takewhile(lambda y: y is not precedente, corpo)
+                        if not any(isinstance(n, ast.Name) and n.id == p.id and not isinstance(n.ctx, ast.Load) for y in prima for n in ast.walk(y)) \
+                                and not isinstance(precedente, (ast.For, ast.AsyncFor, ast.While, ast.If, ast.With, ast.Try)):
+                            esito.update({("pieno", id(n)): True for n in ast.walk(nodo) if isinstance(n, ast.Name) and n.id == p.id})
             precedente = x
         return esito
 
     def _pieno(self, nodo, legami):
         """Una variabile che qui non puo' essere vuota: il codice l'ha appena controllata e non la cambia mai."""
-        return self._fissa(nodo) and legami.get(("prova", id(self.ambito(nodo)[1]), nodo.id)) is True
+        return ("pieno", id(nodo)) in legami or self._fissa(nodo) and legami.get(("prova", id(self.ambito(nodo)[1]), nodo.id)) is True
 
     def _fissa(self, nodo):
         """Una variabile della funzione che riceve un valore una volta sola."""
         f = self.ambito(nodo)[1] if isinstance(nodo, ast.Name) else None
-        return f is not None and len(f.assegnati.get(nodo.id, ())) + (nodo.id in f.parametri) == 1
+        return f is not None and self._scritture(f, nodo.id) + (nodo.id in f.parametri) == 1
+
+    def _scritture(self, f, nome):
+        """Quante volte la funzione, comprese quelle interne, assegna il nome: anche con un ciclo, un with o un import."""
+        if f not in self._scritti:
+            self._scritti[f] = Counter(x.id for x in f.nodi if isinstance(x, ast.Name) and not isinstance(x.ctx, ast.Load))
+            self._scritti[f].update((a.asname or a.name).split(".")[0] for x in f.nodi if isinstance(x, (ast.Import, ast.ImportFrom)) for a in x.names)
+            self._scritti[f].update(x.name for x in f.nodi if isinstance(x, ast.ExceptHandler) and x.name)
+        return self._scritti[f][nome]
+
+    def _costante_nel_giro(self, nodo):
+        """Funzione della variabile, se vale lo stesso per tutta la chiamata: un parametro mai riscritto."""
+        f = self.ambito(nodo)[1] if isinstance(nodo, ast.Name) else None
+        return f if f is not None and nodo.id in f.parametri and not self._scritture(f, nodo.id) else None
+
+    def _confronto(self, prova):
+        """(funzione, nome, valori, uguale) per "nome == 'x'", "nome in ('x', 'y')" e i loro contrari."""
+        if not isinstance(prova, ast.Compare) or len(prova.ops) != 1:
+            return None
+        f, altro, op = self._costante_nel_giro(prova.left), prova.comparators[0], prova.ops[0]
+        voci = [altro] if isinstance(op, (ast.Eq, ast.NotEq)) else altro.elts if isinstance(op, (ast.In, ast.NotIn)) and isinstance(altro, (ast.Tuple, ast.List, ast.Set)) else None
+        if f is None or voci is None or not all(isinstance(v, ast.Constant) and isinstance(v.value, str) for v in voci):
+            return None
+        return f, prova.left.id, frozenset(v.value for v in voci), isinstance(op, (ast.Eq, ast.In))
+
+    @staticmethod
+    def _aggiungi(legami, chiave, ammessi, esclusi):
+        """I legami con quel fatto in piu', o None se contraddice cio' che si sa gia'."""
+        prima, fuori = legami.get(chiave, (None, frozenset()))
+        fuori = fuori | esclusi
+        ammessi = prima if ammessi is None else ammessi if prima is None else ammessi & prima
+        ammessi = None if ammessi is None else ammessi - fuori
+        return None if ammessi is not None and not ammessi else {**legami, chiave: (ammessi, fuori)}
+
+    def suppone(self, prova, vero, legami):
+        """I legami validi se la prova da' quel risultato; None se non puo' darlo."""
+        if isinstance(prova, ast.UnaryOp) and isinstance(prova.op, ast.Not):
+            return self.suppone(prova.operand, not vero, legami)
+        if isinstance(prova, ast.BoolOp) and isinstance(prova.op, ast.And) == vero:
+            for p in prova.values:
+                legami = self.suppone(p, vero, legami)
+                if legami is None:
+                    return None
+            return legami
+        if (c := self._confronto(prova)) is None:
+            return legami
+        f, nome, valori, uguale = c
+        return self._aggiungi(legami, ("fatto", id(f.nodo), nome), valori if uguale == vero else None, frozenset() if uguale == vero else valori)
+
+    def _fatti(self, nodo):
+        """Cio' che e' certo dove si trova il nodo: dentro un if, e dopo un if che finisce sempre con return o raise."""
+        _, funzione, catena = self.ambito(nodo)
+        legami, precedente = {}, nodo
+        for x in catena:
+            if isinstance(x, (ast.If, ast.IfExp)) and precedente is not x.test:
+                corpo = x.body if isinstance(x.body, list) else [x.body]
+                legami = legami if legami is None else self.suppone(x.test, any(precedente is y for y in corpo), legami)
+            for blocco in (getattr(x, c, None) for c in ("body", "orelse", "finalbody")):
+                if isinstance(blocco, list) and any(precedente is y for y in blocco):
+                    for y in itertools.takewhile(lambda y: y is not precedente, blocco):
+                        if isinstance(y, ast.If) and not y.orelse and isinstance(y.body[-1], (ast.Return, ast.Raise)) and legami is not None:
+                            legami = self.suppone(y.test, False, legami)
+            if funzione and x is funzione.nodo:
+                break
+            precedente = x
+        return legami
+
+    def _fondi(self, legami, altri):
+        """Unisce cio' che si sa da due punti; None se si contraddicono."""
+        for k, v in (altri or {}).items():
+            legami = self._aggiungi(legami, k, *v) if k[0] == "fatto" else {**legami, k: v}
+            if legami is None:
+                return None
+        return None if altri is None else legami
+
+    def _valore_reso(self, chiamata, f, legami, livello):
+        """Cio' che una funzione restituisce, saltando i return che i valori passati da chi chiama escludono."""
+        ritorni = [x for x in f.nodi if isinstance(x, ast.Return) and x.value is not None]
+        interni = {k: v for k, v in legami.items() if k[:2] != ("fatto", id(f.nodo))}
+        interni[("chiamata", id(f.nodo))] = self.chiamate[f].index(chiamata)
+        nomi = {}  # parametro -> variabile di chi chiama
+        for p in f.parametri:
+            valore = self.argomento(chiamata, f, p)
+            if isinstance(valore, ast.Constant) and isinstance(valore.value, str):
+                interni[("fatto", id(f.nodo), p)] = frozenset([valore.value]), frozenset()
+            elif g := self._costante_nel_giro(valore):
+                nomi[p] = ("fatto", id(g.nodo), valore.id)
+                if nomi[p] in legami:
+                    interni[("fatto", id(f.nodo), p)] = legami[nomi[p]]
+        esito = []
+        for r in ritorni:
+            qui = self._fondi(interni, self._fatti(r))
+            for t, dopo in self.risolvi(r.value, qui, livello + 1) if qui is not None else ():
+                fuori = legami
+                for p, chiave in nomi.items():  # chi chiama sa ora quanto vale la sua variabile
+                    sa = dopo.get(("fatto", id(f.nodo), p))
+                    fuori = self._aggiungi(fuori, chiave, *sa) if sa and fuori is not None else fuori
+                if fuori is not None:
+                    esito.append((t, fuori))
+        return esito
+
+    def _arriva(self, valore, nodo, f):
+        """Falso se l'assegnazione viene di sicuro dopo l'uso: piu' in basso, senza un ciclo che torni indietro."""
+        if valore is None or self.ambito(nodo)[1] is not f or self.ambito(valore)[1] is not f:
+            return True
+        catena = self.ambito(nodo)[2]
+        intorno = {id(x) for x in self.ambito(valore)[2]}
+        if any(isinstance(x, (ast.For, ast.AsyncFor, ast.While)) and id(x) in intorno for x in catena):
+            return True
+        if any(x is valore for x in (nodo, *catena)):  # b = f"{b}": il valore nuovo nasce dal vecchio
+            return False
+        return (valore.lineno, valore.col_offset) < (nodo.lineno, nodo.col_offset)
 
     def _alternative(self, nodi, legami, livello):
         if not nodi or any(n is None for n in nodi):
@@ -685,7 +808,7 @@ class Progetto:
         while f:
             if nodo.id in f.varargs:
                 return None
-            valori = f.assegnati.get(nodo.id)
+            valori = [v for v in f.assegnati.get(nodo.id, ()) if self._arriva(v, nodo, f)]
             if nodo.id in f.parametri:
                 esito = self._parametro(f, nodo.id, legami, livello)
                 if valori:
@@ -735,7 +858,8 @@ class Progetto:
                 return None
             if chiamate[i] not in self._condizioni:
                 self._condizioni[chiamate[i]] = self.condizioni(chiamate[i])
-            esito += self.risolvi(arg, {**legami, **self._condizioni[chiamate[i]], chiave: i}, livello + 1)
+            qui = self._fondi(legami, self._condizioni[chiamate[i]])
+            esito += self.risolvi(arg, {**qui, chiave: i}, livello + 1) if qui is not None else []
         return esito
 
     @staticmethod
@@ -1616,7 +1740,15 @@ def classi_possibili(posto, scritte, alternative):
 
 
 GRUPPI = itertools.count(1)
-TESTI_MASSIMI = 6
+TESTI_MASSIMI = 40
+SENZA_ELENCO = "etichette non ricavabili tutte dal codice"
+
+
+def etichette(alternative, scritta, legami=None):
+    """(testi del pulsante, vero se sono di sicuro tutti). Un testo con dentro un altro link o pulsante non e' un'etichetta: il codice riusa la stessa variabile."""
+    testi = list(dict.fromkeys(t for t, _ in alternative(scritta, legami)))
+    veri = [t for t in testi if not re.search(r"<(a|button|form|input|summary)\b", DIN.sub("", t))]
+    return veri[:TESTI_MASSIMI] or testi[:1], len(veri) == len(testi) <= TESTI_MASSIMI
 
 
 def espandi(e, alternative, file, funzione):
@@ -1661,19 +1793,19 @@ def espandi(e, alternative, file, funzione):
         motivo = "method assente: inviato da uno script, in GET se lo script non parte" if script else "method assente: invia in GET"
         comune["nota"] = "; ".join(filter(None, [comune["nota"], motivo]))
     if destinazioni is None:
-        testi = list(dict.fromkeys(t for t, _ in alternative(etichetta)))  # "Salva bozza" e "Pubblica" sono due pulsanti anche qui
-        return [{**comune, "metodo": "", "destinazione": None, "testo": x} for x in (testi if len(testi) <= TESTI_MASSIMI else testi[:1])]
+        testi, tutte = etichette(alternative, etichetta)  # "Salva bozza" e "Pubblica" sono due pulsanti anche qui
+        return [{**comune, "metodo": "", "destinazione": None, "testo": x, "elenco_certo": tutte} for x in testi]
     esito, viste = [], set()
     casi = []
     for d, legami in destinazioni:
-        testi = list(dict.fromkeys(t for t, _ in alternative(etichetta, legami)))
+        testi, tutte = etichette(alternative, etichetta, legami)
         # "Accendi" e "Spegni" sono due cose da provare anche se nascono dallo stesso tag.
-        casi += [(d, legami, t) for t in (testi if len(testi) <= TESTI_MASSIMI else testi[:1])]
-    for d, legami, testo in casi:
+        casi += [(d, legami, t, tutte) for t in testi]
+    for d, legami, testo, tutte in casi:
         forma = (DIN.sub("\ue010\ue011", d), testo)
         if forma not in viste:  # {id} e {row['id']} sono la stessa destinazione
             viste.add(forma)
-            esito.append({**comune, "metodo": metodo, "destinazione": d, "testo": testo,
+            esito.append({**comune, "metodo": metodo, "destinazione": d, "testo": testo, "elenco_certo": tutte,
                           "nome_accessibile": alternative(attributi.get("aria-label", ""), legami)[0][0],
                           # le voci di un ciclo appaiono tutte: una rotta valida non ne scusa un'altra
                           "gruppo": (e["gruppo"], *(x for x in legami.items() if x[0][0] == "ciclo"))})
@@ -1895,6 +2027,10 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             ruoli = ruoli_ordinati({r for x in noti for r in x}) if certi else None
             fonte = "unione dei ruoli delle pagine che lo contengono" if certi and dove else "unione dei ruoli delle pagine che possono contenerlo" if certi else "pagina o ruoli non ricavabili"
         visibile = v.get("nome_accessibile") or v["testo"]
+        # Un testo dinamico e' elencato del tutto solo se ogni suo valore e' scritto nel codice.
+        incerto = v["tipo"] != "modulo" and (not v.get("elenco_certo", True) or any(p not in v.get("valori", {}) for p in DIN_INTERO.findall(visibile)))
+        if incerto:
+            v["nota"] = "; ".join(filter(None, [v["nota"], SENZA_ELENCO]))
         tag = v["gruppo"][0] if isinstance(v.get("gruppo"), tuple) else v.get("gruppo")
         elementi.append({
             "id": impronta("E-", usati, v["file"], v["tipo"], funzione.nome if funzione else "", v["testo"], v["destinazione"]),
@@ -1903,6 +2039,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             "_muto": v.get("solo_titolo", False), "_destinazione": v["destinazione"], "_tag": tag,
 "_posti": [posto_scritto(p) for p in v.get("posti") or []], "_modulo": v.get("modulo_tag"), "_nome_ignoto": v.get("nome_ignoto", False),
             "_possibili": possibili,
+            "etichette_certe": not incerto,
             "_scritte": progetto.scritte(funzione, visibile) if funzione and not re.search(r"[^\W\d_]", DIN.sub("", visibile)) else None,
             "testo_dinamico": bool(DIN.search(v.get("nome_accessibile") or v["testo"])), "doppioni": [],
             "_pagine": dove, "pagine": (dove or possibili)[:12], "numero_pagine": len(dove or possibili), "testo": pulito(v["testo"]), "metodo": v["metodo"],
@@ -1940,6 +2077,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
     con_opzione = {r["id"]: r["condizione"] for r in fuori if r["condizione"]}
     pagine_opzione = {r["percorso"] for r in fuori if r["condizione"]}
     controlli = {
+        "etichette_non_ricavabili_dal_codice": [e["id"] for e in usate if not e["etichette_certe"]],
         "link_rotti_probabili": [e["id"] for e in usate if e["stato_destinazione"] in ROTTI],
         "link_rotti_codice_non_in_uso": [e["id"] for e in elementi if e["in_uso"] != "si" and e["stato_destinazione"] in ROTTI],
         "link_assenti_solo_in_alcune_combinazioni": [e["id"] for e in usate if e["stato_destinazione"] == ALCUNI],
