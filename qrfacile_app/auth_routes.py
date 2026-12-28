@@ -1,9 +1,13 @@
 # /opt/qrfacile/qrfacile_app/auth_routes.py
+import base64
+import binascii
+import json
 import time
 import secrets
 import hashlib
 import logging
-from urllib.parse import quote
+from types import SimpleNamespace
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -147,6 +151,118 @@ def _base_url(request: Request) -> str:
     return base
 
 
+REGISTER_FORM_COOKIE = "register_form"
+REGISTER_FORM_MAX_AGE_SECONDS = 10 * 60
+REGISTER_FORM_MAX_BYTES = 2700  # base64 included, stays below the 4 KB browser limit
+EMAIL_TAKEN = "Email già registrata."
+ACCOUNT_NOT_CREATED = "Non siamo riusciti a creare l’account. Riprova tra poco."
+
+
+def registration_error(
+    request: Request, path: str, err: str, *, values: dict, field: str = "", invite: str = "", next: str = ""
+) -> RedirectResponse:
+    """Back to the sign-up form keeping what was typed, never the password.
+
+    Personal data must not end up in the URL (access logs, history): it travels
+    in a short-lived HttpOnly cookie that the form page reads once and deletes.
+    Callers pass in ``values`` only the fields that may be shown again.
+    """
+    query = {"err": err, "field": field, "invite": invite, "next": safe_local_path(next, fallback="")}
+    response = RedirectResponse(
+        f"{path}?{urlencode({key: value for key, value in query.items() if value})}", status_code=303
+    )
+    kept: dict[str, str] = {}
+    for key, value in values.items():
+        value = value.strip() if isinstance(value, str) else ""
+        if value and len(json.dumps({**kept, key: value}, ensure_ascii=False).encode("utf-8")) <= REGISTER_FORM_MAX_BYTES:
+            kept[key] = value
+    if kept:
+        response.set_cookie(
+            key=REGISTER_FORM_COOKIE,
+            value=base64.urlsafe_b64encode(json.dumps(kept, ensure_ascii=False).encode("utf-8")).decode().rstrip("="),
+            httponly=True,
+            max_age=REGISTER_FORM_MAX_AGE_SECONDS,
+            samesite="lax",
+            secure=(request.url.scheme == "https" or _base_url(request).lower().startswith("https://")),
+            path=path,
+        )
+    return response
+
+
+def registration_form(request: Request | None, fields: tuple[str, ...], *, err: str, field: str) -> SimpleNamespace:
+    """Values to show again (only the known fields) and the field to correct."""
+    values: dict[str, str] = {}
+    raw = (getattr(request, "cookies", None) or {}).get(REGISTER_FORM_COOKIE) or ""
+    if raw:
+        try:
+            stored = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+        except (ValueError, binascii.Error, RecursionError):
+            stored = None
+        if isinstance(stored, dict):
+            values = {key: stored[key] for key in fields if isinstance(stored.get(key), str)}
+    return SimpleNamespace(values=values, err=err, field=field if err else "", login_next="", had_cookie=bool(raw))
+
+
+def registration_response(html: str, form: SimpleNamespace, path: str) -> HTMLResponse:
+    response = HTMLResponse(html)
+    if form.had_cookie:
+        response.headers["Cache-Control"] = "no-store"
+        response.delete_cookie(REGISTER_FORM_COOKIE, path=path)
+    return response
+
+
+def field_error(form: SimpleNamespace | None, name: str) -> tuple[str, str]:
+    """Attributes for the control and the message to print next to it."""
+    if form is None or not form.field or form.field != name:
+        return "", ""
+    links = ""
+    if form.err == EMAIL_TAKEN:
+        login = "/login" + (f"?next={quote(form.login_next, safe='/')}" if form.login_next else "")
+        style = "text-decoration:underline !important"
+        links = (
+            f' <a href="{esc(login)}" style="{style}">Accedi</a> oppure '
+            f'<a href="/forgot-password" style="{style}">Password dimenticata?</a>'
+        )
+    return (
+        f' aria-invalid="true" aria-describedby="{esc(name)}-error" autofocus',
+        f'<p id="{esc(name)}-error" style="margin:6px 0 0;font-size:14px;font-weight:700;color:#b91c1c">{esc(form.err)}{links}</p>',
+    )
+
+
+def restored_note(form: SimpleNamespace) -> str:
+    if not form.values:
+        return ""
+    return (
+        '<div class="note" style="margin-top:16px">Abbiamo conservato i dati che hai scritto. '
+        "Per sicurezza scrivi di nuovo la password e conferma le caselle.</div>"
+    )
+
+
+# Added by script, so the button never appears where it could not work. The
+# fields go back to type=password on submit.
+PASSWORD_TOGGLE = """
+<script>
+document.querySelectorAll('form').forEach(form => {
+  const fields = [...form.querySelectorAll('input[type="password"]')];
+  if (!fields.length) return;
+  const button = document.createElement('button');
+  const show = visible => {
+    fields.forEach(field => { field.type = visible ? 'text' : 'password'; });
+    button.textContent = visible ? 'Nascondi password' : 'Mostra password';
+  };
+  button.type = 'button';
+  button.className = 'btn';
+  button.style.marginTop = '8px';
+  button.setAttribute('aria-controls', fields.map(field => field.id).join(' '));
+  button.addEventListener('click', () => show(fields[0].type === 'password'));
+  form.addEventListener('submit', () => show(false));
+  show(false);
+  fields[0].insertAdjacentElement('afterend', button);
+});
+</script>
+"""
+
+
 def _token_hash(token: str) -> str:
     return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
 
@@ -243,7 +359,7 @@ def _reset_password_body(token: str, err: str = "") -> str:
     return f"""
     <section style="max-width:760px;margin:34px auto 0;padding:0 20px">
       <div class="card" style="padding:28px">
-        <div class="h1">Reimposta password</div>
+        <h1 class="h1">Reimposta password</h1>
         <div class="p" style="margin-top:10px;line-height:1.6">
           Scegli una nuova password per il tuo account QRFACILE.
         </div>
@@ -267,6 +383,7 @@ def _reset_password_body(token: str, err: str = "") -> str:
         </form>
       </div>
     </section>
+    {PASSWORD_TOGGLE}
     """
 
 
@@ -395,7 +512,7 @@ def reset_password_get(request: Request, token: str = ""):
         <section style="max-width:760px;margin:34px auto 0;padding:0 20px">
           <div class="card" style="padding:28px">
             <h1 class="h1" style="margin:0">Link non valido</h1>
-            <div class="note note-err" style="margin-top:16px">{esc(err)}</div>
+            <div class="note note-err" role="alert" style="margin-top:16px">{esc(err)}</div>
             <div class="row" style="margin-top:18px;gap:10px;flex-wrap:wrap">
               <a class="btn btn-primary" href="/forgot-password">Richiedi nuovo link</a>
               <a class="btn" href="/login">Torna al login</a>
@@ -648,7 +765,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
                 text-transform:uppercase;
                 color:#0f766e;
               ">
-                Label Solution
+                Etichette digitali
               </div>
 
               <div class="h2" style="font-size:28px;margin-top:10px;line-height:1.15">
@@ -667,7 +784,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
                 </div>
 
                 <div class="note" style="margin:0;background:rgba(255,255,255,.70)">
-                  <b>QR code export</b><br>
+                  <b>QR per la stampa</b><br>
                   File pronti per grafica, stampa e archivio.
                 </div>
 
@@ -717,7 +834,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
         }
       </style>
     </section>
-    """
+    """ + PASSWORD_TOGGLE
 
     return HTMLResponse(page(
         title="QRFACILE · Login",
