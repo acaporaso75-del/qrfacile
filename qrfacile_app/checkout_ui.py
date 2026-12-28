@@ -10,6 +10,10 @@ from qrfacile_app.ui_shell import esc
 from qrfacile_app.pricing_config import get_purchase_pack, euro, italian_price_breakdown
 
 
+def _not_signed_in(request: Request) -> bool:
+    return not request.cookies.get(COOKIE)
+
+
 def paypal_checkout_form(
     request: Request,
     *,
@@ -63,7 +67,7 @@ def paypal_checkout_form(
         if total not in label:
             details += f" · Totale {total}"
         accessible = f' aria-label="{esc(details)}"'
-    if not request.cookies.get(COOKIE):
+    if _not_signed_in(request):
         # A visitor signs in first and then finds the packs. Posting the order from here
         # would lead, after the login, to an address that only accepts the checkout form.
         return f"""
