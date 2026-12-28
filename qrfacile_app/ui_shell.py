@@ -245,6 +245,12 @@ def _link_home() -> str:
     return "/app/link" if switches.is_enabled("link") else "/app/new-external"
 
 
+def _cards_nav(role: str) -> tuple:
+    from qrfacile_app.business_card_ui import available
+
+    return (("/app/business-cards", "👤", "Biglietti", "Biglietti da visita"),) if available(role) else ()
+
+
 def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
     role = (role or "").lower().strip()
     # Several pages pass None or {} instead of the balance: showing 0 made
@@ -266,6 +272,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
         nav = [
             ("/app/start", "🧭", "I miei moduli", "Scegli o attiva un modulo"),
             ("/app/link", "🔗", "I miei QR", "Link, PDF, mini-pagine"),
+            *_cards_nav(role),
             ("/app/billing", "💳", "Crediti", "Pacchetti QR Link"),
             ("/app/billing-profile", "🧾", "Dati di fatturazione", "Per la fattura"),
         ]

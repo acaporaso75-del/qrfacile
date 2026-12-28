@@ -323,11 +323,10 @@ def prova_modifica_in_due_finestre(nav, db, cantina):
 def prova_sessione_scaduta_e_permesso_mancante(nav, db, cantina, nuovo_studio):
     page, slug = nav.page, crea_biglietto(db, cantina)
     nav.ammetti("404")
-    nav.ammetti("403")
     for ruolo, estraneo in (("studio", nuovo_studio()), ("business", crea_account(db, "business"))):
         with nav.controllo(SCHEDA, "biglietto di un altro account", "la scheda non si apre", ruolo):
             altra = nav.altro_accesso(estraneo)
-            assert altra.goto(f"{ELENCO}/{slug}").status == (404 if ruolo == "studio" else 403)
+            assert altra.goto(f"{ELENCO}/{slug}").status == 404
             expect(altra.get_by_text("Ada")).to_have_count(0)
     accedi(nav, cantina)
     page.goto(f"{ELENCO}/{slug}")

@@ -717,9 +717,23 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
     elif reset == "1":
         msg = "Password aggiornata. Ora puoi accedere."
 
+    from qrfacile_app.modules.switches import is_enabled
+
+    # La registrazione aziendale esiste solo con il modulo Link acceso.
+    companies = is_enabled("link")
+    company_button = """<a class="btn" href="/register-business" style="
+                  grid-column:1 / -1;
+                  border-radius:999px;
+                  text-align:center;
+                  padding-left:14px;
+                  padding-right:14px;
+                ">
+                  Registrati come Azienda o Professionista
+                </a>""" if companies else ""
     actions = top_actions(
         ("/", "Home"),
         ("/pricing", "Prezzi"),
+        *([("/register-business", "Registrati come Azienda")] if companies else []),
         ("/register-winery", "Registrati come Cantina"),
         ("/register-studio", "Registrati come Studio Grafico"),
     )
@@ -812,7 +826,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
               </div>
 
               <div class="p" style="margin-top:8px;line-height:1.55">
-                Crea il tuo account e inizia a generare etichette digitali vino in pochi minuti.
+                Cantina o studio grafico: etichette digitali vino. Azienda o professionista: biglietti da visita, QR Link e altri moduli.
               </div>
 
               <div class="login-register-grid" style="
@@ -840,6 +854,8 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
                 ">
                   Registrati come Studio Grafico
                 </a>
+
+                """ + company_button + """
               </div>
             </div>
           </div>
@@ -869,16 +885,16 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
                 text-transform:uppercase;
                 color:#0f766e;
               ">
-                Etichette digitali
+                Etichette digitali, biglietti e QR
               </div>
 
               <div class="h2" style="font-size:28px;margin-top:10px;line-height:1.15">
-                QR professionali per cantine e studi grafici.
+                QR professionali per aziende, professionisti, cantine e studi grafici.
               </div>
 
               <div class="p" style="margin-top:12px;line-height:1.65">
-                Un ambiente unico per creare, aggiornare e gestire le informazioni digitali
-                collegate alle etichette vino.
+                Un ambiente unico per creare, aggiornare e gestire etichette vino,
+                biglietti da visita e QR per la tua attività.
               </div>
 
               <div style="display:grid;gap:12px;margin-top:22px">
