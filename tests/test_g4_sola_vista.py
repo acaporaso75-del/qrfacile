@@ -72,8 +72,8 @@ def test_who_can_only_view_finds_the_data_and_no_command(pages, actor, limit):
 def test_the_server_still_refuses_every_change(pages, limit):
     pages.db.execute(limit)
     for path in sorted(CHANGES | {f"{PHOTOS}/delete", LABEL}):
-        answer = pages.client.post(path, data={"name": "Latte", "ingredient_id": 4, "kind": "front"},
-                                   files={"image": ("a.png", b"x", "image/png")})
+        photo = {"files": {"image": ("a.png", b"x", "image/png")}} if path in (f"{PHOTOS}/upload", LABEL) else {}
+        answer = pages.client.post(path, data={"name": "Latte", "ingredient_id": 4, "kind": "front"}, **photo)
         assert answer.status_code == 403, path
     assert pages.db.execute("SELECT count(*) FROM wine_allergens").fetchone() == (2,)
 

@@ -39,7 +39,9 @@ def affidato(db, cantina, prepara, persona):  # noqa: F811
 
 
 def allergeni(db, w):
-    return {r["custom_text"] for r in db.execute("SELECT custom_text FROM wine_allergens WHERE wine_id=%s", (w,))}
+    return {r["nome"] for r in db.execute(
+        """SELECT COALESCE(m.name, a.custom_text) AS nome FROM wine_allergens a
+           LEFT JOIN allergens_master m ON m.id=a.allergen_id WHERE a.wine_id=%s""", (w,))}
 
 
 def foto_salvate(db, w):
