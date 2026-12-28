@@ -4,6 +4,7 @@ from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from psycopg.rows import dict_row
 
 from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import require_any_role
@@ -19,12 +20,12 @@ def _winery_id(user: dict) -> int:
     if role == "admin":
         raise HTTPException(422, "L'amministratore deve operare dal contesto di una cantina")
     with pg() as conn:
-        with conn.cursor() as cur:
+        with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s LIMIT 1", (int(user["id"]),))
             row = cur.fetchone()
     if not row:
         raise HTTPException(403, "Cantina non trovata")
-    return int(row[0])
+    return int(row["id"])
 
 
 def _base_url(request: Request) -> str:
@@ -53,12 +54,11 @@ def secure_create_studio_invite(
     write_audit_event(
         action="studio_invitation_created",
         resource_type="studio_invite",
-        resource_id=result["token_hash"],
+        resource_id=result["id"],
         actor=user,
         request=request,
         metadata={
             "winery_id": winery_id,
-            "studio_email": result["studio_email"],
             "email_sent": result["email_sent"],
             "delivery_status": "sent" if result["email_sent"] else "failed",
         },
@@ -76,10 +76,10 @@ def secure_revoke_studio_invite(request: Request, token_hash: str):
     write_audit_event(
         action="studio_invitation_revoked",
         resource_type="studio_invite",
-        resource_id=token_hash,
+        resource_id=result["id"],
         actor=user,
         request=request,
-        metadata={"winery_id": winery_id, "studio_email": result.get("studio_email")},
+        metadata={"winery_id": winery_id},
     )
     return RedirectResponse("/app/winery/settings?msg=Invito%20revocato", status_code=303)
 
@@ -89,11 +89,16 @@ def secure_resend_studio_invite(request: Request, token_hash: str):
     require_csrf_or_same_origin(request)
     user = require_any_role(request, ("winery",))
     winery_id = _winery_id(user)
-    result = resend_invite(winery_id=winery_id, token_hash=token_hash, base_url=_base_url(request), actor_user_id=int(user["id"]))
+    try:
+        result = resend_invite(winery_id=winery_id, token_hash=token_hash, base_url=_base_url(request), actor_user_id=int(user["id"]))
+    except HTTPException as exc:
+        if exc.status_code not in (409, 429):
+            raise
+        return RedirectResponse(f"/app/winery/settings?err={quote_plus(str(exc.detail))}", status_code=303)
     write_audit_event(
         action="studio_invitation_resent",
         resource_type="studio_invite",
-        resource_id=token_hash,
+        resource_id=result["id"],
         actor=user,
         request=request,
         metadata={"winery_id": winery_id, "email_sent": result["email_sent"]},

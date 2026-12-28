@@ -165,4 +165,7 @@ def safe_studio_revoke(request: Request, sc_id: int = Form(...), csrf_token: str
         request=request,
         metadata=result,
     )
-    return _return("/app/winery/settings", msg="Accesso revocato su cantina ed etichette")
+    message = "Accesso revocato su cantina ed etichette"
+    if result["pending_invite_ids"]:
+        message += f". Annullati anche gli inviti in attesa: {len(result['pending_invite_ids'])}"
+    return _return("/app/winery/settings", msg=message)
