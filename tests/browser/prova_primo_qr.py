@@ -52,7 +52,7 @@ def compila_riciclo(page):
 
 def carica(page, lato, nome, tipo, dati):
     page.locator(f"#image-upload-{lato}").set_input_files({"name": nome, "mimeType": tipo, "buffer": dati})
-    page.locator("form.imagesUploadForm", has=page.locator(f"#image-upload-{lato}")).get_by_role("button", name="Carica e mostra anteprima").click()
+    page.locator("form.imagesUploadForm", has=page.locator(f"#image-upload-{lato}")).locator("button[type=submit]").click()
 
 
 def carica_fronte(nav, wine_id):

@@ -6,10 +6,15 @@ import re
 import pytest
 from ambiente import BASE, VISTE
 from playwright.sync_api import expect
-from prova_primo_qr import carica, compila_nutrizione, entra, figura, sezione
+from prova_primo_qr import carica, compila_nutrizione, figura, sezione
 
 pytestmark = pytest.mark.area("dati_immagini")
 FINTA = b"questo non e' un file immagine " * 10
+
+
+def entra(nav, cantina):
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(nav.page).to_have_url(re.compile("/app/dashboard"))
 
 
 def scegli(page, lato, dati):
