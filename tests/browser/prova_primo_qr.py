@@ -189,9 +189,9 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
     with nav.controllo("/app/wine/…/export", "Scarica PDF per la tipografia", "PDF valido che porta alla pagina giusta"):
         nome, dati = scarica(page, page.get_by_role("link", name="Scarica PDF per la tipografia"))
         assert nome.endswith("_A4.pdf") and leggi_file(nav, nome, dati) == indirizzo
-    with nav.controllo("/app/wine/…/export", "ZIP completo PNG, SVG, PDF e A4 in un pacchetto", "cinque file validi, tutti con lo stesso QR"):
+    with nav.controllo("/app/wine/…/export", "Scarica tutti i formati (ZIP) PNG, SVG, PDF e A4 in un solo file", "cinque file validi, tutti con lo stesso QR"):
         page.locator("details.exportAdvanced > summary").click()
-        nome, dati = scarica(page, page.get_by_role("link", name="ZIP completo PNG, SVG, PDF e A4 in un pacchetto"))
+        nome, dati = scarica(page, page.get_by_role("link", name="Scarica tutti i formati (ZIP) PNG, SVG, PDF e A4 in un solo file"))
         assert nome.endswith(".zip")
         with zipfile.ZipFile(io.BytesIO(dati)) as archivio:
             assert archivio.testzip() is None

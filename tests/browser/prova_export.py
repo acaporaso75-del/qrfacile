@@ -30,17 +30,17 @@ def prova_formato_di_stampa(nav, db, cantina, vino_completo, formato):
     nav.entra(cantina["email"], cantina["parola"])
     expect(nav.page).to_have_url(re.compile("/app/dashboard"))
     page.goto(f"/app/wine/{vino_completo}/export")
-    with nav.controllo("/app/wine/…/export", "Aggiorna preview", f"{formato}: anteprima del formato scelto e nome file rispettato"):
+    with nav.controllo("/app/wine/…/export", "Aggiorna l’anteprima", f"{formato}: anteprima del formato scelto e nome file rispettato"):
         page.locator("details.exportAdvanced > summary").click()
-        page.get_by_label("Preset tipografico").select_option(formato)
+        page.get_by_label("Formato per la tipografia").select_option(formato)
         page.get_by_label("Nome file", exact=True).fill("retro prova")
-        page.get_by_role("button", name="Aggiorna preview").click()
+        page.get_by_role("button", name="Aggiorna l’anteprima").click()
         expect(page).to_have_url(re.compile(f"preset={formato}"))
-        anteprima = page.get_by_alt_text("Preview QR")
+        anteprima = page.get_by_alt_text("Anteprima del QR")
         page.wait_for_function("e => e.complete && e.naturalWidth > 0", arg=anteprima.element_handle())
-    with nav.controllo("/app/wine/…/export", "Scarica preset File singolo nel formato scelto", f"{formato}: file valido, alla misura dichiarata, con il QR giusto"):
+    with nav.controllo("/app/wine/…/export", "Scarica questo formato File singolo nel formato scelto", f"{formato}: file valido, alla misura dichiarata, con il QR giusto"):
         page.locator("details.exportAdvanced > summary").click()
-        nome, dati = scarica(page, page.get_by_role("link", name="Scarica preset File singolo nel formato scelto"))
+        nome, dati = scarica(page, page.get_by_role("link", name="Scarica questo formato File singolo nel formato scelto"))
         assert nome.startswith("retro_prova") and nome.endswith(finale), nome
         assert leggi_file(nav, nome, dati) == indirizzo(db, vino_completo)
         if nome.endswith(".pdf"):
