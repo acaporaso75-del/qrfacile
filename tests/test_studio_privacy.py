@@ -116,7 +116,8 @@ def test_studio_filters_and_counts_do_not_reveal_other_studios(site, path, work)
 def test_owner_and_admin_keep_seeing_their_studios(site, actor, path, expected):
     client, login, _ = site
     login(*ACTORS[actor])
-    response = client.get(path)
+    # Senza vini pubblicati la cantina vede la guida: view=full mostra anche i filtri.
+    response = client.get(path, params={"view": "full"})
     assert response.status_code == 200
     for value in expected:
         assert value in response.text
