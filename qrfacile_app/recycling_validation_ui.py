@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
+from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.recycling_catalog import is_recycling_item_filled, validate_recycling_items
 from qrfacile_app.services.recycling_persistence import RecyclingPersistenceError, persist_recycling_component
 from qrfacile_app.services.nutrition_validation import validate_nutrition_form
@@ -53,12 +54,13 @@ async def validated_compliance_save(request: Request, wine_id: int):
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             wine = _wine(cur, int(wine_id))
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(wine["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     recycle: dict[str, dict[str, str]] = {}
     for component in COMPONENTS:

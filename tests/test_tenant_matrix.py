@@ -144,6 +144,10 @@ def install(mp, state, db, folder):
 
         def wrapper(*args, **kwargs):
             active = state.policy in policies.split()
+            if active and state.policy.startswith("assigned-"):
+                assert args[1:] == (71, state.policy.removeprefix("assigned-"))
+            if active and state.policy == "rollback":
+                assert args[1:] == (91, "edit")
             if active and before:
                 passed()
             value = func(*args, **kwargs)
@@ -239,8 +243,6 @@ def install(mp, state, db, folder):
                     truth=name
                     in {
                         "_is_admin",
-                        "_can_edit",
-                        "_can_view",
                         "_owned",
                         "owned",
                         "card_row",
@@ -255,9 +257,8 @@ AFTER = {
     "require_wine_access": "wine publish",
     "_require_export_access": "export",
     "_require_preview_access": "preview",
-    "require_label_permission": "label media print",
-    "_can_view": "label",
-    "_can_edit": "rollback",
+    "require_label_permission": "label media print rollback",
+    "require_studio_wine_assignment": "assigned-view assigned-edit",
     "_load_label_for_owner": "manage",
     "_owned": "link",
     "_owned_external": "external",
