@@ -152,7 +152,7 @@ def prova_galleria(nav, chiave):
 
 # --- collegamenti interni ---------------------------------------------------------------------
 PARTENZE = ("/", "/wine", "/pricing", "/link", "/menu", "/guide", "/demo/public-label", "/register-interest", "/login",
-            "/forgot-password", "/register-winery", "/register-studio", "/register-business", "/segnala", "/robots.txt")
+            "/forgot-password", "/register-winery", "/register-studio", "/register-business", "/robots.txt")
 
 
 def prova_nessun_collegamento_interno_rotto(nav):

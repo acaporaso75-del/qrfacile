@@ -32,7 +32,9 @@ TITOLI_GUIDE = {
 }
 PRINCIPALE = {"wine": ("Vedi la demo Wine →", "/demo/public-label"), "vcard": ("Accedi ai Biglietti →", "/login?next=/app/business-cards"),
               "marketing": ("Accedi a Marketing →", "/login?next=/app/marketing")}
-ARRIVI_QUI = {**ARRIVI, **{p: (f"{t} | QRFacile", t) for p, t in TITOLI_GUIDE.items()}}
+# Con Marketing acceso la home si apre con la sua presentazione.
+ARRIVI_QUI = {**ARRIVI, "/": (ARRIVI["/"][0], "Un solo QR.Cambia offerta quando vuoi."),
+              **{p: (f"{t} | QRFacile", t) for p, t in TITOLI_GUIDE.items()}}
 
 
 def voci(nome):

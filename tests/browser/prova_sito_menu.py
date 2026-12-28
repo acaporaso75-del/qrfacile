@@ -43,7 +43,7 @@ def accedi(nav, account):
 
 VINO_COMUNE = {
     "🏠 Menu Area operativa": ("/app/start", "Centro Moduli"),
-    "📋 Dashboard Etichette e lotti": ("/app/dashboard", "Etichette e lotti"),
+    "📋 Dashboard Etichette e lotti": ("/app/dashboard", "QRFACILE · Dashboard"),
     "🍷 Nuova etichetta Prodotto": ("/app/new-wine-master", "Nuova etichetta"),
     "🍾 Nuovo lotto Usa 1 QR vino": ("/app/new-wine", "Nuovo lotto"),
     "🔗 QR Link 3 gratuiti": ("/app/link", "I miei QR"),

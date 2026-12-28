@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import pytest
 from ambiente import BASE
 from playwright.sync_api import expect
-from sito import ARRIVI, collegamenti, controlla_contenuto, nomi, premi
+from sito import ARRIVI, collegamenti, controlla_contenuto, nomi, posta_ammessa, premi
 
 pytestmark = pytest.mark.area("sito_guide")
 
@@ -71,6 +71,7 @@ def e_un_contatto(collegamento, lingua, modulo):
 @pytest.mark.parametrize("lingua", LINGUE)
 def prova_indice(nav, lingua):
     page, pagina, attese = nav.page, f"/guides/{lingua}", comuni(lingua)
+    posta_ammessa(nav)
     page.goto(pagina)
     trovati = nomi(page)
     schede = {n: guida(lingua, m) for m in GUIDE for n in trovati if n.startswith(GUIDE[m][LINGUE.index(lingua)][1] + " ")}
@@ -103,6 +104,7 @@ def prova_guida(nav, lingua, modulo):
     attese[TESTI[lingua][2]] = f"/static/scopri/{modulo}.html"
     if modulo == "wine":
         attese[TESTI[lingua][4]] = "/pricing"
+    posta_ammessa(nav)
     page.goto(pagina)
     controlla_contenuto(page, pagina, ARRIVI_QUI)
     trovati = nomi(page)

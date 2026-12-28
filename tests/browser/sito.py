@@ -107,7 +107,15 @@ def controlla_contenuto(page, arrivo, arrivi=ARRIVI):
     if punto == "main-content":
         expect(page.locator("#main-content")).to_be_focused()
     elif punto:
-        expect(page.locator(f"#{punto}")).to_be_in_viewport()
+        # Il punto puo' essere un segnaposto alto zero, che per il browser non e' mai "visibile": conta dove si trova.
+        page.wait_for_function("""id => { const r = document.getElementById(id).getBoundingClientRect();
+                                          return r.top > -innerHeight / 2 && r.top < innerHeight; }""", arg=punto)
+        assert page.evaluate("() => scrollY") > 0, "la pagina non si e' spostata"
+
+
+def posta_ammessa(nav):
+    """Premere un indirizzo di posta apre il programma di posta: nel browser delle prove non c'e'."""
+    nav.ammetti("richiesta esterna non riuscita: mailto:info@enolab.it?subject=QRFacile%20")
 
 
 def raccogli_file(nav):
