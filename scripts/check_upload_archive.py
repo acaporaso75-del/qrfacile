@@ -10,6 +10,8 @@ def scan_tree(root):
     if not root.is_absolute() or not root.is_dir() or root.is_symlink():
         raise OSError("invalid upload root")
     clean = rejected = errors = 0
+    config = os.getenv("SHIELD_CLAMD_CONFIG")
+    options = ["--config-file=" + config] if config else []
 
     def stop(exc):
         raise exc
@@ -28,7 +30,13 @@ def scan_tree(root):
                     continue
                 with path.open("rb") as file:
                     result = subprocess.run(
-                        ["/usr/bin/clamdscan", "--stream", "--no-summary", "-"],
+                        [
+                            "/usr/bin/clamdscan",
+                            *options,
+                            "--stream",
+                            "--no-summary",
+                            "-",
+                        ],
                         stdin=file,
                         capture_output=True,
                         timeout=30,
