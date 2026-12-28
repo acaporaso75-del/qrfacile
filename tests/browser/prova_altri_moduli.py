@@ -5,6 +5,7 @@ import re
 
 import pytest
 from ambiente import BASE, SITO_FINTO, crea_account
+from biglietti_comuni import doppio_invio
 from playwright.sync_api import expect
 from strumenti import leggi_file, scarica
 from strumenti_moduli import larghezza_in_piu, riga
@@ -23,7 +24,7 @@ def esterni(db, account):
 
 def crea(page, indirizzo):
     page.goto("/app/new-external")
-    page.get_by_label("URL destinazione").fill(indirizzo)
+    page.get_by_label("Indirizzo a cui porta il QR").fill(indirizzo)
     page.get_by_role("button", name="Crea QR Link", exact=True).click()
 
 
@@ -32,11 +33,11 @@ def prova_crea_qr_link(nav, db, cantina):
     entra(nav, cantina)
     with nav.controllo("/app/new-external", "Crea QR Link", "campo vuoto: il browser lo segnala"):
         crea(page, "")
-        assert page.get_by_label("URL destinazione").evaluate("e => e.validity.valueMissing")
+        assert page.get_by_label("Indirizzo a cui porta il QR").evaluate("e => e.validity.valueMissing")
         assert larghezza_in_piu(nav, page) == 0
     with nav.controllo("/app/new-external", "Crea QR Link", "indirizzo non valido: avviso e nessun QR"):
         crea(page, "javascript:alert(1)")
-        expect(page.get_by_role("alert")).to_contain_text("URL non valida")
+        expect(page.get_by_role("alert")).to_contain_text("Indirizzo non valido")
         assert esterni(db, cantina) == []
     with nav.controllo("/app/new-external", "Crea QR Link", "QR attivo con la destinazione scritta"):
         crea(page, f"{SITO_FINTO}/estate")
@@ -114,6 +115,17 @@ def prova_collegamenti_del_qr_link(nav, db, cantina):
             pulsante_in_alto(page, nome).click()
             expect(page).to_have_url(f"{BASE}{percorso}")
             expect(page).to_have_title(titolo)
+
+
+def prova_qr_link_doppio_clic(nav, db, cantina):
+    page = nav.page
+    entra(nav, cantina)
+    page.goto("/app/new-external")
+    with nav.controllo("/app/new-external", "Crea QR Link", "doppio clic con la rete lenta: un solo QR"):
+        page.get_by_label("Indirizzo a cui porta il QR").fill(f"{SITO_FINTO}/estate")
+        doppio_invio(page, page.get_by_role("button", name="Crea QR Link", exact=True), "/app/new-external/create")
+        expect(page.get_by_text("QR creato")).to_be_visible()
+        assert len(esterni(db, cantina)) == 1
 
 
 def prova_attiva_wine(nav, db):
