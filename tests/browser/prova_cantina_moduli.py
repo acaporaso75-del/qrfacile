@@ -94,6 +94,7 @@ def prova_grafiche_e_piani_dal_menu(nav, db, entrata):
         with nav.controllo("/app/start", nome, "con la sessione scaduta chiede di entrare di nuovo"):
             chiudi_sessioni(db, entrata)
             page.get_by_role("link", name=nome, exact=True).first.click()
+            expect(page).to_have_url(re.compile("/login"))
             sessione_scaduta(page)
 
 
@@ -140,5 +141,6 @@ def prova_paga_con_sessione_scaduta(nav, db, paypal, entrata):  # noqa: F811
     with nav.controllo("/app/piani", PAGA, "sessione scaduta: chiede di entrare di nuovo e non crea ordini"):
         chiudi_sessioni(db, entrata)
         page.get_by_role("button", name=PAGA, exact=True).click()
+        expect(page).to_have_url(re.compile("/login"))
         sessione_scaduta(page)
         assert ordini(db, entrata) == []

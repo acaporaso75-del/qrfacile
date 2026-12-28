@@ -10,6 +10,7 @@ import pytest
 from aiuti_cantina import chiudi_sessioni, sessione_scaduta
 from aiuti_etichette import Errori, collega, collegamento_a, entra, prepara, segui, testo_pagina  # noqa: F401 - prepara e' una fixture
 from ambiente import BASE, crea_account
+from biglietti_comuni import doppio_invio
 from PIL import Image
 from playwright.sync_api import expect
 from prova_etichette import carica_immagine
@@ -98,6 +99,21 @@ def prova_revoca_dalle_impostazioni(nav, db, posta, cantina, invitato):
         assert posta.per(email) == []
 
 
+@pytest.mark.parametrize("pulsante,azione,in_attesa_dopo,messaggi", [("Reinvia", "resend", 1, 1), ("Revoca", "revoke", 0, 0)],
+                         ids=["reinvia", "revoca"])
+def prova_doppio_clic_dalle_impostazioni(nav, db, posta, cantina, invitato, pulsante, azione, in_attesa_dopo, messaggi):
+    page, email = nav.page, invitato["email"]
+    entra(nav, cantina)
+    page.goto(IMPOSTAZIONI)
+    nav.ammetti("409")
+    with nav.controllo(IMPOSTAZIONI, pulsante, "doppio clic con la rete lenta: vale una volta sola e la pagina dice com'è andata"):
+        doppio_invio(page, scheda_dell_invito(page, email).get_by_role("button", name=pulsante, exact=True),
+                     f"/app/invitations/{invitato['numero']}/{azione}")
+        expect(testo_pagina(page)).to_contain_text(re.compile("Invito revocato|Nuovo link di invito|Questo invito non è più in attesa"))
+        assert invito(db, invitato["numero"])["status"] == "revoked"
+        assert in_attesa(db, email) == in_attesa_dopo and len(posta.per(email)) == messaggi
+
+
 @pytest.mark.parametrize("pulsante", ["Reinvia", "Revoca"])
 def prova_invito_con_sessione_scaduta(nav, db, posta, cantina, invitato, pulsante):
     page = nav.page
@@ -106,6 +122,7 @@ def prova_invito_con_sessione_scaduta(nav, db, posta, cantina, invitato, pulsant
     with nav.controllo(IMPOSTAZIONI, pulsante, "sessione scaduta: chiede di entrare e l'invito resta com'era"):
         chiudi_sessioni(db, cantina)
         scheda_dell_invito(page, invitato["email"]).get_by_role("button", name=pulsante, exact=True).click()
+        expect(page).to_have_url(re.compile("/login"))
         sessione_scaduta(page)
         assert invito(db, invitato["numero"])["status"] == "pending" and posta.per(invitato["email"]) == []
 
@@ -126,7 +143,6 @@ def prova_impostazioni_chiuse_agli_altri(nav, invitato):
 def in_vista_e_scoperto(page, sezione):
     """Il titolo della sezione e' sullo schermo e non resta nascosto sotto la barra in alto."""
     titolo = page.locator(f"{sezione} .h2").first
-    expect(page).to_have_url(re.compile(re.escape(sezione) + "$"))
     expect(titolo).to_be_in_viewport()
     page.wait_for_function("""e => { const r = e.getBoundingClientRect();
         const sopra = document.elementFromPoint(r.left + 8, r.top + r.height / 2);
@@ -146,6 +162,7 @@ def prova_salti_delle_impostazioni(nav, db, cantina, nuovo_studio, collegato):
             with errori.voce(nome), nav.controllo(IMPOSTAZIONI, nome, f"scorre fino a {sezione} e il titolo si legge", destinazione=sezione):
                 page.goto(IMPOSTAZIONI)
                 collegamento_a(page, nome, sezione).click()
+                expect(page).to_have_url(re.compile(re.escape(sezione) + "$"))
                 in_vista_e_scoperto(page, sezione)
     with nav.controllo(IMPOSTAZIONI, "tasto Indietro", "dal salto si torna alla stessa pagina senza ricaricarla"):
         page.goto(IMPOSTAZIONI)
@@ -172,6 +189,7 @@ def prova_salti_dopo_un_errore(nav, db, cantina):
     for nome, sezione in (("Studi grafici", "#studi-grafici"), ("Dati e fatturazione", "#profilo-fiscale"), ("Invita studio", "#invite-studio")):
         with nav.controllo("/app/winery/settings/fiscal", nome, "si resta sulla pagina con l'errore e i dati scritti", destinazione=sezione):
             collegamento_a(page, nome, sezione).click()
+            expect(page).to_have_url(re.compile(re.escape(sezione) + "$"))
             in_vista_e_scoperto(page, sezione)
             expect(modulo.get_by_label("Partita IVA", exact=True)).to_have_value("12345678901")
             assert db.execute("SELECT vat FROM wineries WHERE id=%s", (cantina["cantina_id"],)).fetchone()["vat"] is None
@@ -221,7 +239,7 @@ def prova_doppio_clic_sulla_risposta(nav, db, cantina, invitato, pulsante, stato
     page.goto(invitato["link"])
     with nav.controllo("/app/invite/studio/accept/…", pulsante, "doppio clic: una sola risposta salvata e la conferma a schermo", "studio",
                        destinazione="/app/invite/decide"):
-        page.get_by_role("button", name=pulsante, exact=True).dblclick()
+        doppio_invio(page, page.get_by_role("button", name=pulsante, exact=True), "/app/invite/decide")
         expect(page.get_by_text(conferma)).to_be_visible()
         assert invito(db, invitato["numero"])["status"] == stato
         assert (collegamento(db, cantina, invitato) is not None) == (stato == "accepted")
@@ -236,6 +254,7 @@ def prova_risposta_quando_non_si_puo(nav, db, cantina, invitato, pulsante):
                        destinazione="/app/invite/decide"):
         chiudi_sessioni(db, invitato)
         page.get_by_role("button", name=pulsante, exact=True).click()
+        expect(page).to_have_url(re.compile("/login"))
         sessione_scaduta(page)
         assert invito(db, invitato["numero"])["status"] == "pending"
     entra(nav, invitato)

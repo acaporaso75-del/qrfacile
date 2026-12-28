@@ -69,6 +69,7 @@ def prova_ritorno_al_menu(nav, db, cantina, prepara, pagina):  # noqa: F811
     with nav.controllo(pagina, "Menu", "con la sessione scaduta chiede di entrare di nuovo", destinazione="/app/start"):
         chiudi_sessioni(db, cantina)
         voce.click()
+        expect(page).to_have_url(re.compile("/login"))
         sessione_scaduta(page)
 
 

@@ -95,6 +95,7 @@ def prova_dashboard_dall_invio(nav, db, cantina, prepara):  # noqa: F811
     with nav.controllo(INVIO, "Dashboard", "con la sessione scaduta chiede di entrare di nuovo", destinazione="/app/dashboard"):
         chiudi_sessioni(db, cantina)
         page.locator(".topbar-actions").get_by_role("link", name="Dashboard", exact=True).click()
+        expect(page).to_have_url(re.compile("/login"))
         sessione_scaduta(page)
 
 
@@ -148,7 +149,7 @@ def prova_stampa_dell_anteprima(nav, cantina, lotto):  # noqa: F811
     page.locator("#print-copies").fill("3")
     page.get_by_role("button", name="Anteprima e stampa").click()
     expect(page.get_by_role("heading", name="Anteprima di stampa")).to_be_visible()
-    page.evaluate("window.stampe = 0; window.print = () => { window.stampe += 1; }")
+    page.evaluate("() => { window.stampe = 0; window.print = () => { window.stampe += 1; }; }")
     pulsante = page.get_by_role("button", name="Stampa", exact=True)
     with nav.controllo("/app/wine/…/stampa/file", "Stampa", "si apre la stampa del browser e la pagina resta pronta per rifarla"):
         pulsante.click()

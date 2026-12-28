@@ -10,6 +10,7 @@ from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture condivisa
     prepara, segui, testo_pagina,
 )
 from ambiente import BASE, VINO
+from biglietti_comuni import doppio_invio
 from playwright.sync_api import expect
 from prova_primo_qr import compila_nutrizione
 from strumenti import vino
@@ -31,8 +32,7 @@ PASSI = {
 
 
 def aperta(page, href: str, testo: str) -> None:
-    """La pagina giusta e, se l'indirizzo porta a una sezione, solo quella sezione in vista."""
-    expect(page).to_have_url(arrivo(href))
+    """Il testo della pagina e, se l'indirizzo porta a una sezione, solo quella sezione in vista."""
     expect(testo_pagina(page)).to_contain_text(testo, use_inner_text=True, ignore_case=True)
     sezione = href.partition("#")[2]
     if sezione:
@@ -55,11 +55,13 @@ def prova_passo_del_primo_vino(nav, cantina, al_passo, passo):  # noqa: F811
     expect(page.locator(".firstWineStep.current")).to_contain_text("Da fare adesso")
     with nav.controllo("/app/dashboard", etichetta, f"passo da fare: si apre {href}", destinazione="{href}"):
         page.locator(".firstWineStep.current").get_by_role("link", name=etichetta, exact=True).click()
+        expect(page).to_have_url(arrivo(href))
         aperta(page, href, testo)
     page.go_back()
     expect(testo_pagina(page)).to_contain_text(PRIMO_VINO)
     with nav.controllo("/app/dashboard", f"Continua: {etichetta}", f"il pulsante grande porta allo stesso passo: {href}", destinazione="{cta_href}"):
         page.get_by_role("link", name=f"Continua: {etichetta}", exact=True).click()
+        expect(page).to_have_url(arrivo(href))
         aperta(page, href, testo)
 
 
@@ -70,6 +72,7 @@ def prova_passo_con_sessione_scaduta(nav, db, cantina, al_passo):  # noqa: F811
     with nav.controllo("/app/dashboard", "Continua: Valori nutrizionali", "sessione scaduta: lo spiega e dopo l'accesso si torna a quel vino"):
         chiudi_sessioni(db, cantina)
         page.get_by_role("link", name="Continua: Valori nutrizionali", exact=True).click()
+        expect(page).to_have_url(re.compile("/login"))
         sessione_scaduta(page)
         rientra(page, cantina)
         expect(page).to_have_url(re.compile(f"/app/wine/{dati['w']}/compliance"))
@@ -91,6 +94,7 @@ def prova_consiglio_del_cruscotto(nav, cantina, al_passo, prepara, stato, etiche
     with nav.controllo("/app/dashboard", etichetta, f"consiglio per questo stato: si apre {href}", destinazione="{next_href}"):
         expect(consiglio.locator("b")).to_have_text(etichetta)
         consiglio.get_by_role("link", name=etichetta, exact=True).click()
+        expect(page).to_have_url(arrivo(href))
         aperta(page, href, testo)
     with nav.controllo("/app/dashboard", "tasto Indietro", "si ritrova il cruscotto con lo stesso consiglio"):
         page.go_back()
@@ -129,11 +133,12 @@ def prova_riquadro_del_vino(nav, db, cantina):
     with nav.controllo("/app/start", nome, "con la sessione scaduta chiede di entrare di nuovo", destinazione="/app/start/select"):
         chiudi_sessioni(db, cantina)
         riquadro.click()
+        expect(page).to_have_url(re.compile("/login"))
         sessione_scaduta(page)
     entra(nav, cantina)
     page.goto("/app/start")
     with nav.controllo("/app/start", nome, "anche con un doppio clic si apre una volta il cruscotto", destinazione="/app/start/select"):
-        riquadro.dblclick()
+        doppio_invio(page, riquadro, "/app/start/select")
         expect(page).to_have_url(re.compile("/app/dashboard$"))
         expect(testo_pagina(page)).to_contain_text(PRIMO_VINO)
     with nav.controllo("/app/start", "tasto Indietro", "si ritrova il Centro Moduli"):
@@ -191,17 +196,21 @@ def prova_continua_compilazione(nav, cantina, al_passo, passo):  # noqa: F811
     with nav.controllo("/app/wine/…", "Continua compilazione", f"porta al primo dato che manca: {href}",
                        destinazione="{step_links(wine_id)[workflow['next_step']]}"):
         page.get_by_role("link", name="Continua compilazione", exact=True).first.click()
+        expect(page).to_have_url(arrivo(href))
         aperta(page, href, testo)
 
 
 # ------------------------------------------------------------------ controllo finale
 
-# stato: righe attese nell'elenco, con la sezione che le corregge. La prima e' quella di «Completa i dati».
+# Le otto voci della dichiarazione nutrizionale, poi le righe attese per ogni stato con la sezione che le corregge.
+# La prima riga e' quella a cui porta «Completa i dati».
+NUTRIZIONE = [(voce, "nutrizione") for voce in (
+    "Energia kJ", "Energia kcal", "Grassi", "Acidi grassi saturi", "Carboidrati", "Zuccheri", "Proteine", "Sale")]
+IMBALLAGGI = [("Imballaggi", "riciclabilita")]
 RIGHE = {
-    "ingredienti": [("Ingredienti", "ingredienti"), ("Allergeni", "ingredienti"), ("Energia kJ", "nutrizione"),
-                    ("Energia kcal", "nutrizione"), ("Imballaggi", "riciclabilita")],
-    "nutrizione": [("Energia kJ", "nutrizione"), ("Energia kcal", "nutrizione"), ("Imballaggi", "riciclabilita")],
-    "imballaggi": [("Imballaggi", "riciclabilita")],
+    "ingredienti": [("Ingredienti", "ingredienti"), ("Allergeni", "ingredienti"), *NUTRIZIONE, *IMBALLAGGI],
+    "nutrizione": [*NUTRIZIONE, *IMBALLAGGI],
+    "imballaggi": IMBALLAGGI,
 }
 
 
@@ -222,12 +231,14 @@ def prova_righe_del_controllo_finale(nav, cantina, al_passo, stato):  # noqa: F8
                                                        destinazione="{links[item['step']]}"):
                 page.goto(casa)
                 righe.filter(has_text=re.compile(f"^{etichetta}$")).click()
+                expect(page).to_have_url(arrivo(href))
                 aperta(page, href, DATI)
         primo = f"/app/wine/{dati['w']}/compliance#{RIGHE[stato][0][1]}"
         with errori.voce("Completa i dati"), nav.controllo("/app/wine/…/review", "Completa i dati", f"porta al primo dato che manca: {primo}",
                                                            destinazione="{step_links(wine_id)[problems[0]['step']]}"):
             page.goto(casa)
             page.get_by_role("link", name="Completa i dati", exact=True).first.click()
+            expect(page).to_have_url(arrivo(primo))
             aperta(page, primo, DATI)
 
 
@@ -244,6 +255,7 @@ def prova_avvisi_del_controllo_finale(nav, db, cantina, prepara):  # noqa: F811
     expect(page.get_by_role("button", name="Pubblica etichetta")).not_to_have_count(0)
     with nav.controllo("/app/wine/…/review", testo, "avviso spiegato: si apre la sezione dei valori nutrizionali", destinazione="{links[item['step']]}"):
         riga.click()
+        expect(page).to_have_url(arrivo(f"/app/wine/{dati['w']}/compliance#nutrizione"))
         aperta(page, f"/app/wine/{dati['w']}/compliance#nutrizione", DATI)
     with nav.controllo("/app/wine/…/review", "avviso corretto", "dopo la correzione l'avviso sparisce"):
         page.locator("#nutrition-energy-kcal").fill("75")

@@ -1,8 +1,6 @@
 """Aiuti delle prove prova_cantina_*: stati di partenza del primo vino, uscita, sessione scaduta."""
 from __future__ import annotations
 
-import re
-
 import pytest
 from aiuti_etichette import crea_vino, foto, prepara  # noqa: F401 - prepara e' una fixture condivisa
 from playwright.sync_api import expect
@@ -57,8 +55,7 @@ def chiudi_sessioni(db, account: dict) -> None:
 
 
 def sessione_scaduta(page) -> None:
-    """La pagina chiede di entrare di nuovo e dice perche'."""
-    expect(page).to_have_url(re.compile("/login"))
+    """La pagina di accesso dice perche' si deve entrare di nuovo. L'indirizzo lo controlla la prova, accanto al clic."""
     expect(page.get_by_text("La sessione è scaduta. Accedi di nuovo.")).to_be_visible()
 
 
