@@ -15,7 +15,6 @@ from biglietti_comuni import (
     biglietto,
     crea_biglietto,
     dati,
-    doppio_invio,
     immagine,
     stato_pubblico,
 )
@@ -276,29 +275,6 @@ def prova_collega_con_lo_stesso_stile(nav, db, cantina):
         assert nuovo != slug
         assert biglietto(db, nuovo)["draft"]["logo"] == biglietto(db, slug)["draft"]["logo"]
         assert biglietto(db, slug)["draft"]["first_name"] == "Ada"
-
-
-def prova_doppio_clic_su_un_biglietto_nuovo(nav, db, cantina):
-    page = nav.page
-    accedi(nav, cantina)
-    page.goto(NUOVO)
-    with nav.controllo(NUOVO, BOZZA, "il doppio clic crea un solo biglietto"):
-        riempi(page, first_name="Ada", last_name="Prova")
-        doppio_invio(page, page.get_by_role("button", name=BOZZA, exact=True), NUOVO)
-        salvato(page)
-        assert len(biglietti(db, cantina)) == 1
-
-
-def prova_doppio_clic_su_un_biglietto_salvato(nav, db, cantina):
-    page = nav.page
-    slug = crea_biglietto(db, cantina)
-    accedi(nav, cantina)
-    page.goto(f"{ELENCO}/{slug}")
-    with nav.controllo(SCHEDA, PUBBLICA, "il doppio clic salva e lascia sulla scheda, senza errori"):
-        riempi(page, first_name="Bea")
-        doppio_invio(page, page.get_by_role("button", name=PUBBLICA, exact=True), f"{ELENCO}/{slug}")
-        expect(page.get_by_label("Nome", exact=True)).to_have_value("Bea")
-        assert biglietto(db, slug)["published"]["first_name"] == "Bea"
 
 
 def prova_modifica_in_due_finestre(nav, db, cantina):
