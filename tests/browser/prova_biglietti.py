@@ -284,6 +284,7 @@ def prova_social_prova_gratuita_e_kit(nav, db, cantina):
         expect(page).to_have_url(f"{BASE}{social}")
         expect(page.locator(".sc-name")).to_have_text("Anna Verdi")
         assert larghezza_in_piu(nav, page) == 0
+    page.wait_for_load_state()
     formati = {"profilo": "Profilo 1080 × 1080", "post": "Post quadrato 1080 × 1080", "verticale": "Post verticale 1080 × 1350",
                "storia": "Storia e stato WhatsApp 1080 × 1920", "link": "Anteprima link 1200 × 630", "firma": "Firma email 960 × 270"}
     for chiave, testo in formati.items():

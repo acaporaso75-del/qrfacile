@@ -309,6 +309,13 @@ def prova_doppio_clic(nav, db, cantina, pulsante):
         attendi(page, lambda: campagne(db, cantina)[0]["draft"]["title"] == "Titolo nuovo")
         page.wait_for_timeout(500)
         expect(page.locator('[name="title"]')).to_have_value("Titolo nuovo")
+    if pulsante == "Pubblica":
+        with nav.controllo("/app/marketing/…", "Sospendi", "doppio clic con la rete lenta: sospesa, nessuna pagina d'errore"):
+            with rete_lenta(page):
+                page.get_by_role("button", name="Sospendi", exact=True).click(click_count=2, delay=150)
+            expect(page.get_by_role("button", name="Riattiva", exact=True)).to_be_visible()
+            page.wait_for_timeout(500)
+            expect(page.get_by_text("Sospesa", exact=True)).to_be_visible()
 
 
 def prova_campagna_altrui_e_vecchia(nav, db, cantina):

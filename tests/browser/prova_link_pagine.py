@@ -10,7 +10,7 @@ from PIL import Image
 from playwright.sync_api import expect
 from prova_link import accetta, azienda, crea_qr, entra_nel_modulo, modulo_link, pubblica_link, qr  # noqa: F401 - fixture comprese
 from strumenti import leggi_qr, scarica
-from strumenti_moduli import immagine, larghezza_in_piu
+from strumenti_moduli import attendi, immagine, larghezza_in_piu
 
 pytestmark = pytest.mark.area("link_pagine")
 PAGINE = {"Termini di servizio": ("/terms", "QRFACILE · Termini di servizio"),
@@ -127,8 +127,8 @@ def prova_anteprime_delle_bozze(nav, db, azienda):  # noqa: F811
         with nav.contesto.expect_page() as nuova:
             page.get_by_role("link", name="Anteprima della galleria", exact=True).click()
         expect(nuova.value.get_by_role("heading", level=1)).to_have_text("La sala")
-        nuova.value.wait_for_load_state()
-        assert nuova.value.locator("img").evaluate_all("i => i.length === 1 && i[0].naturalWidth > 0")
+        attendi(nuova.value, lambda: nuova.value.locator("img").evaluate_all("i => i.length === 1 && i[0].naturalWidth > 0"), "foto non visibile")
+        expect(nuova.value.locator("img")).to_have_count(1)
         nuova.value.close()
 
 

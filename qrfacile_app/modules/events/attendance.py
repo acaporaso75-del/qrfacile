@@ -1,5 +1,7 @@
 """Invitations without visitor profiles. One confirmation per issued code."""
+import base64
 import hashlib
+import re
 import secrets
 
 from fastapi import APIRouter, HTTPException, Request
@@ -21,19 +23,33 @@ def fingerprint(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def organizer(request, user, draft_id, count=0):
+def invitation_codes(draft_id, operation, count):
+    """Codes tied to one opened form: sending it twice issues, and shows, the same codes."""
+    if not re.fullmatch("[a-f0-9]{32}", operation):
+        return [secrets.token_urlsafe(16) for _ in range(count)]
+    return [base64.urlsafe_b64encode(hashlib.sha256(f"invite:{draft_id}:{operation}:{n}".encode()).digest()[:16])
+            .decode().rstrip("=") for n in range(count)]
+
+
+def organizer(request, user, draft_id, count=0, operation=""):
     with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
         event = DRAFTS.get_for_publication(cur, user["id"], draft_id)
         if not event or event["status"] != "attiva":
             raise HTTPException(404)
         if not DRAFTS.content(event).get("invites"):
             raise HTTPException(409, "Abilita le conferme sulla scheda del programma e salva.")
-        codes = [secrets.token_urlsafe(16) for _ in range(count)]
+        codes = invitation_codes(draft_id, operation, count)
         if codes:
-            cur.execute("SELECT count(*) AS n FROM event_passes WHERE event_id=%s", (draft_id,))
+            cur.execute("""SELECT 1 FROM event_passes WHERE event_id=%s AND digest=ANY(%s)
+                           AND issued_at < now() - interval '1 minute' LIMIT 1""",
+                        (draft_id, [fingerprint(code) for code in codes]))
+            if cur.fetchone():  # An old page sent again later asks for new invitations.
+                codes = invitation_codes(draft_id, "", count)
+            cur.execute("SELECT count(*) AS n FROM event_passes WHERE event_id=%s AND digest <> ALL(%s)",
+                        (draft_id, [fingerprint(code) for code in codes]))
             if cur.fetchone()["n"] + count > 10000:
                 raise HTTPException(409, "Limite di inviti raggiunto.")
-            cur.executemany("INSERT INTO event_passes (event_id,digest) VALUES (%s,%s)",
+            cur.executemany("INSERT INTO event_passes (event_id,digest) VALUES (%s,%s) ON CONFLICT DO NOTHING",
                             [(draft_id, fingerprint(code)) for code in codes])
         cur.execute("""SELECT count(*) AS issued, count(confirmed_at) AS present
                        FROM event_passes WHERE event_id=%s""", (draft_id,))
@@ -54,6 +70,7 @@ def organizer(request, user, draft_id, count=0):
         Il conteggio riguarda i codici usati. Non certifica l’identità dei votanti.</p>
         <p>Inviti emessi <b>{summary["issued"]}</b> · Conferme <b>{summary["present"]}</b></p>
         <form method="post" action="{path}/invites" class="vertical-form">{csrf_input(request)}
+        <input type="hidden" name="operation" value="{secrets.token_hex(16)}">
         <label>Numero di inviti<input type="number" name="count" value="1" min="1" max="100" required></label>
         <button class="btn btn-primary" type="submit">Genera codici</button></form>
         {issued}<h3>Preferenze per appuntamento</h3><ul>{votes or "<li>Nessuna preferenza.</li>"}</ul></section>""")
@@ -67,10 +84,12 @@ def invites(request: Request, draft_id: int):
 @router.post(ROOT + "/{draft_id}/invites")
 async def issue(request: Request, draft_id: int):
     user = await run_in_threadpool(EDITOR.owner, request)
-    count = (await checked_fields(request)).get("count", "")
+    fields = await checked_fields(request)
+    count = fields.get("count", "")
     if not count.isdecimal() or len(count) > 3 or not 1 <= int(count) <= 100:
         raise HTTPException(422, "Indica da 1 a 100 inviti.")
-    return await run_in_threadpool(organizer, request, user, draft_id, int(count))
+    return await run_in_threadpool(organizer, request, user, draft_id, int(count),
+                                   fields.get("operation", ""))
 
 
 def confirm(slug, code, preference):
