@@ -51,7 +51,7 @@ def prova_continua_dalla_scheda_del_vino(nav, cantina, al_passo, passo):  # noqa
     href = href.format(**dati)
     entra(nav, cantina)
     page.goto(f"/app/wine/{dati['w']}")
-    with nav.controllo(SCHEDA_VINO, "Continua compilazione", f"si apre {BASE}{href}, il primo dato che manca"):
+    with nav.controllo(SCHEDA_VINO, "Continua compilazione", f"al primo dato che manca si apre {BASE}{href}"):
         page.get_by_role("link", name="Continua compilazione", exact=True).first.click()
         expect(page).to_have_url(arrivo(BASE + href))
         aperta(page, href, testo)
@@ -63,7 +63,7 @@ def prova_completa_i_dati_dal_controllo_finale(nav, cantina, al_passo, stato):  
     href, testo = f"/app/wine/{dati['w']}/compliance#{RIGHE[stato][0][1]}", PASSI[stato][2]
     entra(nav, cantina)
     page.goto(f"/app/wine/{dati['w']}/review")
-    with nav.controllo(FINALE, "Completa i dati", f"si apre {BASE}{href}, il primo dato che manca"):
+    with nav.controllo(FINALE, "Completa i dati", f"al primo dato che manca si apre {BASE}{href}"):
         page.get_by_role("link", name="Completa i dati", exact=True).first.click()
         expect(page).to_have_url(arrivo(BASE + href))
         aperta(page, href, testo)
