@@ -54,10 +54,13 @@ def customers():
     return os.getenv("QRFACILE_VCARD_CUSTOMERS") == "1"
 
 
+def roles():
+    """Con l'apertura ai clienti i biglietti valgono per ogni attività, non solo per il vino."""
+    return ("admin", "winery", "studio", "business") if customers() else ("admin",)
+
+
 def available(role):
-    return enabled() and (
-        role == "admin" or (customers() and role in ("studio", "winery"))
-    )
+    return enabled() and role in roles()
 
 
 def guard():
@@ -72,8 +75,7 @@ def owner(request):
         raise HTTPException(503, "Configurazione amministrativa incompleta")
     from qrfacile_app.auth_core import require_any_role
 
-    roles = ("admin", "winery", "studio") if customers() else ("admin",)
-    user = require_any_role(request, roles)
+    user = require_any_role(request, roles())
     uid = int(user["id"])
     if user["role"] != "admin" and not getattr(request.state, "_cards_verified", False):
         with db() as conn, conn.cursor() as cur:

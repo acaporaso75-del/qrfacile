@@ -27,7 +27,7 @@ EXAMPLES = {
     "vcard": ("#863661", "#ffe7f1",
         '<rect x="6" y="13" width="52" height="38" rx="7" fill="white"/>'
         '<circle cx="22" cy="27" r="6" fill="#ffb5a1"/><path d="M12 43q10-15 20 0M37 24h13M37 32h10M37 40h7"/>',
-        "Giulia Rossi", (("Cantina del Borgo", "Accoglienza"), ("Salva in rubrica", "↓")),
+        "Giulia Rossi", (("Rossi Consulenze", "Titolare"), ("Salva in rubrica", "↓")),
         "Inserisci nome, ruolo e recapiti. Controlla l’anteprima prima di pubblicare."),
     "marketing": ("#922c44", "#ffe7df",
         '<path fill="white" d="M8 16h48v10a6 6 0 0 0 0 12v10H8V38a6 6 0 0 0 0-12Z"/>'

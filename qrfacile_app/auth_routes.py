@@ -687,6 +687,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
     actions = top_actions(
         ("/", "Home"),
         ("/pricing", "Prezzi"),
+        ("/register-business", "Registrati come Azienda"),
         ("/register-winery", "Registrati come Cantina"),
         ("/register-studio", "Registrati come Studio Grafico"),
     )
@@ -779,7 +780,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
               </div>
 
               <div class="p" style="margin-top:8px;line-height:1.55">
-                Crea il tuo account e inizia a generare etichette digitali vino in pochi minuti.
+                Cantina o studio grafico: etichette digitali vino. Azienda o professionista: biglietti da visita, QR Link e altri moduli.
               </div>
 
               <div class="login-register-grid" style="
@@ -806,6 +807,16 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
                   padding-right:14px;
                 ">
                   Registrati come Studio Grafico
+                </a>
+
+                <a class="btn" href="/register-business" style="
+                  grid-column:1 / -1;
+                  border-radius:999px;
+                  text-align:center;
+                  padding-left:14px;
+                  padding-right:14px;
+                ">
+                  Registrati come Azienda o Professionista
                 </a>
               </div>
             </div>
