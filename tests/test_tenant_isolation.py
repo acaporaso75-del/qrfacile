@@ -186,7 +186,7 @@ wine/71/stampa wine/71/stampa/file wine/71/retro wine/71/retro/anteprima.svg win
 /api/wines/71/access /api/wines/71/compliance-advice /api/wines/71/compliance-report
 /api/wines/71/compliance-replays /api/compliance-replays/abc /api/compliance-replays/abc/verify
 /api/compliance-replays/abc/download /api/compliance-replays/compare/abc/xyz compliance-replays/abc
-label/91 label/91/acl label/91/compliance label/91/history label/91/rollback/1 label/91/image
+label/91 label/91/acl label/91/compliance label/91/history label/91/image
 external/62 external/62/qr.png
 """.split()
 OTHER_POST = """
@@ -195,7 +195,7 @@ new-wine?foreign-master set-winery bulk/clone print/send wine/71/management/set
 wine/71/publish wine/71/unpublish wine/71/request-publish-override
 wine/71/compliance-replays /api/wines/71/compliance-replays wine/71/export/send
 wine/71/stampa/profilo wine/71/stampa/controlla label/91/image label/91/acl/assign
-label/91/acl/clear label/91/management/set label/91/management/set?invite settings/studios/set settings/studios/revoke
+label/91/acl/clear label/91/rollback/1 label/91/management/set label/91/management/set?invite settings/studios/set settings/studios/revoke
 external/62/target
 """.split()
 

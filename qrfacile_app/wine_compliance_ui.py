@@ -14,6 +14,7 @@ from qrfacile_app.ui_shell import page, top_actions, pill, esc
 from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
 from qrfacile_app.publish_routes import _publication_missing_fields
 from qrfacile_app.services import wine_ingredients
+from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.nutrition_estimate import FORMULA_TEXT, estimator_js_constants
 from qrfacile_app.services.nutrition_validation import FIELDS as NUTRITION_FIELDS
 
@@ -656,12 +657,13 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
     data = _load_page_data(int(wine_id))
     w = data["wine"]
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="view",
     )
+    require_studio_wine_assignment(user, int(wine_id), "view")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -1514,12 +1516,13 @@ def add_ingredient(request: Request, wine_id: int, name: str = Form(...), csrf_t
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     nm = (name or "").strip()
 
@@ -1569,12 +1572,13 @@ def add_allergen(request: Request, wine_id: int, name: str = Form(...), csrf_tok
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     nm = (name or "").strip()
 
@@ -1615,12 +1619,14 @@ def _require_edit(request: Request, wine_id: int) -> dict:
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
-    return require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
+    return user
 
 
 def _published_without(cur, wine_id: int, field: str) -> bool:
@@ -1760,12 +1766,13 @@ def compliance_save(
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     try:
         ekj = int((energy_kj or "").strip())

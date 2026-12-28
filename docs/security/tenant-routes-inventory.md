@@ -4,6 +4,8 @@ La colonna iniziale descrive la base `65b989e`. Una riga per metodo e percorso F
 
 **269 rotte × 7 profili**. A possiede la cantina 11, B la 22. S è lo studio con lettura e creazione su 11. C è il collaboratore con lettura e modifica su 11. D è admin, U è business, – indica sessione anonima. Nelle 229 rotte protette ogni profilo omesso deve essere respinto o non produrre effetti secondo il [verbale](P0_TENANT_FIX.md). Per le 40 pubbliche tutti ricevono l’esito HTTP indicato con i dati sintetici della prova. Un 404 pubblico verifica che il contenuto richiesto sia indisponibile. Il test confronta le combinazioni con OpenAPI e controlla la rotta effettivamente selezionata.
 
+Le regole `assigned-view` e `assigned-edit` aggiungono alla delega sulla cantina l’assegnazione di un’etichetta del vino. Per un vino ancora senza etichette vale la delega di creazione. Il rollback dello storico era un GET nella base ed è ora un POST con CSRF. I casi dello studio collegato ma non assegnato sono in [test_label_assignment_acl.py](../../tests/test_label_assignment_acl.py).
+
 Metodo | Percorso | Gestore | Controllo iniziale | SEC-001 · Ammessi o HTTP pubblico
 ---|---|---|---|---
 GET | `/01/{gtin}/10/{lot}` | `resolve` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 404
@@ -115,7 +117,7 @@ GET | `/app/label/{label_id}/history` | `label_history_page` | Proprietario o AC
 GET | `/app/label/{label_id}/image` | `label_image_page` | Proprietario o ACL etichetta, gestione riservata | A S C D · label
 POST | `/app/label/{label_id}/image` | `label_image_upload` | Proprietario o ACL etichetta, gestione riservata | A C D · media
 POST | `/app/label/{label_id}/management/set` | `safe_label_management_set` | Ruolo e proprietario, redirect invite prima del controllo | A D · manage
-GET | `/app/label/{label_id}/rollback/{history_id}` | `label_rollback` | Proprietario o ACL etichetta, gestione riservata | A C D · rollback
+POST | `/app/label/{label_id}/rollback/{history_id}` | `label_rollback` | Proprietario o ACL etichetta, gestione riservata | A C D · rollback
 GET | `/app/labels/export-zip` | `labels_export_zip` | Filtro cantine consentite e ACL etichette | A S C D · search
 GET | `/app/labels/printpack.pdf` | `printpack_pdf` | Filtro per cantine autorizzate, filtro estraneo ignorato | A S C D · search
 GET | `/app/labels/search` | `labels_search` | Filtro per cantine autorizzate, filtro estraneo ignorato | A S C D · search
@@ -192,25 +194,25 @@ GET | `/app/wine-formats/template` | `download_template` | SEC-001 · create sul
 GET | `/app/wine/{wine_id}` | `wine_hub` | Proprietario o ACL vino, redirect tab prima del controllo | A S C D · hub
 GET | `/app/wine/{wine_id}/access-center` | `wine_access_center` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | A S C D · wine
 GET | `/app/wine/{wine_id}/complete` | `complete` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | A S C D · wine
-GET | `/app/wine/{wine_id}/compliance` | `guided_compliance_get → compliance_get` | SEC-001 · view, proprietà assente | A S C D · view
+GET | `/app/wine/{wine_id}/compliance` | `guided_compliance_get → compliance_get` | SEC-001 · view, proprietà assente | A S C D · assigned-view
 GET | `/app/wine/{wine_id}/compliance-advisor` | `compliance_advisor_page` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | A S C D · wine
 GET | `/app/wine/{wine_id}/compliance-replays` | `compliance_replay_history` | ACL vino del replay, confronto su entrambi | A S C D · wine
 POST | `/app/wine/{wine_id}/compliance-replays` | `create_compliance_replay_from_page` | ACL vino del replay, confronto su entrambi | A S C D · wine
 GET | `/app/wine/{wine_id}/compliance-report` | `compliance_report` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | A S C D · wine
-POST | `/app/wine/{wine_id}/compliance/add-allergen` | `add_allergen` | SEC-001 · edit, proprietà assente | A C D · edit
-POST | `/app/wine/{wine_id}/compliance/add-ingredient` | `add_ingredient` | SEC-001 · edit, proprietà assente | A C D · edit
-POST | `/app/wine/{wine_id}/compliance/move-ingredient` | `move_ingredient` | Nuova dopo la base · edit | A C D · edit
-POST | `/app/wine/{wine_id}/compliance/remove-allergen` | `remove_allergen` | Nuova dopo la base · edit | A C D · edit
-POST | `/app/wine/{wine_id}/compliance/remove-ingredient` | `remove_ingredient` | Nuova dopo la base · edit | A C D · edit
-POST | `/app/wine/{wine_id}/compliance/save` | `validated_compliance_save` | SEC-001 · edit, proprietà assente | A C D · edit
+POST | `/app/wine/{wine_id}/compliance/add-allergen` | `add_allergen` | SEC-001 · edit, proprietà assente | A C D · assigned-edit
+POST | `/app/wine/{wine_id}/compliance/add-ingredient` | `add_ingredient` | SEC-001 · edit, proprietà assente | A C D · assigned-edit
+POST | `/app/wine/{wine_id}/compliance/move-ingredient` | `move_ingredient` | Nuova dopo la base · edit | A C D · assigned-edit
+POST | `/app/wine/{wine_id}/compliance/remove-allergen` | `remove_allergen` | Nuova dopo la base · edit | A C D · assigned-edit
+POST | `/app/wine/{wine_id}/compliance/remove-ingredient` | `remove_ingredient` | Nuova dopo la base · edit | A C D · assigned-edit
+POST | `/app/wine/{wine_id}/compliance/save` | `validated_compliance_save` | SEC-001 · edit, proprietà assente | A C D · assigned-edit
 GET | `/app/wine/{wine_id}/export` | `export_page` | Accesso export o lettura del lotto, contesto amministrativo | A C D · export
 GET | `/app/wine/{wine_id}/export/file` | `export_file` | Accesso export o lettura del lotto, contesto amministrativo | A C D · export
 GET | `/app/wine/{wine_id}/export/preview.png` | `export_preview_png` | Accesso export o lettura del lotto, contesto amministrativo | A C D · export
 POST | `/app/wine/{wine_id}/export/send` | `export_send` | Accesso export o lettura del lotto, contesto amministrativo | A D · send
 GET | `/app/wine/{wine_id}/export/zip` | `export_zip` | Accesso export o lettura del lotto, contesto amministrativo | A C D · export
-GET | `/app/wine/{wine_id}/images` | `images_page` | SEC-001 · view, proprietà assente | A S C D · view
-POST | `/app/wine/{wine_id}/images/delete` | `images_delete` | SEC-001 · edit, proprietà assente | A C D · edit
-POST | `/app/wine/{wine_id}/images/upload` | `images_upload` | SEC-001 · edit, proprietà assente | A C D · edit
+GET | `/app/wine/{wine_id}/images` | `images_page` | SEC-001 · view, proprietà assente | A S C D · assigned-view
+POST | `/app/wine/{wine_id}/images/delete` | `images_delete` | SEC-001 · edit, proprietà assente | A C D · assigned-edit
+POST | `/app/wine/{wine_id}/images/upload` | `images_upload` | SEC-001 · edit, proprietà assente | A C D · assigned-edit
 POST | `/app/wine/{wine_id}/management/set` | `wine_management_set` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | A D · manage
 GET | `/app/wine/{wine_id}/preview` | `preview_wine` | Proprietario o permesso anteprima | A S C D · preview
 POST | `/app/wine/{wine_id}/publish` | `secure_publish_wine` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | A D · publish
