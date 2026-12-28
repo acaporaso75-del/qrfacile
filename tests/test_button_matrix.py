@@ -812,6 +812,8 @@ def test_indirizzo_dichiarato_ma_dominio_visto_diverso(matrice, vetrina):
     clic, atteso = ("/vetrina", "Come arrivare", "GET /mappa"), "apre https://mappe.example.org/mappa"
     assert _visto(matrice, vetrina, clic, atteso, dominio="mappe.example.org")[0]
     assert not _visto(matrice, vetrina, clic, atteso, dominio="altri.example.org")[0]
+    assert not _visto(matrice, vetrina, clic, atteso)[0], "una pagina dell'app non e' un altro sito"
+    assert _visto(matrice, vetrina, clic, "apre http://127.0.0.1:8000/mappa")[0]
 
 
 SALVA_NUOVA = ("/nuova", "Salva", "POST /cose/nuova")

@@ -66,37 +66,34 @@ def accedi(nav, account):
 
 
 def doppio_invio(page, pulsante, percorso):
-    """Due clic e due invii veri: la risposta al primo resta ferma nel browser finche' l'app non riceve il secondo.
+    """Doppio clic con due invii veri: il secondo clic parte solo quando il primo invio e' arrivato all'app.
 
-    Con la sola rete lenta il secondo clic poteva annullare il primo invio prima che partisse, o arrivare a pagina
-    gia' cambiata. Qui il secondo clic parte solo dopo che l'app ha risposto al primo, e la pagina non puo' ancora cambiare.
-    Il registro dell'app conferma che i due invii sono arrivati: senza questo controllo la prova non dice nulla.
+    Le risposte sono in ritardo, quindi la pagina non e' ancora cambiata. Con due clic a distanza fissa, invece,
+    il secondo poteva annullare il primo prima che arrivasse. Il registro dell'app conferma i due arrivi.
     """
     def arrivati():
         return (USCITA / "app.log").read_text(encoding="utf-8", errors="replace").count(f'"POST {percorso} ')
 
-    def attendi(quanti):
-        for _ in range(100):
-            if len(ferme) >= quanti and arrivati() - prima >= quanti:
-                break
-            page.wait_for_timeout(50)
-        assert (len(ferme), arrivati() - prima) == (quanti, quanti), f"invio {quanti} del doppio clic non arrivato all'app"
+    def ritardo(millisecondi):
+        rete.send("Network.emulateNetworkConditions", {"offline": False, "downloadThroughput": -1, "uploadThroughput": -1, "latency": millisecondi})
 
-    prima, ferme = arrivati(), []
+    prima = arrivati()
     rete = page.context.new_cdp_session(page)
-    rete.on("Fetch.requestPaused", lambda e: ferme.append(e["requestId"]) if e["request"]["method"] == "POST"
-            else rete.send("Fetch.continueRequest", {"requestId": e["requestId"]}))
-    rete.send("Fetch.enable", {"patterns": [{"urlPattern": BASE + percorso, "requestStage": "Response"}]})
+    rete.send("Network.enable")
+    ritardo(5000)
     try:
-        # Il mouse e non Locator.click: quello aspetterebbe la pagina nuova, che qui e' trattenuta apposta.
         pulsante.hover()
         for numero in (1, 2):
+            # Il mouse e non Locator.click: quello aspetterebbe la pagina nuova prima del secondo clic.
             page.mouse.down(click_count=numero)
             page.mouse.up(click_count=numero)
-            attendi(numero)
+            for _ in range(400):
+                if arrivati() - prima >= numero:
+                    break
+                page.wait_for_timeout(25)
+            assert arrivati() - prima == numero, f"invio {numero} del doppio clic non arrivato all'app"
     finally:
-        rete.send("Fetch.disable")  # lascia passare le risposte trattenute
-    rete.detach()
+        ritardo(0)  # le risposte in attesa passano subito
 
 
 def siti_finti(page):

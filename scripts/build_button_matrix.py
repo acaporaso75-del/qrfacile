@@ -1976,7 +1976,7 @@ def confronta_destinazione(voce, riga, clic, viste):
     percorso = _percorso_scritto(scritta)
     if percorso == VARIABILE:
         completi = [urlsplit(x) for x in re.findall(r"https?://[^\s»\"']+", riga["atteso"])]
-        return CERTO if any(x.netloc not in HOST_INTERNI and x.netloc == clic.get("dominio", x.netloc)
+        return CERTO if any(x.netloc not in HOST_INTERNI and clic.get("dominio", x.netloc) == ("" if x.hostname == "127.0.0.1" and "dominio" in clic else x.netloc)
                               and mascherato(x.path or "/") == via for x in completi) else POSSIBILE
     schema = re.match(r"([a-z][a-z0-9+.-]*):(//[^/]*)?", percorso, re.I)
     if schema and schema[1].lower() not in ("http", "https"):
