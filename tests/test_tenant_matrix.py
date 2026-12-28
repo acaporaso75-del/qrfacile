@@ -697,5 +697,5 @@ def test_inventory(matrix):
         if line.startswith(("GET |", "POST |", "HEAD |"))
         for method, path, *_ in [line.split(" | ")]
     }
-    assert len(CASES) == len(spec) == 271
+    assert len(CASES) == len(spec) == 272
     assert spec == inventory == {(case["method"], case["path"]) for case in CASES}

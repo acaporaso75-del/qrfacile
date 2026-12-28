@@ -153,7 +153,7 @@ def public_url(request, slug):
 
 
 @router.get("/app/business-cards", response_class=HTMLResponse)
-def index(request: Request):
+def index(request: Request, msg: str = "", err: str = ""):
     uid = owner(request)
     with db() as conn, conn.cursor() as cur:
         sql = """SELECT slug,owner_user_id,draft->>'first_name' AS first_name,
@@ -166,6 +166,9 @@ def index(request: Request):
         cur.execute(sql + " ORDER BY updated_at DESC", args)
         rows = cur.fetchall()
     body = "<header><h1>Biglietti da visita digitali</h1><p>Un QR per persona. Aggiorna i dati anche dopo la stampa.</p></header>"
+    for role, text in (("status", msg), ("alert", err)):
+        if text:
+            body += f'<p class="card" role="{role}">{escape(text)}</p>'
     body += design_link("vcard")
     body += link("/app/start", "Centro moduli") + link(
         "/app/business-cards/new", "Nuovo biglietto", True
@@ -250,7 +253,7 @@ async def delegate(request: Request, slug: str):
         if email:
             cur.execute(
                 """SELECT id FROM users WHERE lower(email)=lower(%s) AND email_verified=1
-                           AND role IN ('winery','studio') AND id<>%s LIMIT 2""",
+                           AND role IN ('winery','studio','collaborator') AND id<>%s LIMIT 2""",
                 (email, uid),
             )
             matches = cur.fetchall()

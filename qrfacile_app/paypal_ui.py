@@ -265,31 +265,44 @@ def _cancel_failed_order(order_id: int) -> None:
         logger.exception("Impossibile annullare l'ordine PayPal fallito %s", order_id)
 
 
+def _is_smartcard(pack: str | None) -> bool:
+    return pass_checkout.sku_for(pack) in smartcard_sales.PLANS
+
+
 def _shop_url(pack: str | None, **message: str) -> str:
     """Page where the purchase started, with an optional message."""
     sku = pass_checkout.sku_for(pack)
     path, query = "/app/billing", message
-    if sku and sku not in smartcard_sales.PLANS:
+    if sku in smartcard_sales.PLANS:
+        path = "/app/business-cards" if message else "/app/business-cards#smartcard"
+    elif sku:
         path, query = "/app/piani", {"sku": sku, **message}
     return f"{path}?{urlencode(query)}" if query else path
 
 
-def _checkout_error(order_id: int, exc: Exception) -> RedirectResponse:
+def _checkout_error(order_id: int, exc: Exception, pack: str | None = None) -> RedirectResponse:
     logger.warning("Checkout PayPal fallito per ordine %s: %s", order_id, type(exc).__name__)
     _cancel_failed_order(order_id)
     message = "PayPal non è temporaneamente raggiungibile. Riprova tra qualche minuto."
+    if _is_smartcard(pack):
+        return RedirectResponse(_shop_url(pack, err=message), status_code=303)
     return RedirectResponse(
         f"/app/billing?err={quote_plus(message)}",
         status_code=303,
     )
 
 
-def _capture_error(order_id: int, exc: Exception) -> RedirectResponse:
+def _capture_error(order_id: int, exc: Exception, pack: str | None = None, *, requested: bool = True) -> RedirectResponse:
+    """``requested`` is False only when PayPal was certainly never asked to take the money."""
     logger.warning("Conferma PayPal fallita per ordine %s: %s", order_id, type(exc).__name__)
     message = (
         "Stiamo verificando il pagamento. Non pagare di nuovo: controlla questa pagina "
         "tra qualche minuto o scrivi all'assistenza."
     )
+    if _is_smartcard(pack):
+        if not requested:
+            message = "PayPal non è temporaneamente raggiungibile. Non ti è stato addebitato nulla: riprova tra qualche minuto."
+        return RedirectResponse(_shop_url(pack, err=message), status_code=303)
     return RedirectResponse(
         f"/app/billing?err={quote_plus(message)}",
         status_code=303,
@@ -980,7 +993,7 @@ def paypal_start(
         )
         approve_url = _approve_url(approve_link)
     except (HTTPException, RuntimeError, requests.RequestException, ValueError) as exc:
-        return _checkout_error(order_id, exc)
+        return _checkout_error(order_id, exc, pack)
 
     try:
         with pg() as conn:
@@ -995,7 +1008,7 @@ def paypal_start(
                 )
                 conn.commit()
     except Exception as exc:
-        return _checkout_error(order_id, exc)
+        return _checkout_error(order_id, exc, pack)
 
     return RedirectResponse(
         approve_url,
@@ -1023,6 +1036,12 @@ def _cancel_signature(request: Request, order_id: int) -> str:
     return hmac.new(csrf_token_for_request(request).encode(), f"cancel:{order_id}".encode(), hashlib.sha256).hexdigest()
 
 
+def _never_charged(order: dict) -> bool:
+    """A cancelled order whose capture was never requested: nothing will capture it later."""
+    return (order.get("status") == "cancelled" and order.get("paid_at") is None
+            and order.get("paypal_capture_requested_at") is None)
+
+
 @router.get("/paypal/cancel")
 def paypal_cancel(request: Request, order_id: int, signature: str):
     user = require_any_role(request, ("winery", "studio", "admin", "business"))
@@ -1037,7 +1056,12 @@ def paypal_cancel(request: Request, order_id: int, signature: str):
                 RETURNING *
             """, (order_id, int(user["id"]), PAYPAL_MODE))
             cancelled = getattr(cur, "rowcount", 0) == 1
-            pack = (cur.fetchone() or {}).get("pack") if cancelled else None
+            if not cancelled:
+                cur.execute("SELECT * FROM orders WHERE id=%s AND user_id=%s", (order_id, int(user["id"])))
+            order = cur.fetchone() or {}
+            pack = order.get("pack") if cancelled or _is_smartcard(order.get("pack")) else None
+            # The same SmartCard button pressed twice: the first request did the job.
+            cancelled = cancelled or pack is not None and _never_charged(order)
     # No capture was ever requested for this order, so nothing was charged.
     # Any other state (paid, being captured) gets no such promise.
     message = {"msg": "Pagamento annullato. Non ti è stato addebitato nulla."} if cancelled else {}
@@ -1118,6 +1142,10 @@ def paypal_return(
                     and order.get("paid_at") is None):
                 # Only a refused capture leaves a cancelled order with its reservation.
                 return _refused_reply(order.get("pack"))
+            if _is_smartcard(order.get("pack")) and _never_charged(order):
+                # Approved in an old PayPal window after the customer started again.
+                message = "Questo ordine era già stato annullato: non ti è stato addebitato nulla."
+                return RedirectResponse(_shop_url(order["pack"], err=message), status_code=303)
             if order["status"] != "pending":
                 raise HTTPException(409, "Ordine non più pagabile")
             terms=load_order_product(order)
@@ -1130,7 +1158,8 @@ def paypal_return(
             try:
                 token_api = _paypal_token()
             except (HTTPException, requests.RequestException, RuntimeError, ValueError) as exc:
-                return _capture_error(int(order["id"]), exc)
+                return _capture_error(int(order["id"]), exc, order.get("pack"),
+                                      requested=order.get("paypal_capture_requested_at") is not None)
             reconcile = order.get("paypal_capture_requested_at") is not None
             if not reconcile:
                 cur.execute("UPDATE orders SET paypal_capture_requested_at=now() WHERE id=%s", (order["id"],))
@@ -1162,16 +1191,17 @@ def paypal_return(
         # No capture was dispatched on a definite connection failure, nor executed
         # on a 401 whose token could not be renewed. A later return may reserve it
         # again; ambiguous failures remain reserved.
-        if not reconcile and (
+        requested = reconcile or not (
             isinstance(exc, _TokenNotRenewed)
             or isinstance(exc, requests.RequestException) and _request_not_sent(exc)
-        ):
+        )
+        if not requested:
             with pg() as conn:
                 with conn.cursor() as cur:
                     cur.execute("""UPDATE orders SET paypal_capture_requested_at=NULL
                                    WHERE id=%s AND status='pending'""", (order["id"],))
                 conn.commit()
-        return _capture_error(int(order["id"]), exc)
+        return _capture_error(int(order["id"]), exc, order.get("pack"), requested=requested)
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
