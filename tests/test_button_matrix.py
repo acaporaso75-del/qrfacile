@@ -305,7 +305,7 @@ def test_esiti_conservati_e_mai_spacciati_per_attuali(con_esiti, matrice, tmp_pa
     copia, abbina = con_esiti
     esiti, scarti = abbina(_riga("prova_salva", "Salva ora", "salvato"), _riga("prova_non_premuta", "Elimina", "visibile"))
     archivio = matrice.leggi_archivio(tmp_path / "ESITI.json")
-    matrice.unisci_archivio(archivio, {**esiti, "E-sparita": next(iter(esiti.values()))}, scarti, GIRO)
+    matrice.unisci_archivio(archivio, {**esiti, "E-sparita": next(iter(esiti.values()))}, scarti, GIRO, set())
     (tmp_path / "ESITI.json").write_text(json.dumps(archivio), encoding="utf-8")
     archivio = matrice.leggi_archivio(tmp_path / "ESITI.json")
 
@@ -380,7 +380,7 @@ def test_testo_dinamico_solo_con_una_parte_fissa_e_solo_per_la_variante(con_esit
     esiti, _ = abbina(_osservata("prova_salva", "Salva ora", "salvato", SALVA))
     copia["sha_codice"] = SHA_PROVA
     archivio = {"voci": {}, "non_abbinati": {}}
-    matrice.unisci_archivio(archivio, esiti, [], GIRO)
+    matrice.unisci_archivio(archivio, esiti, [], GIRO, set())
     matrice.applica_esiti(copia, archivio)
     assert "provato (cantina) solo per «Salva ora»" in matrice.esito_md(salva)
 
@@ -423,9 +423,9 @@ def test_un_fallimento_non_sparisce_unendo_le_aree_e_rileggendo_il_giro(con_esit
     record = totale[salva["id"]]["ruoli"]["cantina"][SHA_PROVA]
     assert (record["esito"], len(record["controlli"])) == ("fallito", 2)
     archivio = {"voci": {}, "non_abbinati": {}}
-    matrice.unisci_archivio(archivio, totale, [], GIRO)
-    matrice.unisci_archivio(archivio, {}, [], GIRO)
-    assert archivio["voci"] == {}
+    matrice.unisci_archivio(archivio, {**totale, "E-sparita": json.loads(json.dumps(totale[salva["id"]]))}, [], GIRO, set())
+    matrice.unisci_archivio(archivio, {}, [], GIRO, {salva["id"]})
+    assert list(archivio["voci"]) == ["E-sparita"], "l'esito di una voce sparita dal codice non va perso"
 
 
 def test_da_provare_elenca_ogni_voce_una_volta_sola(con_esiti, matrice):
@@ -433,7 +433,7 @@ def test_da_provare_elenca_ogni_voce_una_volta_sola(con_esiti, matrice):
     (salva,) = elementi(copia, "Salva ora")
     esiti, _ = abbina(_osservata("prova_salva", "Salva ora", "salvato", SALVA))
     archivio = {"voci": {}, "non_abbinati": {}}
-    matrice.unisci_archivio(archivio, esiti, [], GIRO)
+    matrice.unisci_archivio(archivio, esiti, [], GIRO, set())
     copia["sha_codice"] = "b" * 40
     matrice.applica_esiti(copia, archivio, lambda sha: False)
     assert f"| {salva['id']} |" in matrice.in_da_provare(copia), "un altro codice non chiude la voce"

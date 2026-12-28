@@ -1727,9 +1727,14 @@ def somma_esiti(totale, esiti):
                 ruoli[ruolo][sha] = r
 
 
-def unisci_archivio(archivio, esiti, scarti, giro):
-    """Registra un giro. Rileggere lo stesso giro ne sostituisce gli esiti; gli altri giri restano."""
-    for voce in archivio["voci"].values():
+def unisci_archivio(archivio, esiti, scarti, giro, presenti):
+    """Registra un giro. Rileggerlo ne sostituisce gli esiti, ma solo per le voci presenti nella matrice.
+
+    Una voce sparita dal codice non si puo' riabbinare: il suo esito resta conservato.
+    """
+    for i, voce in archivio["voci"].items():
+        if i not in presenti:
+            continue
         voce["ruoli"] = {ruolo: rimasti for ruolo, per_sha in voce["ruoli"].items()
                          if (rimasti := {sha: r for sha, r in per_sha.items() if r["giro"] != giro})}
     archivio["voci"] = {i: v for i, v in archivio["voci"].items() if v["ruoli"]}
@@ -2090,7 +2095,8 @@ def main(argomenti=None):
         scarti += persi
         somma_esiti(del_giro, esiti)
     if risultati:
-        unisci_archivio(archivio, del_giro, scarti, a.giro)
+        presenti = {x["id"] for e in dati["elementi"] for x in [e, *e["doppioni"]]}
+        unisci_archivio(archivio, del_giro, scarti, a.giro, presenti)
         archivio_file.write_text(json.dumps(archivio, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     applica_esiti(dati, archivio, app_identica(radice, dati["sha_codice"]))
     for file in scrivi(dati, uscita):
