@@ -3,18 +3,15 @@ from __future__ import annotations
 
 import io
 import re
-import time
 import zipfile
 
-import pypdfium2
 import pytest
-import zxingcpp
-from ambiente import BASE
+from ambiente import BASE, VINO
 from PIL import Image, ImageDraw
 from playwright.sync_api import expect
+from strumenti import crediti, leggi_file, scarica, vino
 
 pytestmark = pytest.mark.area("primo_qr")
-VINO = "Falanghina Colle Alto"
 
 
 def figura(formato, colore):
@@ -23,66 +20,6 @@ def figura(formato, colore):
     uscita = io.BytesIO()
     immagine.save(uscita, formato)
     return uscita.getvalue()
-
-
-def leggi_qr(immagine):
-    trovati = zxingcpp.read_barcodes(immagine.convert("RGB"))
-    assert len(trovati) == 1, f"QR trovati: {len(trovati)}"
-    return trovati[0].text
-
-
-def leggi_pdf(dati):
-    documento = pypdfium2.PdfDocument(dati)
-    try:
-        assert len(documento) == 1
-        return leggi_qr(documento[0].render(scale=4).to_pil())
-    finally:
-        documento.close()
-
-
-def leggi_svg(nav, dati):
-    page = nav.nuovo_contesto().new_page()
-    page.set_content(f"<body style='margin:20px;background:#fff'>{dati.decode().split('?>', 1)[-1]}</body>")
-    page.locator("svg").evaluate("e => { e.setAttribute('width', '340'); e.setAttribute('height', '340'); }")
-    return leggi_qr(Image.open(io.BytesIO(page.locator("body").screenshot())))
-
-
-def scarica(page, elemento):
-    with page.expect_download() as attesa:
-        elemento.click()
-    scaricato = attesa.value
-    assert scaricato.failure() is None
-    with open(scaricato.path(), "rb") as file:
-        return scaricato.suggested_filename, file.read()
-
-
-def vino(db, wine_id):
-    return db.execute(
-        "SELECT q.*, i.slug, i.status FROM qr_wines q JOIN qr_items i ON i.id=q.qr_item_id WHERE q.id=%s", (wine_id,)
-    ).fetchone()
-
-
-def crediti(db, cantina):
-    return db.execute(
-        "SELECT sum(delta) AS n FROM available_credit_ledger WHERE user_id=%s AND credit_type='wine'", (cantina["id"],)
-    ).fetchone()["n"]
-
-
-@pytest.fixture
-def bozza(db, cantina):
-    """Lotto vuoto inserito nel database, per le prove che partono da una bozza."""
-    adesso = int(time.time())
-    slug = f"PROVA{cantina['id']:05d}"
-    qr = db.execute(
-        """INSERT INTO qr_items (owner_user_id, winery_id, qr_type, status, slug, title, has_back, public_path, created_at, updated_at)
-           VALUES (%s,%s,'cantina','bozza',%s,%s,1,%s,%s,%s) RETURNING id""",
-        (cantina["id"], cantina["cantina_id"], slug, VINO, f"/e/{slug}", adesso, adesso),
-    ).fetchone()["id"]
-    return db.execute(
-        """INSERT INTO qr_wines (qr_item_id, winery_id, wine_name, vintage, lot, alcohol, volume_ml, expires_at, created_at, updated_at)
-           VALUES (%s,%s,%s,'2025','L01','13,5',750,%s,%s,%s) RETURNING id""",
-        (qr, cantina["cantina_id"], VINO, adesso + 10 * 365 * 86400, adesso, adesso),
-    ).fetchone()["id"]
 
 
 def entra(nav, cantina):
@@ -196,11 +133,12 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
             expect(miniatura).to_be_visible()
             page.wait_for_function("e => e.complete && e.naturalWidth > 0", arg=miniatura.element_handle())
             percorsi = db.execute("SELECT * FROM wine_assets WHERE wine_id=%s AND kind=%s", (wine_id, lato)).fetchone()
-            assert (app / percorsi["img_original"]).read_bytes() == dati
-            for colonna, formato in (("img_optimized", "JPEG"), ("img_thumb", "WEBP")):
+            originale = "PNG" if lato == "front" else "JPEG"
+            for colonna, formato in (("img_original", originale), ("img_optimized", "JPEG"), ("img_thumb", "WEBP")):
                 with Image.open(app / percorsi[colonna]) as salvata:
                     assert salvata.format == formato
                     salvata.load()
+                    assert colonna == "img_thumb" or salvata.size == (900, 1200)
 
     with nav.controllo("/app/wine/…/images", "Salva e continua", "controllo finale senza dati mancanti"):
         page.get_by_role("link", name="Salva e continua").click()
@@ -238,16 +176,16 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
     with nav.controllo("/app/wine/…/complete", "Scarica QR", "PNG valido che porta alla pagina giusta"):
         nome, dati = scarica(page, page.get_by_role("link", name="Scarica QR"))
         assert nome.endswith(".png")
-        letto = leggi_qr(Image.open(io.BytesIO(dati)))
+        letto = leggi_file(nav, nome, dati)
         assert letto == indirizzo
     with nav.controllo("/app/wine/…/complete", "Esporta PDF", "PDF valido che porta alla pagina giusta"):
         nome, dati = scarica(page, page.get_by_role("link", name="Esporta PDF"))
-        assert nome.endswith(".pdf") and leggi_pdf(dati) == indirizzo
+        assert nome.endswith(".pdf") and leggi_file(nav, nome, dati) == indirizzo
 
     page.goto(f"/app/wine/{wine_id}/export")
     with nav.controllo("/app/wine/…/export", "Scarica PDF per la tipografia", "PDF valido che porta alla pagina giusta"):
         nome, dati = scarica(page, page.get_by_role("link", name="Scarica PDF per la tipografia"))
-        assert nome.endswith("_A4.pdf") and leggi_pdf(dati) == indirizzo
+        assert nome.endswith("_A4.pdf") and leggi_file(nav, nome, dati) == indirizzo
     with nav.controllo("/app/wine/…/export", "ZIP completo", "cinque file validi, tutti con lo stesso QR"):
         page.locator("details.exportAdvanced > summary").click()
         nome, dati = scarica(page, page.locator("a.exportDownloadCard", has_text="ZIP completo"))
@@ -257,14 +195,7 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
             nomi = archivio.namelist()
             assert sorted(n.rsplit(".", 1)[1] for n in nomi) == ["pdf", "pdf", "png", "png", "svg"]
             for voce in nomi:
-                contenuto = archivio.read(voce)
-                if voce.endswith(".png"):
-                    valore = leggi_qr(Image.open(io.BytesIO(contenuto)))
-                elif voce.endswith(".pdf"):
-                    valore = leggi_pdf(contenuto)
-                else:
-                    valore = leggi_svg(nav, contenuto)
-                assert valore == indirizzo, voce
+                assert leggi_file(nav, voce, archivio.read(voce)) == indirizzo, voce
 
     with nav.controllo("/e/…", "QR letto dal decoder", "un consumatore vede tutti i dati del vino pubblicato", "consumatore"):
         esterno = nav.nuovo_contesto().new_page()
@@ -285,12 +216,8 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
         assert larghezza[0] <= larghezza[1], f"la pagina pubblica esce dallo schermo: {larghezza}"
 
 
-def prova_pubblicazione_lascia_traccia_nel_registro(nav, db, cantina, bozza):
-    page = nav.page
-    db.execute("INSERT INTO wine_meta (wine_id, extra_ingredients) VALUES (%s,'Uva')", (bozza,))
-    db.execute("INSERT INTO wine_allergens (wine_id, custom_text) VALUES (%s,'Solfiti')", (bozza,))
-    db.execute("INSERT INTO wine_nutrition (wine_id, energy_kj, energy_kcal) VALUES (%s,312,75)", (bozza,))
-    db.execute("INSERT INTO wine_recycle_items (wine_id, component, product, code) VALUES (%s,'bottle','Vetro verde','GL 71')", (bozza,))
+def prova_pubblicazione_lascia_traccia_nel_registro(nav, db, cantina, vino_completo):
+    page, bozza = nav.page, vino_completo
     entra(nav, cantina)
     page.goto(f"/app/wine/{bozza}/review")
     with nav.controllo("/app/wine/…/review", "Pubblica etichetta", "l'evento wine_published è scritto in audit_log"):
@@ -333,6 +260,39 @@ def prova_ingrediente_libero_non_si_perde(nav, db, cantina, bozza):
         assert meta["extra_ingredients"] == "Tannino di castagno", f"salvato: {meta['extra_ingredients']!r}"
 
 
+def _due_ingredienti(nav, cantina, wine_id):
+    page = nav.page
+    entra(nav, cantina)
+    page.goto(f"/app/wine/{wine_id}/compliance")
+    for nome in ("Uva", "Anidride solforosa"):
+        page.get_by_role("textbox", name="Aggiungi ingrediente").fill(nome)
+        page.get_by_role("button", name="Aggiungi ingrediente").click()
+        expect(page.locator(".complianceChip", has_text=nome)).to_be_visible()
+
+
+def _ingredienti(db, wine_id):
+    return [r["name"] for r in db.execute(
+        """SELECT m.name FROM wine_ingredients w JOIN ingredients_master m ON m.id=w.ingredient_id
+           WHERE w.wine_id=%s ORDER BY w.position""", (wine_id,))]
+
+
+def prova_rimuovere_toglie_l_ingrediente_scelto(nav, db, cantina, bozza):
+    _due_ingredienti(nav, cantina, bozza)
+    with nav.controllo("/app/wine/…/compliance", "Rimuovi Anidride solforosa", "viene tolta l'anidride solforosa e resta l'uva"):
+        nav.page.get_by_role("button", name="Rimuovi Anidride solforosa").click()
+        expect(nav.page.get_by_text("Ingrediente rimosso")).to_be_visible()
+        assert _ingredienti(db, bozza) == ["Uva"]
+
+
+def prova_spostare_cambia_l_ordine(nav, db, cantina, bozza):
+    _due_ingredienti(nav, cantina, bozza)
+    assert _ingredienti(db, bozza) == ["Uva", "Anidride solforosa"]
+    with nav.controllo("/app/wine/…/compliance", "Sposta su Anidride solforosa", "l'anidride solforosa passa al primo posto"):
+        nav.page.get_by_role("button", name="Sposta su Anidride solforosa").click()
+        expect(nav.page.get_by_text("Ordine aggiornato")).to_be_visible()
+        assert _ingredienti(db, bozza) == ["Anidride solforosa", "Uva"]
+
+
 def prova_aggiungere_un_ingrediente_non_chiede_di_uscire(nav, cantina, bozza):
     page = nav.page
     entra(nav, cantina)
@@ -373,6 +333,8 @@ def _energia_sbagliata(nav, cantina, wine_id):
     sezione(page, "nutrition")
     page.locator("#nutrition-energy-kj").fill("300")
     page.locator("#nutrition-energy-kcal").fill("300")
+    for campo in ("fat", "saturates", "carbs", "sugars", "protein", "salt"):
+        page.locator(f"#nutrition-{campo}").fill("0")
     page.get_by_role("button", name="Salva", exact=True).click()
     return page.locator(".note", has_text="kJ e kcal non sono coerenti")
 

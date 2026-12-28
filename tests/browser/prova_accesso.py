@@ -169,7 +169,7 @@ def prova_registrazione_errori_del_server(nav, db, posta, cantina):
     with nav.controllo("/register-winery", "Crea account Cantina", "email già registrata: errore, nessun doppione, nessuna email", "visitatore"):
         compila(page, {**nuova(), "email": cantina["email"]})
         registra(page)
-        expect(page.get_by_role("alert")).to_contain_text("Email gia registrata")
+        expect(page.get_by_role("alert")).to_contain_text(re.compile("Email gi[aà] registrata"))
         assert db.execute("SELECT count(*) AS n FROM users WHERE email=%s", (cantina["email"],)).fetchone()["n"] == 1
         assert not posta.per(cantina["email"])
     with nav.controllo("/register-winery", "Password", "password corta: il browser non invia il modulo", "visitatore"):
@@ -260,3 +260,98 @@ def prova_uscita(nav, db, cantina):
         nav.contesto.add_cookies(vecchi)
         page.goto("/app/dashboard")
         expect(page).to_have_url(re.compile("/login"))
+
+
+def link_recupero(messaggio):
+    trovati = re.findall(r"https?://\S+", messaggio.get_content())
+    assert len(trovati) == 1 and trovati[0].startswith(f"{BASE}/reset-password?token="), trovati
+    return trovati[0]
+
+
+def chiede_recupero(page, email):
+    page.goto("/login")
+    page.get_by_role("link", name="Password dimenticata?").click()
+    expect(page).to_have_url(re.compile("/forgot-password$"))
+    page.get_by_label("Email", exact=True).fill(email)
+    page.get_by_role("button", name="Invia link di recupero").click()
+    expect(page.get_by_role("status")).to_contain_text("Se l’email è registrata, riceverai un link")
+
+
+def sceglie_password(page, parola, conferma=None):
+    page.get_by_label("Nuova password", exact=True).fill(parola)
+    page.get_by_label("Conferma password", exact=True).fill(conferma or parola)
+    page.get_by_role("button", name="Salva nuova password").click()
+
+
+def prova_recupero_password(nav, db, posta, cantina):
+    page, nuova_parola = nav.page, secrets.token_urlsafe(16)
+    altrove = nav.altro_accesso(cantina)
+    with nav.controllo("/forgot-password", "Invia link di recupero", "un solo messaggio con il collegamento", "visitatore"):
+        chiede_recupero(page, cantina["email"])
+        link = link_recupero(posta.attendi(cantina["email"])[0])
+        assert len(posta.per(cantina["email"])) == 1
+    with nav.controllo("/reset-password", "Salva nuova password", "password diverse: errore e password invariata", "visitatore"):
+        prima = utente(db, cantina["email"])["pass_hash"]
+        page.goto(link)
+        sceglie_password(page, nuova_parola, secrets.token_urlsafe(16))
+        expect(page.get_by_role("alert")).to_contain_text("Le password non coincidono")
+        assert utente(db, cantina["email"])["pass_hash"] == prima
+    with nav.controllo("/reset-password", "Salva nuova password", "password cambiata e sessioni aperte chiuse", "visitatore"):
+        sceglie_password(page, nuova_parola)
+        expect(page).to_have_url(re.compile("/login\\?reset=1"))
+        expect(page.get_by_text("Password aggiornata. Ora puoi accedere.")).to_be_visible()
+        assert sessioni(db, cantina["id"]) == 0
+        altrove.goto("/app/dashboard")
+        expect(altrove).to_have_url(re.compile("/login"))
+    with nav.controllo("/login", "Entra con la vecchia password", "rifiutata", "visitatore"):
+        nav.entra(cantina["email"], cantina["parola"])
+        expect(page.get_by_role("alert")).to_contain_text("Credenziali non valide")
+    with nav.controllo("/login", "Entra con la nuova password", "dashboard aperta"):
+        nav.entra(cantina["email"], nuova_parola)
+        expect(page).to_have_url(FATTO)
+    with nav.controllo("/reset-password", "collegamento già usato", "rifiutato con un messaggio chiaro", "visitatore"):
+        page.goto(link)
+        expect(page.get_by_text("Link di recupero già usato")).to_be_visible()
+        expect(page.get_by_role("button", name="Salva nuova password")).to_have_count(0)
+
+
+def prova_recupero_password_email_sconosciuta(nav, posta):
+    with nav.controllo("/forgot-password", "Invia link di recupero", "stessa risposta e nessun messaggio per un'email sconosciuta", "visitatore"):
+        email = nuova()["email"]
+        chiede_recupero(nav.page, email)
+        nav.page.wait_for_timeout(1000)
+        assert not posta.per(email)
+
+
+def prova_recupero_password_collegamento_scaduto(nav, db, posta, cantina):
+    page = nav.page
+    chiede_recupero(page, cantina["email"])
+    link = link_recupero(posta.attendi(cantina["email"])[0])
+    with nav.controllo("/reset-password", "collegamento scaduto", "rifiutato e possibilità di chiederne un altro", "visitatore"):
+        db.execute("UPDATE password_reset_tokens SET expires_at=%s WHERE user_id=%s", (int(time.time()) - 60, cantina["id"]))
+        page.goto(link)
+        expect(page.get_by_text("Link di recupero scaduto")).to_be_visible()
+        page.locator("main").get_by_role("link", name="Richiedi nuovo link").click()
+        expect(page).to_have_url(re.compile("/forgot-password$"))
+
+
+def prova_collaudo_del_controllo_della_console(nav):
+    """Guasti provocati apposta: se il controllo non li vedesse, le altre prove varrebbero poco."""
+    page = nav.page
+    with nav.controllo("/login", "guasti provocati apposta", "il controllo vede errore di console, eccezione, risorsa assente e rete esterna", "collaudo"):
+        page.goto("/login")
+        assert nav.imprevisti() == []
+        page.evaluate("console.error('guasto-console')")
+        page.evaluate("setTimeout(() => { throw new Error('guasto-javascript') }, 0)")
+        page.evaluate("fetch('/pagina/che/non/esiste')")
+        page.wait_for_timeout(300)
+        # Per ultima: le risorse esterne le ferma gia' la CSP dell'app, una navigazione no.
+        page.evaluate("setTimeout(() => { location.href = 'https://esterno.example.test/' }, 0)")
+        attesi = ("guasto-console", "guasto-javascript", "404", "richiesta esterna bloccata")
+        for _ in range(50):
+            if all(any(a in p for p in nav.imprevisti()) for a in attesi):
+                break
+            page.wait_for_timeout(100)
+        for atteso in attesi:
+            assert any(atteso in p for p in nav.imprevisti()), f"non visto: {atteso}; visti: {nav.imprevisti()}"
+        nav.problemi.clear()
