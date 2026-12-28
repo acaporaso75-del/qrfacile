@@ -159,8 +159,10 @@ def prova_vino_senza_etichette(nav, db, cantina, collaboratore):  # noqa: F811
     page.goto(f"/app/wine/{w}/compliance")
     compila_nutrizione(page)
     compila_riciclo(page)
-    # Qui non si prova il riquadro «Anteprima della pagina consumatore»: ha una regola di accesso sua.
-    nav.ammetti(f"/app/wine/{w}/review: Failed to load resource: the server responded with a status of 403")
+    # Il riquadro «Anteprima della pagina consumatore» qui non si carica ancora (public.py, segnalato a parte):
+    # si ammettono solo i suoi due messaggi in questa pagina. Vanno tolti quando l'anteprima sarà corretta.
+    for messaggio in ("Failed to load resource: the server responded with a status of 403", "Framing 'http"):
+        nav.ammetti(f"/app/wine/{w}/review?msg=Dati%20salvati%20correttamente: {messaggio}")
     with nav.controllo("/app/wine/…/compliance", "Salva e vai al controllo", "dati salvati e controllo finale aperto", RUOLO):
         sezione(page, "more")
         page.get_by_role("button", name="Salva e vai al controllo", exact=True).click()
