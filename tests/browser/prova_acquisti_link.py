@@ -181,7 +181,13 @@ def prova_collegamenti_dei_crediti(nav, cantina, azienda, ruolo, collegamento, a
     entra(nav, cantina if ruolo == "cantina" else azienda)
     page.goto("/app/billing")
     with nav.controllo("/app/billing", collegamento, f"si apre {arrivo} con «{titolo}»", ruolo):
-        page.locator("main, .topbar").get_by_role("link", name=collegamento, exact=True).first.click()
+        if collegamento == "Menu" and nav.vista == "telefono-390":
+            # Sul telefono «Menu» porta al menu della pagina, che contiene la voce.
+            page.locator(".topbar").get_by_role("link", name="Menu", exact=True).click()
+            expect(page).to_have_url(re.compile("#menu$"))
+            page.locator("#menu .nav a[href='/app/start']").click()
+        else:
+            page.locator("main, .topbar").get_by_role("link", name=collegamento, exact=True).first.click()
         expect(page).to_have_url(re.compile(f"{arrivo}$"))
         expect(page.get_by_role("heading", name=titolo, exact=True).first).to_be_visible()
 

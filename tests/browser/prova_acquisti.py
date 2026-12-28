@@ -255,7 +255,7 @@ def prova_dati_fiscali_mancanti(nav, db, paypal, cantina):  # noqa: F811
     with nav.controllo("/app/winery/settings", "Salva profilo fiscale", "partita IVA sbagliata: spiegazione e nulla di salvato"):
         nav.ammetti("422")
         modulo.get_by_role("button", name="Salva profilo fiscale").click()
-        expect(page.get_by_text("Partita IVA italiana non valida nel profilo fiscale.")).to_be_visible()
+        expect(page.get_by_text("La partita IVA non è valida: controlla le 11 cifre.")).to_be_visible()
         assert not db.execute("SELECT vat FROM wineries WHERE id=%s", (cantina["cantina_id"],)).fetchone()["vat"]
     page.goto("/app/winery/settings")
     for nome, valore in (campi | {"Partita IVA": PARTITA_IVA}).items():
