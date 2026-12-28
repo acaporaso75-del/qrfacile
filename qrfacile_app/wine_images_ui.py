@@ -393,6 +393,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
 
     if can_edit:
         view_note, continue_mark = "", " data-images-continue"
+        intro = "Carica le immagini"
         photo_help = """<div class="note" style="margin-top:18px">
         Il retro è facoltativo. Le foto non valide, troppo grandi o in un altro formato vengono rifiutate.
       </div>"""
@@ -400,6 +401,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
     else:
         view_note = f'<div class="note" style="margin-top:14px">Qui puoi solo guardare: se vuoi modificare, chiedi alla cantina {winery_name} il permesso di modifica.</div>'
         continue_mark = photo_help = continue_help = ""
+        intro = "Qui trovi le immagini"
 
     body = f"""
     <section class="imagesWrap">
@@ -410,7 +412,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
           <h1 class="h1">Fronte e retro</h1>
 
           <div class="p">
-            Carica le immagini dell’etichetta per il lotto <b>{wine_name}</b>
+            {intro} dell’etichetta per il lotto <b>{wine_name}</b>
             della cantina <b>{winery_name}</b>.
           </div>
 

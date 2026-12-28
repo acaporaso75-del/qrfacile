@@ -769,6 +769,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
 
     if can_edit:
         view_note = locked = unlocked = ""
+        intro = "Compila ingredienti, allergeni, valori nutrizionali, riciclabilità e contenuti pubblici per il"
         guide = "Salva ogni sezione e continua fino al controllo finale."
         ingredient_help = "<p>Ordina gli ingredienti per peso decrescente: la pagina pubblica usa questo ordine.</p>"
         add_ingredient_html = f"""
@@ -819,6 +820,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         # Same page to read: no form, and the fields are locked section by section
         # so that the buttons to move between sections keep working.
         view_note = f'<div class="note" style="margin-top:14px">Qui puoi solo guardare: se vuoi modificare, chiedi alla cantina {winery_name} il permesso di modifica.</div>'
+        intro = "Qui trovi ingredienti, allergeni, valori nutrizionali, riciclabilità e contenuti pubblici del"
         guide = "Scorri le sezioni fino al controllo finale."
         locked, unlocked = '<fieldset disabled class="complianceReadOnly">', "</fieldset>"
         ingredient_help = add_ingredient_html = add_allergen_html = estimator_html = save_buttons = ""
@@ -831,8 +833,8 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
           <div class="complianceEyebrow">Etichetta digitale</div>
           <h1 class="h1">Dati obbligatori</h1>
           <div class="p">
-            Compila ingredienti, allergeni, valori nutrizionali, riciclabilità e contenuti pubblici
-            per il lotto <b>{wine_name}</b> della cantina <b>{winery_name}</b>.
+            {intro}
+            lotto <b>{wine_name}</b> della cantina <b>{winery_name}</b>.
           </div>
 
           <div class="complianceMeta">

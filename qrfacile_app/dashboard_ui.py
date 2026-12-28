@@ -90,6 +90,29 @@ _NEW_WINE_FOR_STUDIO = """
 """
 
 
+def _studio_editable_wines(cur, studio_user_id: int) -> set[int]:
+    """Wines whose data this studio may change: the same rule enforced when they are saved."""
+    cur.execute(
+        """
+        SELECT qw.id
+        FROM qr_wines qw
+        JOIN studio_clients sc ON sc.winery_id=qw.winery_id
+        WHERE sc.studio_user_id=%s AND sc.can_view=TRUE AND sc.can_edit=TRUE
+          AND (
+            EXISTS (
+              SELECT 1 FROM wine_labels wl
+              JOIN label_collaborators lc ON lc.wine_label_id=wl.id
+              WHERE wl.wine_id=qw.id AND wl.winery_id=qw.winery_id AND lc.collaborator_user_id=sc.studio_user_id
+                AND lc.active=TRUE AND lc.can_view=TRUE AND lc.can_edit=TRUE
+            )
+            OR (sc.can_create=TRUE AND NOT EXISTS (SELECT 1 FROM wine_labels wl WHERE wl.wine_id=qw.id))
+          )
+        """,
+        (int(studio_user_id),),
+    )
+    return {int(row["id"]) for row in (cur.fetchall() or [])}
+
+
 def _load_inline_management(cur, wine_ids: list[int], winery_ids: list[int]) -> tuple[dict[int, list[dict]], dict[int, list[dict]]]:
     labels_by_wine = {int(wine_id): [] for wine_id in wine_ids}
     studios_by_winery = {int(winery_id): [] for winery_id in winery_ids}
@@ -423,11 +446,18 @@ def _can_export(r: dict, role: str) -> bool:
     return role != "studio" or bool(r.get("can_export"))
 
 
+def _can_edit(r: dict, role: str) -> bool:
+    return role != "studio" or bool(r.get("can_edit"))
+
+
 def _primary_lot_cta(r: dict, role: str) -> str:
     wine_id = int(r["wine_id"])
     slug = _h(r.get("slug") or "")
     state, missing, warnings = _compliance_state(r)
     is_published = (r.get("status") or "").strip().lower() == "attiva"
+
+    if missing and not _can_edit(r, role):
+        return f'<a class="btn" href="/app/wine/{wine_id}/compliance">Guarda i dati</a>'
 
     if missing:
         return f'<a class="btn btn-primary" href="/app/wine/{wine_id}/compliance">Completa i dati obbligatori</a>'
@@ -1128,7 +1158,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             else:
                 labels_by_wine, studios_by_winery = {}, {}
                 exportable = studio_exportable_wines(cur, uid)
-                rows = [{**r, "can_export": int(r["wine_id"]) in exportable} for r in rows]
+                editable = _studio_editable_wines(cur, uid)
+                rows = [{**r, "can_export": int(r["wine_id"]) in exportable, "can_edit": int(r["wine_id"]) in editable} for r in rows]
 
     actions = (
         pill(f"QR vino disponibili: {balances['wine']}", "green") + " " +
