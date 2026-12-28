@@ -169,9 +169,14 @@ def request_payout(
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-
-            balances = _balances(cur, uid)
-            available = balances["available"]
+            # sposta commissioni available -> requested: l'importo e' la somma delle righe spostate
+            cur.execute("""
+                UPDATE commission_ledger
+                SET status='requested'
+                WHERE studio_user_id=%s AND status='available'
+                RETURNING amount_eur
+            """, (uid,))
+            available = sum(r["amount_eur"] or 0 for r in cur.fetchall())
 
             if available < MIN_PAYOUT:
                 conn.rollback()
@@ -179,13 +184,6 @@ def request_payout(
                     "/studio/commissions?err=Soglia%20non%20raggiunta",
                     status_code=303
                 )
-
-            # sposta commissioni available -> requested
-            cur.execute("""
-                UPDATE commission_ledger
-                SET status='requested'
-                WHERE studio_user_id=%s AND status='available'
-            """, (uid,))
 
             cur.execute("""
                 INSERT INTO payout_requests
