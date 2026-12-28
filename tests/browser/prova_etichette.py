@@ -258,3 +258,39 @@ def prova_logo_della_cantina(nav, db, app, cantina):
         percorso = db.execute("SELECT logo_path FROM wineries WHERE id=%s", (cantina["cantina_id"],)).fetchone()["logo_path"]
         with Image.open(app / percorso.removeprefix("/uploads/")) as salvato:
             assert salvato.format == "PNG"
+
+
+def prova_invito_in_attesa_si_vede(nav, db, cantina, nuovo_studio, prepara):  # noqa: F811
+    """Dopo l'invito per una sola etichetta le pagine non dicono piu' «Gestisco io»."""
+    dati, studio, page = prepara("bozza"), nuovo_studio(), nav.page
+    entra(nav, cantina)
+    page.goto("/app/invitations")
+    page.get_by_label("Email del destinatario").fill(studio["email"])
+    page.get_by_label("Tipo di invito").select_option("label")
+    page.get_by_label("ID etichetta (se applicabile)").fill(str(dati["l"]))
+    page.get_by_role("button", name="Crea invito").click()
+    expect(page.get_by_label("Link di invito")).to_be_visible()
+    with Errori() as errori:
+        with errori.voce("etichetta"), nav.controllo("/app/label/…", "Inviti e studi", "la pagina dice che l'invito è in attesa e porta agli studi"):
+            page.goto(f"/app/label/{dati['l']}")
+            expect(page.get_by_text("Invito in attesa")).to_be_visible()
+            collegamento_a(page, "Inviti e studi", "/app/winery/settings").click()
+            expect(testo_pagina(page)).to_contain_text(STUDI)
+        with errori.voce("cruscotto"), nav.controllo("/app/dashboard", "Cerca", "il filtro «Invito in attesa» trova il vino"):
+            page.goto("/app/dashboard?view=full")
+            expect(page.locator(".dashboardManagementText")).to_contain_text("Invito in attesa")
+            page.get_by_label("Chi lavora").select_option("pending")
+            page.get_by_role("button", name="Cerca", exact=True).click()
+            expect(page).to_have_url(re.compile("work=pending"))
+            expect(page.locator(f"#wine-{dati['w']}")).to_have_count(1)
+        with errori.voce("ricerca"), nav.controllo("/app/labels/search", "Cerca", "il filtro «Invito in attesa» trova l'etichetta"):
+            page.goto("/app/labels/search")
+            page.get_by_label("Chi lavora").select_option("pending")
+            page.get_by_role("button", name="Cerca", exact=True).click()
+            expect(page).to_have_url(re.compile("work=pending"))
+            expect(page.locator(".labelManagement-pending")).to_contain_text("Invito in attesa")
+        with errori.voce("scaduto"), nav.controllo("/app/label/…", "Assegna Studio", "un invito scaduto non è più in attesa"):
+            db.execute("UPDATE invites SET expires_at=now()-interval '1 day' WHERE label_id=%s", (dati["l"],))
+            page.goto(f"/app/label/{dati['l']}")
+            collegamento_a(page, "Assegna Studio", f"/app/label/{dati['l']}/acl").click()
+            expect(testo_pagina(page)).to_contain_text(ASSEGNA)

@@ -88,7 +88,7 @@ def prova_ricerca_nel_cruscotto(nav, db, cantina, prepara):  # noqa: F811
     entra(nav, cantina)
     page.goto("/app/dashboard")
     for cercato, trovati in (("falanghina", 1), ("L01", 1), ("nome che non esiste", 0), ("", 1)):
-        with nav.controllo("/app/dashboard", "Cerca", f"«{cercato}»: vini trovati {trovati}"):
+        with nav.controllo("/app/dashboard", "Cerca", f"«{cercato or 'tutto'}»: vini trovati {trovati}"):
             page.get_by_label("Cerca per nome del vino, lotto o codice pagina").fill(cercato)
             page.get_by_role("button", name="Cerca", exact=True).click()
             expect(page).to_have_url(re.compile(r"/app/dashboard\?q="))
@@ -165,7 +165,7 @@ def prova_calcola_i_valori(nav, cantina, prepara):  # noqa: F811
     sezione(page, "nutrition")
     risultato, gradi = page.locator("[data-est-result]"), page.get_by_label("Gradazione alcolica (% vol)*")
     for valore in ("", "abc", "99", "-3"):
-        with nav.controllo("/app/wine/…/compliance", "Calcola", f"gradazione «{valore}»: spiega che cosa manca e non propone valori"):
+        with nav.controllo("/app/wine/…/compliance", "Calcola", f"gradazione «{valore or 'vuota'}»: spiega che cosa manca e non propone valori"):
             gradi.fill(valore)
             page.get_by_role("button", name="Calcola", exact=True).click()
             expect(risultato).to_contain_text("Inserisci almeno la gradazione")

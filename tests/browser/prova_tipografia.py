@@ -86,7 +86,7 @@ def prova_cerca_le_etichette(nav, db, cantina, nuovo_studio, prepara):  # noqa: 
             ("falanghina", "all", "all", {prima, seconda}), ("berlino", "all", "all", {seconda}), ("L01", "draft", "all", {prima}),
             ("", "active", "all", {seconda}), ("", "all", "assigned", {seconda}), ("", "all", "self", {prima}), ("inesistente", "all", "all", set()),
         ):
-            with errori.voce(f"{testo} {stato} {lavoro}"), nav.controllo("/app/labels/search", "Cerca", f"«{testo}», stato {stato}, chi lavora {lavoro}: solo le etichette giuste"):
+            with errori.voce(f"{testo} {stato} {lavoro}"), nav.controllo("/app/labels/search", "Cerca", f"«{testo or 'tutto'}», stato {stato}, chi lavora {lavoro}: solo le etichette giuste"):
                 page.get_by_label("Cerca", exact=True).fill(testo)
                 page.get_by_label("Stato", exact=True).select_option(stato)
                 page.get_by_label("Chi lavora").select_option(lavoro)
