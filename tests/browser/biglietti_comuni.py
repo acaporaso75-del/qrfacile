@@ -66,25 +66,33 @@ def accedi(nav, account):
 
 
 def doppio_invio(page, pulsante, percorso):
-    """Doppio clic con le risposte in ritardo: solo cosi' il secondo invio parte prima che la pagina cambi.
+    """Due clic e due invii veri: la risposta al primo resta ferma nel browser finche' l'app non riceve il secondo.
 
+    Con la sola rete lenta il secondo clic poteva annullare il primo invio prima che partisse, o arrivare a pagina
+    gia' cambiata. Qui il secondo clic parte solo dopo che l'app ha risposto al primo, e la pagina non puo' ancora cambiare.
     Il registro dell'app conferma che i due invii sono arrivati: senza questo controllo la prova non dice nulla.
     """
     def arrivati():
         return (USCITA / "app.log").read_text(encoding="utf-8", errors="replace").count(f'"POST {percorso} ')
 
-    prima = arrivati()
+    def attendi(quanti):
+        for _ in range(100):
+            if len(ferme) >= quanti and arrivati() - prima >= quanti:
+                break
+            page.wait_for_timeout(50)
+        assert (len(ferme), arrivati() - prima) == (quanti, quanti), f"invio {quanti} del doppio clic non arrivato all'app"
+
+    prima, ferme = arrivati(), []
     rete = page.context.new_cdp_session(page)
-    rete.send("Network.enable")
-    condizioni = {"offline": False, "downloadThroughput": -1, "uploadThroughput": -1}
-    rete.send("Network.emulateNetworkConditions", {**condizioni, "latency": 1000})
-    pulsante.click(click_count=2, delay=150)
-    for _ in range(50):
-        if arrivati() - prima >= 2:
-            break
-        page.wait_for_timeout(100)
-    rete.send("Network.emulateNetworkConditions", {**condizioni, "latency": 0})
-    assert arrivati() - prima == 2, "i due invii del doppio clic non sono arrivati all'app"
+    rete.on("Fetch.requestPaused", lambda e: ferme.append(e["requestId"]) if e["request"]["method"] == "POST"
+            else rete.send("Fetch.continueRequest", {"requestId": e["requestId"]}))
+    rete.send("Fetch.enable", {"patterns": [{"urlPattern": BASE + percorso, "requestStage": "Response"}]})
+    for numero in (1, 2):
+        # Senza no_wait_after il clic aspetterebbe la pagina nuova, che qui e' trattenuta apposta.
+        pulsante.click(no_wait_after=True)
+        attendi(numero)
+    rete.send("Fetch.disable")  # lascia passare le risposte trattenute
+    rete.detach()
 
 
 def siti_finti(page):

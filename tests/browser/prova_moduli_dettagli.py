@@ -18,7 +18,9 @@ def moduli_accesi(dsn):
 
 
 def salva(page):
-    page.get_by_role("button", name="Salva la bozza", exact=True).click()
+    """Aspetta la pagina nuova: "Bozza salvata." puo' essere ancora quella del salvataggio precedente."""
+    with page.expect_navigation():
+        page.get_by_role("button", name="Salva la bozza", exact=True).click()
 
 
 def prova_menu_completo(nav, db, cantina):
@@ -83,6 +85,7 @@ def prova_quiz_dalla_scheda_alla_risposta(nav, db, cantina):
     compila(page, domanda(2, "Dove va la bottiglia?", "2"))
     salva(page)
     expect(page.get_by_text("Bozza salvata.")).to_be_visible()
+    assert "Dove va la bottiglia?" in str(righe(db, cantina, "quiz")[0]["payload"])
     prova.get_by_label("Sughero").check()
     prova.get_by_role("button", name="Verifica le risposte", exact=True).click()
     expect(prova.get_by_role("alert")).to_contain_text("Scegli una risposta per la domanda 2.")
