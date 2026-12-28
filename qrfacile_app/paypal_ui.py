@@ -159,6 +159,51 @@ def _approve_url(value: object) -> str:
     return url
 
 
+# Documented answers to a capture that mean no money was taken. Anything else, such as
+# ORDER_ALREADY_CAPTURED or an unknown code, stays reserved until it is reconciled.
+CAPTURE_REFUSED_ISSUES = frozenset({
+    "COMPLIANCE_VIOLATION", "INSTRUMENT_DECLINED", "MAX_NUMBER_OF_PAYMENT_ATTEMPTS_EXCEEDED", "ORDER_NOT_APPROVED",
+    "PAYEE_BLOCKED_TRANSACTION", "PAYER_ACCOUNT_LOCKED_OR_CLOSED", "PAYER_ACCOUNT_RESTRICTED", "PAYER_ACTION_REQUIRED",
+    "PAYER_CANNOT_PAY", "PAYMENT_DENIED", "REDIRECT_PAYER_FOR_ALTERNATE_FUNDING", "TRANSACTION_BLOCKED_BY_PAYEE",
+    "TRANSACTION_LIMIT_EXCEEDED", "TRANSACTION_RECEIVING_LIMIT_EXCEEDED", "TRANSACTION_REFUSED",
+})
+
+
+def _capture_refused(response) -> bool:
+    """True only when PayPal states that this payment was not taken."""
+    try:
+        body = response.json()
+        if response.status_code == 422:
+            issues = [detail["issue"] for detail in body["details"]]
+            return bool(issues) and all(issue in CAPTURE_REFUSED_ISSUES for issue in issues)
+        if response.status_code in (200, 201):
+            states = [capture["status"] for unit in body["purchase_units"] for capture in unit["payments"]["captures"]]
+            return bool(states) and all(state in ("DECLINED", "FAILED") for state in states)
+    except (KeyError, TypeError, ValueError):
+        pass
+    return False
+
+
+def _close_refused_order(order_id: int) -> RedirectResponse:
+    """Nothing captures a cancelled order, so the customer can safely start a new purchase."""
+    logger.warning("Pagamento PayPal rifiutato per ordine %s", order_id)
+    try:
+        with pg() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""UPDATE orders SET status='cancelled'
+                               WHERE id=%s AND status='pending' AND paid_at IS NULL""", (order_id,))
+            conn.commit()
+    except Exception:
+        logger.exception("Impossibile chiudere l'ordine PayPal rifiutato %s", order_id)
+        return _refused_reply("Se non riesci a ripetere l'acquisto, contatta l'assistenza.")
+    return _refused_reply("Puoi riprovare con un altro metodo.")
+
+
+def _refused_reply(advice: str) -> RedirectResponse:
+    message = f"PayPal non ha accettato il pagamento. Nessun importo è stato addebitato. {advice}"
+    return RedirectResponse(f"/app/billing?err={quote_plus(message)}", status_code=303)
+
+
 def _cancel_failed_order(order_id: int) -> None:
     try:
         with pg() as conn:
@@ -966,6 +1011,10 @@ def paypal_return(
                 )
 
             _check_payment_environment(order)
+            if (order["status"] == "cancelled" and order.get("paypal_capture_requested_at") is not None
+                    and order.get("paid_at") is None):
+                # Only a refused capture leaves a cancelled order with its reservation.
+                return _refused_reply("Puoi riprovare con un altro metodo.")
             if order["status"] != "pending":
                 raise HTTPException(409, "Ordine non più pagabile")
             terms=load_order_product(order)
@@ -992,6 +1041,8 @@ def paypal_return(
         else:
             headers.update({"Content-Type": "application/json", "PayPal-Request-Id": f"qrfacile-capture-{int(order['id'])}"})
             r = _paypal_post(endpoint + "/capture", headers=headers, timeout=30)
+        if _capture_refused(r):
+            return _close_refused_order(int(order["id"]))
         if r.status_code >= 400:
             raise RuntimeError("Capture PayPal non disponibile")
         capture_data = r.json()

@@ -18,6 +18,7 @@ TERMINAL_STATES = {"accepted", "rejected", "revoked", "expired"}
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 MAX_SENDS = 10
 RESEND_INTERVAL = timedelta(seconds=60)
+OUTDATED_INVITE = "Questo invito non è più valido: chiedi alla cantina di mandartene uno nuovo."
 logger = logging.getLogger("qrfacile.invitations")
 
 
@@ -151,6 +152,152 @@ def get_invitation(raw: str, *, lock: bool = False, include_terminal: bool = Tru
     return item
 
 
+def _add_grant(cur, *, invite_id: int, user_id: int, scope_type: str, scope_id: int, perms: Mapping[str, Any]) -> None:
+    cur.execute(
+        """INSERT INTO invitation_grants(invitation_id,user_id,scope_type,scope_id,permissions)
+           VALUES(%s,%s,%s,%s,%s::jsonb)""",
+        (invite_id, user_id, scope_type, scope_id, json.dumps(perms)),
+    )
+
+
+def _assign_label(cur, *, invite_id: int, label_id: int, user_id: int, perms: Mapping[str, bool]) -> None:
+    """Assegna l'etichetta aggiungendo i diritti dell'invito a quelli presenti, e registra la concessione.
+
+    La concessione ricorda in `before` i diritti dati a mano dalla cantina: la revoca li rimette com'erano.
+    """
+    cur.execute(
+        """SELECT lc.can_view,lc.can_edit,lc.can_media,lc.can_export,
+                  (SELECT jsonb_build_object('before',g.permissions->'before') FROM invitation_grants g
+                   WHERE g.scope_type='label' AND g.scope_id=lc.wine_label_id AND g.user_id=lc.collaborator_user_id
+                     AND g.active AND (lc.created_at IS NULL OR g.created_at >= lc.created_at - make_interval(secs => %s))
+                   ORDER BY g.id LIMIT 1) AS invited,
+                  EXISTS (SELECT 1 FROM invites i WHERE i.status='accepted' AND i.invite_type='label' AND i.id<>%s
+                            AND i.label_id=lc.wine_label_id AND i.accepted_by_user_id=lc.collaborator_user_id
+                            AND i.audit_metadata->>'legacy_table' IS DISTINCT FROM 'studio_invites'
+                            AND (lc.created_at IS NULL OR i.accepted_at >= lc.created_at - make_interval(secs => %s))
+                            AND NOT EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id)) AS historic
+           FROM label_collaborators lc
+           WHERE lc.wine_label_id=%s AND lc.collaborator_user_id=%s AND lc.active FOR UPDATE OF lc""",
+        (SAME_MOMENT_SECONDS, invite_id, SAME_MOMENT_SECONDS, label_id, user_id),
+    )
+    current = cur.fetchone()
+    before = None
+    if current and current["invited"]:
+        before = current["invited"]["before"]
+    elif current and not current["historic"]:
+        before = {key: bool(current[key]) for key in ("can_view", "can_edit", "can_media", "can_export")}
+    _add_grant(cur, invite_id=invite_id, user_id=user_id, scope_type="label", scope_id=label_id,
+               perms={**perms, "before": before} if before else perms)
+    cur.execute(
+        """INSERT INTO label_collaborators(wine_label_id,collaborator_user_id,role,can_view,can_edit,
+             can_media,can_publish,can_export,commission_rate,active,created_at,updated_at)
+           VALUES(%s,%s,'studio',%s,%s,%s,FALSE,%s,0,TRUE,now(),now())
+           ON CONFLICT(wine_label_id,collaborator_user_id) WHERE active=TRUE DO UPDATE SET
+             can_view=label_collaborators.can_view OR excluded.can_view,
+             can_edit=label_collaborators.can_edit OR excluded.can_edit,
+             can_media=label_collaborators.can_media OR excluded.can_media,
+             can_export=label_collaborators.can_export OR excluded.can_export,
+             can_publish=FALSE,updated_at=now()""",
+        (label_id, user_id, perms["can_view"], perms["can_edit"], perms["can_edit"], perms["can_view"]),
+    )
+
+
+# Collegamento nato da inviti a etichette o vini, senza altre decisioni della cantina.
+_BORN_FROM_INVITES = """NOT COALESCE(sc.can_create,FALSE)
+             AND EXISTS (SELECT 1 FROM invites i WHERE i.accepted_by_user_id=sc.studio_user_id
+                           AND i.audit_metadata->>'created_link_id'=sc.id::text)
+             AND NOT EXISTS (SELECT 1 FROM invites i JOIN invitation_grants g ON g.invitation_id=i.id AND g.active
+                             WHERE i.status='accepted' AND i.winery_id=sc.winery_id
+                               AND ((i.invite_type='studio' AND i.accepted_by_user_id=sc.studio_user_id)
+                                 OR (i.invite_type='winery' AND i.inviter_user_id=sc.studio_user_id)))"""
+
+
+def _remember_link(cur, *, invite_id: int, link_id: int) -> None:
+    """La revoca toglie anche il collegamento, ma solo se è nato da questi inviti."""
+    cur.execute(
+        """UPDATE invites SET audit_metadata=COALESCE(audit_metadata,'{}'::jsonb)
+                                             ||jsonb_build_object('created_link_id',%s::bigint) WHERE id=%s""",
+        (link_id, invite_id),
+    )
+
+
+def _link_for_labels(cur, *, invite: Mapping[str, Any], winery_id: int, user_id: int, perms: Mapping[str, bool]) -> None:
+    """Un'etichetta si assegna solo a uno studio collegato: se manca, crea il collegamento minimo.
+
+    Da solo non apre alcun vino e non permette di crearne. Un collegamento deciso dalla cantina non cambia;
+    uno nato da un invito in sola lettura passa a modifica se il nuovo invito la concede.
+    """
+    cur.execute("SELECT id,can_edit FROM studio_clients WHERE studio_user_id=%s AND winery_id=%s FOR UPDATE",
+                (user_id, winery_id))
+    link = cur.fetchone()
+    if link:
+        if perms["can_edit"] and not link["can_edit"]:
+            cur.execute(
+                f"""UPDATE studio_clients sc SET can_edit=TRUE WHERE sc.id=%s AND {_BORN_FROM_INVITES}
+                      AND NOT EXISTS (SELECT 1 FROM invites i JOIN invitation_grants g ON g.invitation_id=i.id AND g.active
+                                      WHERE i.accepted_by_user_id=sc.studio_user_id
+                                        AND i.audit_metadata->>'created_link_id'=sc.id::text
+                                        AND (g.permissions->>'can_edit')::boolean
+                                        AND (g.scope_type='wine' OR EXISTS (
+                                             SELECT 1 FROM label_collaborators lc WHERE lc.active
+                                               AND lc.wine_label_id=g.scope_id AND lc.collaborator_user_id=g.user_id)))
+                    RETURNING id""",
+                (link["id"],),
+            )
+            if cur.fetchone():
+                _remember_link(cur, invite_id=invite["id"], link_id=link["id"])
+        return
+    cur.execute(
+        """SELECT 1 FROM wineries w JOIN users u ON u.id=%s
+           WHERE w.id=%s AND (w.owner_user_id=u.id OR u.role='admin')""",
+        (invite["inviter_user_id"], winery_id),
+    )
+    if not cur.fetchone():
+        raise HTTPException(409, OUTDATED_INVITE)
+    cur.execute(
+        """INSERT INTO studio_clients(studio_user_id,winery_id,can_view,can_edit,can_create,created_at)
+           VALUES(%s,%s,%s,%s,FALSE,extract(epoch from now())::bigint)
+           ON CONFLICT(studio_user_id,winery_id) DO NOTHING RETURNING id""",
+        (user_id, winery_id, perms["can_view"], perms["can_edit"]),
+    )
+    created = cur.fetchone()
+    if created:
+        _remember_link(cur, invite_id=invite["id"], link_id=created["id"])
+
+
+def lock_wine_invitations(cur, wine_id: int) -> None:
+    """Aspetta le revoche in corso sul vino: chi crea un'etichetta deve leggerne l'esito, non lo stato di prima."""
+    cur.execute(
+        """SELECT i.id FROM invites i WHERE EXISTS (
+               SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id AND g.active
+                 AND g.scope_type='wine' AND g.scope_id=%s) ORDER BY i.id FOR SHARE OF i""",
+        (wine_id,),
+    )
+
+
+def assign_wine_invitees(cur, *, wine_id: int, label_id: int) -> None:
+    """Una nuova etichetta spetta anche a chi è stato invitato a tutto il vino.
+
+    Non vale se nel frattempo la cantina ha tolto allo studio le etichette di quel vino.
+    """
+    lock_wine_invitations(cur, wine_id)
+    cur.execute(
+        """SELECT g.invitation_id,g.user_id,g.permissions
+           FROM invitation_grants g
+           JOIN wine_labels wl ON wl.id=%s AND wl.wine_id=g.scope_id
+           JOIN studio_clients sc ON sc.studio_user_id=g.user_id AND sc.winery_id=wl.winery_id AND sc.can_view
+           WHERE g.scope_type='wine' AND g.scope_id=%s AND g.active
+             AND (NOT EXISTS (SELECT 1 FROM wine_labels o WHERE o.wine_id=g.scope_id AND o.id<>wl.id)
+                  OR EXISTS (SELECT 1 FROM wine_labels o JOIN label_collaborators lc ON lc.wine_label_id=o.id
+                             WHERE o.wine_id=g.scope_id AND lc.collaborator_user_id=g.user_id AND lc.active))
+           ORDER BY g.id""",
+        (label_id, wine_id),
+    )
+    for grant in cur.fetchall() or []:
+        _assign_label(cur, invite_id=grant["invitation_id"], label_id=label_id, user_id=grant["user_id"],
+                      perms=normalize_permissions(grant["permissions"]))
+
+
 def _grant(cur, invite: dict, user_id: int) -> tuple[str, int]:
     perms = normalize_permissions(invite.get("permissions_json"))
     kind = invite["invite_type"]
@@ -177,22 +324,25 @@ def _grant(cur, invite: dict, user_id: int) -> tuple[str, int]:
                 (invite["inviter_user_id"],scope_id,perms["can_view"],perms["can_edit"],perms["can_create"]))
     elif kind == "label":
         scope_type, scope_id = "label", int(invite["label_id"])
-        cur.execute(
-            """INSERT INTO label_collaborators(wine_label_id,collaborator_user_id,role,can_view,can_edit,
-                 can_media,can_publish,can_export,commission_rate,active,created_at,updated_at)
-               VALUES(%s,%s,'studio',%s,%s,%s,FALSE,%s,0,TRUE,now(),now())
-               ON CONFLICT(wine_label_id,collaborator_user_id) WHERE active=TRUE DO UPDATE SET
-                 can_view=excluded.can_view,can_edit=excluded.can_edit,can_media=excluded.can_media,
-                 can_publish=FALSE,can_export=excluded.can_export,updated_at=now()""",
-            (scope_id,user_id,perms["can_view"],perms["can_edit"],perms["can_edit"],perms["can_view"]),
-        )
+        cur.execute("SELECT winery_id FROM wine_labels WHERE id=%s", (scope_id,))
+        place = cur.fetchone()
     else:
         scope_type, scope_id = "wine", int(invite["wine_id"])
-    cur.execute(
-        """INSERT INTO invitation_grants(invitation_id,user_id,scope_type,scope_id,permissions)
-           VALUES(%s,%s,%s,%s,%s::jsonb)""",
-        (invite["id"], user_id, scope_type, scope_id, json.dumps(perms)),
-    )
+        # In fila con la creazione delle etichette: nessuna nuova etichetta resta esclusa.
+        cur.execute("SELECT winery_id FROM qr_wines WHERE id=%s FOR UPDATE", (scope_id,))
+        place = cur.fetchone()
+    if scope_type != "winery":
+        if not place or invite.get("winery_id") not in (None, place["winery_id"]):
+            raise HTTPException(409, OUTDATED_INVITE)
+        _link_for_labels(cur, invite=invite, winery_id=place["winery_id"], user_id=user_id, perms=perms)
+    if scope_type == "label":
+        _assign_label(cur, invite_id=invite["id"], label_id=scope_id, user_id=user_id, perms=perms)
+        return scope_type, scope_id
+    if scope_type == "wine":
+        cur.execute("SELECT id FROM wine_labels WHERE wine_id=%s AND winery_id=%s ORDER BY id", (scope_id, place["winery_id"]))
+        for label in cur.fetchall():
+            _assign_label(cur, invite_id=invite["id"], label_id=label["id"], user_id=user_id, perms=perms)
+    _add_grant(cur, invite_id=invite["id"], user_id=user_id, scope_type=scope_type, scope_id=scope_id, perms=perms)
     return scope_type, scope_id
 
 
@@ -425,19 +575,35 @@ def _close_label(cur, *, actor_id: int, invite: Mapping[str, Any], label_id: int
         return False, False, []
     cur.execute(
         """SELECT i.permissions_json FROM invites i
-           WHERE i.id<>%s AND i.status='accepted' AND i.invite_type='label' AND i.label_id=%s AND i.accepted_by_user_id=%s
+           WHERE i.id<>%s AND i.status='accepted' AND i.accepted_by_user_id=%s AND ((i.invite_type='label' AND i.label_id=%s
              AND (EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id AND g.active)
                   OR (NOT EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id)
                       AND i.audit_metadata->>'legacy_table' IS DISTINCT FROM 'studio_invites'))
-             AND (%s::timestamptz IS NULL OR i.accepted_at >= %s::timestamptz - make_interval(secs => %s))""",
+             AND (%s::timestamptz IS NULL OR i.accepted_at >= %s::timestamptz - make_interval(secs => %s)))
+             OR (i.invite_type='wine' AND EXISTS (
+                   SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id AND g.active
+                     AND g.scope_type='label' AND g.scope_id=%s
+                     AND (%s::timestamptz IS NULL OR g.created_at >= %s::timestamptz - make_interval(secs => %s)))))""",
+        (invite["id"], user_id, label_id, assignment["created_at"], assignment["created_at"], SAME_MOMENT_SECONDS,
+         label_id, assignment["created_at"], assignment["created_at"], SAME_MOMENT_SECONDS),
+    )
+    invited = _remaining_permissions(cur.fetchall())
+    cur.execute(
+        """SELECT permissions->'before' AS before FROM invitation_grants
+           WHERE invitation_id=%s AND scope_type='label' AND scope_id=%s AND user_id=%s
+             AND (%s::timestamptz IS NULL OR created_at >= %s::timestamptz - make_interval(secs => %s))""",
         (invite["id"], label_id, user_id, assignment["created_at"], assignment["created_at"], SAME_MOMENT_SECONDS),
     )
-    remaining = _remaining_permissions(cur.fetchall())
-    if remaining:
+    own = cur.fetchone()
+    before = (own or {}).get("before") or {}
+    if invited or before.get("can_view"):
+        by_invite = invited or {"can_edit": False, "can_view": False}
         cur.execute(
-            """UPDATE label_collaborators SET can_edit=can_edit AND %s,can_media=can_media AND %s,updated_at=now()
+            """UPDATE label_collaborators SET can_edit=can_edit AND %s,can_media=can_media AND %s,
+                      can_export=can_export AND %s,updated_at=now()
                WHERE wine_label_id=%s AND collaborator_user_id=%s AND active""",
-            (remaining["can_edit"], remaining["can_edit"], label_id, user_id),
+            (by_invite["can_edit"] or before.get("can_edit", False), by_invite["can_edit"] or before.get("can_media", False),
+             by_invite["can_view"] or before.get("can_export", False), label_id, user_id),
         )
         return False, True, []
     cur.execute(
@@ -453,6 +619,44 @@ def _close_label(cur, *, actor_id: int, invite: Mapping[str, Any], label_id: int
         (actor_id, label_id, user_id),
     )
     return True, False, sorted(int(row["id"]) for row in cur.fetchall())
+
+
+def _close_wine(cur, *, actor_id: int, wine_id: int, user_id: int) -> tuple[bool, bool, list[int]]:
+    """Le etichette del vino hanno ciascuna la propria concessione; qui si annullano gli inviti in attesa."""
+    cur.execute(
+        """UPDATE invites SET status='revoked',revoked_at=now(),revoked_by_user_id=%s
+           WHERE status='pending' AND expires_at>now() AND invite_type='wine' AND wine_id=%s
+             AND lower(invitee_email)=(SELECT lower(u.email) FROM users u WHERE u.id=%s) RETURNING id""",
+        (actor_id, wine_id, user_id),
+    )
+    return True, False, sorted(int(row["id"]) for row in cur.fetchall())
+
+
+def _drop_unused_link(cur, *, winery_id: int, user_id: int) -> bool:
+    """Riduce, o toglie quando non serve più, il collegamento nato da inviti a etichette o vini. True se tolto."""
+    cur.execute(
+        f"""UPDATE studio_clients sc SET can_edit=FALSE
+           WHERE sc.winery_id=%s AND sc.studio_user_id=%s AND sc.can_edit AND {_BORN_FROM_INVITES}
+             AND NOT EXISTS (SELECT 1 FROM label_collaborators lc JOIN wine_labels wl ON wl.id=lc.wine_label_id
+                             WHERE wl.winery_id=sc.winery_id AND lc.collaborator_user_id=sc.studio_user_id
+                               AND lc.active AND lc.can_edit)
+             AND NOT EXISTS (SELECT 1 FROM invitation_grants g JOIN qr_wines qw ON qw.id=g.scope_id
+                             WHERE g.scope_type='wine' AND g.active AND g.user_id=sc.studio_user_id
+                               AND qw.winery_id=sc.winery_id AND (g.permissions->>'can_edit')::boolean)""",
+        (winery_id, user_id),
+    )
+    cur.execute(
+        f"""DELETE FROM studio_clients sc
+           WHERE sc.winery_id=%s AND sc.studio_user_id=%s AND {_BORN_FROM_INVITES}
+             AND NOT EXISTS (SELECT 1 FROM label_collaborators lc JOIN wine_labels wl ON wl.id=lc.wine_label_id
+                             WHERE wl.winery_id=sc.winery_id AND lc.collaborator_user_id=sc.studio_user_id AND lc.active)
+             AND NOT EXISTS (SELECT 1 FROM invitation_grants g JOIN qr_wines qw ON qw.id=g.scope_id
+                             WHERE g.scope_type='wine' AND g.active AND g.user_id=sc.studio_user_id
+                               AND qw.winery_id=sc.winery_id)
+           RETURNING sc.id""",
+        (winery_id, user_id),
+    )
+    return cur.fetchone() is not None
 
 
 def _historic_scope(invite: Mapping[str, Any]) -> tuple[str, int] | None:
@@ -512,6 +716,9 @@ def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dic
                 )
                 grants = cur.fetchall()
 
+            if invite["winery_id"] and invite["invite_type"] in {"label", "wine"}:
+                cur.execute("SELECT 1 FROM studio_clients WHERE winery_id=%s AND studio_user_id=%s FOR UPDATE",
+                            (invite["winery_id"], _linked_studio(invite)))
             closed = retained = False
             pending: list[int] = []
             for grant in grants:
@@ -521,8 +728,10 @@ def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dic
                 elif grant["scope_type"] == "winery" and invite["invite_type"] in {"studio", "winery"}:
                     results.append(_close_winery_link(cur, actor_id=actor_id, invite=invite, winery_id=grant["scope_id"],
                                                       studio_id=_linked_studio(invite) or int(grant["user_id"])))
+                elif grant["scope_type"] == "wine" and not historic:
+                    results.append(_close_wine(cur, actor_id=actor_id, wine_id=grant["scope_id"], user_id=grant["user_id"]))
                 elif not historic:
-                    # Collaboratore e singolo vino: la concessione è solo la riga appena chiusa.
+                    # Collaboratore: la concessione è solo la riga appena chiusa.
                     results.append((True, False, []))
                 if historic and grant["scope_type"] != "winery" and _from_studio_invites(invite) and invite.get("winery_id"):
                     results.append(_close_winery_link(cur, actor_id=actor_id, invite=invite, winery_id=int(invite["winery_id"]),
@@ -530,6 +739,8 @@ def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dic
                 closed = closed or any(result[0] for result in results)
                 retained = retained or any(result[1] for result in results)
                 pending += [number for result in results for number in result[2]]
+            if invite["winery_id"] and invite["invite_type"] in {"label", "wine"}:
+                closed = _drop_unused_link(cur, winery_id=int(invite["winery_id"]), user_id=_linked_studio(invite)) or closed
             _audit(cur, "invitation_access_revoked" if closed or retained else "invitation_access_already_closed",
                    actor_id, invite_id, {"grant_count": len(grants), "access_retained": retained, "historic": historic,
                     "pending_invite_ids": pending})
