@@ -319,3 +319,40 @@ def test_other_private_modules(tenants, monkeypatch):
                 assert response.status_code in (403, 404), (method, root, suffix, response.status_code)
                 assert response.json().get("detail") != "Not found", (method, root, suffix)
                 assert snapshot() == before
+
+
+@pytest.mark.parametrize("mounted", [True, False])
+def test_direct_asset_access(tenants, tmp_path, monkeypatch, mounted):
+    from qrfacile_app import uploads_routes
+    from qrfacile_app.services import collaboration_access, storage
+
+    _, snapshot, db = tenants
+    app = FastAPI()
+    if mounted:
+        app.mount("/uploads", uploads_routes.VersionedUploadStaticFiles(directory=tmp_path))
+    else:
+        app.include_router(uploads_routes.router)
+    monkeypatch.setattr(storage, "get_uploads_dir", lambda: tmp_path)
+    monkeypatch.setattr(collaboration_access, "pg", lambda: nullcontext(db))
+    monkeypatch.setattr(uploads_routes, "pg", lambda: nullcontext(db), raising=False)
+    label = tmp_path / "labels/11/91/thumb.webp"
+    label.parent.mkdir(parents=True)
+    label.write_bytes(b"synthetic")
+    db.execute("UPDATE wine_assets SET img_thumb='wine_assets/71/front/thumb.webp'")
+    before = snapshot()
+    with TestClient(app, follow_redirects=False) as http:
+        for actor, expected in (("B", 403), ("A", 200), ("admin", 200)):
+            uid, role = ACTORS[actor]
+            monkeypatch.setattr(auth_core, "get_current_user", lambda request: dict(id=uid, role=role))
+            for path in ("wine_assets/71/front/thumb.webp", "wine_assets/71/front/original.png",
+                         "labels/11/91/thumb.webp"):
+                for method in ("GET", "HEAD"):
+                    res = http.request(method, "/uploads/" + path + "?v=1")
+                    assert res.status_code == expected
+                    if expected == 200:
+                        assert "no-store" in res.headers["cache-control"]
+        assert snapshot() == before
+        db.execute("UPDATE qr_items SET status='attiva' WHERE id=61")
+        monkeypatch.setattr(auth_core, "get_current_user", lambda request: dict(id=2, role="winery"))
+        assert http.get("/uploads/wine_assets/71/front/thumb.webp").status_code == 200
+        assert http.get("/uploads/wine_assets/71/front/original.png").status_code == 403
