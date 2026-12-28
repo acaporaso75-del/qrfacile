@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from typing import Any, Mapping
 
@@ -23,6 +24,16 @@ def _client_ip(request: Request | None) -> str | None:
     if request is None or not request.client:
         return None
     return (request.client.host or "")[:80] or None
+
+
+def client_details(request: Request | None) -> tuple[str | None, str | None]:
+    """Address and browser of the caller, or nothing.
+
+    Off unless AUDIT_CLIENT_DETAILS=1: storing them waits for the privacy review.
+    """
+    if request is None or os.getenv("AUDIT_CLIENT_DETAILS") != "1":
+        return None, None
+    return _client_ip(request), (request.headers.get("user-agent") or "")[:MAX_USER_AGENT] or None
 
 
 def _minimise(value: Any) -> Any:
@@ -92,8 +103,7 @@ def write_audit_event(
                         action,
                         resource_type,
                         entity_id,
-                        _client_ip(request),
-                        (request.headers.get("user-agent") or "")[:MAX_USER_AGENT] or None if request else None,
+                        *client_details(request),
                         json.dumps(event_meta, ensure_ascii=False),
                     ),
                 )

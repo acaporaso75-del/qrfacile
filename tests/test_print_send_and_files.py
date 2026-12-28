@@ -160,8 +160,8 @@ def test_owner_sends_one_email_and_it_is_logged(area, mailbox):
     assert [m["To"] for m in mailbox.messages] == ["tipografia@example.it"]
     body = mailbox.messages[0].get_body().get_content()
     assert "stampa 10k pezzi" in body
-    rows = area.db.execute("SELECT user_id, entity_id, meta->>'to' FROM audit_log").fetchall()
-    assert rows == [(1, 91, "tipografia@example.it")]
+    rows = area.db.execute("SELECT user_id, entity_id, meta->>'to', ip, user_agent FROM audit_log").fetchall()
+    assert rows == [(1, 91, "tipografia@example.it", None, None)]
     assert "10k" not in str(area.db.execute("SELECT meta FROM audit_log").fetchall())
 
 
