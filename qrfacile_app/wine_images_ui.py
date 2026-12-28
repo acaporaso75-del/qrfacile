@@ -4,6 +4,7 @@ import time
 import tempfile
 import shutil
 import logging
+from urllib.parse import quote
 
 from PIL import Image, ImageFile
 from fastapi import APIRouter, Request, UploadFile, File, Form, HTTPException
@@ -13,7 +14,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
-from qrfacile_app.ui_shell import page, top_actions, pill, esc
+from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc
 from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.storage import get_uploads_dir, verify_saved_asset, versioned_upload_url
@@ -33,6 +34,14 @@ ImageFile.LOAD_TRUNCATED_IMAGES = False
 
 def now() -> int:
     return int(time.time())
+
+
+_DONE = {"Caricato": "Foto caricata.", "Eliminato": "Foto eliminata."}
+_NOT_SAVED = "Non siamo riusciti a salvare la foto. Riprova."
+
+
+def _error(wine_id: int, message: str) -> RedirectResponse:
+    return RedirectResponse(f"/app/wine/{int(wine_id)}/images?err={quote(message)}", status_code=303)
 
 
 def _ensure_dir(path: str):
@@ -221,8 +230,9 @@ def _asset(cur, wine_id: int, kind: str) -> dict:
     return cur.fetchone() or {}
 
 
-def _image_card(wine_id: int, kind: str, asset: dict) -> str:
+def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "") -> str:
     title = "Fronte" if kind == "front" else "Retro"
+    alt = f"{title} – {wine_name}" if wine_name else title
     thumb = (asset.get("img_thumb") or "").strip()
     original = (asset.get("img_original") or "").strip()
     optimized = (asset.get("img_optimized") or "").strip()
@@ -235,7 +245,7 @@ def _image_card(wine_id: int, kind: str, asset: dict) -> str:
     if thumb_readable:
         preview = f"""
         <div class="imagesPreviewBox">
-          <img src="{esc(versioned_upload_url(thumb, version))}" alt="{esc(title)}">
+          <img src="{esc(versioned_upload_url(thumb, version))}" alt="{esc(alt)}">
         </div>
         """
         status = """
@@ -294,11 +304,11 @@ def _image_card(wine_id: int, kind: str, asset: dict) -> str:
         <input type="hidden" name="kind" value="{esc(kind)}">
 
         <div>
-          <label for="image-upload-{esc(kind)}">Carica nuova immagine ({esc(title)})</label>
+          <label for="image-upload-{esc(kind)}">Scegli la foto ({esc(title)})</label>
           <input class="input" id="image-upload-{esc(kind)}" type="file" name="image" accept="image/png,image/jpeg,image/webp" required>
         </div>
 
-        <button class="btn" type="submit">Carica e mostra anteprima</button>
+        <button class="btn" type="submit">Carica la foto del {esc(title.lower())}</button>
       </form>
 
       <div class="imagesCardActions">
@@ -311,7 +321,7 @@ def _image_card(wine_id: int, kind: str, asset: dict) -> str:
 
 
 @router.get("/app/wine/{wine_id}/images", response_class=HTMLResponse)
-def images_page(request: Request, wine_id: int, msg: str = ""):
+def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
     user = require_any_role(request, ("winery", "studio", "admin"))
     role = (user.get("role") or "").lower().strip()
     uid = int(user["id"])
@@ -343,14 +353,6 @@ def images_page(request: Request, wine_id: int, msg: str = ""):
         )
     )
 
-    msg_html = ""
-    if msg:
-        msg_html = f"""
-        <div class="note note-ok" style="margin-top:18px">
-          <b>OK:</b> {esc(msg)}
-        </div>
-        """
-
     wine_name = esc(w.get("wine_name") or "")
     winery_name = esc(w.get("winery_name") or "")
     lot = esc(w.get("lot") or "")
@@ -365,7 +367,7 @@ def images_page(request: Request, wine_id: int, msg: str = ""):
         <div>
           <div class="imagesEyebrow">Immagini etichetta</div>
 
-          <div class="h1">Fronte e retro</div>
+          <h1 class="h1">Fronte e retro</h1>
 
           <div class="p">
             Carica le immagini dell’etichetta per il lotto <b>{wine_name}</b>
@@ -377,11 +379,11 @@ def images_page(request: Request, wine_id: int, msg: str = ""):
             {lot_html}
           </div>
 
-          {msg_html}
+          <div id="page-message">{banner(_DONE.get(msg, msg), err)}</div>
         </div>
 
         <div class="imagesHeroCard">
-          <div class="imagesHeroCardTitle">Regole upload</div>
+          <div class="imagesHeroCardTitle">Foto accettate</div>
 
           <div class="imagesRules">
             <div><b>JPG / PNG / WebP</b><span>Formati accettati</span></div>
@@ -394,10 +396,10 @@ def images_page(request: Request, wine_id: int, msg: str = ""):
       {render_guided_stepper(int(wine_id), "images", completed_steps(int(wine_id)))}
 
       <div class="imagesTabs">
-        <a class="imagesTab" href="/app/wine/{int(wine_id)}">Overview</a>
+        <a class="imagesTab" href="/app/wine/{int(wine_id)}">Riepilogo</a>
         <a class="imagesTab active" href="/app/wine/{int(wine_id)}/images">Immagini</a>
         <a class="imagesTab" href="/app/wine/{int(wine_id)}/compliance">Dati obbligatori</a>
-        <a class="imagesTab" href="/app/wine/{int(wine_id)}/export">Export</a>
+        <a class="imagesTab" href="/app/wine/{int(wine_id)}/export">Scarica il QR</a>
       </div>
 
       <div class="imagesFlow">
@@ -415,26 +417,68 @@ def images_page(request: Request, wine_id: int, msg: str = ""):
 
         <a href="/app/wine/{int(wine_id)}/export">
           <span>3</span>
-          <b>Export</b>
-          <small>Scarica QR per stampa</small>
+          <b>Scarica il QR</b>
+          <small>File pronti per la stampa</small>
         </a>
       </div>
 
       <div class="imagesGrid">
-        {_image_card(int(wine_id), "front", front)}
-        {_image_card(int(wine_id), "back", back)}
+        {_image_card(int(wine_id), "front", front, str(w.get("wine_name") or ""))}
+        {_image_card(int(wine_id), "back", back, str(w.get("wine_name") or ""))}
       </div>
 
       <div class="note" style="margin-top:18px">
-        I file vengono salvati a piena risoluzione senza metadati, in versione ottimizzata e in miniatura.
-        Le immagini non valide, troppo grandi o non supportate vengono rifiutate.
+        Il retro è facoltativo. Le foto non valide, troppo grandi o in un altro formato vengono rifiutate.
       </div>
 
       <div class="complianceActions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px">
         <a class="btn" href="/app/wine/{int(wine_id)}">Indietro</a>
-        <a class="btn" href="/app/wine/{int(wine_id)}/images">Salva</a>
-        <a class="btn btn-primary" href="/app/wine/{int(wine_id)}/compliance#ingredienti">Salva e continua</a>
+        <a class="btn btn-primary" href="/app/wine/{int(wine_id)}/review" data-images-continue>Salva e continua</a>
       </div>
+      <script>
+      (() => {{
+        // Every photo chosen on the page is saved, whichever button is pressed.
+        const forms=Array.from(document.querySelectorAll('.imagesUploadForm'));
+        const next=document.querySelector('[data-images-continue]');
+        const box=document.getElementById('page-message');
+        const chosen=()=>forms.filter(form=>form.elements.image.files.length);
+        let busy=false;
+        const fail=text=>{{
+          busy=false; next.removeAttribute('aria-disabled');
+          const note=document.createElement('div');
+          note.className='note note-err'; note.setAttribute('role','alert'); note.textContent=text;
+          box.replaceChildren(note); note.scrollIntoView({{block:'center'}});
+        }};
+        const saveAll=async after=>{{
+          if(busy) return;
+          busy=true; next.setAttribute('aria-disabled','true');
+          let last='';
+          for(const form of chosen()) {{
+            let response;
+            try {{response=await fetch(form.action,{{method:'POST',body:new FormData(form),credentials:'same-origin'}})}}
+            catch (_) {{return fail('Non siamo riusciti a caricare la foto. Controlla la connessione e riprova.')}}
+            const type=response.headers.get('content-type')||'';
+            if(!response.ok) return fail(type.includes('text/plain')?await response.text():'Non siamo riusciti a caricare la foto. Riprova.');
+            last=response.url;
+            if(new URL(last).pathname!==location.pathname||new URL(last).searchParams.has('err')) {{location.href=last; return}}
+            form.reset();
+          }}
+          location.href=after||last;
+        }};
+        forms.forEach(form=>form.addEventListener('submit',event=>{{
+          if(chosen().length>1) {{event.preventDefault(); saveAll('')}}
+          else busy=true;
+        }}));
+        next.addEventListener('click',event=>{{
+          if(busy||chosen().length) {{event.preventDefault(); saveAll(next.href)}}
+        }});
+        window.addEventListener('pageshow',()=>{{busy=false; next.removeAttribute('aria-disabled')}});
+        window.addEventListener('beforeunload',event=>{{
+          if(!busy&&chosen().length) {{event.preventDefault(); event.returnValue=''}}
+        }});
+        if(box.querySelector('.note')) box.scrollIntoView({{block:'center'}});
+      }})();
+      </script>
 
       <style>
         .imagesWrap {{
@@ -808,10 +852,7 @@ async def images_upload(request: Request, wine_id: int, kind: str = Form(...), i
     ctype = (image.content_type or "").lower().strip()
 
     if ctype and ctype not in ALLOWED_CONTENT_TYPES:
-        return RedirectResponse(
-            f"/app/wine/{wine_id}/images?msg=Formato%20non%20supportato",
-            status_code=303,
-        )
+        return _error(wine_id, "Formato non accettato. Usa JPG, PNG o WebP. Le foto HEIC degli iPhone vanno prima convertite in JPG.")
 
     try:
         data = await image.read(MAX_UPLOAD_BYTES + 1)
@@ -821,24 +862,15 @@ async def images_upload(request: Request, wine_id: int, kind: str = Form(...), i
         data = None
 
     if data is None:
-        return RedirectResponse(
-            f"/app/wine/{wine_id}/images?msg=File%20troppo%20grande%20(max%205MB)",
-            status_code=303,
-        )
+        return _error(wine_id, "La foto supera 5 MB. Scegline una più leggera.")
 
     if not data:
-        return RedirectResponse(
-            f"/app/wine/{wine_id}/images?msg=File%20vuoto",
-            status_code=303,
-        )
+        return _error(wine_id, "Il file è vuoto. Scegli un’altra foto.")
 
     fmt = _validate_image_bytes(data)
 
     if not fmt:
-        return RedirectResponse(
-            f"/app/wine/{wine_id}/images?msg=Immagine%20non%20valida%20(o%20troppo%20grande)",
-            status_code=303,
-        )
+        return _error(wine_id, "Immagine non valida: il file è rovinato, troppo grande o non è una foto. Usa JPG, PNG o WebP.")
 
     ext = _safe_ext(image.filename or "")
 
@@ -851,19 +883,13 @@ async def images_upload(request: Request, wine_id: int, kind: str = Form(...), i
         paths = _save_images(int(wine_id), kind, data, ext)
     except Exception:
         logger.exception("Elaborazione immagine fallita wine_id=%s kind=%s", wine_id, kind)
-        return RedirectResponse(
-            f"/app/wine/{wine_id}/images?msg=Errore%20salvataggio%20immagine",
-            status_code=303,
-        )
+        return _error(wine_id, _NOT_SAVED)
 
     try:
         verify_saved_asset(paths)
     except (OSError, ValueError):
         logger.exception("Verifica file immagine fallita wine_id=%s kind=%s paths=%s", wine_id, kind, paths)
-        return RedirectResponse(
-            f"/app/wine/{wine_id}/images?msg=File%20salvato%20ma%20non%20leggibile",
-            status_code=303,
-        )
+        return _error(wine_id, _NOT_SAVED)
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -888,10 +914,7 @@ async def images_upload(request: Request, wine_id: int, kind: str = Form(...), i
             )
             if cur.rowcount != 1:
                 conn.rollback()
-                return RedirectResponse(
-                    f"/app/wine/{wine_id}/images?msg=Database%20immagine%20non%20aggiornato",
-                    status_code=303,
-                )
+                return _error(wine_id, _NOT_SAVED)
             cur.execute(
                 """SELECT img_original, img_optimized, img_thumb, updated_at FROM wine_assets
                    WHERE wine_id=%s AND kind=%s LIMIT 1""",
@@ -900,10 +923,7 @@ async def images_upload(request: Request, wine_id: int, kind: str = Form(...), i
             persisted = cur.fetchone() or {}
             if any(persisted.get(key) != value for key, value in paths.items()):
                 conn.rollback()
-                return RedirectResponse(
-                    f"/app/wine/{wine_id}/images?msg=Verifica%20database%20immagine%20fallita",
-                    status_code=303,
-                )
+                return _error(wine_id, _NOT_SAVED)
             conn.commit()
 
     return RedirectResponse(f"/app/wine/{wine_id}/images?msg=Caricato", status_code=303)

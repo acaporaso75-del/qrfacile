@@ -28,6 +28,19 @@ COMPONENT_LABELS = {
 }
 
 
+def _section_markup() -> dict[str, str]:
+    """Blocks shown inside the packaging section, by the marker they replace."""
+    return {
+        "<!-- qrf-recycling-alert -->":
+            '<div id="qrf-recycling-alert" class="qrfRecycleAlert" role="alert" aria-live="assertive"></div>',
+        "<!-- qrf-recycling-help -->": f"""
+        <details class="qrfRecycleHelp">
+          <summary>Catalogo riciclabilità {CATALOG_VERSION}: fonte e avvertenze</summary>
+          Fonte di classificazione: {CATALOG_SOURCE}. Il sistema propone materiali coerenti con ciascun componente, compila il codice e l’indicazione di raccolta e segnala le incongruenze prima del salvataggio. I valori personalizzati restano ammessi, ma richiedono verifica con il fornitore dell’imballaggio. Le indicazioni di raccolta devono sempre essere confrontate con le disposizioni del Comune.
+        </details>""",
+    }
+
+
 def _guidance_markup() -> str:
     catalog_json = json.dumps(RECYCLING_CATALOG, ensure_ascii=False)
     suggestions = {
@@ -56,7 +69,7 @@ def _guidance_markup() -> str:
       .qrfRecycleAccept{{border:0;background:#0f766e;color:#fff;border-radius:10px;padding:7px 10px;font-size:12px;font-weight:850;cursor:pointer}}
       .qrfRecycleCollection{{display:block;margin-top:7px;font-size:12px;color:#475569}}
       .qrfRecycleHelp{{margin-top:14px;padding:14px;border:1px solid rgba(2,8,23,.08);border-radius:16px;background:rgba(248,250,252,.86)}}
-      .qrfRecycleHelp b{{display:block;margin-bottom:4px}}
+      .qrfRecycleHelp summary{{cursor:pointer;font-weight:800}}
       .qrfRecycleAlert{{display:none;margin:14px 0;padding:13px 14px;border-radius:14px;border:1px solid #fecaca;background:#fff1f2;color:#991b1b;font-weight:750}}
       .qrfRecycleAlert.show{{display:block}}
       .qrfRecycleAlert ul{{margin:7px 0 0 18px;padding:0}}
@@ -67,7 +80,6 @@ def _guidance_markup() -> str:
       .qrfPackagingPresetStatus{{margin-top:8px;font-weight:700;color:#0f766e}}
     </style>
     {datalists}
-    <div id="qrf-recycling-alert" class="qrfRecycleAlert" role="alert" aria-live="assertive"></div>
     <script>
     (() => {{
       const catalog = {catalog_json};
@@ -246,11 +258,17 @@ def _guidance_markup() -> str:
       if (form && alertBox) {{
         form.addEventListener('submit', event => {{
           const problems = [];
+          let firstWrong = null;
           tracked.forEach(entry => {{
             const result = entry.evaluate();
-            if (['missing-code', 'mismatch', 'wrong-component'].includes(result.state)) {{
-              problems.push(`${{componentLabels[entry.component] || entry.component}}: controllare materiale e codice.`);
-            }}
+            const reason = {{
+              'missing-code': 'manca il codice di riciclo.',
+              'mismatch': 'materiale e codice non vanno d’accordo.',
+              'wrong-component': 'questo codice non è adatto a questa parte.',
+            }}[result.state];
+            if (!reason) return;
+            if (!problems.length) firstWrong = entry.code;
+            problems.push(`${{componentLabels[entry.component] || entry.component}}: ${{reason}}`);
           }});
           if (!problems.length) {{
             alertBox.className = 'qrfRecycleAlert';
@@ -260,15 +278,13 @@ def _guidance_markup() -> str:
           event.preventDefault();
           alertBox.className = 'qrfRecycleAlert show';
           alertBox.innerHTML = '<b>Correggere prima del salvataggio:</b><ul>' + problems.map(item => `<li>${{item}}</li>`).join('') + '</ul>';
-          alertBox.scrollIntoView({{behavior: 'smooth', block: 'center'}});
+          document.dispatchEvent(new CustomEvent('qrf:show-section', {{detail: 'recycling'}}));
+          firstWrong.focus({{preventScroll: true}});
+          alertBox.scrollIntoView({{block: 'center'}});
         }});
       }}
     }})();
     </script>
-    <div class="qrfRecycleHelp">
-      <b>Catalogo riciclabilità {CATALOG_VERSION}</b>
-      Fonte di classificazione: {CATALOG_SOURCE}. Il sistema propone materiali coerenti con ciascun componente, compila il codice e l’indicazione di raccolta e segnala le incongruenze prima del salvataggio. I valori personalizzati restano ammessi, ma richiedono verifica con il fornitore dell’imballaggio. Le indicazioni di raccolta devono sempre essere confrontate con le disposizioni del Comune.
-    </div>
     """
 
 
@@ -288,9 +304,11 @@ def recycling_catalog_api(request: Request):
 
 
 @router.get("/app/wine/{wine_id}/compliance", response_class=HTMLResponse)
-def guided_compliance_get(request: Request, wine_id: int, msg: str = ""):
-    response = legacy_compliance_get(request, wine_id, msg)
+def guided_compliance_get(request: Request, wine_id: int, msg: str = "", err: str = ""):
+    response = legacy_compliance_get(request, wine_id, msg, err)
     body = response.body.decode("utf-8")
+    for placeholder, block in _section_markup().items():
+        body = body.replace(placeholder, block, 1)
     marker = "</body>"
     if marker in body:
         body = body.replace(marker, _guidance_markup() + marker, 1)
