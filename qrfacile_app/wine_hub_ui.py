@@ -19,6 +19,7 @@ from qrfacile_app.guided_flow import (
     without_problems,
 )
 from qrfacile_app.publish_routes import _publication_missing_fields
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 from qrfacile_app.wine_compliance_engine_ui import _load_payload
@@ -489,6 +490,7 @@ _NOTICES = {
     "dati_completi": "I dati sono completi: puoi pubblicare normalmente.",
     "gestione_interna": "Gestione interna attivata",
     "studio_assegnato": "Studio assegnato al lotto",
+    "etichetta_assegnata": "Studio assegnato",
     "invito_accettato": "Invito accettato",
 }
 _ERRORS = {
@@ -782,6 +784,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
             # public labels are counted separately as "Pubbliche".
             main_published = str(wine.get("qr_status") or "").strip().lower() == "attiva"
             missing_fields = _publication_missing_fields(cur, int(wine_id))
+            can_export = role != "studio" or int(wine_id) in studio_exportable_wines(cur, uid)
 
     report = run_explainable_wine_compliance(_load_payload(int(wine_id), user))
     workflow = _workflow_snapshot(wine, assets, main_published, missing_fields, report)
@@ -817,7 +820,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
     can_publish = role in ("winery", "admin")
     unpublish_action = ""
     if is_published:
-        main_action = f'<a class="btn btn-primary" href="/app/wine/{int(wine_id)}/export">Scarica QR</a>'
+        main_action = f'<a class="btn btn-primary" href="/app/wine/{int(wine_id)}/export">Scarica QR</a>' if can_export else ""
         if can_publish:
             unpublish_action = f"""
             <form method="post" action="/app/wine/{int(wine_id)}/unpublish" style="display:inline"
@@ -880,6 +883,8 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
           soprattutto le etichette assegnate.
         </div>
         """
+    if not can_export:
+        studio_note += f'<div class="note" style="margin-top:12px">{EXPORT_NOTE}</div>'
 
     management_section = _management_section(labels, management, role, int(wine_id), connected_studios)
 
@@ -936,7 +941,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
           <summary>Altre opzioni</summary>
           <div class="wineHubActionButtons">
             {public_action}
-            {'' if is_published else f'<a class="btn" href="/app/wine/{int(wine_id)}/export">Scarica QR</a>'}
+            {'' if is_published or not can_export else f'<a class="btn" href="/app/wine/{int(wine_id)}/export">Scarica QR</a>'}
             {f'<a class="btn" href="/app/wine/{int(wine_id)}/stampa">Stampa GS1</a>' if getattr(getattr(request.scope.get("app"), "state", None), "gs1_print", False) else ""}
             {new_label_action}
             {unpublish_action}

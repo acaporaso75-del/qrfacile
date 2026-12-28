@@ -228,7 +228,7 @@ def test_studio_sees_only_its_own_name_in_the_hub(site, monkeypatch):
         INSERT INTO users(id,email) VALUES (3,'mio@example.invalid'),(4,'altro@example.invalid'),(6,'terzo@example.invalid');
         CREATE TEMP TABLE studios(user_id int,company_name text);
         INSERT INTO studios VALUES (3,'Studio Mio'),(4,'Studio Altro');
-        CREATE TEMP TABLE label_collaborators(wine_label_id int,collaborator_user_id int,can_view bool,active bool);
+        CREATE TEMP TABLE label_collaborators(wine_label_id int,collaborator_user_id int,can_view bool,active bool,can_export bool);
         INSERT INTO label_collaborators VALUES (91,3,true,true),(91,4,true,true),(91,6,true,true);
         UPDATE users SET admin_active_winery_id=11 WHERE id=5""")
     others = ("Studio Altro", "altro@example.invalid", "terzo@example.invalid")
@@ -255,6 +255,7 @@ def test_hub_box_does_not_promise_a_studio_that_it_can_publish(site, monkeypatch
     for statement in STATES["completo"][1]:
         site.db.execute(statement)
     monkeypatch.setattr(wine_hub_ui, "_studio_can_access_wine", lambda *a: True)
+    site.db.execute("CREATE TEMP TABLE label_collaborators(wine_label_id int,collaborator_user_id int,can_view bool,active bool,can_export bool)")
     site.user.update({"id": 3, "role": "studio"})
     hub = site.get("/app/wine/71")
     assert "Pubblicazione consentita" not in hub and "Dati obbligatori completi" in hub

@@ -16,7 +16,7 @@ from psycopg import sql
 from passlib.hash import pbkdf2_sha256
 
 from qrfacile_app.db import pg
-from qrfacile_app.auth import COOKIE, SESSION_MAX_AGE_SECONDS
+from qrfacile_app.auth_core import COOKIE, SESSION_COOKIE_MAX_AGE_SECONDS
 from qrfacile_app.csrf_core import _secret as csrf_secret
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
@@ -670,8 +670,13 @@ def reset_password_post(
 def login_get(request: Request, expired: str = "", created: str = "", reset: str = "", err: str = "", next: str = ""):
     msg = ""
 
+    expired_note = ""
     if expired == "1":
-        msg = "Sessione scaduta, effettua di nuovo l’accesso."
+        expired_note = """
+        <div class="note" role="status" style="max-width:1120px;margin:18px auto 0">
+          <b>La sessione è scaduta. Accedi di nuovo.</b>
+        </div>
+        """
     elif created == "1":
         msg = ("Account creato. Ti abbiamo inviato un’email: apri il link per attivare "
                "l’account, poi accedi qui. Non la trovi? Controlla anche nella cartella Spam; "
@@ -905,7 +910,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
     return HTMLResponse(page(
         title="QRFACILE · Login",
         subtitle="Login",
-        body_html=body.replace("__LOGIN_RETURN_PATH__", esc(safe_local_path(next, fallback="")), 1),
+        body_html=expired_note + body.replace("__LOGIN_RETURN_PATH__", esc(safe_local_path(next, fallback="")), 1),
         actions_html=actions,
         msg=msg,
         err=err,
@@ -981,7 +986,7 @@ def login_post(
         key=COOKIE,
         value=token,
         httponly=True,
-        max_age=SESSION_MAX_AGE_SECONDS,
+        max_age=SESSION_COOKIE_MAX_AGE_SECONDS,
         samesite="lax",
         secure=(request.url.scheme == "https" or _base_url(request).lower().startswith("https://")),
         path="/",

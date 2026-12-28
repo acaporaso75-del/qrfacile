@@ -258,46 +258,6 @@ def _create_studio_invite_for_context(
     return True
 
 
-def _auto_assign_single_connected_studio(cur, label_id: int, winery_id: int) -> bool:
-    """
-    Se la cantina ha un solo studio collegato, lo assegna automaticamente
-    alla nuova etichetta con permessi operativi standard.
-
-    Ritorna True se ha assegnato, False altrimenti.
-    """
-    studios = _connected_studios(cur, int(winery_id))
-
-    if len(studios) != 1:
-        return False
-
-    studio_user_id = int(studios[0]["studio_user_id"])
-
-    cur.execute(
-        """
-        INSERT INTO label_collaborators
-          (wine_label_id, collaborator_user_id, role,
-           can_view, can_edit, can_media, can_export, can_publish,
-           commission_rate, active, created_at, updated_at)
-        VALUES
-          (%s,%s,'studio',TRUE,TRUE,TRUE,TRUE,FALSE,0.0,TRUE,now(),now())
-        ON CONFLICT (wine_label_id, collaborator_user_id)
-        WHERE active=TRUE
-        DO UPDATE SET
-          role='studio',
-          can_view=EXCLUDED.can_view,
-          can_edit=EXCLUDED.can_edit,
-          can_media=EXCLUDED.can_media,
-          can_export=EXCLUDED.can_export,
-          can_publish=EXCLUDED.can_publish,
-          commission_rate=EXCLUDED.commission_rate,
-          updated_at=now()
-        """,
-        (int(label_id), studio_user_id),
-    )
-    return True
-
-
-
 def _assign_connected_studio_to_label(
     cur, label_id: int, winery_id: int, studio_user_id: int, *, creator: bool = False,
 ) -> bool:
@@ -1565,13 +1525,13 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
                     auto_assign_note = f"""
                     <div class="note" style="margin-top:16px">
                       Questa cantina ha un solo studio collegato: <b>{esc(who)}</b>.<br>
-                      La nuova etichetta verrà assegnata automaticamente a questo studio.
+                      Lavorerà su questa etichetta solo se lo scegli qui sotto.
                     </div>
                     """
                 elif len(studios) > 1:
                     auto_assign_note = """
                     <div class="note" style="margin-top:16px">
-                      Questa cantina ha più studi collegati: scegli subito lo studio grafico da assegnare a questa etichetta.
+                      Questa cantina ha più studi collegati: se vuoi affidare l’etichetta a uno di loro, sceglilo qui sotto.
                     </div>
                     """
 
@@ -1972,7 +1932,7 @@ def new_label_create(
             # Assegnazione studio semplificata:
             # - se crea uno studio, assegniamo lo studio stesso;
             # - se cantina/admin sceglie uno studio dal menu, assegniamo quello;
-            # - altrimenti auto-assegniamo solo se la cantina ha un unico studio collegato.
+            # - altrimenti il lavoro resta alla cantina, come ha scelto.
             role = (user.get("role") or "").lower().strip()
 
             work_mode = (studio_work_mode or "self").strip().lower()
@@ -1985,13 +1945,14 @@ def new_label_create(
                     int(user["id"]),
                     creator=True,
                 )
-            elif work_mode == "connected" and int(assigned_studio_user_id or 0) > 0:
-                _assign_connected_studio_to_label(
+            elif work_mode == "connected":
+                if not _assign_connected_studio_to_label(
                     cur,
                     int(label_id),
                     int(wine["winery_id"]),
-                    int(assigned_studio_user_id),
-                )
+                    int(assigned_studio_user_id or 0),
+                ):
+                    raise HTTPException(400, "Scegli lo studio a cui affidare l’etichetta.")
             elif work_mode == "invite":
                 _create_studio_invite_for_context(
                     cur,
@@ -2000,12 +1961,6 @@ def new_label_create(
                     studio_email=invite_studio_email,
                     wine_id=int(wine["wine_id"]),
                     label_id=int(label_id),
-                )
-            else:
-                _auto_assign_single_connected_studio(
-                    cur,
-                    int(label_id),
-                    int(wine["winery_id"]),
                 )
 
             conn.commit()

@@ -11,6 +11,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
 from qrfacile_app.ui_shell import page, top_actions, esc
 from qrfacile_app.ui_layout import pill
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
 from qrfacile_app.services.storage import versioned_upload_url
 
 router = APIRouter()
@@ -406,6 +407,10 @@ def _onboarding_check(label: str, done: int, total: int) -> str:
     """
 
 
+def _can_export(r: dict, role: str) -> bool:
+    return role != "studio" or bool(r.get("can_export"))
+
+
 def _primary_lot_cta(r: dict, role: str) -> str:
     wine_id = int(r["wine_id"])
     slug = _h(r.get("slug") or "")
@@ -421,7 +426,7 @@ def _primary_lot_cta(r: dict, role: str) -> str:
     if is_published and slug:
         return f'<a class="btn btn-primary" href="/e/{slug}" target="_blank">Apri pagina pubblica</a>'
 
-    if is_published:
+    if is_published and _can_export(r, role):
         return f'<a class="btn btn-primary" href="/app/wine/{wine_id}?tab=export">Apri pagina pubblica</a>'
 
     if role in ("winery", "admin"):
@@ -430,6 +435,9 @@ def _primary_lot_cta(r: dict, role: str) -> str:
           <button class="btn btn-primary" type="submit">Pubblica pagina ufficiale</button>
         </form>
         """
+
+    if not _can_export(r, role):
+        return f'<a class="btn btn-primary" href="/app/wine/{wine_id}/review">Controllo finale</a>'
 
     return f'<a class="btn btn-primary" href="/app/wine/{wine_id}?tab=export">Pubblica pagina ufficiale</a>'
 
@@ -456,7 +464,7 @@ def _next_step(rows: list[dict], role: str) -> tuple[str, str, str]:
             name = (r.get("wine_name") or "lotto").strip()
             if role in ("winery", "admin"):
                 return ("Pubblica pagina ufficiale", f"{name} è completo: puoi procedere alla pubblicazione.", f"/app/wine/{wine_id}?tab=export")
-            return ("Anteprima", f"{name} è completo: controlla l’anteprima prima della consegna.", f"/app/wine/{wine_id}?tab=export")
+            return ("Anteprima", f"{name} è completo: controlla l’anteprima prima della consegna.", f"/app/wine/{wine_id}/review")
 
     first = rows[0]
     slug = (first.get("slug") or "").strip()
@@ -608,6 +616,15 @@ def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | 
     preview_link = f"/preview/{slug_safe}" if slug_safe else "#"
     primary_cta = _primary_lot_cta(r, role)
     worker_html = _worker_summary_html(r, role)
+    export_links = f"<span>{EXPORT_NOTE}</span>"
+    if _can_export(r, role):
+        export_links = f"""
+            <a class="dashboardInlineLink" href="/app/wine/{wine_id}?tab=export">
+              Esportazione QR
+            </a>
+            <a class="dashboardInlineLink" href="/app/wine/{wine_id}?tab=export">
+              Pubblicazione e QR
+            </a>"""
     management_controls = _inline_management_controls(r, role, labels_by_wine or {}, studios_by_winery or {})
 
     return f"""
@@ -661,12 +678,7 @@ def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | 
             <a class="dashboardInlineLink" href="/app/wine/{wine_id}/compliance">
               Dati obbligatori
             </a>
-            <a class="dashboardInlineLink" href="/app/wine/{wine_id}?tab=export">
-              Esportazione QR
-            </a>
-            <a class="dashboardInlineLink" href="/app/wine/{wine_id}?tab=export">
-              Pubblicazione e QR
-            </a>
+            {export_links}
           </div>
         </div>
       </div>
@@ -1112,6 +1124,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 labels_by_wine, studios_by_winery = _load_inline_management(cur, wine_ids, winery_ids)
             else:
                 labels_by_wine, studios_by_winery = {}, {}
+                exportable = studio_exportable_wines(cur, uid)
+                rows = [{**r, "can_export": int(r["wine_id"]) in exportable} for r in rows]
 
     actions = (
         pill(f"QR vino disponibili: {balances['wine']}", "green") + " " +

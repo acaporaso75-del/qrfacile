@@ -94,6 +94,24 @@ def get_label_permission(user: Mapping[str, Any], label_id: int) -> EffectiveLab
             )
 
 
+EXPORT_NOTE = "Per scaricare il QR chiedi il permesso alla cantina."
+
+
+def studio_exportable_wines(cur, studio_user_id: int) -> set[int]:
+    """Wines whose QR this studio may download: the same rule enforced by the export pages."""
+    cur.execute(
+        """
+        SELECT DISTINCT wl.wine_id
+        FROM wine_labels wl
+        JOIN label_collaborators lc ON lc.wine_label_id=wl.id
+        JOIN studio_clients sc ON sc.studio_user_id=lc.collaborator_user_id AND sc.winery_id=wl.winery_id
+        WHERE lc.collaborator_user_id=%s AND lc.active=TRUE AND lc.can_export=TRUE AND sc.can_view=TRUE
+        """,
+        (int(studio_user_id),),
+    )
+    return {int(row["wine_id"]) for row in (cur.fetchall() or [])}
+
+
 def require_label_permission(user: Mapping[str, Any], label_id: int, permission: str = "view") -> EffectiveLabelPermission:
     effective = get_label_permission(user, label_id)
     allowed = {

@@ -17,6 +17,7 @@ from qrfacile_app.guided_flow import (
     without_problems,
 )
 from qrfacile_app.publish_routes import _can_publish, _load_wine, _publication_missing_fields
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
 from qrfacile_app.services.recycling_catalog import canonical_recycling_code
 from qrfacile_app.services.storage import verify_saved_asset, versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
@@ -56,6 +57,13 @@ def _context(wine_id: int, user: dict) -> dict:
         "payload": payload, "report": run_explainable_wine_compliance(payload), "qr": dict(qr),
         "assets": assets, "missing": missing, "can_publish": can_publish,
     }
+
+
+def _can_export(wine_id: int, user: dict) -> bool:
+    if str(user.get("role") or "").lower() != "studio":
+        return True
+    with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return int(wine_id) in studio_exportable_wines(cur, int(user["id"]))
 
 
 def _image_preview(asset: dict, label: str) -> str:
@@ -162,10 +170,16 @@ def complete(request: Request, wine_id: int, msg: str = ""):
         content = f'<div class="note"><b>Il vino è pubblicato, ma mancano dati obbligatori.</b> Completa: {esc(", ".join(p["label"] for p in problems))}.</div><a class="btn btn-primary" href="/app/wine/{wine_id}/review">Vai al controllo finale</a>'
     else:
         send = f'<a class="btn" href="/app/wine/{wine_id}/export">Invialo per email</a>' if ctx.get("can_publish") else ""
-        content = f'''<div class="note note-ok" role="status"><b>Etichetta pubblicata correttamente</b></div><div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">
-        <a class="btn btn-primary" href="/app/wine/{wine_id}/export/file?preset=a4_pdf&name=qrfacile">Scarica PDF per la tipografia</a>{send}
+        download = more = ""
+        note = f'<div class="note" style="margin-top:12px">{EXPORT_NOTE}</div>'
+        if _can_export(wine_id, user):
+            note = ""
+            download = f'<a class="btn btn-primary" href="/app/wine/{wine_id}/export/file?preset=a4_pdf&name=qrfacile">Scarica PDF per la tipografia</a>{send}'
+            more = f'''<a class="btn" target="_blank" rel="noopener" href="/app/wine/{wine_id}/export/preview.png">Visualizza QR</a><a class="btn" href="/app/wine/{wine_id}/export/file?preset=label_pro&name=qrfacile">Scarica QR</a>'''
+        content = f'''<div class="note note-ok" role="status"><b>Etichetta pubblicata correttamente</b></div>{note}<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">
+        {download}
         <a class="btn" target="_blank" rel="noopener" href="/e/{esc(slug)}">Apri pagina pubblica</a><a class="btn" target="_blank" rel="noopener" href="/preview/{esc(slug)}">Apri anteprima</a>
-        <a class="btn" target="_blank" rel="noopener" href="/app/wine/{wine_id}/export/preview.png">Visualizza QR</a><a class="btn" href="/app/wine/{wine_id}/export/file?preset=label_pro&name=qrfacile">Scarica QR</a>
+        {more}
         <a class="btn" href="/app/wine/{wine_id}">Torna alla scheda del vino</a></div>'''
     body = f'<section style="max-width:1000px;margin:auto"><h1 class="h1">Pubblicazione etichetta</h1>{content}</section>'
     return HTMLResponse(page(title="QRFACILE · Pubblicazione", subtitle="Passo 7 di 7", body_html=body, actions_html="", user_email=user.get("email", ""), role=str(user.get("role") or ""), credits={}))

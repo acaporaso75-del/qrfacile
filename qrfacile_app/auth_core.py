@@ -9,6 +9,9 @@ from qrfacile_app.db import pg
 
 COOKIE = "session_token"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 14
+# The server alone ends the session (see _session_user_id). The browser keeps the
+# dead cookie a bit longer, only so that the login can say why it is asking again.
+SESSION_COOKIE_MAX_AGE_SECONDS = SESSION_MAX_AGE_SECONDS + 60 * 60 * 24 * 30
 
 
 def now() -> int:
@@ -32,6 +35,9 @@ def _redirect_login(request: Optional[Request] = None) -> None:
             if request.url.query:
                 next_url = f"{next_url}?{request.url.query}"
             location = f"/login?next={quote(next_url, safe='/')}"
+            if request.cookies.get(COOKIE):
+                # There was a session and it is no longer valid.
+                location += "&expired=1"
         except Exception:
             location = "/login?expired=1"
 

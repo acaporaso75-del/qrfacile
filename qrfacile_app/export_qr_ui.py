@@ -133,7 +133,7 @@ def _send_error(message: str, status_code: int) -> JSONResponse:
 # Preset stampa
 # -------------------------
 PRESETS = {
-    "label_std": {"label": "Retro etichetta Standard · 20mm · 300dpi · PNG", "fmt": "png", "size_mm": 20, "dpi": 300},
+    "label_std": {"label": "Retro etichetta Standard · 22mm · 300dpi · PNG", "fmt": "png", "size_mm": 22, "dpi": 300},
     "label_pro": {"label": "Retro etichetta Premium · 25mm · 600dpi · PNG",  "fmt": "png", "size_mm": 25, "dpi": 600},
     "carton":    {"label": "Cartone / Scatola · 30mm · 300dpi · PNG",        "fmt": "png", "size_mm": 30, "dpi": 300},
     "fair":      {"label": "Fiera / Stand · 40mm · 300dpi · PNG",            "fmt": "png", "size_mm": 40, "dpi": 300},
@@ -143,7 +143,7 @@ PRESETS = {
 }
 
 ZIP_BUNDLE = [
-    ("png_20_300", "png", 20, 300),
+    ("png_22_300", "png", 22, 300),
     ("png_25_600", "png", 25, 600),
     ("svg",        "svg", 25, 600),
     ("pdf_sq_25",  "pdf", 25, 600),
@@ -593,6 +593,7 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
 
           <div class="exportHint">
             Scegli il formato in base all’uso: retro etichetta, cartone, fiera o PDF A4.
+            La misura comprende il margine bianco attorno al QR: serve per la lettura, non va tagliato.
           </div>
         </div>
 
