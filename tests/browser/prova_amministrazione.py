@@ -107,33 +107,25 @@ def prova_revisione_di_un_output_ai(nav, db, admin, output_ai, pulsante, esito):
         assert db.execute("SELECT human_review_status AS s FROM ai_usage_log WHERE id=%s", (numero,)).fetchone()["s"] == esito
 
 
-def prova_registro_dei_sistemi_ai(nav, db, admin):
-    page, pagina, chiave = nav.page, "/admin/compliance/ai-systems", f"prova_{admin['codice']}"
+def prova_registro_ai_rifiuta_i_dati_sbagliati(nav, db, admin):
+    """Senza nav.controllo: il salvataggio riuscito non è ancora provato, quindi la matrice non deve darlo per buono."""
+    page, pagina = nav.page, "/admin/compliance/ai-systems"
+    testi = {"system_key": f"prova_{admin['codice']}", "name": "Prova", "provider": "finto", "model": "m1", "description": "descrizione",
+             "intended_purpose": "testi", "human_oversight_procedure": "controllo di una persona"}
     entra(nav, admin)
-    page.goto(pagina)
     salva = page.get_by_role("button", name="Salva nel registro")
-
-    def compila(**campi):
-        for nome, valore in campi.items():
-            page.locator(f"[name={nome}]").fill(valore)
-
-    with nav.controllo(pagina, "Salva nel registro", "campi vuoti: il browser li chiede e non salva", "admin"):
-        salva.click()
-        assert page.locator("[name=system_key]").evaluate("e => e.validity.valueMissing")
-    testi = {"name": "Prova", "provider": "finto", "model": "m1", "description": "descrizione", "intended_purpose": "testi",
-             "human_oversight_procedure": "controllo di una persona"}
+    page.goto(pagina)
+    salva.click()
+    assert page.locator("[name=system_key]").evaluate("e => e.validity.valueMissing")
     nav.ammetti("422")
-    with nav.controllo(pagina, "Salva nel registro", "chiave con spazi: spiegazione chiara e nessun salvataggio", "admin"):
-        compila(system_key="Chiave Sbagliata", **testi)
-        salva.click()
-        expect(page.get_by_text("Chiave sistema AI non valida")).to_be_visible()
-    with nav.controllo(pagina, "Salva nel registro", "dati personali senza durata di conservazione: rifiutato con la spiegazione", "admin"):
+    for cambi, personali, messaggio in (({"system_key": "Chiave Sbagliata"}, False, "Chiave sistema AI non valida"), ({}, True, "La retention è obbligatoria")):
         page.goto(pagina)
-        compila(system_key=chiave, **testi)
-        page.locator("[name=contains_personal_data]").check()
+        for nome, valore in {**testi, **cambi}.items():
+            page.locator(f"[name={nome}]").fill(valore)
+        page.locator("[name=contains_personal_data]").set_checked(personali)
         salva.click()
-        expect(page.get_by_text("La retention è obbligatoria")).to_be_visible()
-        assert db.execute("SELECT count(*) AS n FROM ai_system_registry").fetchone()["n"] == 0
+        expect(page.get_by_text(messaggio)).to_be_visible()
+    assert db.execute("SELECT count(*) AS n FROM ai_system_registry").fetchone()["n"] == 0
 
 
 def prova_contesto_dalla_scheda_cliente(nav, db, admin, cantina, bozza):
