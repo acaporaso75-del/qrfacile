@@ -15,6 +15,12 @@ from qrfacile_app.services.invitation_management import create_invite, resend_in
 router = APIRouter(tags=["invitation-management"])
 
 
+def _delivery_response(sent: bool, done: str, failed: str) -> RedirectResponse:
+    """Una email non partita e' un errore da vedere, non una conferma."""
+    name, text = ("msg", done) if sent else ("err", failed)
+    return RedirectResponse(f"/app/winery/settings?{name}={quote_plus(text)}", status_code=303)
+
+
 def _winery_id(user: dict) -> int:
     role = str(user.get("role") or "").lower()
     if role == "admin":
@@ -63,8 +69,10 @@ def secure_create_studio_invite(
             "delivery_status": "sent" if result["email_sent"] else "failed",
         },
     )
-    msg = "Invito inviato allo studio" if result["email_sent"] else "Invito creato; invio email non riuscito"
-    return RedirectResponse(f"/app/winery/settings?msg={quote_plus(msg)}", status_code=303)
+    return _delivery_response(
+        result["email_sent"], "Invito inviato allo studio",
+        "Invito creato, ma l'email non è partita: lo studio non ha ricevuto nulla. Controlla l'indirizzo o premi Reinvia.",
+    )
 
 
 @router.post("/app/settings/studios/invites/{token_hash}/revoke")
@@ -103,5 +111,7 @@ def secure_resend_studio_invite(request: Request, token_hash: str):
         request=request,
         metadata={"winery_id": winery_id, "email_sent": result["email_sent"]},
     )
-    msg = "Invito reinviato" if result["email_sent"] else "Reinvio non riuscito"
-    return RedirectResponse(f"/app/winery/settings?msg={quote_plus(msg)}", status_code=303)
+    return _delivery_response(
+        result["email_sent"], "Invito reinviato",
+        "L'email non è partita: lo studio non ha ricevuto nulla. Riprova con Reinvia.",
+    )

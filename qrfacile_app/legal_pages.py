@@ -1,3 +1,6 @@
+from html import escape
+from urllib.parse import quote
+
 from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, QR_PACKS, wine_pack_label
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
@@ -888,8 +891,24 @@ def trust(request: Request):
     ))
 
 
+# Richieste con cui le altre pagine aprono il supporto (parametro subject): ogni altro testo viene ignorato.
+SUPPORT_REQUESTS = frozenset({
+    "Pacchetto Studio multi-cantina",
+    "Preventivo retroetichetta",
+    "Preventivo retroetichetta - Mercato generale",
+    "Preventivo retroetichetta - Preparazione GDO",
+    "Preventivo retroetichetta - Progetto su misura",
+    "Retroetichetta - Liquori e distillati",
+    "Retroetichetta - Birra",
+    "Retroetichetta - Bevande analcoliche",
+})
+
+
 @router.get("/support", response_class=HTMLResponse)
-def support(request: Request):
+def support(request: Request, subject: str = ""):
+    known = subject if subject in SUPPORT_REQUESTS else ""
+    request_html = f"<p><b>Richiesta: {escape(known)}</b><br>Premi l’indirizzo email qui sotto: l’oggetto è già scritto.</p>" if known else ""
+    email_href = f"mailto:info@enolab.it?subject=QRFacile%20-%20{quote(known or 'Assistenza')}"
     body = """
     <section class="legalWrap">
       <div class="legalHero">
@@ -913,9 +932,10 @@ def support(request: Request):
 
       <div class="legalCard">
         <h2>Canali di contatto</h2>
+        """ + request_html + """
         <p>
           Per richieste operative, informazioni sul servizio, onboarding e assistenza ordinaria è possibile scrivere a
-          <b>info@enolab.it</b>.
+          <a href=\"""" + email_href + """\" style="font-weight:700;text-decoration:underline !important;text-underline-offset:.15em">info@enolab.it</a>.
         </p>
         <p>
           Per comunicazioni formali o aventi valore legale è disponibile la PEC <b>enolab@pcert.it</b>.

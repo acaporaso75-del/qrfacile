@@ -501,7 +501,7 @@ def _first_wine_checklist(rows: list[dict], master_count: int, role: str, *, ful
     <section class="card firstWine" aria-labelledby="first-wine-title">
       <div class="dashboardSectionKicker">Il tuo primo vino</div>
       <{heading} class="h2" style="margin:0" id="first-wine-title">Segui questi passi, uno alla volta</{heading}>
-      <div class="p">Ogni passo si salva da solo: puoi interrompere e riprendere quando vuoi.</div>
+      <div class="p">Premi Salva a ogni passo: puoi interrompere e riprendere quando vuoi.</div>
       <ol class="firstWineSteps">{''.join(items)}</ol>
       <a class="btn btn-primary firstWineCta" href="{_h(cta_href)}">Continua: {_h(cta_label)}</a>
       <style>
