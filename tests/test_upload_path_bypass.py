@@ -1,6 +1,7 @@
 """Private upload folders stay closed however the request path is spelled."""
 
 import asyncio
+import time
 from contextlib import contextmanager
 from urllib.parse import quote, unquote
 
@@ -132,6 +133,8 @@ def _spellings(name):
         "mixed case after slash": f"/uploads//{top.title()}/{rest}",
         "encoded letter": f"/uploads/%{ord(top[0]):02X}{name[1:]}",
         "leading space": f"/uploads/%20{name}",
+        "leading no-break space": f"/uploads/%C2%A0{name}",
+        "blank segment and prefix": f"/uploads/%20/uploads/{name}",
         "trailing dot": f"/uploads/{top}./{rest}",
         "trailing space": f"/uploads/{top}%20/{rest}",
         "repeated prefix": f"/uploads//uploads/{name}",
@@ -173,6 +176,13 @@ def test_control_bytes_are_a_clean_client_error(site, byte, method):
 
 def test_endless_encoding_is_refused(site):
     assert site("/uploads/%" + "25" * 20000 + "2Fmodules/link/1/abc.pdf")[0] == 404
+
+
+def test_long_names_are_checked_in_linear_time():
+    name = "." * 200_000 + "x/foto.png"
+    started = time.perf_counter()
+    assert uploads_routes.canonical_upload_path(name) == name
+    assert time.perf_counter() - started < 1
 
 
 @pytest.mark.parametrize("name", PUBLIC_FILES)
