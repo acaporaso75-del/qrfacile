@@ -50,12 +50,13 @@ VINO_COMUNE = {
     "🍷 Nuova etichetta Prodotto": ("/app/new-wine-master", "Nuova etichetta"),
     "🍾 Nuovo lotto Usa 1 QR vino": ("/app/new-wine", "Nuovo lotto"),
     "🔗 QR Link 3 gratuiti": ("/app/link", "I miei QR"),
-    "💳 Crediti Pacchetti": ("/app/billing", "Billing"),
+    "💳 Crediti Pacchetti": ("/app/billing", "Crediti e acquisti"),
     "QRFACILE": ("/app/start", "Centro Moduli"),
     "Menu": ("/app/start", "Centro Moduli"),
 }
 BARRA = {
-    "cantina": {**VINO_COMUNE, "🏷️ Logo cantina Pagina pubblica": ("/app/winery/logo", "Logo cantina")},
+    "cantina": {**VINO_COMUNE, "⚙️ Impostazioni cantina Dati e fatturazione": ("/app/winery/settings", "Impostazioni cantina"),
+                "🏷️ Logo cantina Pagina pubblica": ("/app/winery/logo", "Logo cantina")},
     "studio": {**VINO_COMUNE, "🎨 Area Studio Inviti e cantine": ("/studio", "Area Studio"),
                "⚙️ Profilo Studio Dati e impostazioni": ("/studio/settings", "Profilo Studio"),
                "💶 Bonus Maturazione e payout": ("/studio/commissions", "Riepilogo Commissioni")},
@@ -65,7 +66,7 @@ BARRA = {
               "🛠️ Payout Approve & paid": ("/admin/payouts", "Admin · Payout")},
     "business": {"🧭 I miei moduli Scegli o attiva un modulo": ("/app/start", "Centro Moduli"),
                  "🔗 I miei QR Link, PDF, mini-pagine": ("/app/link", "I miei QR"),
-                 "💳 Crediti Pacchetti QR Link": ("/app/billing", "Billing"),
+                 "💳 Crediti Pacchetti QR Link": ("/app/billing", "Crediti e acquisti"),
                  "🧾 Dati di fatturazione Per la fattura": ("/app/billing-profile", "Dati fattura"),
                  "QRFACILE": ("/app/link", "I miei QR"), "Menu": ("/app/link", "I miei QR")},
 }
@@ -129,7 +130,7 @@ def prova_sessione_scaduta(nav, db, cantina):
         page.get_by_label("Password", exact=True).fill(cantina["parola"])
         page.get_by_role("button", name="Entra", exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/billing")
-        expect(page.get_by_role("heading", name="Billing")).to_be_visible()
+        expect(page.get_by_role("heading", name="Crediti e acquisti")).to_be_visible()
 
 
 @pytest.mark.parametrize("vietata", ["/admin", "/admin/payouts", "/studio"])
