@@ -12,9 +12,11 @@ import re
 import secrets
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -30,6 +32,10 @@ QUI = Path(__file__).resolve().parent
 USCITA = Path(os.environ.get("PROVE_USCITA", RADICE / "prove-uscita")).resolve()
 PORTA = 8000
 BASE = f"http://127.0.0.1:{PORTA}"
+# Unico sito "esterno" raggiungibile dal browser: e' un server locale finto.
+SITO_FINTO = "http://listino.example.test"
+PORTA_SITO = 8100
+VINO = "Falanghina Colle Alto"
 VISTE = {
     "telefono-390": {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True},
     "desktop": {"viewport": {"width": 1366, "height": 900}},
@@ -37,7 +43,7 @@ VISTE = {
 
 # Migrazioni vere, nell'ordine richiesto dalle loro dipendenze. Restano fuori
 # quelle che accettano solo il nome del database di staging o di produzione
-# (AI, smartcard, pass dei moduli) e i moduli spenti: le aree 1 e 2 non le usano.
+# (AI, smartcard, pass dei moduli) e Shield, spento per default: queste aree non le usano.
 MIGRAZIONI = (
     "unified_invitations", "invitation_lifecycle", "invitation_acceptance_hardening",
     "collaboration_access_hardening", "email_verification", "email_verification_enforcement",
@@ -47,7 +53,7 @@ MIGRAZIONI = (
     "privacy_requests", "annual_wine_packages", "orders_payment_environment",
     "paypal_capture_reservation", "paypal_webhook_events", "order_invoice_handoff",
     "vertical_modules_base", "vertical_editors", "vertical_operations",
-    "wine_compliance_replays", "gs1_print",
+    "wine_compliance_replays", "gs1_print", "wine_ingredient_position",
 )
 
 expect.set_options(timeout=10_000)
@@ -196,9 +202,33 @@ def app(dsn, posta):
 
 
 @pytest.fixture(scope="session")
-def chromium():
+def sito_finto():
+    """Pagina di destinazione dei QR Link, servita in locale."""
+    class Pagina(BaseHTTPRequestHandler):
+        def do_GET(self):
+            corpo = f"<!doctype html><title>Listino</title><link rel=icon href='data:,'><h1>Listino {self.path}</h1>".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(corpo)))
+            self.end_headers()
+            self.wfile.write(corpo)
+
+        def log_message(self, *_args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", PORTA_SITO), Pagina)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield SITO_FINTO
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture(scope="session")
+def chromium(sito_finto):
+    # Le regole DNS coprono anche i reindirizzamenti, che le rotte di Playwright non vedono.
+    regole = f"MAP {urlsplit(SITO_FINTO).hostname} 127.0.0.1:{PORTA_SITO}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = p.chromium.launch(args=[f"--host-resolver-rules={regole}"])
         yield browser
         browser.close()
 
@@ -223,7 +253,7 @@ class Navigazione:
 
     def nuovo_contesto(self):
         contesto = self.browser.new_context(locale="it-IT", base_url=BASE, accept_downloads=True, **VISTE[self.vista])
-        contesto.route(re.compile(r"^https?://(?!127\.0\.0\.1:8000/)"), self._esterna)
+        contesto.route(re.compile(r"^https?://(?!127\.0\.0\.1:8000/|listino\.example\.test/)"), self._esterna)
         contesto.on("page", self._ascolta)
         contesto.tracing.start(screenshots=True, snapshots=True)
         self.contesti.append(contesto)
@@ -237,7 +267,12 @@ class Navigazione:
         page.on("console", lambda m: self.problemi.append(f"console su {page.url}: {m.text}") if m.type == "error" else None)
         page.on("pageerror", lambda e: self.problemi.append(f"errore JavaScript su {page.url}: {e}"))
         page.on("response", lambda r: self.problemi.append(f"risposta {r.status}: {r.url}") if r.status >= 500 else None)
+        page.on("requestfailed", self._non_riuscita)
         page.on("dialog", self._finestra)
+
+    def _non_riuscita(self, richiesta):
+        if not richiesta.url.startswith((BASE, SITO_FINTO, "data:", "blob:")):
+            self.problemi.append(f"richiesta esterna non riuscita: {richiesta.url}")
 
     def _finestra(self, dialogo):
         self.finestre.append((dialogo.type, dialogo.message))
@@ -247,14 +282,25 @@ class Navigazione:
         """Errore di console previsto dalla prova (per esempio una pagina 404 voluta)."""
         self.ammessi.append(testo)
 
+    def imprevisti(self) -> list[str]:
+        return [p for p in self.problemi if not any(a in p for a in self.ammessi)]
+
     def controllo(self, pagina: str, elemento: str, atteso: str, ruolo: str = "cantina"):
         return REGISTRO.controllo(pagina, elemento, atteso, vista=self.vista, prova=self.prova, ruolo=ruolo)
 
-    def entra(self, email: str, parola: str) -> None:
-        self.page.goto("/login")
-        self.page.get_by_label("Email", exact=True).fill(email)
-        self.page.get_by_label("Password", exact=True).fill(parola)
-        self.page.get_by_role("button", name="Entra", exact=True).click()
+    def entra(self, email: str, parola: str, page=None) -> None:
+        page = page or self.page
+        page.goto("/login")
+        page.get_by_label("Email", exact=True).fill(email)
+        page.get_by_label("Password", exact=True).fill(parola)
+        page.get_by_role("button", name="Entra", exact=True).click()
+
+    def altro_accesso(self, account: dict):
+        """Seconda persona, in un contesto separato, gia' entrata."""
+        page = self.nuovo_contesto().new_page()
+        self.entra(account["email"], account["parola"], page)
+        expect(page).to_have_url(re.compile("/(app|studio)"))
+        return page
 
     def chiudi(self, fallita: bool) -> None:
         for numero, contesto in enumerate(self.contesti):
@@ -278,29 +324,73 @@ def nav(app, chromium, vista, request):
     navigazione = Navigazione(chromium, vista, prova)
     yield navigazione
     esito = getattr(request.node, "esito_call", None)
-    problemi = [p for p in navigazione.problemi if not any(a in p for a in navigazione.ammessi)]
+    problemi = navigazione.imprevisti()
     navigazione.chiudi(fallita=bool(problemi) or esito is None or esito.failed)
     with navigazione.controllo("tutte le pagine aperte", "console e rete", "nessun errore e nessuna richiesta esterna"):
         assert not problemi, "\n".join(problemi)
 
 
+def crea_account(db, ruolo: str) -> dict:
+    codice, parola, adesso = secrets.token_hex(5), secrets.token_urlsafe(16), int(time.time())
+    email = f"{ruolo}-{codice}@example.test"
+    utente = db.execute(
+        "INSERT INTO users (email, pass_hash, role, created_at, email_verified) VALUES (%s,%s,%s,%s,1) RETURNING id",
+        (email, pbkdf2_sha256.hash(parola), ruolo, adesso),
+    ).fetchone()["id"]
+    # Un trigger azzera la verifica dei nuovi studi: qui si simula la verifica gia' fatta.
+    db.execute("UPDATE users SET email_verified=1 WHERE id=%s", (utente,))
+    return {"id": utente, "email": email, "parola": parola, "codice": codice}
+
+
 @pytest.fixture
 def cantina(db):
     """Cantina inventata gia' verificata, con i 3 crediti iniziali."""
-    codice, parola, adesso = secrets.token_hex(5), secrets.token_urlsafe(16), int(time.time())
-    email = f"cantina-{codice}@example.test"
-    utente = db.execute(
-        """INSERT INTO users (email, pass_hash, role, created_at, email_verified, email_verification_required)
-           VALUES (%s,%s,'winery',%s,1,TRUE) RETURNING id""",
-        (email, pbkdf2_sha256.hash(parola), adesso),
-    ).fetchone()["id"]
+    account, adesso = crea_account(db, "winery"), int(time.time())
+    nome = f"Cantina Colle {account['codice']}"
     cantina_id = db.execute(
         "INSERT INTO wineries (owner_user_id, name, created_at) VALUES (%s,%s,%s) RETURNING id",
-        (utente, f"Cantina Colle {codice}", adesso),
+        (account["id"], nome, adesso),
     ).fetchone()["id"]
     db.execute(
         """INSERT INTO credit_ledger (user_id, credit_type, delta, reason, ref_table, ref_id, created_at)
-           VALUES (%s,'wine',3,'seed','users',%s,%s)""", (utente, utente, adesso),
+           VALUES (%s,'wine',3,'seed','users',%s,%s)""", (account["id"], account["id"], adesso),
     )
-    return {"id": utente, "email": email, "parola": parola, "cantina_id": cantina_id,
-            "nome": f"Cantina Colle {codice}"}
+    return {**account, "cantina_id": cantina_id, "nome": nome}
+
+
+@pytest.fixture
+def nuovo_studio(db):
+    def crea() -> dict:
+        account = crea_account(db, "studio")
+        nome = f"Studio Segno {account['codice']}"
+        db.execute("INSERT INTO studios (user_id, company_name, created_at) VALUES (%s,%s,%s)",
+                   (account["id"], nome, int(time.time())))
+        return {**account, "nome": nome}
+    return crea
+
+
+@pytest.fixture
+def bozza(db, cantina):
+    """Lotto vuoto inserito nel database, per le prove che partono da una bozza."""
+    adesso = int(time.time())
+    slug = f"PROVA{cantina['id']:05d}"
+    qr = db.execute(
+        """INSERT INTO qr_items (owner_user_id, winery_id, qr_type, status, slug, title, has_back, public_path, created_at, updated_at)
+           VALUES (%s,%s,'cantina','bozza',%s,%s,1,%s,%s,%s) RETURNING id""",
+        (cantina["id"], cantina["cantina_id"], slug, VINO, f"/e/{slug}", adesso, adesso),
+    ).fetchone()["id"]
+    return db.execute(
+        """INSERT INTO qr_wines (qr_item_id, winery_id, wine_name, vintage, lot, alcohol, volume_ml, expires_at, created_at, updated_at)
+           VALUES (%s,%s,%s,'2025','L01','13,5',750,%s,%s,%s) RETURNING id""",
+        (qr, cantina["cantina_id"], VINO, adesso + 10 * 365 * 86400, adesso, adesso),
+    ).fetchone()["id"]
+
+
+@pytest.fixture
+def vino_completo(db, bozza):
+    """La stessa bozza con tutti i dati obbligatori gia' salvati, da pubblicare."""
+    db.execute("INSERT INTO wine_ingredients (wine_id, ingredient_id) SELECT %s, id FROM ingredients_master WHERE name='Uva'", (bozza,))
+    db.execute("INSERT INTO wine_allergens (wine_id, custom_text) VALUES (%s,'Solfiti')", (bozza,))
+    db.execute("INSERT INTO wine_nutrition (wine_id, energy_kj, energy_kcal) VALUES (%s,312,75)", (bozza,))
+    db.execute("INSERT INTO wine_recycle_items (wine_id, component, product, code) VALUES (%s,'bottle','Vetro verde','GL 71')", (bozza,))
+    return bozza

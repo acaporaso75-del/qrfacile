@@ -46,7 +46,11 @@ class _Sessione(socketserver.StreamRequestHandler):
                     destinatari = []
                     self._di("250 ok")
                 elif comando.startswith("RCPT TO") and autenticata:
-                    destinatari.append(re.search(r"<([^>]*)>", riga).group(1).lower())
+                    indirizzo = re.search(r"<([^>]*)>", riga).group(1).lower()
+                    if indirizzo.startswith("rifiutato-"):
+                        self._di("550 casella inesistente")
+                        continue
+                    destinatari.append(indirizzo)
                     self._di("250 ok")
                 elif comando == "DATA" and destinatari:
                     self._di("354 invia")
