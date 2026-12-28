@@ -6,6 +6,8 @@ gruppo di sistema senza uscita di rete creato dal workflow.
 """
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import json
 import os
 import re
@@ -55,6 +57,14 @@ MIGRAZIONI = (
     "vertical_modules_base", "vertical_editors", "vertical_operations",
     "wine_compliance_replays", "gs1_print", "wine_ingredient_position",
 )
+
+def particolari_area(nome: str):
+    """Valore scritto in ``area_<AREA>.py``, facoltativo: migrazioni e variabili che servono solo a un'area."""
+    area = os.environ.get("AREA", "")
+    if not area or importlib.util.find_spec(f"area_{area}") is None:
+        return None
+    return getattr(importlib.import_module(f"area_{area}"), nome, None)
+
 
 expect.set_options(timeout=10_000)
 
@@ -145,7 +155,7 @@ def dsn():
         pytest.exit("Le prove usano solo un database locale qrfacile_test_*", returncode=3)
     with psycopg.connect(indirizzo, autocommit=True) as db:
         db.execute((QUI / "schema_base_di_prova.sql").read_text(encoding="utf-8"))
-        for nome in MIGRAZIONI:
+        for nome in (*MIGRAZIONI, *(particolari_area("MIGRAZIONI") or ())):
             try:
                 db.execute((RADICE / "sql" / f"2026_{nome}.sql").read_text(encoding="utf-8"))
             except psycopg.Error as errore:
@@ -203,6 +213,10 @@ def app(dsn, posta):
         "SSL_CERT_FILE": posta.certificato,
         "PAYPAL_MODE": "sandbox",
     }
+    # Un'area aggiunge variabili (per esempio un finto PayPal locale) ma non cambia quelle di base.
+    aggiunte = particolari_area("VARIABILI") or {}
+    assert not set(aggiunte) & set(variabili), "un'area non puo' cambiare le variabili di base"
+    variabili |= aggiunte
     registro_app = (USCITA / "app.log").open("wb")
     processo = subprocess.Popen(
         ["sudo", "-n", "setpriv", f"--reuid={os.getuid()}", f"--regid={gruppo}", "--clear-groups", "env", "-i",

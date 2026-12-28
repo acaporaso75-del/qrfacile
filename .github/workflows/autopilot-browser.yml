@@ -14,14 +14,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Un file tests/browser/prova_<area>.py e' un'area: nessun elenco da aggiornare a mano.
+  elenco:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      aree: ${{ steps.aree.outputs.aree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: aree
+        run: |
+          aree=$(ls tests/browser/prova_*.py | sed 's#.*/prova_##; s#\.py$##' | jq -Rnc '[inputs]')
+          echo "$aree"
+          test "$aree" != '[]'
+          echo "aree=$aree" >> "$GITHUB_OUTPUT"
+
   area:
+    needs: elenco
     name: area ${{ matrix.area }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        area: [accesso, primo_qr, ruoli, export, link, admin, dati_immagini]
+        area: ${{ fromJSON(needs.elenco.outputs.aree) }}
     services:
       postgres:
         image: postgres:16
