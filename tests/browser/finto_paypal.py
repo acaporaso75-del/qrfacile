@@ -89,6 +89,7 @@ class FintoPayPal(ThreadingHTTPServer):
         self.ordini: dict[str, dict] = {}
         self.richieste: dict[str, str] = {}
         self.guasto = ""
+        self.attesa = 0.0
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def handle_error(self, request, client_address):
@@ -128,6 +129,7 @@ class FintoPayPal(ThreadingHTTPServer):
         return self._incassa(ordine)
 
     def _crea(self, richiesta: str, dati: dict):
+        time.sleep(self.attesa)
         if self.guasto == "crea":
             return 503, {"name": "SERVICE_UNAVAILABLE"}
         if richiesta not in self.richieste:
@@ -226,10 +228,10 @@ def chromium(sito_finto):
 def paypal(nav):
     """Finto PayPal funzionante, raggiungibile dal contesto della prova."""
     finto = avvia()
-    finto.guasto = ""
+    finto.guasto, finto.attesa = "", 0.0
     apri_a_paypal(nav.contesto)
     yield finto
-    finto.guasto = ""
+    finto.guasto, finto.attesa = "", 0.0
 
 
 def apri_a_paypal(contesto) -> None:
@@ -266,6 +268,16 @@ def saldo(db, account: dict, tipo: str) -> int:
 def accrediti(db, numero: int) -> list[tuple]:
     righe = db.execute("SELECT credit_type, delta FROM credit_ledger WHERE ref_table='orders' AND ref_id=%s", (numero,)).fetchall()
     return [(r["credit_type"], r["delta"]) for r in righe]
+
+
+def due_clic_lenti(page, pulsante) -> None:
+    """Due clic a tre decimi di secondo, mentre la prima richiesta e' ancora in corso."""
+    pulsante.scroll_into_view_if_needed()
+    riquadro = pulsante.bounding_box()
+    punto = riquadro["x"] + riquadro["width"] / 2, riquadro["y"] + riquadro["height"] / 2
+    page.mouse.click(*punto)
+    page.wait_for_timeout(300)
+    page.mouse.click(*punto)
 
 
 def su_paypal(page, totale: str) -> None:

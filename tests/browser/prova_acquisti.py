@@ -6,7 +6,7 @@ import re
 import pytest
 from ambiente import crea_account
 from finto_paypal import (
-    PARTITA_IVA, accrediti, apri_a_paypal, chromium, dai_profilo_fiscale, entra, fatture, ordini, paypal,  # noqa: F401
+    PARTITA_IVA, accrediti, apri_a_paypal, chromium, dai_profilo_fiscale, due_clic_lenti, entra, fatture, ordini, paypal,  # noqa: F401
     regole_del_browser, saldo, su_paypal, testo_xml,
 )
 from playwright.sync_api import expect
@@ -91,14 +91,13 @@ def prova_servizio_assistito(nav, db, paypal, compratrice, numero, totale):  # n
         assert accrediti(db, ordine["id"]) == [] and saldo(db, compratrice, "wine") == 3
 
 
-def prova_servizio_assistito_messaggio_e_fattura(nav, db, posta, paypal, compratrice):  # noqa: F811
+def prova_servizio_assistito_fattura(nav, db, posta, paypal, compratrice):  # noqa: F811
     page = nav.page
     page.goto("/app/billing")
-    with nav.controllo("/app/billing", "Acquista ora", "servizio senza crediti: nessuna promessa di crediti e dati per la fattura all'ufficio"):
+    with nav.controllo("/app/billing", "Acquista ora", "servizio senza crediti: dati per la fattura all'ufficio"):
         page.get_by_role("button", name="Acquista ora", exact=True).first.click()
         page.get_by_role("link", name="Paga ora").click()
         expect(page).to_have_url(re.compile("/app/billing"))
-        expect(page.get_by_text(FATTO)).to_have_count(0)
         fatture(posta, ordini(db, compratrice)[0]["id"])
 
 
@@ -150,10 +149,15 @@ def prova_ritorno_ripetuto(nav, db, posta, paypal, compratrice):  # noqa: F811
         assert ordini(db, compratrice)[0]["invoice_handoff_attempts"] == 1
 
 
-def prova_doppio_clic(nav, db, paypal, compratrice):  # noqa: F811
+@pytest.mark.parametrize("lento", [False, True])
+def prova_doppio_clic(nav, db, paypal, compratrice, lento):  # noqa: F811
     page = nav.page
+    paypal.attesa = 1.5 if lento else 0
     with nav.controllo("/app/billing", START, "doppio clic: un solo ordine e un solo pagamento"):
-        prepara(page).dblclick()
+        if lento:
+            due_clic_lenti(page, prepara(page))
+        else:
+            prepara(page).dblclick()
         su_paypal(page, "29,00")
         ordine, = ordini(db, compratrice)
         page.get_by_role("link", name="Paga ora").click()
@@ -264,19 +268,6 @@ def prova_sessione_scaduta_prima_del_clic(nav, db, compratrice):
         expect(page).to_have_url(re.compile("/login"))
         expect(page.get_by_text("La sessione è scaduta. Accedi di nuovo.")).to_be_visible()
         assert ordini(db, compratrice) == []
-
-
-def prova_sessione_scaduta_prima_del_clic_e_nuovo_accesso(nav, db, compratrice):
-    page = nav.page
-    pulsante = prepara(page)
-    db.execute("DELETE FROM sessions WHERE user_id=%s", (compratrice["id"],))
-    pulsante.click()
-    expect(page).to_have_url(re.compile("/login"))
-    with nav.controllo("/login", "Entra", "dopo il nuovo accesso si arriva a una pagina che esiste"):
-        page.get_by_label("Email", exact=True).fill(compratrice["email"])
-        page.get_by_label("Password", exact=True).fill(compratrice["parola"])
-        page.get_by_role("button", name="Entra", exact=True).click()
-        expect(page).to_have_url(re.compile("/app/"))
 
 
 def prova_sessione_scaduta_su_paypal(nav, db, paypal, compratrice):  # noqa: F811

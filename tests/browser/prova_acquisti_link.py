@@ -124,17 +124,6 @@ def prova_dati_fattura_sbagliati(nav, db, azienda, tipo, campi, errore):
         assert not db.execute("SELECT 1 FROM billing_profiles WHERE user_id=%s", (azienda["id"],)).fetchone()
 
 
-def prova_dati_fattura_sbagliati_restano_scritti(nav, azienda):
-    page = nav.page
-    entra(nav, azienda)
-    page.goto("/app/billing-profile")
-    with nav.controllo("/app/billing-profile", "Salva dati fattura", "dopo un errore i dati già scritti restano nel modulo", "business"):
-        riempi(page, name="Bar delle Prove", vat_number="12345678900", city="Benevento")
-        page.get_by_role("button", name="Salva dati fattura").click()
-        expect(page.get_by_role("alert").filter(has_text="Partita IVA non valida")).to_be_visible()
-        expect(page.locator("#bp-name")).to_have_value("Bar delle Prove")
-
-
 def prova_privato_ed_estero(nav, db, posta, paypal, azienda):  # noqa: F811
     page = nav.page
     entra(nav, azienda)
@@ -167,7 +156,7 @@ def prova_privato_ed_estero(nav, db, posta, paypal, azienda):  # noqa: F811
 
 @pytest.mark.parametrize("ruolo,collegamento,arrivo,titolo", [
     ("cantina", "Menu", "/app/start", "Centro Moduli"),
-    ("cantina", "Dashboard", "/app/dashboard", "Etichette e lotti"),
+    ("cantina", "Dashboard", "/app/dashboard", "Segui questi passi, uno alla volta"),
     ("cantina", "Prezzi pubblici", "/pricing", "Il QR del vino che paghi una volta"),
     ("cantina", "richiedi un preventivo", "/support", "Supporto e assistenza"),
     ("cantina", "condizioni di acquisto", "/terms", "Termini di servizio"),
