@@ -77,16 +77,22 @@ def _normalize_email(value: str) -> str:
     return email
 
 
+def _not_a_link(word: str) -> str:
+    """Add a space inside web addresses; company names, lots and numbers stay identical."""
+    if re.fullmatch(r"[Ll]?\d[\w.\-]*", word):  # lots and numbers: L24.A1, L24.AB, 0.75
+        return word
+    # Only an ending of two or more letters makes a domain: S.r.l. and S.p.A. are untouched.
+    word = re.sub(r"([.\u2024\u3002\uff0e\uff61])(?=[^\W\d_]{2})(?!lli\b)", r"\1 ", word)
+    return re.sub(r"(?<=[^\W\d_])([:\uff1a])(?=\S)", r"\1 ", word)
+
+
 def plain_text_line(value) -> str:
     """Customer text as one plain line that mail programs do not turn into links."""
     text = "".join(
         " " if ch.isspace() else ch for ch in str(value or "")
         if ch.isspace() or unicodedata.category(ch)[0] != "C"
     )
-    # A space after "name." and "scheme:" is enough. Numbers such as 0.75 or 10:12 stay as they are.
-    text = re.sub(r"([.\u2024\u3002\uff0e\uff61])(?=[^\s\d.,;:!?)\]/'\"])", r"\1 ", text)
-    text = re.sub(r"(?<=[^\W\d_])([:\uff1a])(?=\S)", r"\1 ", text)
-    return " ".join(text.split())
+    return " ".join(_not_a_link(word) for word in text.split())
 
 
 def reserve_email_send(user_id: int) -> int | None:

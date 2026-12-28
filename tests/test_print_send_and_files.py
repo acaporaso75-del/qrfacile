@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 
 from qrfacile_app import auth_core, auth_routes, bulk_tools, csrf_core, export_qr_ui, labels_search, public, send_print
+from qrfacile_app.export_qr_ui import plain_text_line
 from qrfacile_app.services import transactional_email
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -429,3 +430,15 @@ def test_package_email_is_plain_italian(area, mailbox):
     assert send_package(area, "tipografia@example.it").status_code == 200
     body = mailbox.messages[0].get_body().get_content()
     assert "Slug" not in body and "Codice pagina: originale" in body
+
+
+@pytest.mark.parametrize("text", [
+    "S.r.l.", "S.p.A.", "Cantina Rossi S.r.l.", "F.lli Bianchi", "L24.A1", "L24.AB", "lotto 24.10.A", "0.75 l",
+])
+def test_company_names_and_lots_reach_the_printer_unchanged(text):
+    assert plain_text_line(text) == text
+
+
+@pytest.mark.parametrize("text", ["bit.ly/x", "t.co/x", "https://example.org", "www.example.org", "paga su example.org"])
+def test_web_addresses_are_not_clickable(text):
+    assert not re.search(r"[^\W\d_]\.[^\W\d_]{2}|://", plain_text_line(text))
