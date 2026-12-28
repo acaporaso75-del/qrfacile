@@ -432,10 +432,10 @@ def test_two_studios_racing_for_the_first_label(labels, monkeypatch):
     original = premium_ui._assign_connected_studio_to_label
     start = Barrier(2)
 
-    def slow(*args):
+    def slow(*args, **kwargs):
         # Keep the first transaction open until the other request waits for it.
         wait_for_blocked_request(labels)
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(premium_ui, "_assign_connected_studio_to_label", slow)
 
