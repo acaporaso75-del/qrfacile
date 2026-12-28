@@ -290,5 +290,11 @@ def bind(
             or not design["prompt"].get("guided")
         ):
             raise HTTPException(409)
-        assign(conn, uid, key, slug, previous, design, intent)
+        # The same form sent twice: this graphic is already on this page, nothing else to do.
+        applied = intent == "apply" and conn.execute(
+            "SELECT 1 FROM ai_page_bindings WHERE module=%s AND slug=%s AND owner_id=%s AND design_id=%s",
+            (key, slug, uid, design["id"]),
+        ).fetchone()
+        if not applied:
+            assign(conn, uid, key, slug, previous, design, intent)
     return RedirectResponse(f"{ROOT}/{key}/prova#grafica", 303)

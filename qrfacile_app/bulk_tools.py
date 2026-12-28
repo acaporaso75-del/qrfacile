@@ -12,6 +12,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE
 from qrfacile_app.services.invitations import assign_wine_invitees
 from qrfacile_app.util import now_epoch, new_slug
 
@@ -52,14 +53,23 @@ def _qr_png_bytes(url: str) -> bytes:
     return bio.getvalue()
 
 
-def skipped_reasons(without_qr: int, not_opening: int) -> list[str]:
-    """Why some labels are not in a print file, in plain words."""
+def skipped_reasons(without_qr: int, not_opening: int, *, no_permission: int = 0,
+                    over_limit: int = 0, limit: int = 0) -> list[str]:
+    """Why some labels are not in a print file, in plain words. Count only labels the user can see."""
     reasons = []
+    if no_permission:
+        reasons.append(f"Etichette che puoi vedere ma non scaricare: {no_permission}. {EXPORT_NOTE}")
     if without_qr:
         reasons.append(f"Etichette senza QR: {without_qr}")
     if not_opening:
         reasons.append(f"Etichette con un QR che non apre nessuna pagina: {not_opening}")
+    if over_limit:
+        reasons.append(f"Etichette oltre il massimo di {limit} per file: {over_limit}")
     return reasons
+
+
+def nothing_to_print(message: str, reasons: list[str]) -> str:
+    return " ".join(part.rstrip(".") + "." for part in (message, *reasons))
 
 
 def _skipped_page(request: Request, printable: int, reasons: list[str]) -> HTMLResponse:
@@ -103,8 +113,9 @@ def _allowed_wineries_macro(cur, user: dict) -> List[int]:
     return [int(r["id"])] if r else []
 
 
-def _studio_acl_where(studio_user_id: int) -> str:
+def _studio_acl_where(studio_user_id: int, *, download: bool = True) -> str:
     # Used by the print file: connection, label assignment and download permission are all required.
+    # Without download: the labels this studio can see, to tell it how many are left out.
     return f"""EXISTS (
         SELECT 1
         FROM label_collaborators lc
@@ -113,7 +124,7 @@ def _studio_acl_where(studio_user_id: int) -> str:
          AND sc.winery_id=wl.winery_id
         WHERE lc.wine_label_id=wl.id
           AND lc.collaborator_user_id={int(studio_user_id)}
-          AND lc.active=TRUE AND lc.can_view=TRUE AND lc.can_export=TRUE AND sc.can_view=TRUE
+          AND lc.active=TRUE AND lc.can_view=TRUE {'AND lc.can_export=TRUE' if download else ''} AND sc.can_view=TRUE
     )"""
 
 
@@ -384,8 +395,10 @@ def printpack_pdf(
                 cond.append("wl.language=%s")
                 params.append(language)
 
+            visible = downloadable = "TRUE"
             if role == "studio":
-                cond.append(_studio_acl_where(int(user["id"])))
+                visible = _studio_acl_where(int(user["id"]), download=False)
+                downloadable = _studio_acl_where(int(user["id"]))
 
             where = " AND ".join(cond)
 
@@ -398,7 +411,7 @@ def printpack_pdf(
               JOIN qr_wines qw ON qw.id=wl.wine_id
               JOIN wineries w ON w.id=wl.winery_id
               JOIN qr_items qi ON qi.id=wl.qr_item_id AND qi.id=qw.qr_item_id
-              WHERE {where} AND COALESCE(qi.slug,'')<>''
+              WHERE {where} AND {downloadable} AND COALESCE(qi.slug,'')<>''
               ORDER BY wl.id DESC
               LIMIT %s
             """, params + [limit])
@@ -406,19 +419,28 @@ def printpack_pdf(
 
             # /e/{slug} finds its page through qr_wines.qr_item_id: other codes are not printed.
             cur.execute(f"""
-              SELECT COUNT(*) FILTER (WHERE COALESCE(qi.slug,'')='') AS without_qr,
-                     COUNT(*) FILTER (WHERE COALESCE(qi.slug,'')<>'' AND qi.id IS DISTINCT FROM qw.qr_item_id) AS not_opening
-              FROM wine_labels wl
-              JOIN qr_wines qw ON qw.id=wl.wine_id
-              JOIN wineries w ON w.id=wl.winery_id
-              LEFT JOIN qr_items qi ON qi.id=wl.qr_item_id
-              WHERE {where}
+              SELECT COUNT(*) FILTER (WHERE NOT downloadable) AS no_permission,
+                     COUNT(*) FILTER (WHERE downloadable AND NOT has_qr) AS without_qr,
+                     COUNT(*) FILTER (WHERE downloadable AND has_qr AND NOT opens) AS not_opening,
+                     COUNT(*) FILTER (WHERE downloadable AND has_qr AND opens) AS printable
+              FROM (
+                SELECT {downloadable} AS downloadable,
+                       COALESCE(qi.slug,'')<>'' AS has_qr,
+                       qi.id IS NOT DISTINCT FROM qw.qr_item_id AS opens
+                FROM wine_labels wl
+                JOIN qr_wines qw ON qw.id=wl.wine_id
+                JOIN wineries w ON w.id=wl.winery_id
+                LEFT JOIN qr_items qi ON qi.id=wl.qr_item_id
+                WHERE {where} AND {visible}
+              ) seen
             """, params)
             counts = cur.fetchone()
-            reasons = skipped_reasons(int(counts["without_qr"]), int(counts["not_opening"]))
+            reasons = skipped_reasons(
+                int(counts["without_qr"]), int(counts["not_opening"]), no_permission=int(counts["no_permission"]),
+                over_limit=max(0, int(counts["printable"]) - len(rows)), limit=limit)
 
     if not rows:
-        raise HTTPException(404, ". ".join(["Nessun QR da stampare con questi filtri", *reasons]))
+        raise HTTPException(404, nothing_to_print("Nessun QR da stampare con questi filtri", reasons))
     if reasons and not avviso_letto:
         return _skipped_page(request, len(rows), reasons)
 
