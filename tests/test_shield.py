@@ -87,6 +87,7 @@ def test_wine_continuity(monkeypatch, lang):
     from unittest.mock import MagicMock
     from starlette.requests import Request
     from qrfacile_app import public, ai_bindings
+    from qrfacile_app.services import wine_ingredients
     from qrfacile_app.shield import files, events, urls
 
     for module, method in ((files, "health"), (events, "deliver"), (urls, "local")):
@@ -121,6 +122,7 @@ def test_wine_continuity(monkeypatch, lang):
     monkeypatch.setattr(public, "pg", lambda: db)
     monkeypatch.setattr(public, "_pick_first_col", lambda *a: "name")
     monkeypatch.setattr(ai_bindings, "available", lambda: False)
+    monkeypatch.setattr(wine_ingredients, "has_positions", lambda cur: True)
     response = public.public_label(
         Request(
             {

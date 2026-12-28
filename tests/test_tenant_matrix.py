@@ -49,7 +49,7 @@ SLUG = "a" * 24
 EXTRA = """
 ALTER TABLE wineries ADD logo_path text;
 ALTER TABLE qr_wines ADD alcohol text, ADD volume_ml int;
-ALTER TABLE qr_items ADD title text, ADD module text;
+ALTER TABLE qr_items ADD title text, ADD module text, ADD winery_id int;
 UPDATE qr_items SET module='link', status='attiva', payload='{"type":"minipage"}' WHERE id=62;
 UPDATE wine_assets SET img_thumb='wine_assets/71/front/thumb.webp';
 ALTER TABLE studio_clients ADD recommended_pack text, ADD created_at bigint;

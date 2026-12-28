@@ -253,7 +253,7 @@ def test_other_private_modules(tenants, monkeypatch):
     db.execute("""
         ALTER TABLE wineries ADD logo_path text;
         ALTER TABLE qr_wines ADD alcohol text, ADD volume_ml int;
-        ALTER TABLE qr_items ADD title text, ADD module text;
+        ALTER TABLE qr_items ADD title text, ADD module text, ADD winery_id int;
         CREATE TEMP TABLE users(id int,email text,email_verified int);
         INSERT INTO users VALUES (2,'b@example.invalid',1);
         ALTER TABLE users ADD role text DEFAULT 'winery';
