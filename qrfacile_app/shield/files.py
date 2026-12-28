@@ -28,14 +28,14 @@ def health():
         version = s.recv(256).rstrip(b"\0").decode("ascii")
     try:
         engine, number, date = version.split("/")
-        stamp = dt.datetime.strptime(date, "%a %b %d %H:%M:%S %Y")
+        stamp = dt.datetime.strptime(date, "%a %b %d %H:%M:%S %Y").astimezone()
         if not engine.startswith("ClamAV ") or not number.isdigit():
             raise ValueError
     except ValueError as exc:
         raise OSError("INVALID_VERSION") from exc
     if (
         not -3600
-        <= (dt.datetime.now() - stamp).total_seconds()
+        <= (dt.datetime.now(dt.timezone.utc) - stamp).total_seconds()
         <= 3600 * int(os.getenv("SHIELD_SIGNATURE_HOURS", "48"))
     ):
         raise OSError("SIGNATURES_OUTDATED")

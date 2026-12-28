@@ -1,0 +1,214 @@
+import os
+from uuid import UUID
+
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+from .. import admin_otp
+from ..auth_core import require_any_role
+from ..csrf_core import csrf_input, require_csrf_or_same_origin
+from ..db import pg
+from ..ui_shell import esc, page, top_actions
+from ..upload_guard import Refused
+from . import digest, flag, mode
+from .events import emit
+from .files import rescan
+from .urls import normalize, recheck, restore
+
+router = APIRouter()
+PRIVATE = {"Cache-Control": "no-store"}
+
+
+def admin(request):
+    user = require_any_role(request, ("admin",))
+    if mode() == "DISABLED":
+        raise HTTPException(404)
+    return int(user["id"])
+
+
+@router.get("/admin/shield")
+def dashboard(
+    request: Request,
+    days: int = 1,
+    q: str = "",
+    severity: str = "",
+    export: bool = False,
+):
+    admin(request)
+    if days not in (1, 7, 30) or len(q) > 60:
+        raise HTTPException(422)
+    with pg() as db:
+        since = db.execute(
+            "SELECT date_trunc('day',now())-%s*interval '1 day' AS t", (days - 1,)
+        ).fetchone()["t"]
+        metrics = db.execute(
+            """SELECT count(*) AS scansioni,count(*) FILTER(WHERE state='CLEAN') AS puliti,
+            count(*) FILTER(WHERE state IN ('PENDING','SCANNING','ERROR','REVIEW_REQUIRED')) AS attesa,
+            count(*) FILTER(WHERE state='REJECTED') AS rifiutati,count(*) FILTER(WHERE state='QUARANTINED') AS quarantena,
+            round(avg(duration_ms))::int AS media_ms FROM shield_scans WHERE ts>=%s""",
+            (since,),
+        ).fetchone()
+        metrics.update(
+            db.execute(
+                """SELECT count(*) FILTER(WHERE state='VERIFIED') AS verificati,
+            count(*) FILTER(WHERE state NOT IN ('VERIFIED','LOW_RISK')) AS url_da_rivedere FROM shield_checks WHERE ts>=%s""",
+                (since,),
+            ).fetchone()
+        )
+        metrics.update(
+            db.execute(
+                """SELECT count(*) FILTER(WHERE closed_at IS NULL AND severity!='P4') AS aperti,
+            count(distinct tenant) FILTER(WHERE kind='SHIELD_ACCOUNT_ABUSE') AS account_segnalati FROM shield_events WHERE ts>=%s""",
+                (since,),
+            ).fetchone()
+        )
+        metrics.update(
+            db.execute("""SELECT count(*) FILTER(WHERE NOT dead AND sent IS NULL) AS coda_marta,
+            count(*) FILTER(WHERE dead) AS non_consegnati,
+            (SELECT count(*) FROM qr_items WHERE qr_type='external' AND status='sospesa') AS qr_sospesi FROM shield_outbox""").fetchone()
+        )
+        av = db.execute(
+            "SELECT * FROM shield_health WHERE component='ClamAV' AND ts>now()-interval '5 minutes'"
+        ).fetchone()
+        events = db.execute(
+            """SELECT id,ts,kind,severity,reason,qr,file_id,repeats,closed_at FROM shield_events
+            WHERE ts>=%s AND (%s='' OR severity=%s) AND (id::text=%s OR qr::text=%s OR position(lower(%s) in lower(kind))>0)
+            ORDER BY ts DESC LIMIT 100""",
+            (since, severity, severity, q, q, q),
+        ).fetchall()
+        history = db.execute(
+            """SELECT id,qr,ts,kind,reason FROM shield_versions WHERE ts>=%s
+               AND (%s='' OR qr::text=%s) ORDER BY id DESC LIMIT 20""",
+            (since, q, q),
+        ).fetchall()
+    if export:
+        return JSONResponse(
+            {"days": days, "mode": mode(), "counts": metrics}, headers=PRIVATE
+        )
+    av_status = (
+        f"{av['state']} · {av['detail']} · {av['ts']:%d/%m %H:%M}"
+        if av
+        else "non verificabile"
+    )
+    marta = (
+        "test configurato, ricezione da verificare"
+        if flag("MARTA_ENABLED")
+        else "disabilitata"
+    )
+    urls = "solo regole locali" if flag("URL_CHECK_ENABLED") else "non disponibile"
+    body = f"""<section class="card"><h1 class="h1">QRFACILE Shield</h1>
+    <p>{mode()} · Copertura parziale</p><p>ClamAV · {esc(av_status)}</p>
+    <p>Antiphishing · {urls} · Marta · {marta}</p>
+    <form method="get"><select class="input" name="days">"""
+    for n, label in [(1, "Oggi"), (7, "7 giorni"), (30, "30 giorni")]:
+        body += (
+            f'<option value="{n}" {"selected" if days == n else ""}>{label}</option>'
+        )
+    body += f"""</select><input name="q" class="input" placeholder="Evento, codice o QR" value="{esc(q)}">
+    <input name="severity" class="input" placeholder="P1 – P4" value="{esc(severity)}">
+    <button class="btn">Filtra</button> <a class="btn" href="?days={days}&amp;export=true">Esporta conteggi</a></form></section>
+    <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">"""
+    for label, value in metrics.items():
+        body += f'<div class="card">{label.replace("_", " ").capitalize()}<h2>{value if value is not None else "—"}</h2></div>'
+    body += '</section><section class="card"><h2>Incidenti</h2>'
+    for e in events:
+        body += f'<p style="overflow-wrap:anywhere">{e["ts"]:%d/%m %H:%M} · {esc(e["severity"])} · {esc(e["kind"])} × {e["repeats"]} · QR {e["qr"] or "—"} · {esc(e["reason"])} · {e["id"]} · {"chiuso" if e["closed_at"] else "aperto"}</p>'
+    body += '</section><section class="card"><h2>Versioni recenti</h2>'
+    for v in history:
+        body += f"<p>QR {v['qr']} · v{v['id']} · {v['ts']:%d/%m %H:%M} · {esc(v['kind'])} · {esc(v['reason'])}</p>"
+    body += f"""<h2>Riesame con secondo fattore</h2><form method="post" action="/admin/shield/action">{csrf_input(request)}
+      <input class="input" name="event" placeholder="ID incidente" required>
+      <select class="input" name="action"><option value="close">Chiudi</option><option value="retry">Riprova consegna</option>
+      <option value="scan">Nuova scansione</option><option value="check">Ricontrolla QR</option>
+      <option value="restore">Ripristina versione Link</option><option value="allow">Autorizza URL per 24 ore</option>
+      <option value="block">Blocca URL</option></select>
+      <input class="input" type="number" name="version" value="0" aria-label="Versione">
+      <input class="input" name="target" autocomplete="off" placeholder="URL per la regola">
+      <input class="input" type="password" name="otp" required autocomplete="one-time-code" placeholder="Codice OTP">
+      <button class="btn">Esegui</button></form></section>"""
+    work = os.getenv("SHIELD_WORKLIST_PATH", "")
+    if work.startswith("/marta/") and not any(c in work for c in ("\\", "?", "#")):
+        body += f'<a class="btn" href="{esc(work)}">Worklist Marta</a>'
+    return HTMLResponse(
+        page(
+            "QRFACILE Shield",
+            "Admin",
+            body,
+            top_actions(("/admin", "Admin"), ("/admin/abuse-reports", "Segnalazioni")),
+            role="admin",
+        ),
+        headers=PRIVATE,
+    )
+
+
+@router.post("/admin/shield/action")
+def action(
+    request: Request,
+    event: UUID = Form(...),
+    action: str = Form(...),
+    otp: str = Form(...),
+    version: int = Form(0),
+    target: str = Form(""),
+):
+    actor = admin(request)
+    require_csrf_or_same_origin(request)
+    if not admin_otp.accept(actor, otp):
+        raise HTTPException(403)
+    with pg() as db:
+        cur = db.cursor()
+        e = db.execute(
+            "SELECT * FROM shield_events WHERE id=%s FOR UPDATE", (event,)
+        ).fetchone()
+        if not e:
+            raise HTTPException(404)
+        tenant, qr = e["tenant"], e["qr"]
+        if action == "close":
+            cur.execute(
+                "UPDATE shield_events SET closed_at=now(),closed_by=%s WHERE id=%s AND closed_at IS NULL",
+                (actor, event),
+            )
+        elif action == "retry":
+            cur.execute(
+                "UPDATE shield_outbox SET dead=false,attempts=0,due=now() WHERE event_id=%s AND dead",
+                (event,),
+            )
+        elif action == "restore" and qr:
+            if not restore(cur, qr, tenant, version, actor):
+                raise HTTPException(409)
+        elif action == "check" and qr:
+            recheck(cur, qr)
+        elif action == "scan" and e["file_id"]:
+            try:
+                rescan(e["file_id"], tenant)
+            except Refused:
+                raise HTTPException(409, "File non rilasciato") from None
+        elif action in ("allow", "block") and tenant and normalize(target):
+            fp = digest(normalize(target))
+            if not db.execute(
+                "SELECT 1 FROM shield_checks WHERE tenant=%s AND digest=%s",
+                (tenant, fp),
+            ).fetchone():
+                raise HTTPException(409)
+            cur.execute(
+                """INSERT INTO shield_rules VALUES(%s,%s,%s,CASE WHEN %s THEN now()+interval '24 hours' ELSE 'infinity'::timestamptz END,%s)
+            ON CONFLICT(tenant,digest,decision) DO UPDATE SET expires=excluded.expires,actor=excluded.actor""",
+                (
+                    tenant,
+                    fp,
+                    "VERIFIED" if action == "allow" else "BLOCKED",
+                    action == "allow",
+                    actor,
+                ),
+            )
+        else:
+            raise HTTPException(422)
+        emit(
+            cur,
+            "ADMIN_REVIEW",
+            "ADMIN_" + action.upper(),
+            "REVIEWED",
+            tenant,
+            qr,
+            actor=actor,
+        )
+    return RedirectResponse("/admin/shield", 303)

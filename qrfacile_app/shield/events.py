@@ -10,10 +10,20 @@ import requests
 from . import digest, flag
 
 LEVELS = dict.fromkeys(
-    ["MALWARE_DETECTED", "PHISHING_DETECTED", "QR_BLOCKED", "ACCOUNT_ABUSE", "CLAMAV_OFFLINE", "SIGNATURES_OUTDATED", "REPUTATION_SERVICE_DOWN", "SCAN_QUEUE_OVERLOAD"],
+    [
+        "MALWARE_DETECTED",
+        "PHISHING_DETECTED",
+        "QR_BLOCKED",
+        "ACCOUNT_ABUSE",
+        "CLAMAV_OFFLINE",
+        "SIGNATURES_OUTDATED",
+        "REPUTATION_SERVICE_DOWN",
+        "SCAN_QUEUE_OVERLOAD",
+    ],
     "P2",
 )
 LEVELS.update(
+    ADMIN_REVIEW="P4",
     UPLOAD_REJECTED="P3",
     UPLOAD_QUARANTINED="P3",
     URL_SUSPICIOUS="P3",
@@ -57,27 +67,27 @@ def payload(event):
     if len(key) < 32:
         raise ValueError("Missing pseudonym key")
     ref = str(event["id"])
-    return dict(
-        event_id=ref,
-        correlation_id=ref,
-        occurred_at=event["ts"].isoformat(),
-        environment=os.environ["APP_ENV"],
-        service="qrfacile",
-        severity=event["severity"],
-        tenant=hmac.new(key, str(event["tenant"]).encode(), hashlib.sha256).hexdigest()[
-            :20
-        ],
-        qr_id=event["qr"],
-        file_id=str(event["file_id"] or ""),
-        incident=event["kind"],
-        reason=event["reason"],
-        action=event["action"],
-        proposed_action="REVIEW",
-        status="CLOSED" if event["closed_at"] else "OPEN",
-        admin_path="/admin/shield?q=" + ref,
-        channels=["control_room", "worklist"],
-        delivery="TEST_ONLY",
-    )
+    return {
+        "event_id": ref,
+        "correlation_id": ref,
+        "occurred_at": event["ts"].isoformat(),
+        "environment": os.environ["APP_ENV"],
+        "service": "qrfacile",
+        "severity": event["severity"],
+        "tenant": hmac.new(
+            key, str(event["tenant"]).encode(), hashlib.sha256
+        ).hexdigest()[:20],
+        "qr_id": event["qr"],
+        "file_id": str(event["file_id"] or ""),
+        "incident": event["kind"],
+        "reason": event["reason"],
+        "action": event["action"],
+        "proposed_action": "REVIEW",
+        "status": "CLOSED" if event["closed_at"] else "OPEN",
+        "admin_path": "/admin/shield?q=" + ref,
+        "channels": ["control_room", "worklist"],
+        "delivery": "TEST_ONLY",
+    }
 
 
 def deliver(data):

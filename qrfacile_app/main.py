@@ -27,7 +27,9 @@ app.state.gs1_base_url = os.getenv("QRFACILE_GS1_BASE_URL") or app.state.app_bas
 from qrfacile_app.shield import mode as shield_mode
 if shield_mode() != "DISABLED":
     from qrfacile_app.upload_guard import UploadGuard
+    from qrfacile_app.shield.admin import router as shield_router
     app.add_middleware(UploadGuard)
+    app.include_router(shield_router)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(PublicRecyclingCatalogMiddleware)
 app.add_middleware(ComplianceScoreMiddleware)
