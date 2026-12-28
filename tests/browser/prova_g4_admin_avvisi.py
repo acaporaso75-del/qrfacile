@@ -74,3 +74,27 @@ def prova_cantina_con_link_spento(nav, cantina):
     with nav.controllo("/app/start", nome, "la cantina crea ancora un QR verso un suo link", destinazione="/app/start/select"):
         riquadro.click()
         expect(page).to_have_url(re.compile(re.escape(BASE) + "/app/new-external$"))
+
+
+@pytest.mark.parametrize("da, elemento, zona, testo", [
+    ("/app/billing", "🔗 I miei QR Link, PDF, mini-pagine", ".sidebar .nav", "I miei QR"),
+    ("/app/billing", "Menu", ".sidebarButtons", "Menu"),
+    ("/app/billing", "I miei QR", ".topbar-actions", "I miei QR"),
+])
+def prova_azienda_non_finisce_su_una_pagina_spenta(nav, db, da, elemento, zona, testo):
+    page = nav.page
+    entra(nav, persona(db, "business"))
+    page.goto(da)
+    with nav.controllo(da, elemento, "con QR Link spento si apre il Centro moduli, che dice perché", "business"):
+        page.locator(zona).get_by_role("link", name=testo).click()
+        assert arrivato(page, "menu")
+        expect(page.get_by_text(SPENTO)).to_be_visible()
+
+
+def prova_azienda_rientra_dopo_aver_usato_link(nav, db):
+    page, azienda = nav.page, persona(db, "business")
+    db.execute("UPDATE users SET last_module='link' WHERE id=%s", (azienda["id"],))
+    with nav.controllo("/login", "Entra", "ultimo modulo Link, ora spento: si apre il Centro moduli", "business"):
+        nav.entra(azienda["email"], azienda["parola"])
+        assert arrivato(page, "menu")
+        expect(page.get_by_text(SPENTO)).to_be_visible()

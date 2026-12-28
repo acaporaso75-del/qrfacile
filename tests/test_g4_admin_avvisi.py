@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 
-from qrfacile_app import auth_core, db as app_db, invitations_ui, start_ui, studio_area, ui_shell
+from qrfacile_app import auth_core, auth_routes, billing_ui, db as app_db, invitations_ui, start_ui, studio_area, ui_shell
 from qrfacile_app.modules import switches
 from tests.test_doppio_invio import CARDS, site  # noqa: F401 - fixture condivisa
 from tests.test_link_app_area import area  # noqa: F401 - fixture condivisa
@@ -176,6 +176,49 @@ def test_link_switched_on_is_offered_to_everyone(start, role):
     html = client.get("/app/start").text
     assert 'value="link"' in html and SPENTO not in html
     assert client.post("/app/start/select", data={"mode": "link"}).headers["location"] == "/app/link"
+
+
+# ---------------------------------------------------------------- menu, crediti e accesso con Link spento
+
+
+def hrefs(html):
+    return re.findall(r'href="(/[^"]*)"', html)
+
+
+@pytest.mark.parametrize("link", [True, False])
+@pytest.mark.parametrize("role", ["business", "winery", "studio", "admin"])
+def test_menu_opens_link_only_when_it_is_on(monkeypatch, role, link):
+    monkeypatch.setattr(switches, "is_enabled", lambda key: link)
+    html = ui_shell.page(title="T", subtitle="S", body_html="", user_email="a@b", role=role, credits={"generic": 1})
+    assert ("/app/link" in hrefs(html)) is link
+    home = "/app/link" if role == "business" and link else "/app/start"
+    assert f'<a class="btn" href="{home}">Menu</a>' in html
+    assert ("I miei QR" in html) is (role == "business")
+
+
+@pytest.mark.parametrize("link,target", [(True, "/app/link"), (False, "/app/start")])
+def test_business_credits_page_opens_a_valid_page(monkeypatch, link, target):
+    connection = SimpleNamespace(cursor=lambda **k: nullcontext(None), commit=lambda: None)
+    monkeypatch.setattr(billing_ui, "pg", lambda: nullcontext(connection))
+    monkeypatch.setattr(billing_ui, "require_any_role", lambda *a, **k: {"id": 9, "email": "b@x", "role": "business"})
+    for name, value in {"_cleanup_old_pending_orders": None, "_ledger": [], "_orders": [], "_active_subscription": None,
+                        "_recommended_pack_from_invite": None, "_annual_allowances": "", "_balances": {"generic": 1}}.items():
+        monkeypatch.setattr(billing_ui, name, lambda *a, _v=value, **k: _v)
+    monkeypatch.setattr(switches, "is_enabled", lambda key: link and key == "link")
+    app = FastAPI()
+    app.include_router(billing_ui.router)
+    html = TestClient(app).get("/app/billing").text
+    assert re.findall(r"""href=['"]([^'"]+)['"][^>]*>I miei QR</a>""", html) == [target]
+
+
+@pytest.mark.parametrize("role,path,link,expected", [
+    ("business", "/app/link", False, "/app/start"), ("business", "/app/link", True, "/app/link"),
+    ("business", "/app/dashboard", False, "/app/dashboard"), ("winery", "/app/link", False, "/app/link"),
+    ("admin", "/app/link", False, "/app/link"), ("studio", "/app/start", False, "/app/start"),
+])
+def test_first_page_after_login_exists(monkeypatch, role, path, link, expected):
+    monkeypatch.setattr(switches, "is_enabled", lambda key: link)
+    assert auth_routes.reachable_landing(role, path) == expected
 
 
 # ---------------------------------------------------------------- acquisto SmartCard (PayPal finto)
