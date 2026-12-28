@@ -107,10 +107,12 @@ def prova_salti_nella_pagina(nav, account):
             expect(menu).to_be_in_viewport()
         return
     with nav.controllo(PAGINA, "Menu", "un tocco in alto porta al menu", ruolo, "#menu"):
-        expect(menu).not_to_be_in_viewport()
+        # La pagina e' corta: l'inizio del menu si intravede, ma le sue voci no.
+        voce = menu.locator(".navItem").first
+        expect(voce).not_to_be_in_viewport()
         salto.click()
         expect(page).to_have_url(f"{BASE}{PAGINA}#menu")
-        expect(menu).to_be_in_viewport()
+        expect(voce).to_be_in_viewport()
 
 
 CORNICE = {

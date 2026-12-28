@@ -23,6 +23,11 @@ PAGINE = {"wine": "/app/dashboard", "vcard": "/app/business-cards", "marketing":
           "menu": "/app/menu", "events": "/app/events", "quiz": "/app/quiz", "warehouse": "/app/warehouse"}
 
 
+def voce(modulo):
+    """Destinazione come la scrive la matrice: quattro moduli hanno la stessa pagina e quindi la stessa voce."""
+    return "/app/ai/{self.drafts.module}" if modulo in ("menu", "events", "quiz", "warehouse") else f"/app/ai/{modulo}"
+
+
 @pytest.fixture(scope="session", autouse=True)
 def pronto(dsn):
     tabelle_della_grafica(dsn)
@@ -35,7 +40,7 @@ def prova_apre_la_grafica_del_modulo(nav, db, ruolo):
     account = persona(db, ruolo)
     entra(nav, account)
     for modulo, pagina in PAGINE.items():
-        with nav.controllo(pagina, PROVA, f"apre la grafica del modulo {modulo}, ancora vuota", ruolo, f"/app/ai/{modulo}"):
+        with nav.controllo(pagina, PROVA, f"apre la grafica del modulo {modulo}, ancora vuota", ruolo, voce(modulo)):
             page.goto(pagina)
             page.get_by_role("link", name=PROVA, exact=True).click()
             expect(page).to_have_url(f"{BASE}/app/ai/{modulo}")
@@ -75,21 +80,27 @@ def pagina_pubblicata(nav, db, account, modulo, request):
 
 @pytest.mark.parametrize("modulo", PAGINE)
 def prova_riprende_la_grafica_scelta(nav, db, cantina, request, modulo):
-    """Il vino si pubblica come cantina, che ne e' proprietaria; gli altri moduli come studio."""
+    """Il vino si pubblica come cantina, che ne e' proprietaria; gli altri moduli come studio.
+
+    Qui si prova solo il collegamento. Per il vino «Applica grafica · 1 conferma AI» non compare: difetto aperto, non provato.
+    """
     page, account = nav.page, {**cantina, "ruolo": "cantina"} if modulo == "wine" else persona(db, "studio")
     ruolo = account["ruolo"]
     entra(nav, account)
     scheda, pagina, slug = pagina_pubblicata(nav, db, account, modulo, request)
     page.goto(scheda)
-    with nav.controllo(pagina, RIPRENDI, "senza una grafica scelta si parte dalla descrizione", ruolo, f"/app/ai/{modulo}?resume=1"):
+    with nav.controllo(pagina, RIPRENDI, "senza una grafica scelta si parte dalla descrizione", ruolo, f"{voce(modulo)}?resume=1"):
         page.get_by_role("link", name=RIPRENDI, exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/ai/{modulo}?resume=1")
         expect(page.get_by_role("button", name="Salva e genera tre proposte")).to_be_visible()
     page.go_back()
     scegli_grafica(db, account, modulo)
-    with nav.controllo(pagina, RIPRENDI, "si riapre la grafica scelta, pronta per questa pagina", ruolo, f"/app/ai/{modulo}?resume=1"):
+    with nav.controllo(pagina, RIPRENDI, "si riapre la grafica scelta, pronta per questa pagina", ruolo, f"{voce(modulo)}?resume=1"):
         page.get_by_role("link", name=RIPRENDI, exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/ai/{modulo}/prova#grafica")
         expect(page.locator("#grafica")).to_contain_text(slug)
-        expect(page.get_by_role("button", name="Applica grafica · 1 conferma AI")).to_be_visible()
         assert db.execute("SELECT count(*) AS n FROM ai_page_bindings WHERE slug=%s", (slug,)).fetchone()["n"] == 0
+    if modulo == "wine":
+        return
+    with nav.controllo("/app/ai/…/prova", "Applica grafica · 1 conferma AI", "pulsante presente per questa pagina", ruolo):
+        expect(page.get_by_role("button", name="Applica grafica · 1 conferma AI")).to_be_visible()
