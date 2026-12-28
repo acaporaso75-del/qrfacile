@@ -86,7 +86,11 @@ def site(request, tmp_path, monkeypatch):
         """Send the path exactly as written: HTTP clients would tidy it up first."""
         sent = []
 
+        requests = iter([True])
+
         async def receive():
+            if not next(requests, False):
+                await asyncio.Event().wait()  # a connected client sends nothing more
             return {"type": "http.request", "body": b"", "more_body": False}
 
         async def send(message):
