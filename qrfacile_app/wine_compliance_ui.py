@@ -1,4 +1,3 @@
-import hashlib
 import json
 import time
 from typing import Optional
@@ -213,32 +212,10 @@ def _allergen_names(cur, wine_id: int) -> list[str]:
     return [r["name"] for r in (cur.fetchall() or []) if r.get("name")]
 
 
-def form_version(cur, wine_id: int) -> str:
-    """Changes whenever the data edited by the save form change."""
-    state = []
-    for query in (
-        "SELECT extra_ingredients, story_text, public_theme FROM wine_meta WHERE wine_id=%s",
-        f"SELECT {', '.join(NUTRITION_FIELDS)} FROM wine_nutrition WHERE wine_id=%s",
-        "SELECT component, product, code, extra_code, note FROM wine_recycle_items WHERE wine_id=%s ORDER BY component",
-    ):
-        cur.execute(query, (int(wine_id),))
-        state.append([{key: str(value or "") if value != 0 else "0" for key, value in dict(row).items()}
-                      for row in (cur.fetchall() or [])])
-    return hashlib.sha256(json.dumps(state, sort_keys=True).encode("utf-8")).hexdigest()[:20]
-
-
-def missing_if_published(cur, wine_id: int) -> set[str]:
-    """Mandatory data missing from a published wine; empty while it is a draft."""
-    if str(_wine(cur, wine_id).get("status") or "").strip().lower() != "attiva":
-        return set()
-    return set(_publication_missing_fields(cur, wine_id))
-
-
 def _load_page_data(wine_id: int) -> dict:
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
-            version = form_version(cur, int(wine_id))
 
             cur.execute(
                 """
@@ -279,7 +256,6 @@ def _load_page_data(wine_id: int) -> dict:
 
     return {
         "wine": w,
-        "version": version,
         "nutrition": nut,
         "ingredients": [r["name"] for r in ingredient_rows],
         "ingredient_rows": ingredient_rows,
@@ -844,9 +820,8 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         </div>
       </div>
 
-      <form id="saveForm" method="post" action="/app/wine/{int(wine_id)}/compliance/save" autocomplete="off">
+      <form id="saveForm" method="post" action="/app/wine/{int(wine_id)}/compliance/save">
         {csrf_html}
-        <input type="hidden" name="form_version" value="{esc(data['version'])}">
         <div class="card compliancePanel" id="ingredienti-testo" style="margin-top:18px">
           <div class="compliancePanelHead">
             <div>
@@ -1002,138 +977,56 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         const form=document.getElementById('saveForm'); if(!form) return;
         // Only editable fields of this form: the hidden fields of the other buttons say which
         // entry to move or remove and must always come from the server.
-        // What the user changed is kept, next to the server value it was based on, until the
-        // server answers that this very save succeeded. Each user has a separate draft.
-        const storageKey='qrfacile:u{uid}:wine:{int(wine_id)}:draft';
-        const nutrition={json.dumps(list(NUTRITION_FIELDS))};
+        // Only what the user changed is kept, next to the server value it was based on.
+        const storageKey='qrfacile:wine:{int(wine_id)}:draft-v2';
+        const failed={json.dumps(bool(err))};
         const status=document.createElement('div'); status.style.marginTop='10px'; status.setAttribute('role','status');
-        const choices=document.createElement('div');
-        form.prepend(status,choices);
+        form.insertAdjacentElement('afterbegin',status);
         const say=(text,warn)=>{{status.textContent=text; status.className=warn?'note note-warn':'note'}};
         const fields=Array.from(form.elements).filter(node=>node.name&&node.matches('input:not([type=hidden]),select,textarea'));
         const serverValue=node=>node.matches('select')
           ? (Array.from(node.options).find(option=>option.defaultSelected)||node.options[0]).value : node.defaultValue;
-        const labelOf=node=>node.getAttribute('aria-label')||(node.labels&&node.labels[0]?node.labels[0].textContent.replace('*','').trim():node.name);
+        let leaving=false;
         const read=()=>{{try {{return JSON.parse(sessionStorage.getItem(storageKey))||{{}}}} catch (_) {{return {{}}}}}};
-        const write=data=>{{
-          try {{
-            if(Object.keys(data.values).length||Object.keys(data.conflicts).length) sessionStorage.setItem(storageKey,JSON.stringify(data));
-            else sessionStorage.removeItem(storageKey);
-          }} catch (_) {{}}
-        }};
-        // Older drafts did not say whose they were.
-        try {{sessionStorage.removeItem('qrfacile:wine:{int(wine_id)}:draft')}} catch (_) {{}}
-
-        let leaving=false, saving=false;
-        const conflicts={{}};
-        const current=()=>{{
+        const remember=submitted=>{{
           const values={{}};
           fields.forEach(node=>{{if(node.value!==serverValue(node)) values[node.name]={{base:serverValue(node),value:node.value}}}});
-          return values;
+          const changed=Object.keys(values).length>0;
+          try {{
+            if(changed) sessionStorage.setItem(storageKey,JSON.stringify({{submitted,values}}));
+            else sessionStorage.removeItem(storageKey);
+          }} catch (_) {{}}
+          return changed;
         }};
-        const pending=()=>Object.keys(current()).length>0||Object.keys(conflicts).length>0;
-        const remember=adding=>write({{values:current(),conflicts,adding:Boolean(adding)}});
-        const update=recovered=>{{
-          remember(false);
-          if(Object.keys(conflicts).length) say('Attenzione: qualcosa è cambiato altrove. Scegli qui sotto quale testo tenere.',true);
-          else if(!pending()) say('Tutte le modifiche sono salvate.',false);
-          else say(recovered===true?'Abbiamo recuperato modifiche non ancora salvate. Premi Salva.':'Modifiche non salvate',true);
-        }};
-        const showConflicts=()=>{{
-          choices.replaceChildren(...fields.filter(node=>node.name in conflicts).map(node=>{{
-            const box=document.createElement('div'); box.className='note note-warn'; box.setAttribute('role','alert');
-            const title=document.createElement('b');
-            title.textContent=`${{labelOf(node)}}: valore cambiato altrove, in un’altra scheda o da un’altra persona.`;
-            const mine=document.createElement('div'); mine.style.whiteSpace='pre-wrap'; mine.style.overflowWrap='anywhere';
-            const option=node.matches('select')&&Array.from(node.options).find(item=>item.value===conflicts[node.name]);
-            mine.textContent='Nel modulo c’è il valore salvato. Il tuo era: '+((option?option.textContent:conflicts[node.name])||'(vuoto)');
-            const button=(text,use)=>{{
-              const item=document.createElement('button'); item.type='button'; item.className='btn'; item.textContent=text;
-              item.style.margin='8px 8px 0 0';
-              item.addEventListener('click',()=>{{
-                if(use) node.value=conflicts[node.name];
-                delete conflicts[node.name]; showConflicts(); update();
-                if(use) node.dispatchEvent(new Event('input',{{bubbles:true}}));
-              }});
-              return item;
-            }};
-            box.append(title,mine,button('Usa il mio testo',true),button('Tieni quello salvato',false));
-            return box;
-          }}));
-        }};
-
+        const update=()=>remember(false)?say('Modifiche non salvate',true):say('Tutte le modifiche sono salvate.',false);
         const draft=read();
+        // A saved form leaves nothing to recover, unless the server refused part of it
+        // or the user comes back after an answer that never arrived.
+        const arrived=(performance.getEntriesByType('navigation')[0]||{{}}).type==='navigate';
+        const values=draft.submitted&&!failed&&arrived?{{}}:(draft.values||{{}});
         fields.forEach(node=>{{
+          const kept=values[node.name]; if(!kept) return;
           const server=serverValue(node);
-          const kept=(draft.values||{{}})[node.name];
-          const old=(draft.conflicts||{{}})[node.name];
-          if(old!==undefined&&old!==server) conflicts[node.name]=old;
-          if(!kept||kept.value===server) return;
           if(server===kept.base) node.value=kept.value;
-          else if(draft.adding&&node.name==='extra_ingredients'&&(!kept.base||server.startsWith(kept.base+', '))) {{
-            // This page has just added an ingredient on the server: keep both texts.
+          else if(node.name==='extra_ingredients'&&!draft.submitted&&server.startsWith(kept.base)) {{
+            // An ingredient was added on the server meanwhile: keep both texts.
             const added=server.slice(kept.base.length).replace(/^,\\s*/,'');
             node.value=[kept.value.trim(),added].filter(Boolean).join(', ');
-          }} else conflicts[node.name]=kept.value;
+          }}
         }});
-        showConflicts(); update(true);
-        form.addEventListener('input',()=>update());
-        form.addEventListener('change',()=>update());
-
-        const go=location_=>{{
-          leaving=true;
-          const target=new URL(location_,location.href);
-          // Same address: assigning it would only move to the section, without reloading.
-          if(target.pathname+target.search===location.pathname+location.search) {{history.replaceState(null,'',target); location.reload()}}
-          else location.assign(target);
-        }};
-        const failed=(text,action)=>{{
-          saving=false; form.inert=false; remember(false);
-          say('Modifiche non salvate',true);
-          const note=document.createElement('div'); note.className='note note-err'; note.setAttribute('role','alert');
-          const title=document.createElement('b'); title.textContent='Dati non salvati. ';
-          note.append(title,text+' Il tuo testo resta in questa scheda. ');
-          if(action) {{
-            const link=document.createElement('a'); link.href=location.pathname; link.textContent=action; link.style.textDecoration='underline';
-            link.addEventListener('click',event=>{{event.preventDefault(); go(location.pathname)}});
-            note.append(link);
-          }}
-          document.getElementById('page-message').replaceChildren(note);
-          note.scrollIntoView({{block:'center'}});
-        }};
-        const save=async submitter=>{{
-          saving=true; remember(false); say('Salvataggio in corso…',true);
-          const data=new URLSearchParams(new FormData(form));
-          if(submitter&&submitter.name) data.set(submitter.name,submitter.value);
-          form.inert=true;  // nothing can be typed that this save would not include
-          let answer=null, code=0;
-          try {{
-            const response=await fetch(form.action,{{method:'POST',body:data,headers:{{Accept:'application/json'}},credentials:'same-origin'}});
-            code=response.redirected?401:response.status;
-            if(response.ok&&!response.redirected) answer=await response.json();
-          }} catch (_) {{}}
-          if(!answer||!('saved' in answer)) {{
-            if(code===401) return failed('La sessione è scaduta.','Accedi di nuovo');
-            if(code===403) return failed('La pagina è scaduta o non hai più il permesso di modificare questo vino.','Ricarica la pagina');
-            return failed('Il server non ha risposto come previsto. Controlla la connessione e premi di nuovo Salva.');
-          }}
-          const values=answer.saved==='all'?{{}}:current();
-          if(answer.saved==='sections') Object.keys(values).forEach(name=>{{if(!nutrition.includes(name)) delete values[name]}});
-          write({{values,conflicts}});
-          go(answer.location);
-        }};
-        // On document, so that the packaging check has already had its say.
+        if(remember(false)) say('Abbiamo recuperato modifiche non ancora salvate. Premi Salva.',true);
+        else say('Tutte le modifiche sono salvate.',false);
+        form.addEventListener('input',update);
+        form.addEventListener('change',update);
+        // On document, so that a submit stopped by the packaging check is not a departure.
         document.addEventListener('submit',event=>{{
           if(event.defaultPrevented) return;
-          if(saving) {{event.preventDefault(); return}}
-          if(event.target===form) {{event.preventDefault(); save(event.submitter); return}}
-          leaving=true; remember(event.target.action.endsWith('/add-ingredient'));
+          leaving=true; remember(event.target===form);
         }});
         window.addEventListener('pageshow',()=>{{leaving=false}});
         window.addEventListener('beforeunload',event=>{{
           if(leaving) return;
-          if(!saving) remember(false);
-          if(saving||pending()) {{event.preventDefault();event.returnValue=''}}
+          if(remember(false)) {{event.preventDefault();event.returnValue=''}}
         }});
       }})();
       </script>
@@ -1672,7 +1565,6 @@ def add_ingredient(request: Request, wine_id: int, name: str = Form(...), csrf_t
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            wine_ingredients.lock_wine(cur, int(wine_id))
             cur.execute(
                 "SELECT id FROM ingredients_master WHERE lower(name)=lower(%s) LIMIT 1",
                 (nm,),
@@ -1778,7 +1670,9 @@ def _require_edit(request: Request, wine_id: int) -> dict:
 
 def _published_without(cur, wine_id: int, field: str) -> bool:
     """A printed QR code must not lose its last mandatory entry."""
-    return field in missing_if_published(cur, wine_id)
+    if str(_wine(cur, wine_id).get("status") or "").strip().lower() != "attiva":
+        return False
+    return field in _publication_missing_fields(cur, wine_id)
 
 
 def _audit_entries(request: Request, user: dict, wine_id: int, action: str, before: list, after: list) -> None:

@@ -266,9 +266,7 @@ def _guidance_markup() -> str:
               'mismatch': 'materiale e codice non vanno d’accordo.',
               'wrong-component': 'questo codice non è adatto a questa parte.',
             }}[result.state];
-            // An old row left as it was does not stop the correction of the other data.
-            const untouched = [entry.product, entry.code].every(input => input.value === input.defaultValue);
-            if (!reason || (untouched && entry.product.defaultValue + entry.code.defaultValue)) return;
+            if (!reason) return;
             if (!problems.length) firstWrong = entry.code;
             problems.push(`${{componentLabels[entry.component] || entry.component}}: ${{reason}}`);
           }});
