@@ -27,14 +27,16 @@ def ruolo(request, nav, db):
     return request.param
 
 
-def arriva(page, ruolo, indirizzo, titolo):
-    """Chi e' entrato vede la pagina; al visitatore viene chiesto di accedere, ricordando dove voleva andare."""
+def arrivo(ruolo, indirizzo):
+    """Chi e' entrato apre la pagina; al visitatore viene chiesto di accedere, ricordando dove voleva andare."""
+    return f"{BASE}/login?next={indirizzo.replace('?', '%3F').replace('=', '%3D')}" if ruolo == "visitatore" else BASE + indirizzo
+
+
+def intestazione(page, ruolo, titolo):
+    """Quello che si legge nella pagina di arrivo."""
     if ruolo == "visitatore":
-        expect(page).to_have_url(f"{BASE}/login?next={indirizzo.replace('?', '%3F').replace('=', '%3D')}")
-        expect(page.get_by_role("button", name="Entra", exact=True)).to_be_visible()
-    else:
-        expect(page).to_have_url(BASE + indirizzo)
-        expect(page.get_by_role("heading", name=titolo, exact=True)).to_be_visible()
+        return page.get_by_role("button", name="Entra", exact=True)
+    return page.get_by_role("heading", name=titolo, exact=True)
 
 
 def modulo_aperto(page, radice, chiave):
@@ -80,7 +82,8 @@ def prova_dagli_esempi_alla_bozza(nav, ruolo):
         page.goto(pagina)
         with nav.controllo(pagina, elemento, "porta alla bozza con lo stile scelto", ruolo):
             page.get_by_role("link", name=elemento, exact=True).click()
-            arriva(page, ruolo, f"/app/ai/{chiave}?choose={scelto}", titolo)
+            expect(page).to_have_url(arrivo(ruolo, f"/app/ai/{chiave}?choose={scelto}"))
+            expect(intestazione(page, ruolo, titolo)).to_be_visible()
         if chiave == "quiz":
             continue  # il quiz di esempio mostra le risposte e non ha questo link
         page.goto(pagina)
@@ -88,7 +91,8 @@ def prova_dagli_esempi_alla_bozza(nav, ruolo):
         esempio.locator("summary").click()
         with nav.controllo(pagina, "Usa questo stile →", "porta alla bozza con lo stile dell'esempio", ruolo):
             esempio.get_by_role("link", name="Usa questo stile →", exact=True).click()
-            arriva(page, ruolo, f"/app/ai/{chiave}?choose={scelto}", titolo)
+            expect(page).to_have_url(arrivo(ruolo, f"/app/ai/{chiave}?choose={scelto}"))
+            expect(intestazione(page, ruolo, titolo)).to_be_visible()
 
 
 def prova_accedi_e_centro_moduli(nav, ruolo):
@@ -96,7 +100,8 @@ def prova_accedi_e_centro_moduli(nav, ruolo):
     page.goto("/ai-demo/menu")
     with nav.controllo("/ai-demo/menu", "Accedi per creare la tua bozza", "porta alla bozza dello stesso modulo", ruolo):
         page.get_by_role("link", name="Accedi per creare la tua bozza", exact=True).click()
-        arriva(page, ruolo, "/app/ai/menu", "Menù su misura")
+        expect(page).to_have_url(arrivo(ruolo, "/app/ai/menu"))
+        expect(intestazione(page, ruolo, "Menù su misura")).to_be_visible()
     page.goto("/ai-demo/menu")
     with nav.controllo("/ai-demo/menu", "Centro Moduli", "porta al Centro Moduli", ruolo):
         page.get_by_role("link", name="Centro Moduli", exact=True).click()

@@ -60,7 +60,7 @@ def prova_proposte_ritiro_e_ripristino(nav, db, account):
         page.goto(BOZZA)
         with nav.controllo(BOZZA, SCEGLI, f"proposta {numero + 1}: si personalizza proprio quella", ruolo):
             page.get_by_role("link", name=SCEGLI, exact=True).nth(numero).click()
-            expect(page).to_have_url(f"{BASE}{SCELTA}?choice={numero}")
+            expect(page).to_have_url(f"{BASE}{SCELTA}?choice={numero}#choice")
             titolo(page, "2 di 4 · Personalizza")
             expect(page.get_by_text(f"Grafica {PROPOSTE[numero]} · Bottega Prova", exact=True)).to_be_visible()
     with nav.controllo(SCELTA, "← Link", "si torna alla scelta della grafica", ruolo):

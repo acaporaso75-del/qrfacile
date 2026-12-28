@@ -45,7 +45,7 @@ def prova_dallo_stile_alla_conferma(nav, db, ruolo, numero):
         expect(page.locator(".concept")).to_have_count(3)
     with nav.controllo(BOZZA, SCEGLI, "si personalizza un'altra proposta", ruolo):
         page.get_by_role("link", name=SCEGLI, exact=True).nth(altra).click()
-        expect(page).to_have_url(f"{BASE}{SCELTA}?choice={altra}")
+        expect(page).to_have_url(f"{BASE}{SCELTA}?choice={altra}#choice")
         expect(page.get_by_role("heading", level=1)).to_have_text("Personalizza la grafica")
     compila(page, {"title": "Catalogo nuovo"})
     with nav.controllo(SCELTA, CONTINUA, "la nuova scelta e il titolo sono salvati", ruolo):
