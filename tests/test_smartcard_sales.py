@@ -133,3 +133,21 @@ def test_smartcard_danea_is_distinct_from_credits(sku, total):
     assert doc.findtext("Rows/Row/Code") == "QRFACILE-SC-" + str(plan.team)
     assert plan.name in doc.findtext("Rows/Row/Description")
     assert doc.findtext("Total") == total
+
+
+def test_every_purchase_form_blocks_the_second_click(live, monkeypatch):
+    from qrfacile_app import business_card_ui
+    from qrfacile_app.checkout_ui import paypal_checkout_script
+
+    monkeypatch.setattr(sales, "access", lambda uid: (None, 1))
+    monkeypatch.setattr(business_card_ui, "form_token", lambda request: "")
+    html = sales.panel(None, 1)
+    forms = html.split("<form ")[1:]
+    assert len(forms) == len(sales.PLANS)
+    for form in forms:
+        assert "data-paypal-checkout" in form.split(">", 1)[0]
+        assert "<button data-paypal-submit>" in form and "data-paypal-status" in form
+    assert html.count(paypal_checkout_script()) == 1
+    # Nothing to buy online above the largest plan: no form and no script.
+    monkeypatch.setattr(sales, "access", lambda uid: (None, 11))
+    assert "<form" not in sales.panel(None, 1) and "<script" not in sales.panel(None, 1)
