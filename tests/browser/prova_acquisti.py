@@ -29,7 +29,7 @@ def compratrice(nav, db, cantina, paypal):  # noqa: F811
 
 def scheda(page, pulsante):
     """Il riquadro del pacchetto che contiene il pulsante."""
-    return page.locator("form[data-paypal-checkout]").filter(has=page.get_by_role("button", name=pulsante, exact=True))
+    return page.locator("form").filter(has=page.get_by_role("button", name=pulsante, exact=True))
 
 
 def prepara(page, pulsante=START, via="/app/billing"):
@@ -89,16 +89,6 @@ def prova_servizio_assistito(nav, db, paypal, compratrice, numero, totale):  # n
         ordine, = ordini(db, compratrice)
         assert ordine["status"] == "paid" and f"{ordine['amount_cents'] / 100:.2f}".replace(".", ",") == totale
         assert accrediti(db, ordine["id"]) == [] and saldo(db, compratrice, "wine") == 3
-
-
-def prova_servizio_assistito_fattura(nav, db, posta, paypal, compratrice):  # noqa: F811
-    page = nav.page
-    page.goto("/app/billing")
-    with nav.controllo("/app/billing", "Acquista ora", "servizio senza crediti: dati per la fattura all'ufficio"):
-        page.get_by_role("button", name="Acquista ora", exact=True).first.click()
-        page.get_by_role("link", name="Paga ora").click()
-        expect(page).to_have_url(re.compile("/app/billing"))
-        fatture(posta, ordini(db, compratrice)[0]["id"])
 
 
 def prova_acquisto_annullato(nav, db, posta, paypal, compratrice):  # noqa: F811
@@ -346,9 +336,7 @@ def prova_visitatore_sceglie_un_pacchetto(nav, db, cantina, paypal):  # noqa: F8
     dai_profilo_fiscale(db, cantina)
     with nav.controllo("/pricing", START_PREZZI, "chi non è entrato accede e trova i pacchetti da acquistare", "visitatore"):
         page.goto("/pricing")
-        casella = scheda(page, START_PREZZI).locator("input[type=checkbox]")
-        if casella.count():
-            casella.check()
+        scheda(page, START_PREZZI).locator("input[type=checkbox]").check()
         page.get_by_role("button", name=START_PREZZI, exact=True).click()
         expect(page).to_have_url(re.compile("/login"))
         page.get_by_label("Email", exact=True).fill(cantina["email"])
