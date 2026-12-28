@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import io
 import re
+import time
 import zipfile
 
 import pytest
 from aiuti_etichette import RICERCA, collegamento_a, crea_etichetta, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
 from ambiente import BASE
 from grafica_comuni2 import confermate, grafica_applicata, scegli_grafica
-from passi_admin_studio import due_clic
 from passi_comuni2 import assegna, collega, persona
 from playwright.sync_api import expect
 from prova_comuni2_grafica import APPLICA, APPLICATA, GRAFICA, entra, pagina_pubblicata, pronto  # noqa: F401 - pronto e' una fixture
@@ -18,6 +18,16 @@ from strumenti import leggi_pdf, scarica
 pytestmark = pytest.mark.area("g4_export_grafica")
 STAMPA, ZIP = "/app/labels/printpack.pdf", "/app/labels/export-zip"
 CHIEDI = "Per scaricare il QR chiedi il permesso alla cantina."
+
+
+def attende(db, account, quanti):
+    """Tanti invii sono arrivati all'app e sono fermi sul blocco di questo account."""
+    for _ in range(100):
+        if db.execute("SELECT count(*) AS n FROM pg_locks WHERE locktype='advisory' AND objid=%s AND NOT granted",
+                      (account["id"],)).fetchone()["n"] >= quanti:
+            return
+        time.sleep(0.05)
+    raise AssertionError("l'invio non e' arrivato all'app")
 
 
 @pytest.mark.parametrize("modulo", ["wine", "vcard", "menu"])
@@ -31,7 +41,18 @@ def prova_doppio_clic_su_applica_grafica(nav, db, cantina, request, modulo):
     grafica = scegli_grafica(db, account, modulo)
     page.goto(f"/app/ai/{modulo}/prova")
     with nav.controllo(GRAFICA, APPLICA, f"{modulo}: il doppio clic applica una volta e usa una sola conferma", account["ruolo"]):
-        due_clic(page, page.get_by_role("button", name=APPLICA, exact=True))
+        # L'app aspetta questo blocco: il secondo clic parte mentre il primo invio e' ancora in corso.
+        pulsante = page.get_by_role("button", name=APPLICA, exact=True)
+        pulsante.scroll_into_view_if_needed()
+        riquadro = pulsante.bounding_box()
+        punto = riquadro["x"] + riquadro["width"] / 2, riquadro["y"] + riquadro["height"] / 2
+        db.execute("SELECT pg_advisory_lock(%s)", (account["id"],))
+        try:
+            for clic in (1, 2):
+                page.mouse.click(*punto)
+                attende(db, account, clic)
+        finally:
+            db.execute("SELECT pg_advisory_unlock(%s)", (account["id"],))
         expect(page).to_have_url(f"{BASE}/app/ai/{modulo}/prova#grafica")
         expect(page.get_by_text(APPLICATA, exact=True)).to_be_visible()
         assert grafica_applicata(db, account) == [(modulo, slug, grafica)]
