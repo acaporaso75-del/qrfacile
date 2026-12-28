@@ -83,7 +83,7 @@ def pulsante_in_alto(page, nome):
     return page.locator(".topbar-actions").get_by_role("link", name=nome, exact=True)
 
 
-ARRIVI = {"Crediti": ("/app/billing", "QRFACILE · Billing"), "Dashboard": ("/app/dashboard", "QRFACILE · Dashboard"),
+ARRIVI = {"Crediti": ("/app/billing", "QRFACILE · Crediti e acquisti"), "Dashboard": ("/app/dashboard", "QRFACILE · Dashboard"),
           "Nuovo lotto": ("/app/new-wine", None), "Nuovo QR Link": ("/app/new-external", "QRFACILE")}
 
 
