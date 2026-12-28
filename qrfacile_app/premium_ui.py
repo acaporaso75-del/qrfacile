@@ -24,7 +24,7 @@ from qrfacile_app.auth_core import (
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 from qrfacile_app.guided_flow import render_guided_stepper
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
-from qrfacile_app.services.invitations import assign_wine_invitees
+from qrfacile_app.services.invitations import assign_wine_invitees, lock_wine_invitations
 
 router = APIRouter()
 
@@ -410,21 +410,22 @@ def _new_lot_page(
                     payer_balance = _balances(cur, int(selected_winery["owner_user_id"]))["wine"]
 
                 try:
+                    # Without permission to create, the wines of the winery are not shown.
                     cur.execute(
                         """
                         SELECT id, name
                         FROM wines_master
-                        WHERE winery_id=%s
+                        WHERE winery_id=%s AND %s
                         ORDER BY lower(name)
                         LIMIT 800
                         """,
-                        (int(winery_id),),
+                        (int(winery_id), can_create),
                     )
                     wine_masters = cur.fetchall() or []
                 except Exception:
                     wine_masters = []
 
-                if gs1_enabled(request):
+                if can_create and gs1_enabled(request):
                     cur.execute('''
                         SELECT f.id, f.wine_master_id, f.volume_ml, f.gtin, m.name
                         FROM wine_trade_formats f JOIN wines_master m ON m.id=f.wine_master_id
@@ -544,7 +545,14 @@ def _new_lot_page(
     has_master_options = bool(wine_masters)
     no_master_html = ""
     create_disabled = ""
-    if selected_winery and not has_master_options:
+    if selected_winery and not can_create:
+        create_disabled = "disabled"
+        no_master_html = """
+        <div class="note" style="margin-top:16px">
+          Per creare un lotto chiedi alla cantina il permesso di creare.
+        </div>
+        """
+    elif selected_winery and not has_master_options:
         create_disabled = "disabled"
         no_master_html = """
         <div class="note" style="margin-top:16px">
@@ -1374,11 +1382,13 @@ _STARTED_BY_USER = """
        AND sc.can_view=TRUE AND sc.can_create=TRUE AND sc.can_edit=FALSE)
 """
 
-# Wines on which a studio may add a label: those still without labels, those where
+# Wines on which a studio may add a label: those still without labels if it may create, those where
 # it already has an active assignment with edit permission, those it started.
 _STUDIO_LABEL_FILTER = f"""
   AND (%s <> 'studio'
-       OR NOT EXISTS (SELECT 1 FROM wine_labels wl WHERE wl.wine_id=qw.id)
+       OR (NOT EXISTS (SELECT 1 FROM wine_labels wl WHERE wl.wine_id=qw.id)
+           AND EXISTS (SELECT 1 FROM studio_clients sc WHERE sc.studio_user_id=%s AND sc.winery_id=qw.winery_id
+                         AND sc.can_view=TRUE AND sc.can_create=TRUE))
        OR {_STARTED_BY_USER}
        OR EXISTS (
           SELECT 1
@@ -1397,6 +1407,15 @@ def _require_label_assignment(cur, user: dict, wine_id: int) -> None:
         return
     cur.execute("SELECT 1 FROM wine_labels WHERE wine_id=%s LIMIT 1", (int(wine_id),))
     if not cur.fetchone():
+        cur.execute(
+            """
+            SELECT 1 FROM qr_wines qw JOIN studio_clients sc ON sc.winery_id=qw.winery_id
+            WHERE qw.id=%s AND sc.studio_user_id=%s AND sc.can_view=TRUE AND sc.can_create=TRUE
+            """,
+            (int(wine_id), int(user["id"])),
+        )
+        if not cur.fetchone():
+            raise HTTPException(403, "Forbidden")
         return
     cur.execute(
         f"SELECT 1 FROM qr_wines qw WHERE qw.id=%s AND {_STARTED_BY_USER}",
@@ -1494,7 +1513,7 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
                     ORDER BY lower(qw.wine_name), qw.id DESC
                     LIMIT 400
                     """,
-                    (filter_winery, role, uid, uid),
+                    (filter_winery, role, uid, uid, uid),
                 )
             else:
                 cur.execute(
@@ -1507,7 +1526,7 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
                     ORDER BY w.name, lower(qw.wine_name), qw.id DESC
                     LIMIT 400
                     """,
-                    (allowed, role, uid, uid),
+                    (allowed, role, uid, uid, uid),
                 )
 
             wines = cur.fetchall() or []
@@ -1905,6 +1924,7 @@ def new_label_create(
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            lock_wine_invitations(cur, int(wine["wine_id"]))
             _lock_label_creation(cur, user, wine)
             _require_label_assignment(cur, user, int(wine["wine_id"]))
             cur.execute(

@@ -603,3 +603,24 @@ def test_reopened_return_closes_only_a_declined_capture(monkeypatch):
     assert len(_closing_updates(state)) == 1 and not state["posts"]
     state, _ = _return_with(monkeypatch, _ProviderResponse(200, {"id": "PP-77", "status": "APPROVED"}), reserved=True)
     assert not _closing_updates(state) and not state["posts"]
+
+
+def test_refused_order_answers_clearly_even_if_it_cannot_be_closed(monkeypatch):
+    state = _install_checkout_mocks(monkeypatch, _ProviderResponse())
+
+    def broken():
+        raise OSError("database unavailable")
+    monkeypatch.setattr(paypal_ui, "pg", broken)
+    reply = paypal_ui._close_refused_order(77)
+    assert reply.status_code == 303 and "Nessun+importo" in reply.headers["location"]
+    assert "assistenza" in reply.headers["location"] and not state["queries"]
+
+
+def test_reopening_a_refused_order_repeats_the_message_without_contacting_paypal(monkeypatch):
+    state = _install_checkout_mocks(monkeypatch, _ProviderResponse())
+    state["order"] = {"id": 77, "paypal_order_id": "PP-77", "status": "cancelled", "paid_at": None,
+                      "payment_environment": paypal_ui.PAYPAL_MODE, "paypal_capture_requested_at": 1}
+    monkeypatch.setattr(paypal_ui, "_paypal_token", lambda: pytest.fail("provider contacted"))
+    reply = paypal_ui.paypal_return(_request("/paypal/return"), token="PP-77", order_id=77)
+    assert reply.status_code == 303 and "Nessun+importo" in reply.headers["location"]
+    assert not state["posts"] and not _closing_updates(state)

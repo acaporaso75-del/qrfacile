@@ -180,8 +180,10 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
                       COALESCE(SUM(CASE WHEN wl.public_enabled THEN 1 ELSE 0 END),0) AS labels_public
                     FROM studio_clients sc
                     JOIN wineries w ON w.id = sc.winery_id
-                    LEFT JOIN qr_wines qw ON qw.winery_id = w.id
-                    LEFT JOIN wine_labels wl ON wl.winery_id = w.id
+                    LEFT JOIN wine_labels wl ON wl.winery_id = w.id AND (sc.can_create OR EXISTS (
+                        SELECT 1 FROM label_collaborators lc WHERE lc.wine_label_id = wl.id
+                          AND lc.collaborator_user_id = sc.studio_user_id AND lc.active = TRUE AND lc.can_view = TRUE))
+                    LEFT JOIN qr_wines qw ON qw.winery_id = w.id AND (sc.can_create OR qw.id = wl.wine_id)
                     WHERE sc.studio_user_id = %s
                     GROUP BY w.id, w.name, sc.can_view, sc.can_edit, sc.can_create, sc.recommended_pack
                     ORDER BY lower(w.name)

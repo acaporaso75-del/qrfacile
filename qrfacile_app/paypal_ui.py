@@ -187,12 +187,20 @@ def _capture_refused(response) -> bool:
 def _close_refused_order(order_id: int) -> RedirectResponse:
     """Nothing captures a cancelled order, so the customer can safely start a new purchase."""
     logger.warning("Pagamento PayPal rifiutato per ordine %s", order_id)
-    with pg() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""UPDATE orders SET status='cancelled'
-                           WHERE id=%s AND status='pending' AND paid_at IS NULL""", (order_id,))
-        conn.commit()
-    message = "PayPal non ha accettato il pagamento. Nessun importo è stato addebitato: puoi riprovare con un altro metodo."
+    try:
+        with pg() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""UPDATE orders SET status='cancelled'
+                               WHERE id=%s AND status='pending' AND paid_at IS NULL""", (order_id,))
+            conn.commit()
+    except Exception:
+        logger.exception("Impossibile chiudere l'ordine PayPal rifiutato %s", order_id)
+        return _refused_reply("Se non riesci a ripetere l'acquisto, contatta l'assistenza.")
+    return _refused_reply("Puoi riprovare con un altro metodo.")
+
+
+def _refused_reply(advice: str) -> RedirectResponse:
+    message = f"PayPal non ha accettato il pagamento. Nessun importo è stato addebitato. {advice}"
     return RedirectResponse(f"/app/billing?err={quote_plus(message)}", status_code=303)
 
 
@@ -1003,6 +1011,10 @@ def paypal_return(
                 )
 
             _check_payment_environment(order)
+            if (order["status"] == "cancelled" and order.get("paypal_capture_requested_at") is not None
+                    and order.get("paid_at") is None):
+                # Only a refused capture leaves a cancelled order with its reservation.
+                return _refused_reply("Puoi riprovare con un altro metodo.")
             if order["status"] != "pending":
                 raise HTTPException(409, "Ordine non più pagabile")
             terms=load_order_product(order)

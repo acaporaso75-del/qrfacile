@@ -465,6 +465,84 @@ def test_wine_and_label_invites_respect_each_other(db):
     assert active_labels(db) == [] and link_rows(db) == []
 
 
+def rights(db, label=10):
+    row = db.execute("""SELECT can_view,can_edit,can_media,can_export FROM label_collaborators
+                        WHERE wine_label_id=%s AND active""", (label,)).fetchone()
+    return tuple(row.values()) if row else None
+
+
+@pytest.mark.parametrize("scope", [{"kind": "label", "label_id": 10}, {"kind": "wine", "wine_id": 70}])
+@pytest.mark.parametrize("manual", [(True, True, True, False), (True, False, False, True), (True, False, False, False)])
+@pytest.mark.parametrize("edit", [True, False])
+def test_revoking_an_invite_gives_back_what_the_winery_had_assigned_by_hand(db, scope, manual, edit):
+    migrate(db)
+    db.execute("INSERT INTO studio_clients(studio_user_id,winery_id,can_view,can_edit,can_create) VALUES (2,100,true,true,true)")
+    assign(db, 10)
+    db.execute("UPDATE label_collaborators SET can_view=%s,can_edit=%s,can_media=%s,can_export=%s,created_at=now()-interval '1 day'",
+               manual)
+    first, second = accepted(edit=edit, **scope), accepted("wine", wine_id=70)
+    assert rights(db) == (True, True, True, True)
+    revoke(second)
+    assert rights(db) == (True, edit or manual[1], edit or manual[2], True)
+    revoke(first)
+    assert rights(db) == manual and len(link_rows(db)) == 1
+
+
+def test_a_weaker_invite_does_not_lower_a_stronger_one(db):
+    migrate(db)
+    accepted("wine", wine_id=70)
+    weaker = accepted("label", label_id=10, edit=False)
+    assert rights(db) == (True, True, True, True)
+    revoke(weaker)
+    assert rights(db) == (True, True, True, True)
+
+
+def test_link_goes_away_even_if_the_winery_had_already_taken_the_label_back(db):
+    migrate(db)
+    invite = accepted("label", label_id=10)
+    db.execute("UPDATE label_collaborators SET active=false")
+    revoke(invite)
+    assert link_rows(db) == []
+
+
+def test_later_edit_invite_is_not_limited_by_an_earlier_view_invite(db):
+    migrate(db)
+    accepted("label", label_id=10, edit=False)
+    edit = accepted("label", label_id=11)
+    assert rights(db, 10)[1] is False and rights(db, 11)[1] is True
+    revoke(edit)
+    assert link_rows(db) == [(2, 100, True, False, False)] and active_labels(db) == [10]
+
+
+def test_later_edit_invite_respects_a_link_lowered_by_the_winery(db):
+    migrate(db)
+    accepted("label", label_id=10)
+    db.execute("UPDATE studio_clients SET can_edit=false")
+    accepted("label", label_id=11)
+    assert link_rows(db) == [(2, 100, True, False, False)] and rights(db, 11)[1] is False
+
+
+def test_label_created_during_a_revocation_is_not_assigned(db, monkeypatch):
+    migrate(db)
+    invite = accepted("wine", wine_id=70)
+    reached, original = threading.Event(), invitations._close_wine
+
+    def slow(*args, **kwargs):
+        reached.set()
+        for _ in range(100):
+            if db.execute("SELECT 1 FROM pg_locks WHERE NOT granted").fetchone():
+                break
+            threading.Event().wait(0.05)
+        else:
+            raise AssertionError("la creazione non ha aspettato la revoca")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(invitations, "_close_wine", slow)
+    run_together(lambda: revoke(invite), lambda: reached.wait(10) and new_label(db, 20, 70))
+    assert active_labels(db) == [] and link_rows(db) == []
+    assert db.execute("SELECT count(*) n FROM invitation_grants WHERE active").fetchone()["n"] == 0
+
+
 @pytest.mark.parametrize("breakage", ["DELETE FROM wine_labels WHERE id=10",
                                       "UPDATE wineries SET owner_user_id=3 WHERE id=100"])
 def test_outdated_label_invite_is_refused_and_leaves_nothing(db, breakage):
