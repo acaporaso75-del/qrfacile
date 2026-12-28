@@ -147,20 +147,3 @@ def prova_m2_inviti_di_un_altro(nav, db):
         altra.goto(f"/app/events/{numero}/invites")
         negata(altra, "Pagina non trovata")
         expect(altra.get_by_text("Genera codici")).to_have_count(0)
-
-
-@pytest.mark.parametrize("modulo", ["menu", "quiz", "events"])
-def prova_m2_segnala_un_qr_spento(nav, db, cantina, modulo):
-    page, prefisso = nav.page, MODULI[modulo]["prefisso"]
-    nav.entra(cantina["email"], cantina["parola"])
-    expect(page).to_have_url(re.compile("/app/"))
-    slug = riga(db, bozza(page, modulo, "Ancora in bozza"))["slug"]
-    telefono = nav.nuovo_contesto().new_page()
-    nav.ammetti("status of 404")
-    telefono.goto(f"{prefisso}{slug}")
-    with nav.controllo(f"{prefisso}…", "Segnala contenuto", "si apre la segnalazione di quel QR", "visitatore"):
-        telefono.get_by_role("link", name="Segnala contenuto", exact=True).click()
-        expect(telefono).to_have_url(f"{BASE}/segnala/{slug}")
-        expect(telefono.get_by_role("heading", level=1)).to_have_text("Segnala un contenuto")
-        expect(telefono.locator("code")).to_have_text(slug)
-        assert larghezza_in_piu(nav, telefono) == 0

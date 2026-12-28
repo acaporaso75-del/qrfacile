@@ -13,7 +13,7 @@ from playwright.sync_api import expect
 from prova_link import accetta, modulo_link  # noqa: F401 - accende il modulo
 from prova_link_pagine import PAGINE, pdf
 from strumenti import leggi_file, leggi_qr, scarica
-from strumenti_moduli import attendi, compila, immagine, larghezza_in_piu, riga, righe
+from strumenti_moduli import attendi, immagine, larghezza_in_piu, riga, righe
 
 pytestmark = pytest.mark.area("moduli2_link")
 ELENCO, NUOVO, SCHEDA = "/app/link", "/app/link/new", "/app/link/…"
@@ -211,7 +211,8 @@ def prova_m2_link_anteprime(nav, db, ruolo):
         assert corpo == documento
 
     page.locator("#link-edit-wifi").click()
-    compila(page, {"wifi_ssid": "Ospiti", "wifi_password": "benvenuti2027"})
+    page.locator('[name="wifi_ssid"]').fill("Ospiti")
+    page.locator('[name="wifi_password"]').fill("benvenuti2027")
     premi(page, "Usa Wi-Fi e salva")
     expect(page.get_by_role("link", name=WIFI, exact=True)).to_be_visible()
     with nav.controllo(SCHEDA, WIFI, "QR con rete e password scritte", ruolo):
