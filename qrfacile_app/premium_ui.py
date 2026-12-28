@@ -23,6 +23,7 @@ from qrfacile_app.auth_core import (
 )
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 from qrfacile_app.guided_flow import render_guided_stepper
+from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 
 router = APIRouter()
 
@@ -1390,6 +1391,63 @@ def new_wine_post(
 # NEW LABEL
 # ============================================================
 
+# Wines on which a studio may add a label: those still without labels, or those
+# where it already has an active assignment with edit permission.
+_STUDIO_LABEL_FILTER = """
+  AND (%s <> 'studio'
+       OR NOT EXISTS (SELECT 1 FROM wine_labels wl WHERE wl.wine_id=qw.id)
+       OR EXISTS (
+          SELECT 1
+          FROM wine_labels wl
+          JOIN label_collaborators lc ON lc.wine_label_id=wl.id
+          JOIN studio_clients sc ON sc.studio_user_id=lc.collaborator_user_id AND sc.winery_id=wl.winery_id
+          WHERE wl.wine_id=qw.id AND lc.collaborator_user_id=%s
+            AND lc.active=TRUE AND lc.can_view=TRUE AND lc.can_edit=TRUE
+            AND sc.can_view=TRUE AND sc.can_edit=TRUE))
+"""
+
+
+def _require_label_assignment(cur, user: dict, wine_id: int) -> None:
+    """A new label gives access to the wine: a studio may not use it to let itself in."""
+    if (user.get("role") or "").lower().strip() != "studio":
+        return
+    cur.execute("SELECT 1 FROM wine_labels WHERE wine_id=%s LIMIT 1", (int(wine_id),))
+    if cur.fetchone():
+        require_studio_wine_assignment(user, int(wine_id), "edit")
+
+
+def _lock_label_creation(cur, user: dict, wine: dict) -> None:
+    """Hold until commit what the assignment check reads.
+
+    Labels of one wine are created one at a time, and a revocation in progress is
+    awaited: the check that follows sees its result, and a later one waits for us.
+    """
+    wine_id = int(wine["wine_id"])
+    cur.execute("SELECT id FROM qr_wines WHERE id=%s FOR UPDATE", (wine_id,))
+    if (user.get("role") or "").lower().strip() != "studio":
+        return
+    cur.execute(
+        """
+        SELECT can_create FROM studio_clients /* security-review: selection-only */
+        WHERE winery_id=%s AND studio_user_id=%s
+        FOR SHARE
+        """,
+        (int(wine["winery_id"]), int(user["id"])),
+    )
+    if not any(row["can_create"] for row in cur.fetchall()):
+        raise HTTPException(403, "Forbidden")
+    cur.execute(
+        """
+        SELECT lc.wine_label_id
+        FROM label_collaborators lc
+        JOIN wine_labels wl ON wl.id=lc.wine_label_id
+        WHERE wl.wine_id=%s AND lc.collaborator_user_id=%s
+        FOR SHARE OF lc
+        """,
+        (wine_id, int(user["id"])),
+    )
+
+
 @router.get("/app/new-label", response_class=HTMLResponse)
 def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
     user = require_any_role(request, ("winery", "studio", "admin"))
@@ -1432,33 +1490,34 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
                 if int(selected_wine["winery_id"]) not in allowed:
                     raise HTTPException(403, "Forbidden")
 
+                _require_label_assignment(cur, user, int(wine_id))
                 filter_winery = int(selected_wine["winery_id"])
 
             if filter_winery:
                 cur.execute(
-                    """
+                    f"""
                     SELECT qw.id AS wine_id, qw.wine_name, qw.vintage, qw.lot,
                            qw.winery_id, w.name AS winery_name
                     FROM qr_wines qw
                     JOIN wineries w ON w.id = qw.winery_id
-                    WHERE qw.winery_id=%s
+                    WHERE qw.winery_id=%s {_STUDIO_LABEL_FILTER}
                     ORDER BY lower(qw.wine_name), qw.id DESC
                     LIMIT 400
                     """,
-                    (filter_winery,),
+                    (filter_winery, role, uid),
                 )
             else:
                 cur.execute(
-                    """
+                    f"""
                     SELECT qw.id AS wine_id, qw.wine_name, qw.vintage, qw.lot,
                            qw.winery_id, w.name AS winery_name
                     FROM qr_wines qw
                     JOIN wineries w ON w.id = qw.winery_id
-                    WHERE qw.winery_id = ANY(%s)
+                    WHERE qw.winery_id = ANY(%s) {_STUDIO_LABEL_FILTER}
                     ORDER BY w.name, lower(qw.wine_name), qw.id DESC
                     LIMIT 400
                     """,
-                    (allowed,),
+                    (allowed, role, uid),
                 )
 
             wines = cur.fetchall() or []
@@ -1466,7 +1525,10 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
             if filter_winery:
                 studios = _connected_studios(cur, int(filter_winery))
 
-                if len(studios) == 1:
+                if role == "studio":
+                    # Which other studios work for the winery is not their business.
+                    studios = []
+                elif len(studios) == 1:
                     who = (
                         (studios[0].get("company_name") or "").strip()
                         or (studios[0].get("email") or "Studio")
@@ -1853,6 +1915,8 @@ def new_label_create(
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            _lock_label_creation(cur, user, wine)
+            _require_label_assignment(cur, user, int(wine["wine_id"]))
             cur.execute(
                 """
                 INSERT INTO wine_labels
