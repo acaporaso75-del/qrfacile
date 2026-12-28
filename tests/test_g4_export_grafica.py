@@ -221,8 +221,8 @@ def test_one_step_puts_every_label_in_the_same_pdf(area, two_wines):  # noqa: F8
 
 
 def test_beyond_the_largest_file_one_chooses_wine_or_lot(area, two_wines):  # noqa: F811
-    area.db.execute("""INSERT INTO wine_labels(wine_id,winery_id,qr_item_id,label_type,language,active,public_enabled)
-                       SELECT 71,11,61,'back','it',true,true FROM generate_series(1,1000)""")
+    area.db.execute("""INSERT INTO wine_labels(id,wine_id,winery_id,qr_item_id,label_type,language,active,public_enabled)
+                       SELECT 10000+n,71,11,61,'back','it',true,true FROM generate_series(1,1000) AS n""")
     warning = area.client.get(PRINT + "?limit=1000&language=it").text
     assert "Etichette oltre il massimo di 1000 per file: 2" in warning and "Prepara un solo PDF" not in warning
     assert "Scrivi il nome del vino o il lotto: avrai un PDF più piccolo" in warning
