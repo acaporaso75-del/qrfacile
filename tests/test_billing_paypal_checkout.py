@@ -542,3 +542,85 @@ def test_credit_checkout_has_distinct_spoken_totals(monkeypatch, mode):
         label = parser.buttons[0]["aria-label"]
         assert credits in label and label.count(total) == 1
         assert label.startswith("Ordine con obbligo" if mode == "live" and pack == "generic_10" else "Acquista ora")
+
+
+def _refusal(*issues, status=422):
+    return _ProviderResponse(status, {"name": "UNPROCESSABLE_ENTITY", "details": [{"issue": i} for i in issues]})
+
+
+def _capture_state(value):
+    return _ProviderResponse(201, {"id": "PP-77", "status": "COMPLETED", "purchase_units": [
+        {"payments": {"captures": [{"id": "CAP-TEST", "status": value,
+                                    "amount": {"currency_code": "EUR", "value": "120.78"}}]}}]})
+
+
+def _closing_updates(state):
+    return [(sql, params) for sql, params in state["queries"] if "SET status='cancelled'" in sql]
+
+
+def _return_with(monkeypatch, response, *, reserved=False):
+    from qrfacile_app.annual_packages import annual_quote
+    state = _install_checkout_mocks(monkeypatch, response)
+    monkeypatch.setattr(paypal_ui.requests, "get", lambda *a, **k: response)
+    state["order"] = {
+        "id": 77, "user_id": 42, "pack": "annual_start", "status": "pending", "amount_cents": 12078,
+        "currency": "EUR", "paypal_order_id": "PP-77", "payment_environment": paypal_ui.PAYPAL_MODE,
+        "paypal_capture_requested_at": 1 if reserved else None,
+        "commercial_snapshot": annual_quote("annual_start", "IT", "12345678903"),
+    }
+    reply = paypal_ui.paypal_return(_request("/paypal/return"), token="PP-77", order_id=77)
+    assert reply.status_code == 303 and "err=" in reply.headers["location"]
+    assert not any("status='paid'" in sql or "INSERT INTO credit_ledger" in sql for sql, _ in state["queries"])
+    return state, reply.headers["location"]
+
+
+@pytest.mark.parametrize("response", [
+    *[_refusal(issue) for issue in sorted(paypal_ui.CAPTURE_REFUSED_ISSUES)],
+    _capture_state("DECLINED"), _capture_state("FAILED")])
+def test_definite_refusal_closes_the_order_so_the_customer_can_buy_again(monkeypatch, response):
+    state, location = _return_with(monkeypatch, response)
+    assert [params for _, params in _closing_updates(state)] == [(77,)]
+    assert "status='pending'" in _closing_updates(state)[0][0]
+    assert "addebitato+nulla" in location
+
+
+@pytest.mark.parametrize("response", [
+    _refusal("ORDER_ALREADY_CAPTURED"), _refusal("DUPLICATE_INVOICE_ID"), _refusal("ORDER_COMPLETION_IN_PROGRESS"),
+    _refusal("NEW_UNKNOWN_CODE"), _refusal(), _refusal("INSTRUMENT_DECLINED", "ORDER_ALREADY_CAPTURED"),
+    _refusal("INSTRUMENT_DECLINED", status=500), _refusal("INSTRUMENT_DECLINED", status=409),
+    _ProviderResponse(422, []), _ProviderResponse(422, {"details": "INSTRUMENT_DECLINED"}),
+    _ProviderResponse(422, {"details": [{"issue": ["INSTRUMENT_DECLINED"]}]}),
+    _ProviderResponse(401), _ProviderResponse(429), _ProviderResponse(503), _ProviderResponse(202, {"id": "PP-77"}),
+    _capture_state("PENDING"), _capture_state("REFUNDED"), _capture_state(None)])
+def test_doubtful_outcome_keeps_the_order_reserved(monkeypatch, response):
+    state, location = _return_with(monkeypatch, response)
+    assert not _closing_updates(state)
+    assert "Stiamo+verificando" in location and "addebitato+nulla" not in location
+
+
+def test_reopened_return_closes_only_a_declined_capture(monkeypatch):
+    state, _ = _return_with(monkeypatch, _capture_state("DECLINED"), reserved=True)
+    assert len(_closing_updates(state)) == 1 and not state["posts"]
+    state, _ = _return_with(monkeypatch, _ProviderResponse(200, {"id": "PP-77", "status": "APPROVED"}), reserved=True)
+    assert not _closing_updates(state) and not state["posts"]
+
+
+def test_refused_order_answers_clearly_even_if_it_cannot_be_closed(monkeypatch):
+    state = _install_checkout_mocks(monkeypatch, _ProviderResponse())
+
+    def broken():
+        raise OSError("database unavailable")
+    monkeypatch.setattr(paypal_ui, "pg", broken)
+    reply = paypal_ui._close_refused_order(77)
+    assert reply.status_code == 303 and "addebitato+nulla" in reply.headers["location"]
+    assert "assistenza" in reply.headers["location"] and not state["queries"]
+
+
+def test_reopening_a_refused_order_repeats_the_message_without_contacting_paypal(monkeypatch):
+    state = _install_checkout_mocks(monkeypatch, _ProviderResponse())
+    state["order"] = {"id": 77, "paypal_order_id": "PP-77", "status": "cancelled", "paid_at": None,
+                      "payment_environment": paypal_ui.PAYPAL_MODE, "paypal_capture_requested_at": 1}
+    monkeypatch.setattr(paypal_ui, "_paypal_token", lambda: pytest.fail("provider contacted"))
+    reply = paypal_ui.paypal_return(_request("/paypal/return"), token="PP-77", order_id=77)
+    assert reply.status_code == 303 and "addebitato+nulla" in reply.headers["location"]
+    assert not state["posts"] and not _closing_updates(state)
