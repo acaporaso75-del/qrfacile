@@ -228,7 +228,6 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
         assert vino(db, wine_id)["status"] == "attiva"
         replica = db.execute("SELECT publishable, reason FROM wine_compliance_replays WHERE wine_id=%s", (wine_id,)).fetchall()
         assert [(r["publishable"], r["reason"]) for r in replica] == [(True, "publication")]
-        assert db.execute("SELECT 1 FROM audit_log WHERE action='wine_published' AND entity_id=%s", (wine_id,)).fetchone()
         assert crediti(db, cantina) == 2
 
     with nav.controllo("/app/wine/…/complete", "Apri pagina pubblica", "si apre la pagina pubblica di questo vino"):
@@ -286,6 +285,21 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
             esterno.wait_for_function("e => e.complete && e.naturalWidth > 0", arg=immagini.nth(indice).element_handle())
         larghezza = esterno.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
         assert larghezza[0] <= larghezza[1], f"la pagina pubblica esce dallo schermo: {larghezza}"
+
+
+def prova_pubblicazione_lascia_traccia_nel_registro(nav, db, cantina, bozza):
+    page = nav.page
+    db.execute("INSERT INTO wine_meta (wine_id, extra_ingredients) VALUES (%s,'Uva')", (bozza,))
+    db.execute("INSERT INTO wine_allergens (wine_id, custom_text) VALUES (%s,'Solfiti')", (bozza,))
+    db.execute("INSERT INTO wine_nutrition (wine_id, energy_kj, energy_kcal) VALUES (%s,312,75)", (bozza,))
+    db.execute("INSERT INTO wine_recycle_items (wine_id, component, product, code) VALUES (%s,'bottle','Vetro verde','GL 71')", (bozza,))
+    entra(nav, cantina)
+    page.goto(f"/app/wine/{bozza}/review")
+    with nav.controllo("/app/wine/…/review", "Pubblica etichetta", "l'evento wine_published è scritto in audit_log"):
+        page.get_by_role("button", name="Pubblica etichetta").first.click()
+        expect(page.get_by_text("Etichetta pubblicata correttamente")).to_be_visible()
+        azioni = [r["action"] for r in db.execute("SELECT action FROM audit_log WHERE entity_id=%s AND user_id=%s", (bozza, cantina["id"]))]
+        assert "wine_published" in azioni, f"eventi trovati: {azioni}"
 
 
 def prova_bozza_vuota_non_si_pubblica(nav, db, cantina, bozza):
