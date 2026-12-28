@@ -15,6 +15,7 @@ from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc
+from qrfacile_app.media import in_image_thread
 from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.storage import get_uploads_dir, verify_saved_asset, versioned_upload_url
@@ -99,15 +100,14 @@ def _validate_image_bytes(data: bytes) -> str | None:
     Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
     try:
-        im = Image.open(io.BytesIO(data))
+        im = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP"))
+        # Pillow da solo si ferma soltanto oltre il doppio del limite.
+        if im.width * im.height > MAX_IMAGE_PIXELS:
+            return None
         fmt = (im.format or "").upper()
         im.verify()
 
-        if fmt not in ("JPEG", "PNG", "WEBP"):
-            return None
-
-        im2 = Image.open(io.BytesIO(data))
-        _ = im2.size
+        im2 = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP"))
         im2.load()
 
         return fmt
@@ -871,12 +871,16 @@ async def images_upload(request: Request, wine_id: int, kind: str = Form(...), i
     if not data:
         return _error(wine_id, "Il file è vuoto. Scegli un’altra foto.")
 
+    return await in_image_thread(_store_photo, int(wine_id), kind, image.filename or "", data)
+
+
+def _store_photo(wine_id: int, kind: str, filename: str, data: bytes) -> RedirectResponse:
     fmt = _validate_image_bytes(data)
 
     if not fmt:
         return _error(wine_id, "Immagine non valida: il file è rovinato, troppo grande o non è una foto. Usa JPG, PNG o WebP.")
 
-    ext = _safe_ext(image.filename or "")
+    ext = _safe_ext(filename)
 
     if ext not in ALLOWED_EXT:
         ext = _ext_from_format(fmt)

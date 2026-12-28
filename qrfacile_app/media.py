@@ -4,6 +4,8 @@ import io
 import time
 from typing import Dict
 
+from anyio import CapacityLimiter, to_thread
+from anyio.lowlevel import RunVar
 from PIL import Image, ImageFile
 from fastapi import UploadFile
 
@@ -14,10 +16,25 @@ UPLOADS_DIR = str(get_uploads_dir())
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024          # 5 MB
 MAX_IMAGE_PIXELS = 40_000_000               # anti decompression bomb
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
-ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
+ALLOWED_FORMATS = ("JPEG", "PNG", "WEBP")
+
+_image_queue: RunVar[CapacityLimiter] = RunVar("_image_queue")
 
 ImageFile.LOAD_TRUNCATED_IMAGES = False
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+
+
+async def in_image_thread(func, *args):
+    """
+    Esegue un lavoro sulle immagini fuori dal ciclo delle richieste.
+    Uno alla volta per processo: un'immagine decodificata può occupare centinaia di MB.
+    """
+    try:
+        queue = _image_queue.get()
+    except LookupError:
+        queue = CapacityLimiter(1)
+        _image_queue.set(queue)
+    return await to_thread.run_sync(func, *args, limiter=queue)
 
 
 def _ensure_uploads_dir():
@@ -52,18 +69,15 @@ def _validate_image(data: bytes) -> tuple[Image.Image, str]:
         raise ValueError("File vuoto o troppo piccolo")
 
     try:
-        probe = Image.open(io.BytesIO(data))
+        probe = Image.open(io.BytesIO(data), formats=ALLOWED_FORMATS)
+        # Pillow da solo si ferma soltanto oltre il doppio del limite.
+        if probe.width * probe.height > MAX_IMAGE_PIXELS:
+            raise Image.DecompressionBombError
         fmt = (probe.format or "").upper()
         probe.verify()
 
-        if fmt not in ALLOWED_FORMATS:
-            raise ValueError("Formato non supportato")
-
-        img = Image.open(io.BytesIO(data))
+        img = Image.open(io.BytesIO(data), formats=ALLOWED_FORMATS)
         img.load()
-
-        if img.format and img.format.upper() not in ALLOWED_FORMATS:
-            raise ValueError("Formato non supportato")
 
         return img, fmt
 

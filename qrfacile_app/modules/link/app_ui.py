@@ -16,6 +16,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from qrfacile_app.shield import urls as shield
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.rows import dict_row
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 
 from qrfacile_app.ai_design import design_link, resume_link
@@ -23,6 +24,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.db import pg
 from qrfacile_app.legal_core import LINK_TERMS_SUMMARY, has_link_acceptance, record_link_acceptance
+from qrfacile_app.media import in_image_thread
 from qrfacile_app.modules import switches
 from qrfacile_app.modules.content_types import CONTENT_TYPES, ContentError
 from qrfacile_app.modules.public import _content
@@ -429,9 +431,9 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
           {draft_hint}
           <div class="row" style="gap:8px;flex-wrap:wrap">
             {status_form}{try_link}
+            <a class="btn{' btn-primary' if active else ''}" href="/app/link/{qid}/qr.pdf" download>Scarica PDF per la stampa</a>
             <a class="btn" href="/app/link/{qid}/qr.png" download>Scarica PNG</a>
             <a class="btn" href="/app/link/{qid}/qr.svg" download>Scarica SVG</a>
-            <a class="btn" href="/app/link/{qid}/qr.pdf" download>Scarica PDF</a>
           </div>
         </div>
       </div>
@@ -463,7 +465,11 @@ async def link_content_post(request: Request, qr_id: int):
     require_csrf_or_same_origin(request)
     user = _user(request)
     async with request.form() as form:
-        return _save_link_content(qr_id, user, form)
+        # Types with stored files wait in line, so one save cannot delete
+        # a file that another save has just written.
+        has_files = hasattr(CONTENT_TYPES.get(form.get("type")), "files")
+        run = in_image_thread if has_files else run_in_threadpool
+        return await run(_save_link_content, qr_id, user, form)
 
 
 def _save_link_content(qr_id: int, user: dict, form: FormData):
