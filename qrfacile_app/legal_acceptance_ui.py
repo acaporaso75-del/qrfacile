@@ -9,16 +9,10 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.audit_core import write_audit_event
+from qrfacile_app.client_address import client_address as _client_ip
 from qrfacile_app.db import pg
 
 router = APIRouter(tags=["legal-acceptance"])
-
-
-def _client_ip(request: Request) -> str | None:
-    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    if forwarded:
-        return forwarded
-    return request.client.host if request.client else None
 
 
 @router.get("/api/me/legal-status")

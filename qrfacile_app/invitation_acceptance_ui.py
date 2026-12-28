@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from urllib.parse import quote_plus
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.services.invitation_acceptance import (
     accept_invite_for_existing_studio,
     get_invite_by_token,
@@ -14,15 +15,6 @@ from qrfacile_app.services.invitation_acceptance import (
 from qrfacile_app.ui_shell import esc, page_public
 
 router = APIRouter(tags=["invitation-acceptance"])
-
-
-def _same_origin(request: Request) -> None:
-    origin = (request.headers.get("origin") or "").rstrip("/")
-    if not origin:
-        return
-    expected = f"{request.url.scheme}://{request.headers.get('host', '')}".rstrip("/")
-    if origin != expected:
-        raise HTTPException(403, "Origine richiesta non valida")
 
 
 @router.get("/app/invite/studio/accept/{token}", response_class=HTMLResponse)
@@ -57,7 +49,7 @@ def invitation_landing(request: Request, token: str):
 
 @router.post("/app/invite/studio/accept/{token}")
 def invitation_accept(request: Request, token: str):
-    _same_origin(request)
+    require_csrf_or_same_origin(request)
     user = require_any_role(request, ("studio",))
     result = accept_invite_for_existing_studio(
         token=token,
