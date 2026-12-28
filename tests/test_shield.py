@@ -80,3 +80,62 @@ def test_lookup_fixture():
     assert evaluate(url, provider) == ("BLOCKED", "CONFIRMED")
     assert provider(url + "?private=1") == "DOWN"
     assert provider("https://another.invalid/") == "DOWN"
+
+
+@pytest.mark.parametrize("lang", ["it", "en"])
+def test_wine_continuity(monkeypatch, lang):
+    from unittest.mock import MagicMock
+    from starlette.requests import Request
+    from qrfacile_app import public, ai_bindings
+    from qrfacile_app.shield import files, events, urls
+
+    for module, method in ((files, "health"), (events, "deliver"), (urls, "local")):
+        monkeypatch.setattr(
+            module, method, lambda *a: pytest.fail("Unexpected service call")
+        )
+    monkeypatch.setenv("SHIELD_ENABLED", "1")
+    monkeypatch.setenv("SHIELD_ENFORCEMENT_MODE", "ENFORCE")
+    db = MagicMock()
+    cur = db.__enter__.return_value.cursor.return_value.__enter__.return_value
+    cur.fetchone.side_effect = [
+        {
+            "wine_id": 1,
+            "wine_name": "Vino sintetico",
+            "status": "attiva",
+            "slug": "QA",
+            "winery_name": "Demo",
+            "vintage": "2025",
+            "alcohol": "12",
+            "volume_ml": 750,
+            "lot": "Q1",
+        },
+        {"energy_kj": 340, "energy_kcal": 81},
+        {"contains_sulfites": True},
+    ]
+    cur.fetchall.side_effect = [
+        [{"label": "Uva"}],
+        [],
+        [{"component": "bottle", "product": "Vetro incolore", "code": "GL 70"}],
+        [],
+    ]
+    monkeypatch.setattr(public, "pg", lambda: db)
+    monkeypatch.setattr(public, "_pick_first_col", lambda *a: "name")
+    monkeypatch.setattr(ai_bindings, "available", lambda: False)
+    response = public.public_label(
+        Request(
+            {
+                "type": "http",
+                "headers": [],
+                "path": "/e/QA",
+                "query_string": ("lang=" + lang).encode(),
+            }
+        ),
+        "QA",
+    )
+    assert response.status_code == 200 and "set-cookie" not in response.headers
+    body = response.body.decode().lower()
+    assert "vino sintetico" in body and "uva" in body and "81" in body
+    assert all(
+        term not in body
+        for term in ("shield", "analytics", "<script", "utm_", "paypal")
+    )
