@@ -84,6 +84,8 @@ def _create(cur, *, invite_type: str, inviter: Mapping[str, Any], recipient_emai
     email = "".join((recipient_email or "").split()).lower()
     if kind not in INVITE_TYPES or "@" not in email:
         raise HTTPException(422, "Dati invito non validi")
+    if (kind == "label" and not label_id) or (kind == "wine" and not wine_id):
+        raise HTTPException(422, "Indica il numero dell'etichetta" if kind == "label" else "Indica il numero del vino")
     if not 1 <= int(ttl_days) <= 30:
         raise HTTPException(422, "Scadenza invito non valida")
     perms = normalize_permissions(permissions)

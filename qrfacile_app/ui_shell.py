@@ -254,6 +254,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
         ]
 
     if role == "winery":
+        nav.append(("/app/winery/settings", "⚙️", "Impostazioni cantina", "Dati e fatturazione"))
         nav.append(("/app/winery/logo", "🏷️", "Logo cantina", "Pagina pubblica"))
 
     if role == "studio":
@@ -315,7 +316,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
     """
 
     return f"""
-    <aside class="sidebar">
+    <aside class="sidebar" id="menu" tabindex="-1" aria-label="Menu e crediti">
       <div class="sidebarBrand">
         <a href="{home}" style="display:block;text-decoration:none">
           <img src="/static/qrfacile-wordmark.svg" alt="QRFACILE" style="
@@ -391,6 +392,7 @@ def page_app(
         <div class="brand-title">{esc(title)}</div>
         <div class="brand-sub">{esc(subtitle)}</div>
       </div>
+      <a class="menuJump" href="#menu">Menu</a>
 
       <div class="row topbar-actions">
         {actions_html}
