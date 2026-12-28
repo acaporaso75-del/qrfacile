@@ -10,6 +10,8 @@ la rete e non dichiara mai provata una voce (l'esito nasce sempre "da provare").
 Con --esiti legge i risultati delle prove nel browser e li conserva per ID in
 ESITI.json, accanto alla matrice: rigenerare non li perde. Vale solo una voce che
 la prova ha premuto e controllato; cio' che e' ambiguo finisce fra i "non abbinati".
+Pagina, testo, destinazione e ruolo devono indicare una voce sola, e le pagine servite dalla
+prova al posto dell'app non contano.
 
 Come funziona: le rotte arrivano dall'app FastAPI importata con APP_ENV=test; i
 frammenti HTML dalle stringhe Python lette con l'AST, dai template e da static/.
@@ -27,6 +29,7 @@ import functools
 import hashlib
 import importlib
 import inspect
+import io
 import itertools
 import json
 import logging
@@ -34,6 +37,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import warnings
 from collections import Counter, defaultdict, deque
 from html.parser import HTMLParser
@@ -177,7 +181,7 @@ class Progetto:
                     f = self.funzione(nodo.func)
                     if f:
                         self.chiamate[f].append(nodo)
-        self._riferimenti = {}
+        self._riferimenti, self._scritte = {}, {}
 
     @classmethod
     def da_cartella(cls, radice: Path, pacchetto: str):
@@ -535,6 +539,108 @@ class Progetto:
             base, nome = modulo.importati.get(nome, (None, None))
             modulo, giri = self.moduli.get(base) if nome else None, giri + 1
         return None
+
+    def letterali(self, nodo, livello=0):
+        """Valori scritti nel codice (testi, dizionari, oggetti creati) che un'espressione puo' indicare; None se non e' certo.
+
+        GUIDES[lang]["title"] indica uno dei titoli: l'indice variabile vale per tutte le chiavi.
+        """
+        if livello > 12 or nodo is None:
+            return None
+        if isinstance(nodo, (ast.Dict, ast.Constant, ast.Tuple)):
+            return [nodo]
+
+        def tutti(nodi):
+            gruppi = [self.letterali(n, livello + 1) for n in nodi]
+            return None if not gruppi or None in gruppi else [x for g in gruppi for x in g]
+
+        def valori(base, chiave=None):
+            contenitori = self.letterali(base, livello + 1)
+            if not contenitori or not all(isinstance(c, ast.Dict) and None not in c.keys for c in contenitori):
+                return None
+            return tutti([v for c in contenitori for k, v in zip(c.keys, c.values) if chiave is None or getattr(k, "value", None) == chiave])
+
+        def chiave(indice):
+            return indice.value if isinstance(indice, ast.Constant) else None
+
+        if isinstance(nodo, ast.Subscript):
+            return valori(nodo.value, chiave(nodo.slice))
+        if isinstance(nodo, ast.Call):
+            if isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "get" and len(nodo.args) == 2:
+                trovati, altrimenti = valori(nodo.func.value, chiave(nodo.args[0])), self.letterali(nodo.args[1], livello + 1)
+                return trovati + altrimenti if trovati and altrimenti else None
+            return [nodo] if isinstance(nodo.func, ast.Name) and nodo.keywords and not nodo.args else None  # Etichette(titolo="...")
+        modulo, funzione, catena = self.ambito(nodo)
+        if isinstance(nodo, ast.Attribute):
+            if isinstance(nodo.value, ast.Name) and nodo.value.id == "self":
+                classe = self.classe_di(funzione)
+                iniziale = modulo.funzioni.get(f"{classe}.__init__") if classe else None
+                return tutti(iniziale.assegnati.get("self." + nodo.attr, [])) if iniziale else None
+            base = self.oggetto(nodo.value) if isinstance(nodo.value, ast.Name) else None
+            if isinstance(base, Modulo):
+                return tutti(base.assegnati.get(nodo.attr, []))
+            creati = self.letterali(nodo.value, livello + 1)
+            if not creati or not all(isinstance(x, ast.Call) for x in creati):
+                return None
+            return tutti([next((k.value for k in x.keywords if k.arg == nodo.attr), None) for x in creati])
+        if not isinstance(nodo, ast.Name):
+            return None
+        for antenato in catena:
+            if isinstance(antenato, (ast.ListComp, ast.GeneratorExp)):
+                for g in antenato.generators:
+                    posto = self._posizione(g.target, nodo.id)
+                    if posto is None:
+                        continue
+                    # solo "for chiave, valore in DIZIONARIO.items()", con il valore anche diviso in piu' nomi
+                    if not (isinstance(g.iter, ast.Call) and getattr(g.iter.func, "attr", "") == "items" and not g.iter.args and posto[:1] == (1,)):
+                        return None
+                    trovati = valori(g.iter.func.value)
+                    for i in posto[1:]:
+                        if not trovati or not all(isinstance(x, ast.Tuple) and i < len(x.elts) for x in trovati):
+                            return None
+                        trovati = tutti([x.elts[i] for x in trovati])
+                    return trovati
+            if funzione and antenato is funzione.nodo:
+                break
+        f = funzione
+        while f and nodo.id not in f.assegnati:
+            if nodo.id in f.parametri:
+                return tutti([self.argomento(x, f, nodo.id) for x in self.chiamate.get(f, [])])
+            f = f.padre
+        return tutti(self._valori(nodo) or [None])
+
+    def testi_noti(self, nodo):
+        """Tutti i testi che un pezzo dinamico puo' mostrare, se vengono da un dizionario scritto nel codice."""
+        nodo = nodo.value if isinstance(nodo, ast.FormattedValue) else nodo
+        while (isinstance(nodo, ast.Call) and nodo.args
+               and (getattr(nodo.func, "attr", "") or getattr(nodo.func, "id", "")) in PASSANTI):
+            nodo = nodo.args[0]
+        nodi = self.letterali(nodo) if isinstance(nodo, (ast.Subscript, ast.Name, ast.Attribute)) else None
+        if not nodi or not all(isinstance(n, ast.Constant) and type(n.value) in (str, int) for n in nodi):
+            return {}
+        return {din(ast.unparse(nodo)): sorted({str(n.value) for n in nodi})}
+
+    def scritte(self, funzione, testo):
+        """Parole che questo testo dinamico puo' mostrare: quelle scritte nella funzione, in cio' che usa, nelle costanti
+        del modulo e, se il testo dipende da un parametro, in chi la chiama."""
+        parametri, f = set(), funzione
+        while f:
+            parametri |= {*f.parametri, *f.varargs}
+            f = f.padre
+        chiave = funzione, bool(parametri & set(re.findall(r"\w+", " ".join(DIN.findall(testo)))))
+        if chiave not in self._scritte:
+            chiamanti = [self.ambito(c)[1] for c in self.chiamate.get(funzione, [])] if chiave[1] else []
+            vicine = {funzione, *self.raggiunte(funzione, 3), *chiamanti} - {None}
+            nodi = [f.nodo for f in vicine] + [v for valori in funzione.modulo.assegnati.values() for v in valori if v is not None]
+            testi = set()
+            for x in itertools.chain.from_iterable(map(ast.walk, nodi)):
+                if isinstance(x, ast.JoinedStr):
+                    testi.add("".join(v.value if isinstance(v, ast.Constant) else VARIABILE for v in x.values))
+                elif isinstance(x, ast.Constant) and isinstance(x.value, str) and not isinstance(getattr(x, "genitore", None), ast.JoinedStr):
+                    testi.add(x.value)
+            # Solo etichette: gli altri testi sono HTML, SQL o indirizzi.
+            self._scritte[chiave] = sorted({s for s in map(compatta, testi) if 0 < len(s) <= 160 and "<" not in s})
+        return self._scritte[chiave]
 
     def cita_csrf(self, nodo, livello=0):
         """Vero se l'espressione inserisce, anche tramite funzioni, il token CSRF."""
@@ -1027,6 +1133,7 @@ def elementi_python(progetto):
 
             for e in lettore.elementi:
                 e["riga"] = righe.trova(e["grezzo"])
+                e["valori"] = {k: v for i in SEGNO.findall(e["testo"]) for k, v in progetto.testi_noti(parti[int(i)]).items()}
                 e.setdefault("csrf", None)
                 e["sorgente"] = m.testo
                 if e["tipo"] == "modulo":
@@ -1102,6 +1209,8 @@ def espandi(e, alternative, file, funzione):
     contenitore = attributi if tipo == "modulo" else modulo["attributi"] if tipo == "pulsante di invio" and modulo else {}
     script = any(k.startswith("data-") and f"[{k}" in e.get("sorgente", "") for k in contenitore)
     comune["inviato_da_script"] = script
+    comune["valori"] = e.get("valori", {})
+    comune["solo_titolo"] = not (e["testo"].strip() or attributi.get("aria-label"))  # il browser non lo vede come testo
     if tipo == "modulo" and "method" not in attributi:
         motivo = "method assente: inviato da uno script, in GET se lo script non parte" if script else "method assente: invia in GET"
         comune["nota"] = "; ".join(filter(None, [comune["nota"], motivo]))
@@ -1317,10 +1426,14 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             certi = bool(noti) and all(noti)
             ruoli = ruoli_ordinati({r for x in noti for r in x}) if certi else None
             fonte = "unione dei ruoli delle pagine che lo contengono" if certi else "pagina o ruoli non ricavabili"
+        visibile = v.get("nome_accessibile") or v["testo"]
+        tag = v["gruppo"][0] if isinstance(v.get("gruppo"), tuple) else v.get("gruppo")
         elementi.append({
             "id": impronta("E-", usati, v["file"], v["tipo"], funzione.nome if funzione else "", v["testo"], v["destinazione"]),
             "tipo": v["tipo"], "file": v["file"], "riga": v["riga"], "funzione": funzione.nome if funzione else "",
-            "_testo": v["testo"], "_nome": v.get("nome_accessibile", ""),
+            "_testo": v["testo"], "_nome": v.get("nome_accessibile", ""), "_valori": v.get("valori", {}),
+            "_muto": v.get("solo_titolo", False), "_destinazione": v["destinazione"], "_tag": tag,
+            "_scritte": progetto.scritte(funzione, visibile) if funzione and not re.search(r"[^\W\d_]", DIN.sub("", visibile)) else None,
             "testo_dinamico": bool(DIN.search(v.get("nome_accessibile") or v["testo"])), "doppioni": [],
             "_pagine": dove, "pagine": dove[:12], "numero_pagine": len(dove), "testo": pulito(v["testo"]), "metodo": v["metodo"],
             "destinazione": None if v["destinazione"] is None else mostra(v["destinazione"]),
@@ -1440,13 +1553,20 @@ class Prove:
     """Legge, senza eseguirlo, il codice delle prove: che cosa e' stato premuto e controllato."""
 
     def __init__(self, sorgenti: dict[str, str]):
-        self.funzioni = defaultdict(list)
+        self.funzioni, self.costanti, self.contenitore = defaultdict(list), defaultdict(list), defaultdict(list)
         for testo in sorgenti.values():
-            for nodo in ast.walk(ast.parse(testo)):
+            albero = ast.parse(testo)
+            for nodo in ast.walk(albero):
                 if isinstance(nodo, ast.FunctionDef):
                     self.funzioni[nodo.name].append(nodo)
+                    for x in ast.walk(nodo):
+                        if isinstance(x, ast.With):
+                            self.contenitore[id(x)].append(nodo)
+            for nodo in albero.body:
+                if isinstance(nodo, ast.Assign) and isinstance(nodo.targets[0], ast.Name):
+                    self.costanti[nodo.targets[0].id].append(nodo.value)
         # Il codice letto non cambia: ogni analisi si fa una volta sola, anche con migliaia di controlli.
-        self._controlli, self._clic, self._preme = {}, {}, {}
+        self._controlli, self._clic, self._preme, self._servite = {}, {}, {}, {}
 
     def _controlli_di(self, nome):
         """Tutti i with nav.controllo(...) delle prove con questo nome, con i primi tre argomenti."""
@@ -1489,6 +1609,61 @@ class Prove:
                 return None
             nodo = nodo.func
         return None
+
+    def servita_dalla_prova(self, blocco):
+        """La pagina o la risposta arriva dalla prova e non dall'app: premerla non prova il sito.
+
+        Restano validi i siti esterni finti e le risposte dell'app soltanto inoltrate (response=...).
+        """
+        if id(blocco) not in self._servite:
+            self._servite[id(blocco)] = any(self._serve(f, blocco) for f in self.contenitore.get(id(blocco), ()))
+        return self._servite[id(blocco)]
+
+    def _serve(self, funzione, blocco):
+        nomi = {x.id for x in ast.walk(blocco) if isinstance(x, ast.Name)}
+        tolte = {ast.unparse(x.args[0]) for x in ast.walk(funzione) if isinstance(x, ast.Call) and getattr(x.func, "attr", "") == "unroute"
+                 and x.args and x.lineno < blocco.lineno}  # da qui risponde di nuovo l'app
+        for x in ast.walk(funzione):
+            if isinstance(x, ast.Call) and getattr(x.func, "attr", "") == "set_content":
+                radice = x.func.value
+                while isinstance(radice, ast.Attribute):
+                    radice = radice.value
+                if getattr(radice, "id", None) in nomi or not isinstance(radice, ast.Name):
+                    return True
+        viste, coda = set(), [funzione]
+        while coda:
+            f = coda.pop()
+            if id(f) in viste:
+                continue
+            viste.add(id(f))
+            coda += [g for a in f.args.args for g in self.funzioni.get(a.arg, [])]  # le fixture chieste per nome
+            for x in ast.walk(f):
+                if not isinstance(x, ast.Call):
+                    continue
+                coda += self.chiamate(x)
+                if f is funzione and x.lineno > blocco.end_lineno:
+                    continue
+                if getattr(x.func, "attr", "") == "route" and len(x.args) == 2 and ast.unparse(x.args[0]) not in tolte \
+                        and self._risponde(x.args[1]) and not self._esterno(x.args[0]):
+                    return True
+        return False
+
+    def _risponde(self, gestore):
+        """Il gestore di una rotta del browser scrive lui la risposta?"""
+        corpi = [gestore] if isinstance(gestore, ast.Lambda) else self.funzioni.get(getattr(gestore, "id", "") or getattr(gestore, "attr", ""), [])
+        if not corpi:
+            return True
+        return any(isinstance(x, ast.Call) and getattr(x.func, "attr", "") == "fulfill" and "response" not in {k.arg for k in x.keywords}
+                   for c in corpi for x in ast.walk(c))
+
+    def _esterno(self, indirizzo, giri=0):
+        """L'indirizzo intercettato e' di sicuro quello di un altro sito."""
+        testi = [x.value for x in ast.walk(indirizzo) if isinstance(x, ast.Constant) and isinstance(x.value, str)]
+        nomi = [x.id for x in ast.walk(indirizzo) if isinstance(x, ast.Name)]
+        if "BASE" in nomi or any(t.startswith(("/", "*")) or "127" in t for t in testi):
+            return False
+        return any(re.match(r"\^?https:", t) for t in testi) or giri < 3 and any(
+            self._esterno(v, giri + 1) for n in nomi for v in self.costanti.get(n, []))
 
     def ultimo_clic(self, corpo):
         """Riga dell'ultimo comando che preme qualcosa, anche con un selettore CSS o tramite funzioni."""
@@ -1550,6 +1725,7 @@ class Prove:
 
 
 ARIA = {"button": ("pulsante", "pulsante di invio"), "link": ("link",)}
+PAGINE_DI_ERRORE = "qrfacile_app/error_pages.py"
 INTERROTTA = re.compile(r"(Locator|Page|Frame)\.\w+:|Timeout|net::", re.I)
 
 
@@ -1559,15 +1735,61 @@ def stessa_pagina(segnata, percorso):
     return len(a) == len(b) and all((x == "…" and "{" in y) or x == y for x, y in zip(a, b))
 
 
-def abbina(dati, risultati, prove, richieste, giro):
+class Sito:
+    """Cio' che serve per abbinare le righe di un file di risultati: voci, rotte e registro dell'app."""
+
+    def __init__(self, dati, richieste, errori=None):
+        self.elementi = [e for e in dati["elementi"] if e["in_uso"] == "si"]
+        rotte = [r for r in dati["rotte"] if r["metodo"] != "MOUNT" and not r["coperta_da"]]
+        self.percorsi = [(r["metodo"], r["percorso"], compila(r["schema"], None)) for r in rotte]
+        self.pagine = {r["percorso"]: r for r in rotte if r["metodo"] == "GET"}
+        self.chieste = {next(((m, p) for m, p, regola in self.percorsi if m == metodo and regola.match(via)), None) for metodo, via in richieste}
+        self.registro = {(metodo, mascherato(via)) for metodo, via in richieste}
+        self.errori = errori  # None se il registro manca: allora ogni pagina puo' aver mostrato un errore
+        self._viste, self._simili = {}, {}
+
+    def rotte_viste(self, via, metodo=None):
+        """Percorsi registrati che rispondono a quello visto dal browser, con qualunque metodo se non e' detto."""
+        if (via, metodo) not in self._viste:
+            self._viste[via, metodo] = percorsi_osservati(via, [p for m, p, _ in self.percorsi if metodo in (None, m)])
+        return self._viste[via, metodo]
+
+    def pagina(self, vista):
+        """La sola rotta, o il solo file statico, che mostra la pagina del clic."""
+        pagine = {vista} if vista.startswith("/static/") else self.rotte_viste(vista, "GET") or self.rotte_viste(vista)
+        if len(pagine) != 1:
+            raise LookupError("pagina del clic non riconducibile a una sola rotta")
+        return next(iter(pagine))
+
+    def simili(self, vista, pulsante):
+        """[(voce, CERTO o POSSIBILE)]: le voci che possono essere quel pulsante in quella pagina."""
+        if (vista, pulsante) not in self._simili:
+            pagina = self.pagina(vista)
+            self._simili[vista, pulsante] = [
+                (e, t) for e in self.elementi if e["tipo"] not in ("modulo", "chiamata JavaScript") and self.puo_esserci(e, vista, pagina)
+                and (t := confronta_testo(e, pulsante))]
+        return self._simili[vista, pulsante]
+
+    def puo_esserci(self, voce, vista, pagina):
+        """Una voce senza pagina nota puo' comparire ovunque, salvo dove si puo' escludere."""
+        if voce["_pagine"]:
+            return pagina in voce["_pagine"]
+        if vista.startswith("/static/"):
+            return False
+        if voce["file"] == PAGINE_DI_ERRORE:
+            return self.errori is None or ("GET", vista) in self.errori
+        # Quella di un sottopacchetto (i moduli) compare solo nelle pagine servite da quel sottopacchetto.
+        casa, rotta = voce["file"].split("/")[:-1][:2], self.pagine.get(pagina)
+        return len(casa) < 2 or rotta is None or casa == rotta["file"].split("/")[:-1][:2]
+
+
+def abbina(dati, risultati, prove, richieste, giro, errori=None):
     """(esiti per ID, non abbinati). Ogni dubbio lascia la voce "da provare"."""
-    sha, elementi = risultati["commit"], [e for e in dati["elementi"] if e["in_uso"] == "si"]
-    percorsi = [(r["metodo"], r["percorso"], compila(r["schema"], None)) for r in dati["rotte"] if r["metodo"] != "MOUNT" and not r["coperta_da"]]
-    chieste = {next(((m, p) for m, p, regola in percorsi if m == metodo and regola.match(via)), None) for metodo, via in richieste}
+    sha, sito = risultati["commit"], Sito(dati, richieste, errori)
     esiti, scarti = {}, []
     for riga in risultati["controlli"]:
         try:
-            voce = (_voce_osservata if "premuti" in riga else _voce_premuta)(riga, elementi, prove, chieste, percorsi)
+            voce = (_voce_osservata if "premuti" in riga else _voce_premuta)(riga, sito, prove)
             pulsante = _clic_della_prova(riga)["pulsante"] if riga.get("premuti") else riga["elemento"]
         except LookupError as motivo:
             scarti.append({k: riga[k] for k in ("pagina", "elemento", "ruolo", "vista", "prova", "atteso", "esito")} | {"motivo": str(motivo), "sha": sha})
@@ -1587,13 +1809,119 @@ def compatta(testo):
     return re.sub(r"\s+", "", testo)
 
 
+CERTO, POSSIBILE, NO = "certo", "possibile", ""
+VARIABILE = "\ue010\ue011"
+
+
+def _o_maiuscolo(testo):
+    """Regola che accetta anche le lettere rese maiuscole dal foglio di stile, mai il contrario."""
+    return "".join(f"[{c}{c.upper()}]" if c.islower() and len(c.upper()) == 1 else re.escape(c) for c in testo)
+
+
+def confronta_testo(voce, premuto):
+    """CERTO se il testo visto e' quello della voce; POSSIBILE se le parti dinamiche non permettono di escluderlo."""
+    atteso, premuto = compatta(voce["_nome"] or voce["_testo"]), compatta(premuto)
+    if voce.get("_muto"):  # solo title: per il browser il collegamento non ha testo
+        return CERTO if not premuto else NO
+    noti = {compatta(k): v for k, v in voce.get("_valori", {}).items()}
+    parti = re.split("(\ue010[^\ue011]*\ue011)", atteso)
+    ignote = [p for p in parti[1::2] if p not in noti]
+    if not ignote:
+        regola = "".join("(?:" + "|".join(_o_maiuscolo(compatta(v)) for v in noti[p]) + ")" if i % 2 else _o_maiuscolo(p) for i, p in enumerate(parti))
+        return CERTO if re.fullmatch(regola, premuto) else NO
+    fissi = re.split("\ue010[^\ue011]*\ue011", atteso)
+    if len(re.findall(r"[^\W\d_]", "".join(fissi))) >= 4 and re.fullmatch(".+".join(map(_o_maiuscolo, fissi)), premuto):
+        return CERTO
+    if not re.fullmatch(".*".join(map(_o_maiuscolo, fissi)), premuto):
+        return NO
+    scritte = voce.get("_scritte")
+    if scritte is None or not premuto:
+        return POSSIBILE
+    # Testo tutto dinamico: puo' essere quello visto solo se il codice che lo produce contiene quelle parole.
+    visto, uno_solo = premuto.casefold(), len(parti) == 3
+
+    def compare(scritta):
+        s = scritta.casefold()
+        if VARIABILE in s:
+            pezzi_ = s.split(VARIABILE)
+            return len(re.findall(r"[^\W\d_]", "".join(pezzi_))) >= 3 and re.search(".*".join(map(re.escape, pezzi_)), visto) is not None
+        return s == visto if uno_solo else len(s) >= 3 and s in visto
+
+    return POSSIBILE if any(map(compare, scritte)) else NO
+
+
 def testo_corrisponde(voce, premuto):
     """Testo esatto; se la voce ha parti dinamiche, le parti fisse devono esserci tutte e dire qualcosa."""
-    atteso, premuto = compatta(voce["_nome"] or voce["_testo"]), compatta(premuto)
-    if not DIN.search(atteso):
-        return bool(atteso) and atteso == premuto
-    fissi = re.split("\ue010[^\ue011]*\ue011", atteso)
-    return len(re.findall(r"[^\W\d_]", "".join(fissi))) >= 4 and re.fullmatch(".+".join(map(re.escape, fissi)), premuto) is not None
+    return bool(compatta(premuto)) and confronta_testo(voce, premuto) == CERTO
+
+
+def mascherato(percorso):
+    """Come lo scrivono le prove: "…" al posto di numeri, slug e codici."""
+    parti = percorso.split("/")
+    return "/".join("…" if re.fullmatch(r"\d+|[\w-]{24,}", p) or p and prima in ("e", "d", "preview") else p
+                    for prima, p in zip(["", *parti], parti))
+
+
+def _percorso_scritto(destinazione):
+    """Il percorso della destinazione scritta nel codice: senza query e ancora, e senza {sito} davanti, che il browser non annota."""
+    modello = re.split(r"[?#]", DIN.sub(VARIABILE, destinazione.strip()))[0]  # un'espressione puo' contenere "?" o "#"
+    return re.sub(f"^{VARIABILE}(?:://{VARIABILE})?(?=/)", "", modello)
+
+
+def _segue(modello, visto, libero=".*"):
+    """Il percorso visto puo' nascere da questo modello? Un tratto scritto nel codice deve coincidere."""
+    regole, prima = [], ""
+    for tratto in modello.split("/"):
+        regola = libero.join(map(re.escape, tratto.split(VARIABILE)))
+        fisso = VARIABILE not in tratto
+        if fisso and prima != VARIABILE:
+            regola = re.escape(mascherato(f"{prima}/{tratto}").split("/")[-1])
+        elif tratto and tratto != VARIABILE:
+            regola = f"(?:…|{regola})"
+        regole.append(regola)
+        prima = tratto if fisso else VARIABILE
+    return re.fullmatch("/".join(regole), visto) is not None
+
+
+def confronta_destinazione(voce, riga, clic, viste):
+    """CERTO, POSSIBILE o NO: la destinazione scritta nel codice contro quella vista dal browser.
+
+    Il browser annota solo metodo e percorso, senza sito, query e ancora: dove questi contano
+    serve anche l'indirizzo completo scritto nel controllo della prova.
+    """
+    metodo, _, via = clic["destinazione"].partition(" ")
+    stato, scritta = voce["stato_destinazione"], voce["_destinazione"]
+    if scritta is None:
+        if stato == "nessuna destinazione":
+            return NO if metodo else CERTO
+        return POSSIBILE if metodo else NO  # modulo aperto altrove: non si sa dove invia
+    if not metodo or voce["metodo"] != metodo:
+        return NO
+    if scritta.strip().startswith("#"):
+        return CERTO if via == clic["pagina"] else NO
+    percorso = _percorso_scritto(scritta)
+    if percorso == VARIABILE:
+        completi = [urlsplit(x) for x in re.findall(r"https?://[^\s»\"']+", riga["atteso"])]
+        return CERTO if any(x.netloc not in HOST_INTERNI and mascherato(x.path or "/") == via for x in completi) else POSSIBILE
+    schema = re.match(r"([a-z][a-z0-9+.-]*):(//[^/]*)?", percorso, re.I)
+    if schema and schema[1].lower() not in ("http", "https"):
+        return CERTO if not via.startswith("/") and _segue(percorso[schema.end(1) + 1:], via) else NO
+    if schema and schema[2] and schema[2][2:].lower() not in HOST_INTERNI:
+        if not _segue(percorso[schema.end():] or "/", via):
+            return NO
+        return CERTO if VARIABILE not in schema[2] and schema[0].lower() in riga["atteso"].lower() else POSSIBILE
+    percorso = percorso[schema.end():] if schema else percorso
+    if not percorso:
+        percorso = clic["pagina"] if not schema else "/"
+        return CERTO if via == percorso else NO
+    if not percorso.startswith(("/", VARIABILE)):
+        percorso = urljoin(clic["pagina"], percorso)
+    if not _segue(percorso, via):
+        return NO
+    if voce["rotta"] and {tuple(voce["rotta"].split(" ", 1))} == viste:
+        return CERTO
+    fisso = len(re.findall(r"[^\W\d_]", percorso.replace(VARIABILE, "")))
+    return CERTO if stato in ("compatibile", "dinamica", "file statico") and fisso >= 4 and not percorso.startswith(VARIABILE) else POSSIBILE
 
 
 def percorsi_osservati(osservato, percorsi):
@@ -1638,8 +1966,12 @@ def _clic_della_prova(riga):
     raise LookupError("nessun clic nella pagina del controllo" if not in_pagina else "ambiguo: piu' clic e nessuno con il testo dichiarato")
 
 
-def _voce_osservata(riga, elementi, prove, chieste, percorsi):
-    """Abbina usando cio' che il browser ha visto: pagina, testo del pulsante, metodo e percorso."""
+def _voce_osservata(riga, sito, prove):
+    """Abbina usando cio' che il browser ha visto: pagina, testo del pulsante, metodo e percorso.
+
+    Una voce vale solo se e' l'unica che non si puo' escludere: anche un testo o una destinazione
+    dinamici, che forse corrispondono, bastano a lasciare la riga non abbinata.
+    """
     if not riga["premuti"]:
         raise LookupError("la prova non preme nulla")
     _prova_valida(riga)
@@ -1647,44 +1979,69 @@ def _voce_osservata(riga, elementi, prove, chieste, percorsi):
     blocchi = prove.blocchi(riga)
     if not blocchi:
         raise LookupError("controllo non ritrovato nel codice della prova")
+    if any(map(prove.servita_dalla_prova, blocchi)):
+        raise LookupError("pagina o risposta servita dalla prova, non dall'app")
     if not all(prove.controlla(b.body, prove.ultimo_clic(b.body)) for b in blocchi):
         raise LookupError("premuto ma senza un controllo dell'effetto")
-    pagine = (percorsi_osservati(clic["pagina"], [p for m, p, _ in percorsi if m == "GET"])
-              or percorsi_osservati(clic["pagina"], [p for _, p, _ in percorsi]))
-    if len(pagine) != 1:
-        raise LookupError("pagina del clic non riconducibile a una sola rotta")
-    simili = [e for e in elementi if e["tipo"] not in ("modulo", "chiamata JavaScript") and pagine & set(e["_pagine"])
-              and testo_corrisponde(e, clic["pulsante"])]
-    if not simili:
+    pagina, simili = sito.pagina(clic["pagina"]), sito.simili(clic["pagina"], clic["pulsante"])
+    if not any(t == CERTO for _, t in simili):
         raise LookupError("nessuna voce in uso con questa pagina e questo testo")
     metodo, _, via = clic["destinazione"].partition(" ")
-    if not metodo:
-        uguali = [e for e in simili if e["destinazione"] is None and e["stato_destinazione"] == "nessuna destinazione"]
-    else:
-        viste = {(metodo, p) for p in percorsi_osservati(via, [p for m, p, _ in percorsi if m == metodo])}
-        if len(viste) > 1:
-            raise LookupError("destinazione vista dal browser compatibile con piu' rotte")
-        uguali = [e for e in simili if e["rotta"] and {tuple(e["rotta"].split(" ", 1))} == viste]
-        if not viste:  # modulo senza method: il browser vede GET, lo script invia col metodo della rotta
-            altre = percorsi_osservati(via, [p for _, p, _ in percorsi])
-            uguali = [e for e in simili if e["stato_destinazione"] == "metodo errato" and e["inviato_da_script"] and e["metodo"] == metodo
-                      and len(altre) == 1 and altre <= percorsi_osservati(re.sub(r"\{[^{}]*\}", "1", e["destinazione"].split("?")[0]), altre)]
-            viste = {(m, p) for m, p, _ in percorsi if p in altre}
-        if uguali and not viste & chieste:
-            raise LookupError("destinazione mai chiesta nel registro dell'app")
-    if not uguali:
+    viste = {(metodo, p) for p in sito.rotte_viste(via, metodo)} if via.startswith("/") else set()
+    candidate = [(e, t, d) for e, t in simili if (d := confronta_destinazione(e, riga, clic, viste))]
+    if metodo and not viste and not any(d == CERTO for *_, d in candidate):
+        # modulo senza method: il browser vede GET, lo script invia col metodo della rotta
+        altre = sito.rotte_viste(via)
+        inviate = [e["id"] for e, t in simili if t == CERTO and e["stato_destinazione"] == "metodo errato" and e["inviato_da_script"] and e["metodo"] == metodo
+                   and len(altre) == 1 and altre <= percorsi_osservati(re.sub(r"\{[^{}]*\}", "1", e["destinazione"].split("?")[0]), altre)]
+        candidate = [(e, t, CERTO if e["id"] in inviate else d) for e, t, d in candidate]
+        viste = {(m, p) for m, p, _ in sito.percorsi if p in altre} if inviate else viste
+    if len(viste) > 1:
+        raise LookupError("destinazione vista dal browser compatibile con piu' rotte")
+    if not any(t == d == CERTO for _, t, d in candidate):
         raise LookupError("il testo c'e' ma la destinazione vista dal browser e' diversa o non risolta")
     if riga.get("destinazione"):
-        uguali = [e for e in uguali if e["destinazione"] == riga["destinazione"]] or uguali
-    return _voce_unica(riga, uguali)
+        candidate = [c for c in candidate if c[0]["destinazione"] == riga["destinazione"]] or candidate
+    if candidate[0][0]["_tag"] and len({e["_tag"] for e, *_ in candidate}) == 1:
+        candidate = _variante(candidate, via)
+    if len(candidate) > 1:
+        raise LookupError(f"ambiguo: {len(candidate)} voci con la stessa pagina e lo stesso testo")
+    voce, testo, destinazione = candidate[0]
+    if not testo == destinazione == CERTO:
+        raise LookupError("ambiguo: l'unica voce possibile ha testo o destinazione dinamici")
+    if metodo and (voce["rotta"] or voce["stato_destinazione"] == "metodo errato"):
+        if not viste & sito.chieste:
+            raise LookupError("destinazione mai chiesta nel registro dell'app")
+    elif metodo:
+        if clic != riga["premuti"][-1]:
+            raise LookupError("il controllo riguarda un clic successivo")
+        # Il registro non mostra ancore e siti esterni: li' basta la pagina di partenza.
+        fuori = voce["stato_destinazione"] in ("ancora nella pagina", "esterna") or DIN.fullmatch(voce["_destinazione"].strip())
+        if ("GET", clic["pagina"]) not in sito.registro or not fuori and (metodo, via) not in sito.registro:
+            raise LookupError("destinazione mai chiesta nel registro dell'app")
+    if not voce["_pagine"] and not via.startswith(clic["pagina"] + "/"):
+        raise LookupError("pagina della voce non ricavabile dal codice")
+    return _voce_unica(riga, [voce], sito.pagine.get(pagina, {}).get("ruoli"))
 
 
-def _voce_unica(riga, uguali):
+def _variante(candidate, via):
+    """Fra le varianti dello stesso tag vale quella scritta per intero, non quella con una parte dinamica."""
+    def tratti_singoli(voce):
+        return _segue(_percorso_scritto(voce["_destinazione"] or ""), via, "[^/]*")
+
+    for scritta in (lambda e, t, d: t == d == CERTO, lambda e, *_: not e["testo_dinamico"], lambda e, *_: not e["dinamica"], lambda e, *_: tratti_singoli(e)):
+        candidate = [c for c in candidate if scritta(*c)] or candidate
+    return candidate
+
+
+def _voce_unica(riga, uguali, ruoli_pagina=None):
+    """Se i ruoli della voce non sono noti ovunque, bastano quelli della pagina in cui e' stata premuta."""
     if len(uguali) > 1:
         raise LookupError(f"ambiguo: {len(uguali)} voci con la stessa pagina e lo stesso testo")
-    if uguali[0]["ruoli"] == SCONOSCIUTO:
+    ruoli = uguali[0]["ruoli"] if uguali[0]["ruoli"] != SCONOSCIUTO else ruoli_pagina or SCONOSCIUTO
+    if ruoli == SCONOSCIUTO:
         raise LookupError("ruoli della voce da determinare")
-    if riga["ruolo"] not in uguali[0]["ruoli"]:
+    if riga["ruolo"] not in ruoli:
         raise LookupError("ruolo non previsto per la voce")
     return uguali[0]
 
@@ -1696,7 +2053,7 @@ def _prova_valida(riga):
         raise LookupError("la prova si e' interrotta prima del controllo")
 
 
-def _voce_premuta(riga, elementi, prove, chieste, percorsi):
+def _voce_premuta(riga, sito, prove):
     """Risultati del vecchio formato, senza i clic: si ricavano dal codice della prova."""
     _prova_valida(riga)
     blocchi = prove.blocchi(riga)
@@ -1710,7 +2067,7 @@ def _voce_premuta(riga, elementi, prove, chieste, percorsi):
         raise LookupError("premuto ma senza un controllo dell'effetto")
     aria, nome, primo = premuti[-1][0]
     tipi = ARIA.get(aria, ())
-    in_pagina = [e for e in elementi if e["tipo"] in tipi and any(stessa_pagina(riga["pagina"], p) for p in e["_pagine"])]
+    in_pagina = [e for e in sito.elementi if e["tipo"] in tipi and any(stessa_pagina(riga["pagina"], p) for p in e["_pagine"])]
     uguali = [e for e in in_pagina if e["testo"] == nome]
     if riga.get("destinazione"):
         uguali = [e for e in uguali if e["destinazione"] == riga["destinazione"]]
@@ -1721,9 +2078,14 @@ def _voce_premuta(riga, elementi, prove, chieste, percorsi):
     voce = _voce_unica(riga, uguali)
     if not voce["rotta"]:
         raise LookupError("destinazione della voce non risolta")
-    if tuple(voce["rotta"].split(" ", 1)) not in chieste:
+    if tuple(voce["rotta"].split(" ", 1)) not in sito.chieste:
         raise LookupError("destinazione mai chiesta nel registro dell'app")
     return voce
+
+
+def errori_da_log(testo):
+    """Le richieste che almeno una volta hanno avuto una risposta di errore, con il percorso come lo scrivono le prove."""
+    return {(m[1], mascherato(unquote(m[2].split("?")[0]))) for m in re.finditer(r'"([A-Z]+) (/\S*) HTTP/[\d.]+" [45]\d\d', testo)}
 
 
 def richieste_da_log(testo):
@@ -1737,10 +2099,10 @@ def prove_da_git(radice, sha):
         raise SystemExit(f"commit non valido nei risultati: {sha!r}")
 
     def git(*argomenti):
-        return subprocess.run(["git", "-C", str(radice), *argomenti], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        return subprocess.run(["git", "-C", str(radice), *argomenti], capture_output=True, check=True).stdout
 
-    file = [f for f in git("ls-tree", "-r", "--name-only", sha, "tests/browser").splitlines() if f.endswith(".py")]
-    return Prove({f: git("show", f"{sha}:{f}") for f in file})
+    with tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", sha, "tests/browser"))) as archivio:
+        return Prove({f.name: archivio.extractfile(f).read().decode("utf-8") for f in archivio if f.isfile() and f.name.endswith(".py")})
 
 
 def leggi_archivio(file):
@@ -1859,7 +2221,7 @@ def esito_md(voce):
     if not ruoli:
         return voce["esito"]
     pezzi_ = [f"{r['esito']} ({ruolo})" + solo_varianti(voce, r) + ("" if r["attuale"] else " su altro SHA, stessi file dell'app" if r["app_identica"] else " su altro SHA") for ruolo, r in ruoli.items()]
-    mancano = [r for r in voce["ruoli"] if r not in ruoli]
+    mancano = [r for r in voce["ruoli"] if r not in ruoli] if voce["ruoli"] != SCONOSCIUTO else [f"gli altri ruoli, {SCONOSCIUTO}"]
     testo = "; ".join(pezzi_)
     if voce["esito"] == ESITO:
         testo = f"{ESITO} sul codice attuale; {testo}"
@@ -2074,7 +2436,8 @@ def in_da_provare(dati):
     fuori += ["", "## Blocchi", "", "| blocco | area | ruolo | voci |", "|---|---|---|---|", *indice, "", "## Elenco", *corpo]
     fuori += ["", "## Voci provate: ruoli e varianti ancora da coprire", ""]
     for e in fatte:
-        mancano = [r for r in ORDINE_RUOLI if r in e["ruoli"] and r not in e["esiti_per_ruolo"]]
+        mancano = ([r for r in ORDINE_RUOLI if r in e["ruoli"] and r not in e["esiti_per_ruolo"]] if e["ruoli"] != SCONOSCIUTO
+                   else [f"gli altri ruoli, {SCONOSCIUTO}"])
         varianti = "".join(solo_varianti(e, r) for r in e["esiti_per_ruolo"].values())
         if mancano or varianti:
             fuori.append(f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · mancano: {', '.join(mancano) or 'nessun ruolo'}"
@@ -2123,8 +2486,9 @@ def main(argomenti=None):
     for file in risultati:
         letti = json.loads(file.read_text(encoding="utf-8"))
         log = file.with_name("app.log")
-        richieste = richieste_da_log(log.read_text(encoding="utf-8", errors="replace")) if log.is_file() else set()
-        esiti, persi = abbina(dati, letti, prove_da_git(radice, letti["commit"]), richieste, a.giro)
+        registro = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+        esiti, persi = abbina(dati, letti, prove_da_git(radice, letti["commit"]), richieste_da_log(registro), a.giro,
+                              errori_da_log(registro) if registro else None)
         scarti += persi
         somma_esiti(del_giro, esiti)
     if risultati:

@@ -96,7 +96,6 @@ def inviting(site, db, monkeypatch):  # noqa: F811
         ALTER TABLE studio_clients ADD recommended_pack text;
         ALTER TABLE studio_invites ADD recommended_pack text;
         ALTER TABLE wine_labels ADD public_enabled boolean;
-        CREATE TABLE qr_wines(id bigint, winery_id bigint);
         CREATE TABLE studios(user_id bigint, company_name text);
     """)
     monkeypatch.setattr(ui_shell, "_credits_for_email", lambda *a: None)

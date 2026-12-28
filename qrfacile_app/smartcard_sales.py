@@ -78,7 +78,10 @@ def check_start(cur, uid, sku, mode, order_id=0):
         (uid, mode, order_id, ["pass_" + k for k in PLANS]),
     )
     if cur.fetchone():
-        raise HTTPException(409, "Hai già un pagamento SmartCard in corso.")
+        raise HTTPException(
+            409,
+            "Hai già un pagamento SmartCard in corso. Controlla gli ordini prima di riprovare.",
+        )
 
 
 def grant(cur, order, sku, paid):
@@ -109,6 +112,7 @@ def access(uid):
 
 def panel(request, uid):
     from .business_card_ui import form_token
+    from .checkout_ui import paypal_checkout_script
     from .module_plans import ROME
 
     row, count = access(uid)
@@ -127,12 +131,15 @@ def panel(request, uid):
     for sku, plan in PLANS.items():
         if plan.team >= count:
             price = f"{plan.cents / 100:.2f}".replace(".", ",")
-            html += f"""<form method="post" action="/paypal/start">{form_token(request)}
+            html += f"""<form method="post" action="/paypal/start" data-paypal-checkout>{form_token(request)}
                 <input type="hidden" name="pack" value="pass_{sku}">
                 <input type="hidden" name="request_key" value="{secrets.token_hex(16)}">
                 <label><input required type="checkbox" name="fiscal_confirmation" value="IT_ORDINARY">
                 Confermo di acquistare per un’impresa italiana in regime ordinario.</label>
-                <button>{plan.name} · Paga {price} € IVA inclusa con {title}</button></form>"""
+                <button data-paypal-submit>{plan.name} · Paga {price} € IVA inclusa con {title}</button>
+                <p data-paypal-status role="status" aria-live="polite" hidden></p></form>"""
+    if "<form" in html:
+        html += paypal_checkout_script()
     if count > 10:
         html += '<a href="/support">Contattaci per più di 10 biglietti</a>'
     return html
