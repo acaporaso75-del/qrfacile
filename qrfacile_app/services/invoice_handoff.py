@@ -96,7 +96,7 @@ def invoice_data(order: Mapping[str, Any]) -> dict[str, Any]:
     if not paid_at:
         raise InvoiceHandoffError("paid_at_missing")
     paid = datetime.fromtimestamp(int(paid_at), tz=timezone.utc).astimezone(ROME)
-    if snapshot.get("kind") in ("link","module_pass"):
+    if snapshot.get("kind") in ("link", "module_pass", "assisted_service"):
         return _link_invoice_data(order, snapshot, customer, paid, net, vat, gross)
     units = int(snapshot.get("wine_credits") or 0)
     name = str(snapshot.get("name") or order.get("pack") or "").strip()
@@ -156,6 +156,9 @@ def _link_invoice_data(order, snapshot, customer, paid, net, vat, gross) -> dict
             "social10": "QRFACILE-SC-10",
         }.get(snapshot.get("sku"), row_code)
         description=f"QRFacile {snapshot['name']} (ordine n. {int(order['id'])})"
+    elif snapshot.get("kind") == "assisted_service":
+        row_code = "QRFACILE-SERVIZIO"
+        description = f"QRFacile {snapshot['name']} (ordine n. {int(order['id'])})"
     if note:
         description += f" - {note}"
     return {

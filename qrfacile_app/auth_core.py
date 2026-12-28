@@ -1,11 +1,13 @@
 import time
 from typing import Iterable, Optional, Dict, Any
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 from fastapi import Request, HTTPException
 from psycopg.rows import dict_row
+from starlette.routing import Match
 
 from qrfacile_app.db import pg
+from qrfacile_app.navigation_security import safe_local_path
 
 COOKIE = "session_token"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 14
@@ -22,22 +24,47 @@ def now() -> int:
 # Redirect / error helpers
 # ---------------------------------------------------------
 
+def _opens_a_page(request: Request, path: str) -> bool:
+    """True when this site answers a plain visit (GET) to the path."""
+    scope = {"type": "http", "method": "GET", "path": unquote(path), "root_path": "", "headers": []}
+    return any(route.matches(scope)[0] is Match.FULL for route in request.app.routes)
+
+
+def _page_after_login(request: Request) -> str:
+    """Page to open after the login; empty when the login should choose.
+
+    A form is often sent to an address that accepts nothing else: opening it after
+    the login would fail, so the user goes back to the page with the form. Only a
+    path of this site is ever used.
+    """
+    path, query = request.url.path, request.url.query
+    if getattr(request, "method", "GET") in ("GET", "HEAD"):
+        return f"{path}?{query}" if query else path
+    source = urlsplit(request.headers.get("referer") or "")
+    if source.netloc.lower() == (request.headers.get("host") or "").lower() and _opens_a_page(request, source.path):
+        # The messages of the previous visit are no longer true.
+        kept = [(key, value) for key, value in parse_qsl(source.query) if key not in ("msg", "err")]
+        page = safe_local_path(source.path + (f"?{urlencode(kept, safe='/')}" if kept else ""), fallback="")
+        if page:
+            return page
+    return path if _opens_a_page(request, path) else ""
+
+
 def _redirect_login(request: Optional[Request] = None) -> None:
     """
     Redirect pulito verso la login quando l'utente non è autenticato.
-    Preserva la destinazione richiesta in next, così il login può riportare
-    l'utente alla pagina protetta dopo l'accesso.
+    Preserva in next la pagina da riaprire, così il login può riportarvi
+    l'utente dopo l'accesso.
     """
     location = "/login?expired=1"
     if request is not None:
         try:
-            next_url = request.url.path
-            if request.url.query:
-                next_url = f"{next_url}?{request.url.query}"
-            location = f"/login?next={quote(next_url, safe='/')}"
+            next_url = _page_after_login(request)
+            params = [f"next={quote(next_url, safe='/')}"] if next_url else []
             if request.cookies.get(COOKIE):
                 # There was a session and it is no longer valid.
-                location += "&expired=1"
+                params.append("expired=1")
+            location = "/login" + (f"?{'&'.join(params)}" if params else "")
         except Exception:
             location = "/login?expired=1"
 

@@ -12,7 +12,7 @@ import re
 import time
 import requests
 from decimal import Decimal, InvalidOperation
-from urllib.parse import quote_plus, urlsplit
+from urllib.parse import quote_plus, urlencode, urlsplit
 
 from fastapi import APIRouter, Request, HTTPException, Form
 from fastapi.responses import RedirectResponse, HTMLResponse, JSONResponse
@@ -134,6 +134,19 @@ class _TokenNotRenewed(RuntimeError):
     """PayPal refused the request (401) and no new token could be obtained."""
 
 
+class _PaymentDeclined(RuntimeError):
+    """PayPal answered that the chosen card or account was refused: nothing was charged."""
+
+
+def _instrument_declined(response) -> bool:
+    if response.status_code != 422:
+        return False
+    try:
+        return any(detail["issue"] == "INSTRUMENT_DECLINED" for detail in response.json()["details"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def _with_token(send, token: str | None = None):
     """Send a PayPal request; renew the token once if PayPal no longer accepts it.
 
@@ -218,6 +231,15 @@ def _cancel_failed_order(order_id: int) -> None:
                 conn.commit()
     except Exception:
         logger.exception("Impossibile annullare l'ordine PayPal fallito %s", order_id)
+
+
+def _shop_url(pack: str | None, **message: str) -> str:
+    """Page where the purchase started, with an optional message."""
+    sku = pass_checkout.sku_for(pack)
+    path, query = "/app/billing", message
+    if sku and sku not in smartcard_sales.PLANS:
+        path, query = "/app/piani", {"sku": sku, **message}
+    return f"{path}?{urlencode(query)}" if query else path
 
 
 def _checkout_error(order_id: int, exc: Exception) -> RedirectResponse:
@@ -710,6 +732,7 @@ def paypal_start(
 
     role = (user.get("role") or "").lower().strip()
     sku=pass_checkout.sku_for(pack)
+    service = _is_service(pack)
     social = sku in smartcard_sales.PLANS
     if social:
         from .business_card_ui import owner
@@ -770,7 +793,7 @@ def paypal_start(
                 "wine_credits": data["wine_credits"], "generic_credits": data["generic_credits"],
             }
             total_cents = int(data['amount_cents'])
-            if sku or pack == LINK_PACK_KEY and (PAYPAL_MODE == "live" or is_enabled("link_sales_it")):
+            if sku or service or pack == LINK_PACK_KEY and (PAYPAL_MODE == "live" or is_enabled("link_sales_it")):
                 stored = load_billing_profile(cur, uid)
                 if not stored and role == "winery":
                     # One account, one fiscal identity: reuse the winery's profile.
@@ -798,13 +821,14 @@ def paypal_start(
                         profile=customer,
                         gross_cents=int(data["amount_cents"]),
                         oss_threshold_exceeded=is_enabled("link_oss_threshold_exceeded"),
-                        foreign_enabled=is_enabled("link_sales_foreign"),
+                        # The price of a service never changes with the customer's country.
+                        foreign_enabled=not service and is_enabled("link_sales_foreign"),
                     )
                 except HTTPException as exc:
                     return RedirectResponse(f"/app/billing?err={quote_plus(str(exc.detail))}", status_code=303)
                 snapshot = {
-                    "version": "link-2026-11-22",
-                    "kind": "link",
+                    "version": "service-2026-12-28" if service else "link-2026-11-22",
+                    "kind": "assisted_service" if service else "link",
                     "pack": pack,
                     "name": data.get("name") or "QR Link 10",
                     "generic_credits": int(data.get("generic_credits") or 0),
@@ -814,7 +838,8 @@ def paypal_start(
                 }
                 if PAYPAL_MODE == "live":
                     snapshot["fiscal_confirmation"] = fiscal_confirmation
-                    snapshot["legal_versions"] = dict(LINK_LEGAL_DOCUMENTS)
+                    if not service:
+                        snapshot["legal_versions"] = dict(LINK_LEGAL_DOCUMENTS)
                 if sku:
                     snapshot=pass_checkout.freeze(sku,quote,customer)
                     if sku == "link" and PAYPAL_MODE == "live":
@@ -946,6 +971,10 @@ def paypal_start(
     )
 
 
+def _is_service(pack: str | None) -> bool:
+    return (get_purchase_pack(pack) or {}).get("kind") == "assisted_service"
+
+
 def _receipt_url(order, *, duplicate=False):
     if pass_checkout.sku_for(order.get("pack")) in smartcard_sales.PLANS:
         return "/app/business-cards#smartcard"
@@ -953,6 +982,8 @@ def _receipt_url(order, *, duplicate=False):
         return f"/app/piani?ordine={int(order['id'])}#ricevuta"
     if duplicate:
         return "/app/billing?msg=Pagamento%20già%20registrato"
+    if _is_service(order.get("pack")):
+        return _shop_url(order["pack"], msg="Pagamento completato. Trovi il servizio tra i tuoi ordini.")
     return "/app/billing?msg=Pagamento%20completato%2C%20crediti%20caricati"
 
 
@@ -966,17 +997,19 @@ def paypal_cancel(request: Request, order_id: int, signature: str):
     if not hmac.compare_digest(_cancel_signature(request, order_id), signature):
         raise HTTPException(403, "Conferma di annullamento non valida")
     with pg() as conn:
-        with conn.cursor() as cur:
+        with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("""
                 UPDATE orders SET status='cancelled' WHERE id=%s AND user_id=%s
                 AND status='pending' AND paid_at IS NULL AND paypal_capture_requested_at IS NULL
                 AND payment_environment=%s
+                RETURNING *
             """, (order_id, int(user["id"]), PAYPAL_MODE))
             cancelled = getattr(cur, "rowcount", 0) == 1
+            pack = (cur.fetchone() or {}).get("pack") if cancelled else None
     # No capture was ever requested for this order, so nothing was charged.
     # Any other state (paid, being captured) gets no such promise.
-    message = "?msg=" + quote_plus("Pagamento annullato. Non ti è stato addebitato nulla.") if cancelled else ""
-    return RedirectResponse(f"/app/billing{message}", status_code=303)
+    message = {"msg": "Pagamento annullato. Non ti è stato addebitato nulla."} if cancelled else {}
+    return RedirectResponse(_shop_url(pack, **message), status_code=303)
 
 
 @router.get("/paypal/return")
@@ -1078,6 +1111,8 @@ def paypal_return(
             return _paypal_post(endpoint + "/capture", headers=headers, timeout=30)
 
         r = _with_token(send, token_api)
+        if not reconcile and _instrument_declined(r):
+            raise _PaymentDeclined("Pagamento rifiutato da PayPal")
         if r.status_code >= 400:
             raise RuntimeError("Capture PayPal non disponibile")
         capture_data = r.json()
@@ -1089,10 +1124,10 @@ def paypal_return(
         capture_id = validate_capture(capture_data, order)
     except (HTTPException, RuntimeError, requests.RequestException, ValueError) as exc:
         # No capture was dispatched on a definite connection failure, nor executed
-        # on a 401 whose token could not be renewed. A later return may reserve it
-        # again; ambiguous failures remain reserved.
+        # on a 401 whose token could not be renewed, nor on a refused card. A later
+        # return may reserve it again; ambiguous failures remain reserved.
         if not reconcile and (
-            isinstance(exc, _TokenNotRenewed)
+            isinstance(exc, (_TokenNotRenewed, _PaymentDeclined))
             or isinstance(exc, requests.RequestException) and _request_not_sent(exc)
         ):
             with pg() as conn:
@@ -1100,6 +1135,12 @@ def paypal_return(
                     cur.execute("""UPDATE orders SET paypal_capture_requested_at=NULL
                                    WHERE id=%s AND status='pending'""", (order["id"],))
                 conn.commit()
+        if isinstance(exc, _PaymentDeclined):
+            logger.info("Pagamento rifiutato da PayPal per ordine %s", int(order["id"]))
+            return RedirectResponse(_shop_url(order.get("pack"), err=(
+                "Pagamento rifiutato da PayPal: non ti è stato addebitato nulla. "
+                "Puoi riprovare con un altro metodo di pagamento."
+            )), status_code=303)
         return _capture_error(int(order["id"]), exc)
 
     with pg() as conn:
