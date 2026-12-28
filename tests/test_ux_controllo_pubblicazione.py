@@ -107,8 +107,8 @@ def test_screens_and_server_always_agree(site, state):
         return
     query = parse_qs(urlsplit(target).query)
     assert set(query) == {"err"}
-    assert "Compliance Engine" not in query["err"][0]
     page = site.get(target)
+    assert "Compliance Engine" not in page and "Pubblicazione non riuscita. Prima di pubblicare completa: " in page
     assert "role='alert'" in page and "<b>OK:</b>" not in page
 
 
@@ -120,8 +120,7 @@ def test_missing_data_are_one_list_with_links(site):
     assert re.search(r'href="/app/wine/71/compliance#ingredienti"[^>]*><b>Allergeni</b>', review)
     assert re.search(r'href="/app/wine/71/compliance#riciclabilita"[^>]*><b>Imballaggi</b>', review)
     assert "Allergeni non dichiarati" not in review
-    err = parse_qs(urlsplit(site.publish()).query)["err"][0]
-    assert "allergeni, imballaggi" in err
+    assert "Pubblicazione non riuscita. Prima di pubblicare completa: allergeni, imballaggi." in site.get(site.publish())
 
 
 def test_fields_added_later_to_the_gate_are_followed(site, monkeypatch):
@@ -138,7 +137,7 @@ def test_fields_added_later_to_the_gate_are_followed(site, monkeypatch):
     hub = site.get("/app/wine/71")
     assert 'action="/app/wine/71/publish"' not in hub
     assert "Pubblicazione bloccata" in hub and "<b>Acidi grassi saturi</b>" in hub and "<b>Sale</b>" in hub
-    assert "sale" in parse_qs(urlsplit(site.publish()).query)["err"][0]
+    assert "Pubblicazione non riuscita. Prima di pubblicare completa: acidi grassi saturi, sale." in site.get(site.publish())
     assert _status(site.db) == "bozza"
 
 
@@ -259,3 +258,33 @@ def test_hub_box_does_not_promise_a_studio_that_it_can_publish(site, monkeypatch
     site.user.update({"id": 3, "role": "studio"})
     hub = site.get("/app/wine/71")
     assert "Pubblicazione consentita" not in hub and "Dati obbligatori completi" in hub
+
+
+@pytest.mark.parametrize("code", ["", "-"])
+def test_packaging_without_code_is_not_a_completed_step(site, code):
+    for statement in (INGREDIENT, ALLERGEN, NUTRITION, BOTTLE):
+        site.db.execute(statement)
+    assert "recycling" in guided_flow.completed_steps(71)
+    site.db.execute("UPDATE wine_recycle_items SET code=%s", (code,))
+    assert not {"recycling", "review"} & guided_flow.completed_steps(71)
+    assert "ingredients" in guided_flow.completed_steps(71)
+
+
+def test_engine_refusal_lists_also_the_fields_of_the_gate(site):
+    """Senza ingredienti rifiuta il motore; allergeni e imballaggi non devono sparire."""
+    site.db.execute(NUTRITION)
+    page = site.get(site.publish())
+    assert "Pubblicazione non riuscita. Prima di pubblicare completa: ingredienti, allergeni, imballaggi." in page
+
+
+def test_links_cannot_write_messages_in_the_pages(site):
+    for path in ("/app/wine/71", "/app/wine/71/review"):
+        page = site.get(path + "?msg=TestoEstraneo&err=TestoEstraneo")
+        assert "TestoEstraneo" not in page
+        assert "Operazione non riuscita. Riprova." in page
+
+
+def test_management_messages_still_reach_the_hub(site):
+    response = site.client.post("/app/wine/71/management/set", data={"management_value": "sconosciuta"})
+    assert response.status_code == 303
+    assert "Scelta gestione non valida" in site.get(response.headers["location"].split("#")[0])
