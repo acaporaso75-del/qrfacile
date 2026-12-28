@@ -69,7 +69,7 @@ document.addEventListener('click', evento => {
   const testo = (e.getAttribute('aria-label') || e.innerText || e.value || '').replace(/\\s+/g, ' ').trim();
   let metodo = '', url = '';
   if (e.matches('a')) { metodo = 'GET'; url = e.href; }
-  else if (e.form && e.type === 'submit') { metodo = e.form.method.toUpperCase(); url = e.formAction || e.form.action; }
+  else if (e.form && e.type === 'submit') { metodo = e.form.method.toUpperCase(); url = e.hasAttribute('formaction') ? e.formAction : e.form.action; }
   console.debug('SEGNO' + JSON.stringify({testo, metodo, url, pagina: location.href}));
 }, true);
 """.replace("SEGNO", SEGNO_CLIC)

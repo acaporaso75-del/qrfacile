@@ -153,7 +153,7 @@ def prova_invito_dalla_nuova_etichetta_si_consegna(nav, db, posta, cantina, nuov
     with nav.controllo("/app/invitations", "Reinvia", "dal Centro inviti lo studio riceve il collegamento"):
         page.goto("/app/invitations")
         page.get_by_role("button", name="Reinvia").click()
-        expect(page.get_by_text("Nuovo link di invito")).to_be_visible()
+        expect(page.locator("main .h1")).to_have_text("Nuovo link di invito")
         testo = posta.attendi(studio["email"])[0].get_content()
         assert re.search(r"/app/invite/(studio|label|wine)/accept/", testo), testo
 
@@ -184,7 +184,7 @@ def prova_studio_accetta_l_invito(nav, dsn, db, cantina, nuovo_studio):
         altro.goto(link)
         expect(altro.get_by_text("Questo invito è destinato a un altro indirizzo email.")).to_be_visible()
         expect(altro.get_by_role("button", name="Accetta invito")).to_have_count(0)
-    with nav.controllo("/app/invite/studio/accept/…", "Accedi per accettare", "login e ritorno all'invito", "studio"):
+    with nav.controllo("/app/invite/…/accept/…", "Accedi per accettare", "login e ritorno all'invito", "studio"):
         page.goto(link)
         expect(page.get_by_text(cantina["nome"])).to_be_visible()
         page.get_by_role("link", name="Accedi per accettare").click()
@@ -234,7 +234,7 @@ def prova_studio_invita_la_cantina(nav, db, posta, cantina, nuovo_studio):
         page.get_by_role("button", name="Invita una cantina").click()
         expect(page.get_by_text("Invito creato ed email inviata alla cantina")).to_be_visible()
         link = link_invito(posta.attendi(cantina["email"])[0].get_content(), "winery")
-    with nav.controllo("/app/invite/winery/accept/…", "Accetta invito", "cantina e studio collegati"):
+    with nav.controllo("/app/invite/…/accept/…", "Accetta invito", "cantina e studio collegati"):
         altra = nav.altro_accesso(cantina)
         altra.goto(link)
         altra.get_by_role("button", name="Accetta invito").click()
@@ -287,7 +287,7 @@ def prova_assegnazione_e_lavoro_dello_studio(nav, db, cantina, collegati, nuovo_
         stato = lavoro.evaluate("u => fetch(u, {method: 'POST'}).then(r => r.status)", f"/app/wine/{vino_completo}/publish")
         assert stato == 403 and vino(db, vino_completo)["status"] == "bozza"
 
-    with nav.controllo("/app/wine/…/export", "Export QR", "lo studio scarica il QR giusto", "studio"):
+    with nav.controllo("/studio/winery/…", "Export QR", "lo studio scarica il QR giusto", "studio"):
         lavoro.goto(f"/studio/winery/{cantina['cantina_id']}")
         lavoro.get_by_role("link", name="Export QR").click()
         nome, dati = scarica(lavoro, lavoro.get_by_role("link", name="Scarica PDF per la tipografia"))
@@ -319,6 +319,7 @@ def prova_assegnazione_dalla_scheda_vino(nav, db, cantina, collegati, etichetta,
             lavoro.get_by_role("link", name="Export QR").click()
         nav.ammetti("403")
         assert attesa.value.status == 200, f"risposta {attesa.value.status} per il pulsante Export QR"
+        expect(lavoro.get_by_role("link", name="Scarica PDF per la tipografia")).to_be_visible()
 
 
 def prova_gestisce_la_cantina_non_assegna_lo_studio(nav, db, cantina, collegati, bozza):

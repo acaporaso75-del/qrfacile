@@ -38,9 +38,9 @@ def prova_formato_di_stampa(nav, db, cantina, vino_completo, formato):
         expect(page).to_have_url(re.compile(f"preset={formato}"))
         anteprima = page.get_by_alt_text("Preview QR")
         page.wait_for_function("e => e.complete && e.naturalWidth > 0", arg=anteprima.element_handle())
-    with nav.controllo("/app/wine/…/export", "Scarica preset", f"{formato}: file valido, alla misura dichiarata, con il QR giusto"):
+    with nav.controllo("/app/wine/…/export", "Scarica preset File singolo nel formato scelto", f"{formato}: file valido, alla misura dichiarata, con il QR giusto"):
         page.locator("details.exportAdvanced > summary").click()
-        nome, dati = scarica(page, page.locator("a.exportDownloadCard", has_text="Scarica preset"))
+        nome, dati = scarica(page, page.get_by_role("link", name="Scarica preset File singolo nel formato scelto"))
         assert nome.startswith("retro_prova") and nome.endswith(finale), nome
         assert leggi_file(nav, nome, dati) == indirizzo(db, vino_completo)
         if nome.endswith(".pdf"):

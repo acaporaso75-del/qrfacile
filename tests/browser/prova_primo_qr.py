@@ -52,7 +52,7 @@ def compila_riciclo(page):
 
 def carica(page, lato, nome, tipo, dati):
     page.locator(f"#image-upload-{lato}").set_input_files({"name": nome, "mimeType": tipo, "buffer": dati})
-    page.locator("form.imagesUploadForm", has=page.locator(f"#image-upload-{lato}")).locator("button[type=submit]").click()
+    page.locator("form.imagesUploadForm", has=page.locator(f"#image-upload-{lato}")).get_by_role("button", name="Carica e mostra anteprima").click()
 
 
 def carica_fronte(nav, wine_id):
@@ -112,6 +112,7 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
 
     with nav.controllo("/app/wine/…/compliance", "Usa questi valori", "stima 312 kJ / 75 kcal riportata nel modulo"):
         compila_nutrizione(page)
+        expect(page.locator("#nutrition-energy-kj")).to_have_value("312")
     with nav.controllo("/app/wine/…/compliance", "scelta rapida dell'imballaggio", "materiali e codici compilati"):
         compila_riciclo(page)
     with nav.controllo("/app/wine/…/compliance", "Salva", "nutrizione e riciclo salvati nel database"):
@@ -188,9 +189,9 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
     with nav.controllo("/app/wine/…/export", "Scarica PDF per la tipografia", "PDF valido che porta alla pagina giusta"):
         nome, dati = scarica(page, page.get_by_role("link", name="Scarica PDF per la tipografia"))
         assert nome.endswith("_A4.pdf") and leggi_file(nav, nome, dati) == indirizzo
-    with nav.controllo("/app/wine/…/export", "ZIP completo", "cinque file validi, tutti con lo stesso QR"):
+    with nav.controllo("/app/wine/…/export", "ZIP completo PNG, SVG, PDF e A4 in un pacchetto", "cinque file validi, tutti con lo stesso QR"):
         page.locator("details.exportAdvanced > summary").click()
-        nome, dati = scarica(page, page.locator("a.exportDownloadCard", has_text="ZIP completo"))
+        nome, dati = scarica(page, page.get_by_role("link", name="ZIP completo PNG, SVG, PDF e A4 in un pacchetto"))
         assert nome.endswith(".zip")
         with zipfile.ZipFile(io.BytesIO(dati)) as archivio:
             assert archivio.testzip() is None

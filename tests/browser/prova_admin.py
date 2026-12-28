@@ -52,6 +52,7 @@ def prova_ricerca_e_scheda_cliente(nav, admin, cantina, bozza):
     entra_admin(nav, admin)
     with nav.controllo("/admin", "Cerca", "trova la cantina per nome", "admin"):
         cerca_cantina(page, cantina)
+        expect(page.get_by_role("link", name="Scheda cliente")).to_be_visible()
     with nav.controllo("/admin", "Scheda cliente", "mostra proprietario, crediti e vini della cantina", "admin"):
         page.get_by_role("link", name="Scheda cliente").click()
         expect(page).to_have_url(re.compile(f"/admin/customer/{cantina['cantina_id']}$"))
