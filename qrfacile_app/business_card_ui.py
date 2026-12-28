@@ -1,5 +1,6 @@
 """Owner-managed team cards; public pages use a published snapshot."""
 
+import hashlib
 import hmac
 from starlette.background import BackgroundTask
 from . import business_card_social as social
@@ -355,8 +356,9 @@ def editor(
             fields.append(
                 f'<label><input type="checkbox" name="remove_{key}" value="1">Rimuovi {label.lower()}</label>'
             )
+    operation = "" if slug else f'<input type="hidden" name="operation" value="{secrets.token_hex(16)}">'
     body += (
-        f'<form class="card" method="post" enctype="multipart/form-data" action="{action}">{form_token(request)}<input type="hidden" name="revision" value="{revision}"><div class="grid">'
+        f'<form class="card" method="post" enctype="multipart/form-data" action="{action}">{form_token(request)}<input type="hidden" name="revision" value="{revision}">{operation}<div class="grid">'
         + "".join(fields)
         + '</div><p>Pubblica soltanto dati professionali autorizzati.</p><button name="intent" value="draft">Salva bozza</button>'
     )
@@ -392,6 +394,21 @@ def editor(
     )
 
 
+def already_saved(row, rev, intent, data=None):
+    """The same form sent twice (double click, slow network): the first one did the job."""
+    if not row or row["revision"] != rev + 1:
+        return False
+    if intent in ("unpublish", "resume"):
+        return bool(row["published"]) and bool(row["suspended_at"]) == (intent == "unpublish")
+    return row["draft"] == data and (
+        intent == "draft" or (row["published"] == data and not row["suspended_at"])
+    )
+
+
+def reopen(slug, task=None):
+    return RedirectResponse("/app/business-cards/" + slug, status_code=303, background=task)
+
+
 @router.post("/app/business-cards/{slug}")
 async def save(request: Request, slug: str):
     uid = owner(request)
@@ -414,6 +431,7 @@ async def save(request: Request, slug: str):
     if not re.fullmatch(r"[0-9]{1,18}", str(values.get("revision", "0"))):
         raise HTTPException(400)
     rev = int(values.get("revision", "0"))
+    d = None
     if intent in ("draft", "publish"):
         try:
             d = clean_profile(values)
@@ -451,6 +469,16 @@ async def save(request: Request, slug: str):
     with db() as conn, conn.cursor() as cur:
         if slug == "new":
             slug = secrets.token_hex(12)
+            # The address comes from the opened form: sending it twice finds the card already there.
+            operation = str(values.get("operation", ""))
+            if re.fullmatch("[a-f0-9]{32}", operation):
+                sent = hashlib.sha256(f"business-card:{uid}:{operation}".encode()).hexdigest()[:24]
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (sent,))
+                cur.execute("SELECT * FROM business_cards WHERE slug=%s AND owner_user_id=%s", (sent, uid))
+                previous_card = cur.fetchone()
+                if already_saved(previous_card, 0, intent, d):
+                    return reopen(sent)
+                slug = slug if previous_card else sent
             if intent=="publish":
                 from qrfacile_app.module_plans import allocate
                 allocate(conn, uid, "vcard", slug)
@@ -492,6 +520,12 @@ async def save(request: Request, slug: str):
                 (json.dumps(d), slug, uid, rev),
             )
         if cur.rowcount != 1:
+            cur.execute(
+                "SELECT * FROM business_cards WHERE slug=%s AND (owner_user_id=%s OR editor_user_id=%s)",
+                (slug, uid, uid),
+            )
+            if already_saved(cur.fetchone(), rev, intent, d):
+                return reopen(slug)
             raise HTTPException(
                 409, "Il biglietto è stato modificato: ricarica la pagina"
             )
@@ -501,7 +535,7 @@ async def save(request: Request, slug: str):
         url = _social_origin(request, slug)
         if url:
             task = BackgroundTask(social.warm, snapshot, url)
-    return RedirectResponse("/app/business-cards/" + slug, status_code=303, background=task)
+    return reopen(slug, task)
 
 
 @router.get("/app/business-cards/{slug}/preview")
