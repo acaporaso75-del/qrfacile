@@ -219,7 +219,8 @@ def _columns(cur, table: str) -> set[str]:
     return {r["column_name"] for r in (cur.fetchall() or [])}
 
 
-def _label_management_map(cur, label_ids: list[int]) -> dict[int, dict]:
+def _label_management_map(cur, label_ids: list[int], only_studio_id: int | None = None) -> dict[int, dict]:
+    """Who works on each label. A studio passes its own id and sees only itself."""
     if not label_ids:
         return {}
 
@@ -237,15 +238,16 @@ def _label_management_map(cur, label_ids: list[int]) -> dict[int, dict]:
         WHERE lc.wine_label_id = ANY(%s)
           AND lc.active=TRUE
           AND lc.can_view=TRUE
+          AND (%s::int IS NULL OR lc.collaborator_user_id=%s::int)
         GROUP BY lc.wine_label_id
         """,
-        (label_ids,),
+        (label_ids, only_studio_id, only_studio_id),
     )
     for row in cur.fetchall() or []:
         out[int(row["label_id"])]["assigned"] = (row.get("studio_names") or "").strip()
         out[int(row["label_id"])]["active_studio_user_id"] = int(row.get("active_studio_user_id") or 0)
 
-    if "source_label_id" in _columns(cur, "studio_invites"):
+    if only_studio_id is None and "source_label_id" in _columns(cur, "studio_invites"):
         cur.execute(
             """
             SELECT source_label_id AS label_id, COUNT(*)::int AS pending_count
@@ -750,7 +752,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
 
             labels = _labels_for_wine(cur, int(wine_id), role, uid)
             label_ids = [int(row["label_id"]) for row in labels]
-            management = _label_management_map(cur, label_ids)
+            management = _label_management_map(cur, label_ids, uid if role == "studio" else None)
             connected_studios = _connected_studios(cur, int(wine["winery_id"])) if role in ("winery", "admin") else []
             # The wine is published when its main QR page is active (what
             # /e/<slug>, the dashboard and the publish button use); extra
