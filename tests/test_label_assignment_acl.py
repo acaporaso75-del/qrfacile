@@ -59,9 +59,10 @@ WINE_ROUTES = [
 
 
 @pytest.fixture
-def acl(tenants, monkeypatch):  # noqa: F811
+def acl(tenants, tmp_path, monkeypatch):  # noqa: F811
     client, snapshot, db = tenants
     db.execute(EXTRA)
+    monkeypatch.setenv("UPLOADS_DIR", str(tmp_path))
     for mod in (app_db, collaboration_access, label_compliance_ui, label_history_ui):
         monkeypatch.setattr(mod, "pg", lambda: nullcontext(db))
     for mod in (label_compliance_ui, label_history_ui):
@@ -96,6 +97,8 @@ def test_wine_images_and_compliance_need_label_assignment(acl, method, path, act
         assert reached(method, response), (response.status_code, response.headers.get("location"))
         if method == "POST" and path != "compliance/save":
             assert snapshot() != before
+        if path == "images/upload":
+            assert response.headers["location"].endswith("msg=Caricato")
     else:
         assert response.status_code == 403
         assert snapshot() == before

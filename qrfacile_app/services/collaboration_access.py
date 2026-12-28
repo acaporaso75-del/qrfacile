@@ -154,6 +154,35 @@ def require_wine_access(user: Mapping[str, Any], wine_id: int, permission: str =
             return dict(wine)
 
 
+def require_studio_wine_assignment(user: Mapping[str, Any], wine_id: int, permission: str = "view") -> None:
+    """Assegnazione dell'etichetta per gli studi, da chiamare dopo require_any_role con winery_id.
+
+    Proprietario e admin sono già verificati da quel controllo. Un vino appena creato non ha
+    etichette e quindi nessun assegnatario: finché resta così vi accede solo uno studio che
+    può creare vini per quella cantina. Dalla prima etichetta conta soltanto l'assegnazione.
+    """
+    if _role(user) != "studio":
+        return
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT 1
+                FROM qr_wines qw
+                JOIN studio_clients sc ON sc.winery_id=qw.winery_id
+                WHERE qw.id=%s AND sc.studio_user_id=%s
+                  AND sc.can_view=TRUE AND sc.can_create=TRUE
+                  AND (%s='view' OR sc.can_edit=TRUE)
+                  AND NOT EXISTS (SELECT 1 FROM wine_labels wl WHERE wl.wine_id=qw.id)
+                LIMIT 1
+                """,
+                (int(wine_id), _user_id(user), permission),
+            )
+            if cur.fetchone():
+                return
+    require_wine_access(user, wine_id, permission)
+
+
 def list_wine_access(user: Mapping[str, Any], wine_id: int) -> dict[str, Any]:
     wine = require_wine_access(user, wine_id, "view")
     role = _role(user)

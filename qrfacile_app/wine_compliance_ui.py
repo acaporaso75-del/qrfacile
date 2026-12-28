@@ -11,6 +11,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
+from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.nutrition_estimate import FORMULA_TEXT, estimator_js_constants
 
 router = APIRouter()
@@ -617,12 +618,13 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
     data = _load_page_data(int(wine_id))
     w = data["wine"]
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="view",
     )
+    require_studio_wine_assignment(user, int(wine_id), "view")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -1477,12 +1479,13 @@ def add_ingredient(request: Request, wine_id: int, name: str = Form(...), csrf_t
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     nm = (name or "").strip()
 
@@ -1539,12 +1542,13 @@ def add_allergen(request: Request, wine_id: int, name: str = Form(...), csrf_tok
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     nm = (name or "").strip()
 
@@ -1630,12 +1634,13 @@ def compliance_save(
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     try:
         ekj = int((energy_kj or "").strip())
