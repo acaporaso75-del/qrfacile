@@ -1,12 +1,14 @@
 import json
 import time
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, Form, Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
 from qrfacile_app.auth import require_any_role
 from qrfacile_app import ui
+from qrfacile_app.csrf_core import csrf_input, require_csrf
+from qrfacile_app.services.collaboration_access import require_label_permission
 
 router = APIRouter()
 
@@ -45,50 +47,14 @@ def _load_label(cur, label_id: int) -> dict:
     return r
 
 
-def _studio_acl(cur, studio_user_id: int, winery_id: int) -> dict | None:
-    cur.execute("""
-      SELECT can_view, can_edit, can_create
-      FROM studio_clients
-      WHERE studio_user_id=%s AND winery_id=%s
-      LIMIT 1
-    """, (int(studio_user_id), int(winery_id)))
-    return cur.fetchone()
-
-
-def _can_view(user: dict, label: dict, cur) -> bool:
-    role = (user.get("role") or "").lower().strip()
-    if role == "admin":
-        return True
-    if role == "winery":
-        return int(label["owner_user_id"]) == int(user["id"])
-    if role == "studio":
-        acl = _studio_acl(cur, int(user["id"]), int(label["winery_id"]))
-        return bool(acl and acl.get("can_view"))
-    return False
-
-
-def _can_edit(user: dict, label: dict, cur) -> bool:
-    role = (user.get("role") or "").lower().strip()
-    if role == "admin":
-        return True
-    if role == "winery":
-        return int(label["owner_user_id"]) == int(user["id"])
-    if role == "studio":
-        acl = _studio_acl(cur, int(user["id"]), int(label["winery_id"]))
-        return bool(acl and acl.get("can_edit"))
-    return False
-
-
 @router.get("/app/label/{label_id}/history", response_class=HTMLResponse)
 def label_history_page(request: Request, label_id: int, msg: str = ""):
     user = require_any_role(request, ("winery", "studio", "admin"))
-    role = (user.get("role") or "").lower().strip()
+    require_label_permission(user, int(label_id), "view")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             label = _load_label(cur, int(label_id))
-            if not _can_view(user, label, cur):
-                raise HTTPException(403, "Forbidden")
 
             cur.execute("""
               SELECT id, created_at, actor_user_id
@@ -127,7 +93,10 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
             <div class="meta">{ui.esc(ts)} · {ui.esc(actor)}</div>
           </div>
           <div class="actions">
-            <a class="btn" href="/app/label/{int(label_id)}/rollback/{hid}">Rollback</a>
+            <form method="post" action="/app/label/{int(label_id)}/rollback/{hid}">
+              {csrf_input(request)}
+              <button class="btn" type="submit">Rollback</button>
+            </form>
           </div>
         </div>
         """
@@ -188,16 +157,14 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
     return HTMLResponse(html)
 
 
-@router.get("/app/label/{label_id}/rollback/{history_id}")
-def label_rollback(request: Request, label_id: int, history_id: int):
+@router.post("/app/label/{label_id}/rollback/{history_id}")
+def label_rollback(request: Request, label_id: int, history_id: int, csrf_token: str = Form("")):
+    require_csrf(request, csrf_token)
     user = require_any_role(request, ("winery", "studio", "admin"))
+    require_label_permission(user, int(label_id), "edit")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            label = _load_label(cur, int(label_id))
-            if not _can_edit(user, label, cur):
-                raise HTTPException(403, "Forbidden")
-
             cur.execute("""
               SELECT snapshot
               FROM wine_label_history

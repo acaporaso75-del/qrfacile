@@ -6,12 +6,17 @@ from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
+from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
+from qrfacile_app.publish_routes import _publication_missing_fields
+from qrfacile_app.services import wine_ingredients
+from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.nutrition_estimate import FORMULA_TEXT, estimator_js_constants
+from qrfacile_app.services.nutrition_validation import FIELDS as NUTRITION_FIELDS
 
 router = APIRouter()
 
@@ -39,6 +44,7 @@ def _wine(cur, wine_id: int) -> dict:
                qw.vintage,
                qw.lot,
                qi.slug,
+               qi.status,
                w.name AS winery_name
         FROM qr_wines qw
         JOIN qr_items qi ON qi.id = qw.qr_item_id
@@ -197,6 +203,20 @@ def _upsert_recycle_item(
     )
 
 
+def _allergen_names(cur, wine_id: int) -> list[str]:
+    cur.execute(
+        """
+        SELECT COALESCE(am.name, wa.custom_text) AS name
+        FROM wine_allergens wa
+        LEFT JOIN allergens_master am ON am.id = wa.allergen_id
+        WHERE wa.wine_id=%s
+        ORDER BY COALESCE(am.name, wa.custom_text)
+        """,
+        (int(wine_id),),
+    )
+    return [r["name"] for r in (cur.fetchall() or []) if r.get("name")]
+
+
 def _load_page_data(wine_id: int) -> dict:
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -213,29 +233,9 @@ def _load_page_data(wine_id: int) -> dict:
             )
             nut = cur.fetchone() or {}
 
-            cur.execute(
-                """
-                SELECT im.name
-                FROM wine_ingredients wi
-                JOIN ingredients_master im ON im.id = wi.ingredient_id
-                WHERE wi.wine_id=%s
-                ORDER BY lower(im.name)
-                """,
-                (int(wine_id),),
-            )
-            ingredients = [r["name"] for r in (cur.fetchall() or []) if r.get("name")]
-
-            cur.execute(
-                """
-                SELECT COALESCE(am.name, wa.custom_text) AS name
-                FROM wine_allergens wa
-                LEFT JOIN allergens_master am ON am.id = wa.allergen_id
-                WHERE wa.wine_id=%s
-                ORDER BY COALESCE(am.name, wa.custom_text)
-                """,
-                (int(wine_id),),
-            )
-            allergens = [r["name"] for r in (cur.fetchall() or []) if r.get("name")]
+            ingredient_rows = wine_ingredients.load(cur, int(wine_id))
+            can_reorder = wine_ingredients.has_positions(cur)
+            allergens = _allergen_names(cur, int(wine_id))
 
             cur.execute(
                 """
@@ -262,7 +262,9 @@ def _load_page_data(wine_id: int) -> dict:
     return {
         "wine": w,
         "nutrition": nut,
-        "ingredients": ingredients,
+        "ingredients": [r["name"] for r in ingredient_rows],
+        "ingredient_rows": ingredient_rows,
+        "can_reorder": can_reorder,
         "allergens": allergens,
         "recycle": recycle,
         "meta": meta,
@@ -273,11 +275,49 @@ def _val(x) -> str:
     return "" if x is None else str(x)
 
 
-def _chip_html(items: list[str], empty: str) -> str:
-    if not items:
-        return f"<span class='complianceMuted'>{esc(empty)}</span>"
+def _entry_button(wine_id: int, action: str, fields: dict, text: str, label: str, csrf_html: str) -> str:
+    hidden = "".join(
+        f'<input type="hidden" name="{esc(key)}" value="{esc(str(value))}">' for key, value in fields.items()
+    )
+    return (
+        f'<form method="post" action="/app/wine/{int(wine_id)}/compliance/{action}" style="display:inline">'
+        f'{csrf_html}{hidden}<button class="btn" type="submit" aria-label="{esc(label)}" '
+        f'style="width:auto!important;min-width:44px;min-height:44px;padding:6px 10px">{text}</button></form>'
+    )
 
-    return "".join([f"<span class='complianceChip'>{esc(x)}</span>" for x in items])
+
+def _entry_list(rows: list[tuple[str, str]], empty: str, tag: str) -> str:
+    if not rows:
+        return f"<span class='complianceMuted'>{esc(empty)}</span>"
+    items = "".join(
+        f"<li style='margin:6px 0'><span class='complianceChip'>{esc(name)}</span> {buttons}</li>"
+        for name, buttons in rows
+    )
+    return f"<{tag} style='margin:0;padding-left:24px'>{items}</{tag}>"
+
+
+def _ingredient_list(rows: list[dict], wine_id: int, can_reorder: bool, csrf_html: str) -> str:
+    entries = []
+    for index, row in enumerate(rows):
+        name, fields = row["name"], {"ingredient_id": row["id"]}
+        buttons = ""
+        if can_reorder and index > 0:
+            buttons += _entry_button(
+                wine_id, "move-ingredient", {**fields, "direction": "up"}, "↑", f"Sposta su {name}", csrf_html)
+        if can_reorder and index < len(rows) - 1:
+            buttons += _entry_button(
+                wine_id, "move-ingredient", {**fields, "direction": "down"}, "↓", f"Sposta giù {name}", csrf_html)
+        buttons += _entry_button(wine_id, "remove-ingredient", fields, "Rimuovi", f"Rimuovi {name}", csrf_html)
+        entries.append((name, buttons))
+    return _entry_list(entries, "Nessun ingrediente selezionato", "ol")
+
+
+def _allergen_list(names: list[str], wine_id: int, csrf_html: str) -> str:
+    return _entry_list(
+        [(name, _entry_button(wine_id, "remove-allergen", {"name": name}, "Rimuovi", f"Rimuovi {name}", csrf_html))
+         for name in dict.fromkeys(names)],
+        "Nessun allergene selezionato", "ul",
+    )
 
 
 def _status_chip(label: str, ok: bool) -> str:
@@ -296,7 +336,7 @@ def _summary_html(ingredients: list[str], allergens: list[str], nut: dict, recyc
 
     ingredient_ok = bool(ingredients) or bool(extra_ingredients)
     allergen_ok = bool(allergens)
-    nutrition_ok = nut.get("energy_kj") is not None and nut.get("energy_kcal") is not None
+    nutrition_ok = all(nut.get(field) is not None for field in NUTRITION_FIELDS)
     recycle_ok = bool(recycle)
 
     checks = [
@@ -617,12 +657,13 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
     data = _load_page_data(int(wine_id))
     w = data["wine"]
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="view",
     )
+    require_studio_wine_assignment(user, int(wine_id), "view")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -659,12 +700,12 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
     vintage_html = f"<span>Annata <b>{vintage}</b></span>" if vintage else ""
     lot_html = f"<span>Lotto <b>{lot}</b></span>" if lot else ""
 
-    ingredient_chips = _chip_html(ingredients, "Nessun ingrediente selezionato")
-    allergen_chips = _chip_html(allergens, "Nessun allergene selezionato")
     rec_html = _recycle_rows(recycle)
 
     theme = (meta.get("public_theme") or "minimal").strip() or "minimal"
     csrf_html = csrf_input(request)
+    ingredient_chips = _ingredient_list(data["ingredient_rows"], int(wine_id), data["can_reorder"], csrf_html)
+    allergen_chips = _allergen_list(allergens, int(wine_id), csrf_html)
     summary_html = _summary_html(
         ingredients, allergens, nut, recycle, meta,
         role=role, wine_id=int(wine_id), csrf_html=csrf_html,
@@ -729,9 +770,8 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
             <span class="complianceIcon">🍇</span>
           </div>
 
-          <div class="complianceChips">
-            {ingredient_chips}
-          </div>
+          <p>Ordina gli ingredienti per peso decrescente: la pagina pubblica usa questo ordine.</p>
+          {ingredient_chips}
 
           <form method="post"
                 action="/app/wine/{int(wine_id)}/compliance/add-ingredient"
@@ -748,7 +788,8 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
           </form>
 
           <div class="note" style="margin-top:14px">
-            Se l’ingrediente non esiste nel database, viene aggiunto come testo libero.
+            Se l’ingrediente non è in elenco viene aggiunto al testo libero, che compare dopo questa lista.
+            Se deve stare più in alto, scrivi l’elenco completo nel testo libero nell’ordine corretto, salva e poi togli le voci da questa lista.
           </div>
         </div>
 
@@ -761,9 +802,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
             <span class="complianceIcon">🛡️</span>
           </div>
 
-          <div class="complianceChips">
-            {allergen_chips}
-          </div>
+          {allergen_chips}
 
           <form method="post"
                 action="/app/wine/{int(wine_id)}/compliance/add-allergen"
@@ -809,11 +848,11 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
               <div class="h2">Valori nutrizionali</div>
             </div>
 
-            <span class="pill pill-muted">kJ/kcal obbligatori</span>
+            <span class="pill pill-muted">Tutti obbligatori</span>
           </div>
 
           <div class="note" style="margin-top:0">
-            Valori riferiti a 100 ml. kJ e kcal sono obbligatori; virgola e punto sono entrambi accettati.
+            Valori riferiti a 100 ml. Tutti i campi sono obbligatori: se un valore è zero scrivi 0. Virgola e punto sono entrambi accettati.
           </div>
 
           {_nutrition_estimator_html()}
@@ -834,37 +873,37 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
             </div>
 
             <div>
-              <label for="nutrition-fat">Grassi</label>
+              <label for="nutrition-fat">Grassi (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-fat" name="fat" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('fat')))}">
             </div>
 
             <div>
-              <label for="nutrition-saturates">Saturi</label>
+              <label for="nutrition-saturates">Saturi (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-saturates" name="saturates" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('saturates')))}">
             </div>
 
             <div>
-              <label for="nutrition-carbs">Carboidrati</label>
+              <label for="nutrition-carbs">Carboidrati (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-carbs" name="carbs" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('carbs')))}">
             </div>
 
             <div>
-              <label for="nutrition-sugars">Zuccheri</label>
+              <label for="nutrition-sugars">Zuccheri (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-sugars" name="sugars" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('sugars')))}">
             </div>
 
             <div>
-              <label for="nutrition-protein">Proteine</label>
+              <label for="nutrition-protein">Proteine (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-protein" name="protein" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('protein')))}">
             </div>
 
             <div>
-              <label for="nutrition-salt">Sale</label>
+              <label for="nutrition-salt">Sale (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-salt" name="salt" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('salt')))}">
             </div>
@@ -1477,12 +1516,13 @@ def add_ingredient(request: Request, wine_id: int, name: str = Form(...), csrf_t
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     nm = (name or "").strip()
 
@@ -1498,14 +1538,7 @@ def add_ingredient(request: Request, wine_id: int, name: str = Form(...), csrf_t
             im = cur.fetchone()
 
             if im:
-                cur.execute(
-                    """
-                    INSERT INTO wine_ingredients (wine_id, ingredient_id)
-                    VALUES (%s,%s)
-                    ON CONFLICT DO NOTHING
-                    """,
-                    (int(wine_id), int(im["id"])),
-                )
+                wine_ingredients.add(cur, int(wine_id), int(im["id"]))
             else:
                 cur.execute(
                     "SELECT extra_ingredients, story_text, public_theme FROM wine_meta WHERE wine_id=%s LIMIT 1",
@@ -1539,12 +1572,13 @@ def add_allergen(request: Request, wine_id: int, name: str = Form(...), csrf_tok
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     nm = (name or "").strip()
 
@@ -1579,6 +1613,108 @@ def add_allergen(request: Request, wine_id: int, name: str = Form(...), csrf_tok
             conn.commit()
 
     return _redirect(wine_id, "Allergene aggiunto")
+
+
+def _require_edit(request: Request, wine_id: int) -> dict:
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            w = _wine(cur, int(wine_id))
+    user = require_any_role(
+        request,
+        ("winery", "studio", "admin"),
+        winery_id=int(w["winery_id"]),
+        need="edit",
+    )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
+    return user
+
+
+def _published_without(cur, wine_id: int, field: str) -> bool:
+    """A printed QR code must not lose its last mandatory entry."""
+    if str(_wine(cur, wine_id).get("status") or "").strip().lower() != "attiva":
+        return False
+    return field in _publication_missing_fields(cur, wine_id)
+
+
+def _audit_entries(request: Request, user: dict, wine_id: int, action: str, before: list, after: list) -> None:
+    write_audit_event(
+        action=action, resource_type="wine", resource_id=int(wine_id), actor=user, request=request,
+        metadata={"before": before, "after": after},
+    )
+
+
+@router.post("/app/wine/{wine_id}/compliance/move-ingredient")
+def move_ingredient(
+    request: Request, wine_id: int, ingredient_id: int = Form(...), direction: str = Form(...),
+    csrf_token: str = Form(""),
+):
+    require_csrf_or_same_origin(request, csrf_token)
+    user = _require_edit(request, wine_id)
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            before = [r["name"] for r in wine_ingredients.load(cur, int(wine_id))]
+            moved = wine_ingredients.move(cur, int(wine_id), ingredient_id, direction)
+            after = [r["name"] for r in wine_ingredients.load(cur, int(wine_id))]
+        conn.commit()
+    if not moved:
+        return _redirect(wine_id, "Ordine invariato")
+    _audit_entries(request, user, wine_id, "wine_ingredient_moved", before, after)
+    return _redirect(wine_id, "Ordine aggiornato")
+
+
+@router.post("/app/wine/{wine_id}/compliance/remove-ingredient")
+def remove_ingredient(
+    request: Request, wine_id: int, ingredient_id: int = Form(...), csrf_token: str = Form(""),
+):
+    require_csrf_or_same_origin(request, csrf_token)
+    user = _require_edit(request, wine_id)
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            wine_ingredients.lock_wine(cur, int(wine_id))
+            before = [r["name"] for r in wine_ingredients.load(cur, int(wine_id))]
+            cur.execute(
+                "DELETE FROM wine_ingredients WHERE wine_id=%s AND ingredient_id=%s",
+                (int(wine_id), ingredient_id),
+            )
+            removed = cur.rowcount
+            if removed and _published_without(cur, int(wine_id), "ingredienti"):
+                conn.rollback()
+                return _redirect(wine_id, "Non rimosso: aggiungi prima l'ingrediente corretto")
+            after = [r["name"] for r in wine_ingredients.load(cur, int(wine_id))]
+        conn.commit()
+    if not removed:
+        return _redirect(wine_id, "Ingrediente non presente")
+    _audit_entries(request, user, wine_id, "wine_ingredient_removed", before, after)
+    return _redirect(wine_id, "Ingrediente rimosso")
+
+
+@router.post("/app/wine/{wine_id}/compliance/remove-allergen")
+def remove_allergen(request: Request, wine_id: int, name: str = Form(...), csrf_token: str = Form("")):
+    require_csrf_or_same_origin(request, csrf_token)
+    user = _require_edit(request, wine_id)
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            wine_ingredients.lock_wine(cur, int(wine_id))
+            before = _allergen_names(cur, int(wine_id))
+            cur.execute(
+                """
+                DELETE FROM wine_allergens
+                WHERE wine_id=%s
+                  AND (allergen_id IN (SELECT id FROM allergens_master WHERE name=%s)
+                       OR (allergen_id IS NULL AND custom_text=%s))
+                """,
+                (int(wine_id), name, name),
+            )
+            removed = cur.rowcount
+            if removed and _published_without(cur, int(wine_id), "allergeni"):
+                conn.rollback()
+                return _redirect(wine_id, "Non rimosso: aggiungi prima l'allergene corretto")
+            after = _allergen_names(cur, int(wine_id))
+        conn.commit()
+    if not removed:
+        return _redirect(wine_id, "Allergene non presente")
+    _audit_entries(request, user, wine_id, "wine_allergen_removed", before, after)
+    return _redirect(wine_id, "Allergene rimosso")
 
 
 def compliance_save(
@@ -1630,12 +1766,13 @@ def compliance_save(
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     try:
         ekj = int((energy_kj or "").strip())

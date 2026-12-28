@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Form, HTTPException, Request
+from qrfacile_app.shield import urls as shield
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.rows import dict_row
 from starlette.datastructures import FormData
@@ -98,7 +99,7 @@ def _go(path: str, *, msg: str = "", err: str = "") -> RedirectResponse:
 def _owned(cur, qr_id: int, user: dict, *, for_update: bool = False) -> dict:
     cur.execute(
         """
-        SELECT id, owner_user_id, slug, title, status, payload, public_path,
+        SELECT id, owner_user_id, slug, title, status, payload, public_path, winery_id,
                to_jsonb(q)->>'stats_level' AS stats_level
         FROM qr_items q
         WHERE id=%s AND (to_jsonb(q)->>'module'='link' OR qr_type='external')
@@ -246,6 +247,8 @@ def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link
         with conn.cursor(row_factory=dict_row) as cur:
             if not _accepted(cur, user):
                 return RedirectResponse("/app/link", status_code=303)
+            if not shield.rate(cur,user,None,"CREATE"):
+                return _go("/app/link/new",err="Verifica email o limite di sicurezza.")
             # Serialise concurrent creations of the same user (free quota).
             cur.execute("SELECT pg_advisory_xact_lock(hashtext('link-create'), %s)", (uid,))
             cur.execute(
@@ -493,6 +496,8 @@ def _save_link_content(qr_id: int, user: dict, form: FormData):
             except ContentError as exc:
                 conn.rollback()
                 return _go(f"/app/link/{int(qr_id)}", err=str(exc))
+            if not shield.gate(cur,row,user,kind,parsed,"EDIT"):
+                return _go(f"/app/link/{int(qr_id)}",err="Destinazione in attesa di verifica Shield.")
             contents[kind] = parsed
             payload["type"] = kind
             payload["content"] = contents
@@ -562,6 +567,8 @@ def link_status_post(request: Request, qr_id: int, status: str = Form("")):
                 if issue:
                     conn.rollback()
                     return _go(f"/app/link/{int(qr_id)}", err=issue)
+                if not shield.gate(cur,row,user,*_content(row["payload"]),"PUBLISH"):
+                    return _go(f"/app/link/{int(qr_id)}",err="Pubblicazione sospesa da Shield.")
             cur.execute("UPDATE qr_items SET status=%s, updated_at=%s WHERE id=%s", (status, _now(), int(row["id"])))
         conn.commit()
     return _go(f"/app/link/{int(qr_id)}", msg="QR pubblicato" if status == "attiva" else "QR messo in bozza")

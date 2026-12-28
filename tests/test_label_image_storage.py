@@ -50,14 +50,25 @@ def label_database(local_test_database_url, tmp_path, monkeypatch):
 def seed_label(conn):
     conn.execute("""
         CREATE TABLE wineries(id int, name text, owner_user_id int);
-        CREATE TABLE qr_wines(id int, wine_name text, vintage int, lot text);
+        CREATE TABLE qr_wines(id int, wine_name text, vintage int, lot text, winery_id int NOT NULL);
         CREATE TABLE wine_labels(id int, winery_id int, wine_id int, qr_item_id int,
             label_type text, language text, title_override text, public_enabled bool,
             updated_at bigint, label_img_original text, label_img_optimized text, label_img_thumb text);
         INSERT INTO wineries VALUES (3, 'Cantina prova', 20);
-        INSERT INTO qr_wines VALUES (7, 'Vino prova', 2025, 'QA');
+        INSERT INTO qr_wines VALUES (7, 'Vino prova', 2025, 'QA', 3);
         INSERT INTO wine_labels(id, winery_id, wine_id) VALUES (9, 3, 7)
     """)
+
+
+def test_label_owner_cannot_edit_media_of_another_winery(label_database):
+    from fastapi import HTTPException
+    from qrfacile_app.services.collaboration_access import require_label_permission
+
+    label_database.execute("INSERT INTO wineries VALUES (4, 'Altra cantina', 30)")
+    label_database.execute("UPDATE qr_wines SET winery_id=4 WHERE id=7")
+    with pytest.raises(HTTPException) as denied:
+        require_label_permission({"role": "winery", "id": 20}, 9, "media")
+    assert denied.value.status_code == 404
 
 
 @pytest.fixture

@@ -306,12 +306,14 @@ def home(request: Request):
     if smartcard_trial.enabled():
         body = smartcard_trial.hero() + body.replace("<h1", "<h2").replace("</h1>", "</h2>")
 
+    from qrfacile_app.public_guides import home_links
+    body += home_links()
     return HTMLResponse(page_public(
-        title="QRFACILE · Piattaforma QR modulare",
+        title="QR dinamici per vino, imprese e ristoranti | QRFacile",
         subtitle="Home",
         body_html=body,
         actions_html=actions,
-        description="Scegli il QR adatto alla tua attività. Con QRFacile Wine crei etichette digitali per il vino e scarichi il QR per la stampa.",
+        description="Scopri otto usi dei QR dinamici per etichette vino, cataloghi, coupon, biglietti digitali, menù, eventi, quiz e magazzino. Confronta gli esempi di QRFacile.",
         canonical_path="/",
         wide_layout=True,
         structured_data={

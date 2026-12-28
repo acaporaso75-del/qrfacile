@@ -116,8 +116,11 @@ def new_external_create(request: Request, target_url: str = Form(...)):
 
     ts = now()
 
+    from .shield import urls as shield
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            if not shield.rate(cur,u,None,"CREATE") or not shield.check(cur,uid,None,uid,target_url,"CREATE"):
+                return RedirectResponse("/app/new-external?err=Verifica%20Shield",303)
             cur.execute(
                 "SELECT COUNT(*) AS c FROM qr_items WHERE owner_user_id=%s AND qr_type='external'",
                 (uid,),
@@ -155,6 +158,9 @@ def new_external_create(request: Request, target_url: str = Form(...)):
                 (uid, slug, "Link esterno", public_path, target_url, ts, ts),
             )
             qr_id = int(cur.fetchone()["id"])
+            if not shield.check(cur,uid,qr_id,uid,target_url,"PUBLISH"):
+                conn.rollback()
+                return RedirectResponse("/app/new-external?err=Verifica%20Shield",303)
 
             if external_count >= 3:
                 cur.execute(
@@ -295,7 +301,12 @@ def external_update_target(request: Request, qr_id: int, target_url: str = Form(
         return RedirectResponse(f"/app/external/{int(qr_id)}?err=Indirizzo%20non%20valido", status_code=303)
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            _owned_external(cur, qr_id, u)
+            from .shield import urls as shield
+            if shield.enabled():
+                cur.execute("SELECT id FROM qr_items WHERE id=%s FOR UPDATE",(qr_id,))
+            record = _owned_external(cur, qr_id, u)
+            if not shield.gate(cur,record,u,"link",{"url":target_url},"EDIT"):
+                return RedirectResponse(f"/app/external/{int(qr_id)}?err=Verifica%20Shield",303)
             cur.execute(
                 # Merge: PDF / mini-page content of module rows must survive.
                 """

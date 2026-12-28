@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 from fastapi.responses import FileResponse, HTMLResponse, Response
-from PIL import Image
+from PIL import Image, ImageOps
 
 from qrfacile_app.modules.content_types.base import ContentError, draft_asset_path, read_limited
 from qrfacile_app.modules.content_types.link import valid_url
@@ -75,12 +75,14 @@ def _save_logo(upload, qr_item_id: int) -> str:
     if width * height > MAX_LOGO_PIXELS:
         raise ContentError("Il logo è troppo grande: usa un'immagine sotto i 5000 × 5000 pixel.")
     image = Image.open(io.BytesIO(data))
+    image = ImageOps.exif_transpose(image)
     image.thumbnail((512, 512))
     image = image.convert("RGBA")
     digest = hashlib.sha256(data).hexdigest()[:16]
     relative = f"modules/link/{int(qr_item_id)}/logo-{digest}.png"
     target = Path(get_uploads_dir()) / relative
     target.parent.mkdir(parents=True, exist_ok=True)
+    image.info.clear()
     image.save(target, format="PNG", optimize=True)
     return relative
 

@@ -24,6 +24,9 @@ CASES = [
     ("GET", "wine/71/compliance", "view"),
     ("POST", "wine/71/compliance/add-ingredient", "edit"),
     ("POST", "wine/71/compliance/add-allergen", "edit"),
+    ("POST", "wine/71/compliance/move-ingredient", "edit"),
+    ("POST", "wine/71/compliance/remove-ingredient", "edit"),
+    ("POST", "wine/71/compliance/remove-allergen", "edit"),
     ("POST", "wine/71/compliance/save", "edit"),
     ("POST", "new-wine", "create"),
     ("POST", "new-label/create", "create"),
@@ -112,7 +115,7 @@ def tenants(local_test_database_url, tmp_path, monkeypatch):
 
 
 def exercise(client, method, path):
-    data = dict(winery_id=11, wine_id=71, wine_master_id=81, volume_ml=750,
+    data = dict(ingredient_id=1, direction="up", winery_id=11, wine_id=71, wine_master_id=81, volume_ml=750,
                 order_id=201, token=str(201), recipient_email="test@example.invalid", invite_type="label",
                 lot="TEST", lots="TEST", label_id=91, ids="91", slug="synthetic", sc_id=1,
                 management_value="self", studio_user_id=3, preset="view", width=75, height=35,
@@ -183,7 +186,7 @@ wine/71/stampa wine/71/stampa/file wine/71/retro wine/71/retro/anteprima.svg win
 /api/wines/71/access /api/wines/71/compliance-advice /api/wines/71/compliance-report
 /api/wines/71/compliance-replays /api/compliance-replays/abc /api/compliance-replays/abc/verify
 /api/compliance-replays/abc/download /api/compliance-replays/compare/abc/xyz compliance-replays/abc
-label/91 label/91/acl label/91/compliance label/91/history label/91/rollback/1 label/91/image
+label/91 label/91/acl label/91/compliance label/91/history label/91/image
 external/62 external/62/qr.png
 """.split()
 OTHER_POST = """
@@ -192,7 +195,7 @@ new-wine?foreign-master set-winery bulk/clone print/send wine/71/management/set
 wine/71/publish wine/71/unpublish wine/71/request-publish-override
 wine/71/compliance-replays /api/wines/71/compliance-replays wine/71/export/send
 wine/71/stampa/profilo wine/71/stampa/controlla label/91/image label/91/acl/assign
-label/91/acl/clear label/91/management/set label/91/management/set?invite settings/studios/set settings/studios/revoke
+label/91/acl/clear label/91/rollback/1 label/91/management/set label/91/management/set?invite settings/studios/set settings/studios/revoke
 external/62/target
 """.split()
 
@@ -250,7 +253,7 @@ def test_other_private_modules(tenants, monkeypatch):
     db.execute("""
         ALTER TABLE wineries ADD logo_path text;
         ALTER TABLE qr_wines ADD alcohol text, ADD volume_ml int;
-        ALTER TABLE qr_items ADD title text, ADD module text;
+        ALTER TABLE qr_items ADD title text, ADD module text, ADD winery_id int;
         CREATE TEMP TABLE users(id int,email text,email_verified int);
         INSERT INTO users VALUES (2,'b@example.invalid',1);
         ALTER TABLE users ADD role text DEFAULT 'winery';

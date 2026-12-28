@@ -13,7 +13,7 @@ from qrfacile_app.public_recycling_catalog_middleware import PublicRecyclingCata
 from qrfacile_app.runtime_config import get_runtime_config
 from qrfacile_app.security_middleware import SecurityHeadersMiddleware
 from qrfacile_app.ui_shell import esc
-from qrfacile_app.uploads_routes import VersionedUploadStaticFiles
+from qrfacile_app.uploads_routes import VersionedUploadStaticFiles, canonical_upload_path
 
 logger = logging.getLogger("qrfacile.main")
 logging.basicConfig(level=logging.INFO)
@@ -24,6 +24,12 @@ app = FastAPI(title="QRFACILE")
 app.state.app_base_url = RUNTIME_CONFIG.app_base_url
 app.state.gs1_print = RUNTIME_CONFIG.environment == "staging" and os.getenv("QRFACILE_GS1_PRINT", "1") == "1"
 app.state.gs1_base_url = os.getenv("QRFACILE_GS1_BASE_URL") or app.state.app_base_url
+from qrfacile_app.shield import mode as shield_mode
+if shield_mode() != "DISABLED":
+    from qrfacile_app.upload_guard import UploadGuard
+    from qrfacile_app.shield.admin import router as shield_router
+    app.add_middleware(UploadGuard)
+    app.include_router(shield_router)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(PublicRecyclingCatalogMiddleware)
 app.add_middleware(ComplianceScoreMiddleware)
@@ -32,10 +38,15 @@ app.add_middleware(ComplianceScoreMiddleware)
 @app.middleware("http")
 async def _private_module_files(request, call_next):
     """Module files (PDF, logos) are served only through /d/<slug> while active."""
-    if request.url.path.startswith("/uploads/modules/"):
-        from fastapi.responses import PlainTextResponse
+    # scope["path"], not request.url.path: the latter stops at an encoded "?" or "#".
+    path = request.scope["path"]
+    if path.startswith("/uploads/"):
+        try:
+            canonical_upload_path(path[len("/uploads/"):])
+        except StarletteHTTPException:
+            from fastapi.responses import PlainTextResponse
 
-        return PlainTextResponse("Not found", status_code=404)
+            return PlainTextResponse("Not found", status_code=404)
     return await call_next(request)
 
 

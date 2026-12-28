@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from fastapi.responses import FileResponse
-from PIL import Image
+from PIL import Image, ImageOps
 
 from qrfacile_app.modules.content_types.base import ContentError, draft_asset_path, read_limited
 from qrfacile_app.modules.content_types.link import valid_url
@@ -39,12 +39,14 @@ def _save_image(upload, qr_item_id: int) -> str:
     if width * height > MAX_IMAGE_PIXELS:
         raise ContentError("Una foto è troppo grande: usa immagini sotto i 5000 × 5000 pixel.")
     image = Image.open(io.BytesIO(data))
+    image = ImageOps.exif_transpose(image)
     image.thumbnail((1600, 1600))
     image = image.convert("RGB")
     digest = hashlib.sha256(data).hexdigest()[:16]
     relative = f"modules/link/{int(qr_item_id)}/img-{digest}.png"
     target = Path(get_uploads_dir()) / relative
     target.parent.mkdir(parents=True, exist_ok=True)
+    image.info.clear()
     image.save(target, format="PNG", optimize=True)
     return relative
 

@@ -309,6 +309,8 @@ def persist(request, slug, user, form, files):
         return response
     if intent == "preview":
         return landing(data, True)
+    from .shield.urls import profile
+    profile(uid,uid,data,"MARKETING")
     with pg() as db:
         if not row:
             slug = secrets.token_hex(12)
@@ -370,6 +372,9 @@ async def toggle(request: Request, slug: str):
         row = owned(slug, user["id"])
         if not row["published"]:
             raise HTTPException(409)
+        if mode=="resume":
+            from .shield.urls import profile
+            profile(user["id"],user["id"],row["published"],"RESUME")
         with pg() as db:
             changed = db.execute(
                 """UPDATE marketing_campaigns SET paused=%s,revision=revision+1,updated_at=now()

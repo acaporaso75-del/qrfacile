@@ -15,6 +15,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
+from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.storage import get_uploads_dir, verify_saved_asset, versioned_upload_url
 
 router = APIRouter()
@@ -117,12 +118,15 @@ def _save_images(wine_id: int, kind: str, data: bytes, ext: str) -> dict:
     orig_name = f"original{ext}"
     orig_path = os.path.join(temp_dir, orig_name)
 
-    with open(orig_path, "wb") as f:
-        f.write(data)
-
-    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
-    img = Image.open(io.BytesIO(data))
+    from PIL import ImageOps
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")))
     img.load()
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA" if "transparency" in img.info else "RGB")
+    img.info.clear()
+    if ext.lower() in (".jpeg", ".jpg"):
+        img = img.convert("RGB")
+    img.save(orig_path, quality=96)
 
     if img.mode not in ("RGB", "RGBA"):
         img = img.convert("RGB")
@@ -317,12 +321,13 @@ def images_page(request: Request, wine_id: int, msg: str = ""):
             balances = _balances(cur, uid)
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="view",
     )
+    require_studio_wine_assignment(user, int(wine_id), "view")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -421,7 +426,7 @@ def images_page(request: Request, wine_id: int, msg: str = ""):
       </div>
 
       <div class="note" style="margin-top:18px">
-        I file vengono salvati in versione originale, ottimizzata e thumbnail.
+        I file vengono salvati a piena risoluzione senza metadati, in versione ottimizzata e in miniatura.
         Le immagini non valide, troppo grandi o non supportate vengono rifiutate.
       </div>
 
@@ -792,12 +797,13 @@ async def images_upload(request: Request, wine_id: int, kind: str = Form(...), i
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     ctype = (image.content_type or "").lower().strip()
 
@@ -915,12 +921,13 @@ def images_delete(request: Request, wine_id: int, kind: str = Form(...)):
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
