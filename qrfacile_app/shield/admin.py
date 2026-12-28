@@ -126,6 +126,15 @@ def dashboard(
       <input class="input" name="target" autocomplete="off" placeholder="URL per la regola">
       <input class="input" type="password" name="otp" required autocomplete="one-time-code" placeholder="Codice OTP">
       <button class="btn">Esegui</button></form></section>"""
+    from . import wine
+
+    if wine.enabled():
+        body += f"""<section class="card"><h2>Etichette vino</h2>
+        <p>Riesamina e fissa le informazioni pubbliche di un lotto nelle due lingue.
+        Le modifiche successive richiederanno una nuova approvazione.</p>
+        <form method="post" action="/admin/shield/wine">{csrf_input(request)}
+        <input class="input" name="slug" required placeholder="Codice etichetta">
+        <button class="btn">Esamina</button></form></section>"""
     work = os.getenv("SHIELD_WORKLIST_PATH", "")
     if work.startswith("/marta/") and not any(c in work for c in ("\\", "?", "#")):
         body += f'<a class="btn" href="{esc(work)}">Worklist Marta</a>'
@@ -215,3 +224,49 @@ def action(
             actor=actor,
         )
     return RedirectResponse("/admin/shield", 303)
+
+
+@router.post("/admin/shield/wine")
+def wine_review(
+    request: Request,
+    slug: str = Form(...),
+    csrf_token: str = Form(...),
+    fingerprint: str = Form(""),
+    otp: str = Form(""),
+):
+    from html import escape
+
+    from . import wine
+
+    actor = admin(request)
+    require_csrf(request, csrf_token)
+    if not wine.enabled():
+        raise HTTPException(404)
+    if fingerprint and not admin_otp.accept(actor, otp):
+        raise HTTPException(403)
+    with pg() as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        if fingerprint:
+            wine.approve(db, slug, actor, fingerprint)
+            return RedirectResponse("/admin/shield", 303)
+        data, fp = wine.candidate(db, slug, actor)
+    body = (
+        '<section class="card"><h2>Verifica entrambe le lingue prima di approvare</h2>'
+    )
+    for lang, html in data["pages"].items():
+        body += f'<iframe sandbox title="{lang}" width="100%" height="480" srcdoc="{escape(html)}"></iframe>'
+    body += f"""<form method="post" action="/admin/shield/wine">{csrf_input(request)}
+      <input type="hidden" name="slug" value="{escape(slug)}">
+      <input type="hidden" name="fingerprint" value="{fp}">
+      <input class="input" type="password" name="otp" required autocomplete="one-time-code" placeholder="Codice OTP">
+      <button class="btn">Approva e fissa le due versioni per questo lotto</button></form></section>"""
+    return HTMLResponse(
+        page(
+            "Etichette vino",
+            "Admin",
+            body,
+            top_actions(("/admin/shield", "Shield")),
+            role="admin",
+        ),
+        headers=PRIVATE,
+    )

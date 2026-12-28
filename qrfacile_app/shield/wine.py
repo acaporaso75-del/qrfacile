@@ -1,0 +1,143 @@
+"""Opt-in, locally authenticated copies of approved active wine labels."""
+
+import hashlib
+import hmac
+import json
+import os
+import re
+from contextlib import nullcontext
+
+from fastapi import HTTPException, Request
+from fastapi.responses import HTMLResponse
+from psycopg.types.json import Jsonb
+
+from . import flag, mode
+from .events import emit
+
+
+def enabled():
+    return mode() == "ENFORCE" and flag("WINE_ENABLED")
+
+
+def identity(row):
+    return [
+        str(row[k])
+        for k in (
+            "owner_user_id",
+            "winery_id",
+            "qr_item_id",
+            "wine_id",
+            "slug",
+            "vintage",
+            "lot",
+        )
+    ]
+
+
+def canonical(value):
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()
+
+
+def seal(data, actor, revision):
+    key = os.environ.get("SHIELD_WINE_KEY", "").encode()
+    if len(key) < 32:
+        raise HTTPException(503, "Archivio etichette non disponibile")
+    return hmac.digest(
+        key, canonical(["wine-v1", revision, actor, data]), "sha256"
+    ).hex()
+
+
+def current(cur, row, locale):
+    """Called only after live lookup. Never resurrect suspended labels."""
+    if row["status"] != "attiva":
+        return None
+    cur.execute(
+        """SELECT id,actor,data,signature FROM shield_wine_labels
+        WHERE qr=%s AND tenant=%s ORDER BY id DESC LIMIT 2""",
+        (row["qr_item_id"], row["owner_user_id"]),
+    )
+    versions = cur.fetchall()
+    if not versions:
+        return None
+    if row["qr_owner"] != row["owner_user_id"]:
+        raise HTTPException(503, "Etichetta temporaneamente non disponibile")
+    for v in versions:
+        data = v["data"]
+        expected = seal(data, v["actor"], v["id"])
+        if not hmac.compare_digest(expected.encode(), v["signature"].encode()):
+            continue
+        if data["identity"] != identity(row):
+            # A different lot or reassignment needs its own approval.
+            return None
+        return HTMLResponse(
+            data["pages"][locale],
+            headers={
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            },
+        )
+    raise HTTPException(503, "Etichetta temporaneamente non disponibile")
+
+
+def candidate(db, slug, actor):
+    from .. import public
+
+    if not enabled() or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", slug):
+        raise HTTPException(404)
+    pages = {}
+    for lang in public.SUPPORTED_LOCALES:
+        req = Request(
+            {
+                "type": "http",
+                "path": "/e/" + slug,
+                "headers": [],
+                "query_string": ("lang=" + lang).encode(),
+            }
+        )
+        result = public._render_label_page(
+            req, slug, preview=False, capture=nullcontext(db)
+        )
+        if not isinstance(result, tuple):
+            raise HTTPException(409)
+        row, html = result
+        pages[lang] = html
+    operator = db.execute(
+        "SELECT admin_active_winery_id AS active FROM users WHERE id=%s AND role='admin'",
+        (actor,),
+    ).fetchone()
+    if not operator or (operator["active"] and operator["active"] != row["winery_id"]):
+        raise HTTPException(403)
+    if row["qr_owner"] != row["owner_user_id"] or not row["owner_user_id"]:
+        raise HTTPException(409)
+    data = {"identity": identity(row), "pages": pages}
+    return data, hashlib.sha256(canonical(data)).hexdigest()
+
+
+def approve(db, slug, actor, expected):
+    data, fp = candidate(db, slug, actor)
+    if not hmac.compare_digest(fp.encode(), expected.encode()):
+        raise HTTPException(409, "Contenuto cambiato. Ripetere il riesame.")
+    tenant, winery, qr, wine = map(int, data["identity"][:4])
+    cur = db.cursor()
+    cur.execute(
+        """SELECT q.id FROM qr_items q JOIN qr_wines v ON v.qr_item_id=q.id
+        JOIN wineries w ON w.id=v.winery_id WHERE q.id=%s AND q.slug=%s
+        AND q.status='attiva' AND q.owner_user_id=w.owner_user_id AND w.owner_user_id=%s AND w.id=%s AND v.id=%s
+        FOR UPDATE OF q,v,w""",
+        (qr, slug, tenant, winery, wine),
+    )
+    if not cur.fetchone():
+        raise HTTPException(409)
+    revision = db.execute(
+        "SELECT nextval('shield_wine_labels_id_seq') AS id"
+    ).fetchone()["id"]
+    cur.execute(
+        """INSERT INTO shield_wine_labels(id,tenant,qr,actor,data,signature)
+        VALUES(%s,%s,%s,%s,%s,%s)""",
+        (revision, tenant, qr, actor, Jsonb(data), seal(data, actor, revision)),
+    )
+    emit(cur, "ADMIN_REVIEW", "WINE_APPROVED", "PINNED", tenant, qr, actor=actor)
+    return revision

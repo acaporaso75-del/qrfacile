@@ -44,4 +44,9 @@ CREATE INDEX IF NOT EXISTS shield_rate_org ON shield_rate(org,ts);
 CREATE TABLE IF NOT EXISTS shield_health (
  component text PRIMARY KEY, state text NOT NULL, detail text NOT NULL, ts timestamptz DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS shield_wine_labels (
+ id bigserial PRIMARY KEY, tenant bigint NOT NULL, qr bigint NOT NULL, actor bigint NOT NULL,
+ ts timestamptz NOT NULL DEFAULT now(), data jsonb NOT NULL, signature text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS shield_wine_latest ON shield_wine_labels(tenant,qr,id DESC);
 COMMIT;

@@ -20,7 +20,8 @@ class PublicRecyclingCatalogMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         content_type = response.headers.get("content-type", "").lower()
         if (
-            request.method != "GET"
+            getattr(request.state, "approved_wine_copy", False)
+            or request.method != "GET"
             or not (PUBLIC_LABEL_PATH.match(request.url.path) or GS1_LABEL_PATH.match(request.url.path))
             or response.status_code != 200
             or "text/html" not in content_type
