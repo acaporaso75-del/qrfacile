@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse, HTMLResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
+from qrfacile_app.bulk_tools import skipped_reasons
 from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries, winery_id_for_owner
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
@@ -643,9 +644,9 @@ def labels_export_zip(request: Request, ids: str = ""):
             if role == "studio":
                 cur.execute(
                     """
-                    SELECT wl.id, qi.slug, qw.wine_name
+                    SELECT wl.id, qi.slug, qw.wine_name, COALESCE(qi.id = qw.qr_item_id, FALSE) AS opens
                     FROM wine_labels wl
-                    JOIN qr_items qi ON qi.id = wl.qr_item_id
+                    LEFT JOIN qr_items qi ON qi.id = wl.qr_item_id
                     JOIN qr_wines qw ON qw.id = wl.wine_id
                     JOIN label_collaborators lc ON lc.wine_label_id = wl.id
                     WHERE wl.id = ANY(%s)
@@ -660,9 +661,9 @@ def labels_export_zip(request: Request, ids: str = ""):
             else:
                 cur.execute(
                     """
-                    SELECT wl.id, qi.slug, qw.wine_name
+                    SELECT wl.id, qi.slug, qw.wine_name, COALESCE(qi.id = qw.qr_item_id, FALSE) AS opens
                     FROM wine_labels wl
-                    JOIN qr_items qi ON qi.id = wl.qr_item_id
+                    LEFT JOIN qr_items qi ON qi.id = wl.qr_item_id
                     JOIN qr_wines qw ON qw.id = wl.wine_id
                     WHERE wl.id = ANY(%s)
                       AND wl.winery_id = ANY(%s)
@@ -676,19 +677,30 @@ def labels_export_zip(request: Request, ids: str = ""):
     if not rows:
         raise HTTPException(404, "Nessuna etichetta esportabile")
 
+    # /e/{slug} finds its page through qr_wines.qr_item_id: other codes are not printed.
+    without_qr = [r for r in rows if not (r.get("slug") or "").strip()]
+    not_opening = [r for r in rows if (r.get("slug") or "").strip() and not r["opens"]]
+    printable = [r for r in rows if (r.get("slug") or "").strip() and r["opens"]]
+    reasons = skipped_reasons(len(without_qr), len(not_opening))
+    if not printable:
+        raise HTTPException(404, ". ".join(["Nessun QR da scaricare", *reasons]))
+
     mem = io.BytesIO()
     with zipfile.ZipFile(mem, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for r in rows:
-            slug = (r.get("slug") or "").strip()
-            if not slug:
-                continue
+        for r in printable:
+            slug = r["slug"].strip()
             wine_name = _sanitize_filename(r.get("wine_name") or f"label_{r['id']}")
             url = _qr_url(request, slug)
             zf.writestr(f"{wine_name}_{int(r['id'])}.png", _qr_png(url))
+        if reasons:
+            lines = [f"- etichetta {int(r['id'])}, {r.get('wine_name') or ''}: {why}"
+                     for group, why in ((without_qr, "senza QR"), (not_opening, "il QR non apre nessuna pagina"))
+                     for r in group]
+            zf.writestr("LEGGIMI-QR-saltati.txt", "\n".join(["Etichette non incluse in questo file.", *reasons, "", *lines, ""]))
 
     mem.seek(0)
     return StreamingResponse(
         mem,
         media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="labels_qr_bundle.zip"'},
+        headers={"Content-Disposition": 'attachment; filename="labels_qr_bundle.zip"', "X-QR-Saltati": str(len(without_qr) + len(not_opening))},
     )
