@@ -230,7 +230,7 @@ def _asset(cur, wine_id: int, kind: str) -> dict:
     return cur.fetchone() or {}
 
 
-def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "") -> str:
+def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "", can_edit: bool = True) -> str:
     title = "Fronte" if kind == "front" else "Retro"
     alt = f"{title} – {wine_name}" if wine_name else title
     thumb = (asset.get("img_thumb") or "").strip()
@@ -276,7 +276,7 @@ def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "") -> st
         """
 
     delete_form = ""
-    if thumb_readable:
+    if thumb_readable and can_edit:
         delete_form = f"""
         <form method="post" action="/app/wine/{int(wine_id)}/images/delete"
               onsubmit="return confirm('Eliminare immagine {esc(title)}?');">
@@ -284,6 +284,23 @@ def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "") -> st
           <button class="btn btn-danger-soft" type="submit">Elimina</button>
         </form>
         """
+
+    upload_form = ""
+    if can_edit:
+        upload_form = f"""
+      <form method="post"
+            action="/app/wine/{int(wine_id)}/images/upload"
+            enctype="multipart/form-data"
+            class="imagesUploadForm">
+        <input type="hidden" name="kind" value="{esc(kind)}">
+
+        <div>
+          <label for="image-upload-{esc(kind)}">Scegli la foto ({esc(title)})</label>
+          <input class="input" id="image-upload-{esc(kind)}" type="file" name="image" accept="image/png,image/jpeg,image/webp" required>
+        </div>
+
+        <button class="btn" type="submit">Carica la foto del {esc(title.lower())}</button>
+      </form>"""
 
     return f"""
     <article class="card imagesCard">
@@ -297,19 +314,7 @@ def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "") -> st
 
       {preview}
 
-      <form method="post"
-            action="/app/wine/{int(wine_id)}/images/upload"
-            enctype="multipart/form-data"
-            class="imagesUploadForm">
-        <input type="hidden" name="kind" value="{esc(kind)}">
-
-        <div>
-          <label for="image-upload-{esc(kind)}">Scegli la foto ({esc(title)})</label>
-          <input class="input" id="image-upload-{esc(kind)}" type="file" name="image" accept="image/png,image/jpeg,image/webp" required>
-        </div>
-
-        <button class="btn" type="submit">Carica la foto del {esc(title.lower())}</button>
-      </form>
+      {upload_form}
 
       <div class="imagesCardActions">
         {delete_form}
@@ -318,6 +323,18 @@ def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "") -> st
       {tech_rows}
     </article>
     """
+
+
+def _can_edit(request: Request, winery_id: int, wine_id: int) -> bool:
+    """The same checks made before every change, asked in advance to show only the commands that work."""
+    try:
+        user = require_any_role(request, ("winery", "studio", "admin"), winery_id=winery_id, need="edit")
+        require_studio_wine_assignment(user, wine_id, "edit")
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        return False
+    return True
 
 
 @router.get("/app/wine/{wine_id}/images", response_class=HTMLResponse)
@@ -338,6 +355,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
         need="view",
     )
     require_studio_wine_assignment(user, int(wine_id), "view")
+    can_edit = _can_edit(request, int(w["winery_id"]), int(wine_id))
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -373,6 +391,16 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
           <small>File pronti per la stampa</small>
         </a>"""
 
+    if can_edit:
+        view_note, continue_mark = "", " data-images-continue"
+        photo_help = """<div class="note" style="margin-top:18px">
+        Il retro è facoltativo. Le foto non valide, troppo grandi o in un altro formato vengono rifiutate.
+      </div>"""
+        continue_help = """<div class="note" data-images-plain>«Continua» non salva le foto: caricale prima con il pulsante accanto a ogni foto.</div>"""
+    else:
+        view_note = f'<div class="note" style="margin-top:14px">Qui puoi solo guardare: se vuoi modificare, chiedi alla cantina {winery_name} il permesso di modifica.</div>'
+        continue_mark = photo_help = continue_help = ""
+
     body = f"""
     <section class="imagesWrap">
       <div class="imagesHero">
@@ -392,6 +420,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
           </div>
 
           <div id="page-message">{banner(_DONE.get(msg, msg), err)}</div>
+          {view_note}
         </div>
 
         <div class="imagesHeroCard">
@@ -432,24 +461,23 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
       {export_note}
 
       <div class="imagesGrid">
-        {_image_card(int(wine_id), "front", front, str(w.get("wine_name") or ""))}
-        {_image_card(int(wine_id), "back", back, str(w.get("wine_name") or ""))}
+        {_image_card(int(wine_id), "front", front, str(w.get("wine_name") or ""), can_edit)}
+        {_image_card(int(wine_id), "back", back, str(w.get("wine_name") or ""), can_edit)}
       </div>
 
-      <div class="note" style="margin-top:18px">
-        Il retro è facoltativo. Le foto non valide, troppo grandi o in un altro formato vengono rifiutate.
-      </div>
+      {photo_help}
 
       <div class="complianceActions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px">
         <a class="btn" href="/app/wine/{int(wine_id)}">Indietro</a>
-        <a class="btn btn-primary" href="/app/wine/{int(wine_id)}/review" data-images-continue>Continua</a>
+        <a class="btn btn-primary" href="/app/wine/{int(wine_id)}/review"{continue_mark}>Continua</a>
       </div>
-      <div class="note" data-images-plain>«Continua» non salva le foto: caricale prima con il pulsante accanto a ogni foto.</div>
+      {continue_help}
       <script>
       (() => {{
         // Every photo chosen on the page is saved, whichever button is pressed.
         const forms=Array.from(document.querySelectorAll('.imagesUploadForm'));
         const next=document.querySelector('[data-images-continue]');
+        if(!next) return;  // only viewing: "Continua" is a plain link
         const box=document.getElementById('page-message');
         // Without this script the page keeps the plain link and the note that explains it.
         next.textContent='Salva e continua';

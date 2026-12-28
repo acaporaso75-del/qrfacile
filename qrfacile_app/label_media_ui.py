@@ -111,7 +111,10 @@ def label_image_page(request: Request, label_id: int, msg: str = "", err: str = 
         </form>
         """
     else:
-        upload_form = "<div class='note'>Puoi vedere questa etichetta. Per caricare immagini serve il permesso sui media.</div>"
+        upload_form = (
+            "<div class='note'>Puoi vedere questa etichetta. Per caricare immagini serve il permesso sui media. "
+            f"Chiedilo alla cantina {ui.esc(winery_name)}.</div>"
+        )
 
     html = f"""<!doctype html>
 <html lang="it">
