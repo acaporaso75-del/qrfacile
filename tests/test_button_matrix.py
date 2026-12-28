@@ -1162,3 +1162,114 @@ def test_un_ruolo_ammesso_dal_codice_sulla_propria_risorsa(matrice, bottega):
     assert _bottega(matrice, copia, TITOLO, (*LISTA, "a.voce"), ruolo="studio")[0]
     voci, (scarto,) = _bottega(matrice, copia, TITOLO, (*LISTA, "a.voce"), ruolo="business")
     assert not voci and "ruolo non previsto" in scarto
+
+
+# --- tutte le etichette di un pulsante e combinazioni escluse dal valore di una variabile -------------------------
+LETTERE = "abcdefgh"
+NEGOZIO = '''
+def compra(chi, testo="Compra", spento=False):
+    scritta = "Non in vendita" if spento else testo
+    if chi:
+        scritta = "Paga " + prezzo(chi)
+    return f'<form method="post" action="/paga"><button>{scritta}</button></form>'
+def prezzo(n): return f"{n} euro"
+def utente(): ...
+
+def pagina():
+    return ''' + " + ".join(f'compra(utente(), "Compra {c}")' for c in LETTERE) + '''
+
+
+def scopri(i, tema):
+    testo = ""
+    if tema == "sole":
+        testo = ("Uno", "Due", "Tre")[i]
+    elif tema:
+        testo = ("Quattro", "Cinque")[i]
+    if testo:
+        testo = f'<a href="/scopri">Vai · {testo}</a>'
+    return testo
+
+
+def percorso(tipo, n):
+    if tipo in ("carta", "buono"):
+        radice = "carte" if tipo == "carta" else "buoni"
+        return f"/{radice}/{n}/qr"
+    if tipo == "vino":
+        return f"/vini/{n}/file"
+    return f"/altro/{n}/qr"
+
+
+def file(tipo, n):
+    dove = percorso(tipo, n)
+    testo = "Apri il vino" if tipo == "vino" else "Scarica QR " + ("interno" if tipo == "magazzino" else "pubblico")
+    return f'<a href="{dove}">{testo}</a>'
+
+
+def file_riscritto(tipo, n):
+    dove = percorso(tipo, n)
+    tipo = leggi(n)
+    testo = "Apri il vino" if tipo == "vino" else "Scarica QR"
+    return f'<a href="{dove}">{testo}</a>'
+
+
+def in_un_ciclo(righe):
+    fuori, testo = "", "Primo"
+    for r in righe:
+        fuori += f'<a href="/ciclo">{testo}</a>'
+        testo = "Secondo"
+    return fuori
+'''
+
+
+@pytest.fixture(scope="module")
+def negozio(matrice, tmp_path_factory):
+    radice = tmp_path_factory.mktemp("negozio")
+    (radice / "finto_negozio").mkdir()
+    (radice / "finto_negozio/__init__.py").write_text("", encoding="utf-8")
+    (radice / "finto_negozio/pagine.py").write_text(NEGOZIO, encoding="utf-8")
+    voci, _ = matrice.elementi_python(matrice.Progetto.da_cartella(radice, "finto_negozio"))
+    return lambda funzione: {(matrice.mostra(v["testo"]), matrice.mostra(v["destinazione"])): v for v in voci
+                             if v["funzione"].nome == funzione and v["tipo"] != "modulo"}
+
+
+def test_tutte_le_etichette_di_un_pulsante(negozio):
+    voci = negozio("compra")
+    assert {t for t, _ in voci} == {"Non in vendita", "Paga {utente()} euro"} | {f"Compra {c}" for c in LETTERE}
+    assert all(v["elenco_certo"] for v in voci.values())
+
+
+def test_un_etichetta_non_contiene_il_link_che_la_riusa(negozio):
+    assert {t for t, _ in negozio("scopri")} == {f"Vai · {n}" for n in ("Uno", "Due", "Tre", "Quattro", "Cinque")}
+
+
+def test_il_valore_di_una_variabile_esclude_le_combinazioni(negozio):
+    assert set(negozio("file")) == {
+        ("Apri il vino", "/vini/{n}/file"), ("Scarica QR pubblico", "/carte/{n}/qr"), ("Scarica QR pubblico", "/buoni/{n}/qr"),
+        ("Scarica QR pubblico", "/altro/{n}/qr"), ("Scarica QR interno", "/altro/{n}/qr")}
+
+
+def test_senza_certezza_le_combinazioni_restano(negozio):
+    # "tipo" cambia fra l'indirizzo e il testo: nessuna combinazione si puo' escludere
+    assert len(negozio("file_riscritto")) == 8
+    # un'assegnazione piu' in basso puo' arrivare con il giro dopo
+    assert {t for t, _ in negozio("in_un_ciclo")} == {"Primo", "Secondo"}
+
+
+def test_troppe_etichette_si_segnalano(matrice):
+    testi = [(f"Voce {n}", {}) for n in range(matrice.TESTI_MASSIMI + 1)]
+    trovati, tutte = matrice.etichette(lambda *_: testi, "x")
+    assert len(trovati) == matrice.TESTI_MASSIMI and not tutte
+    assert matrice.etichette(lambda *_: [("Vai", {}), ('<a href="/x">Vai</a>', {})], "x") == (["Vai"], False)
+
+
+def test_le_etichette_non_ricavabili_sono_visibili(matrice, bottega):
+    copia = json.loads(json.dumps(bottega))
+    titolo = next(e for e in copia["elementi"] if "titolo" in e["testo"])
+    pubblica = next(e for e in copia["elementi"] if e["testo"] == "Pubblica")
+    assert not titolo["etichette_certe"] and matrice.SENZA_ELENCO in titolo["nota"]
+    assert pubblica["etichette_certe"] and matrice.SENZA_ELENCO not in pubblica["nota"]
+    elencate = copia["controlli"]["etichette_non_ricavabili_dal_codice"]
+    assert titolo["id"] in elencate and pubblica["id"] not in elencate
+    matrice.applica_esiti(copia, {"voci": {}, "non_abbinati": {}})
+    assert "### etichette non ricavabili dal codice" in matrice.in_markdown(copia)
+    assert re.search(rf"\| {titolo['id']} \|.*{matrice.SENZA_ELENCO}", matrice.in_da_provare(copia))
