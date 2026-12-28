@@ -100,10 +100,13 @@ def prova_azienda_dalla_testata_dei_crediti(nav, db):
         expect(page.get_by_text(SPENTO)).to_be_in_viewport()
 
 
-def prova_azienda_rientra_dopo_aver_usato_link(nav, db):
-    page, azienda = nav.page, persona(db, "business")
-    db.execute("UPDATE users SET last_module='link' WHERE id=%s", (azienda["id"],))
-    with nav.controllo("/login", "Entra", "ultimo modulo Link, ora spento: si apre il Centro moduli", "business"):
-        nav.entra(azienda["email"], azienda["parola"])
-        assert arrivato(page, "menu")
-        expect(page.get_by_text(SPENTO)).to_be_visible()
+@pytest.mark.parametrize("ruolo", ["business", "studio", "collaboratore", "cantina"])
+def prova_rientro_dopo_aver_usato_link(nav, db, cantina, ruolo):
+    page, account = nav.page, cantina if ruolo == "cantina" else persona(db, ruolo)
+    db.execute("UPDATE users SET last_module='link' WHERE id=%s", (account["id"],))
+    arrivo = "/app/dashboard" if ruolo == "cantina" else "/app/start"
+    with nav.controllo("/login", "Entra", f"ultimo modulo Link, ora spento: si apre {arrivo}", ruolo):
+        nav.entra(account["email"], account["parola"])
+        expect(page).to_have_url(BASE + arrivo)
+        expect(page).to_have_title("QRFACILE · Dashboard" if ruolo == "cantina" else "QRFACILE · Centro Moduli")
+        expect(page.get_by_text(SPENTO)).to_have_count(1 if ruolo == "business" else 0)

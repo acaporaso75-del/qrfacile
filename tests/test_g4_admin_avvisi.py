@@ -155,8 +155,9 @@ def test_business_sees_that_link_is_off_and_where_to_ask(start, accepted):
     assert 'value="wine_activate"' in html
 
 
-def test_old_page_of_a_business_gets_the_reason(start):
-    answer = start("business", link=False).post("/app/start/select", data={"mode": "qr_link"})
+@pytest.mark.parametrize("mode", ["qr_link", "link"])
+def test_old_page_of_a_business_gets_the_reason(start, mode):
+    answer = start("business", link=False).post("/app/start/select", data={"mode": mode})
     target = urlsplit(answer.headers["location"])
     assert (answer.status_code, target.path) == (303, "/app/start")
     assert SPENTO in parse_qs(target.query)["err"][0]
@@ -168,6 +169,17 @@ def test_other_roles_keep_the_simple_qr_link(start, role):
     html = client.get("/app/start").text
     assert 'value="qr_link"' in html and SPENTO not in html
     assert client.post("/app/start/select", data={"mode": "qr_link"}).headers["location"] == "/app/new-external"
+
+
+@pytest.mark.parametrize("role,link,target,saved", [
+    ("winery", False, "/app/new-external", []), ("studio", False, "/app/new-external", []),
+    ("admin", False, "/app/link", ["link"]), ("business", True, "/app/link", ["link"]), ("winery", True, "/app/link", ["link"]),
+])
+def test_old_page_never_leads_to_a_module_that_is_off(start, monkeypatch, role, link, target, saved):
+    client, remembered = start(role, link=link), []
+    monkeypatch.setattr(start_ui, "remember_module", lambda user_id, key: remembered.append(key))
+    assert client.post("/app/start/select", data={"mode": "link"}).headers["location"] == target
+    assert remembered == saved
 
 
 @pytest.mark.parametrize("role", ["business", "winery", "studio", "admin"])
@@ -196,24 +208,55 @@ def test_menu_opens_link_only_when_it_is_on(monkeypatch, role, link):
     assert ("I miei QR" in html) is (role == "business")
 
 
-@pytest.mark.parametrize("link,target", [(True, "/app/link"), (False, "/app/start#link-spento")])
-def test_business_credits_page_opens_a_valid_page(monkeypatch, link, target):
+def credits_page(monkeypatch, role, *, link):
     connection = SimpleNamespace(cursor=lambda **k: nullcontext(None), commit=lambda: None)
     monkeypatch.setattr(billing_ui, "pg", lambda: nullcontext(connection))
-    monkeypatch.setattr(billing_ui, "require_any_role", lambda *a, **k: {"id": 9, "email": "b@x", "role": "business"})
+    monkeypatch.setattr(billing_ui, "require_any_role", lambda *a, **k: {"id": 9, "email": "b@x", "role": role})
     for name, value in {"_cleanup_old_pending_orders": None, "_ledger": [], "_orders": [], "_active_subscription": None,
                         "_recommended_pack_from_invite": None, "_annual_allowances": "", "_balances": {"generic": 1}}.items():
         monkeypatch.setattr(billing_ui, name, lambda *a, _v=value, **k: _v)
     monkeypatch.setattr(switches, "is_enabled", lambda key: link and key == "link")
     app = FastAPI()
     app.include_router(billing_ui.router)
-    html = TestClient(app).get("/app/billing").text
+    return TestClient(app, cookies={auth_core.COOKIE: "prova"}).get("/app/billing").text
+
+
+@pytest.mark.parametrize("link,target", [(True, "/app/link"), (False, "/app/start#link-spento")])
+def test_business_credits_page_opens_a_valid_page(monkeypatch, link, target):
+    html = credits_page(monkeypatch, "business", link=link)
     assert re.findall(r"""href=['"]([^'"]+)['"][^>]*>I miei QR</a>""", html) == [target]
+
+
+def link_pack(html):
+    card, = [c for c in re.findall(r'(?s)<article class="billingPack.*?</article>', html) if "QR Link 10" in c]
+    return card
+
+
+@pytest.mark.parametrize("role", ["business", "winery", "studio", "admin"])
+def test_live_link_pack_is_not_sold_while_link_is_off(monkeypatch, role):
+    """Vendita reale solo simulata: si compone la pagina, senza ordini ne' chiamate."""
+    monkeypatch.setenv("PAYPAL_MODE", "live")
+    card = link_pack(credits_page(monkeypatch, role, link=False))
+    assert SPENTO in card and "29" in card
+    for refused in ("/app/link", "<form", "<button", "/paypal/start", "obbligo di pagare"):
+        assert refused not in card, refused
+
+
+@pytest.mark.parametrize("mode,link", [("live", True), ("sandbox", True), ("sandbox", False)])
+@pytest.mark.parametrize("role", ["business", "winery"])
+def test_link_pack_stays_on_sale_otherwise(monkeypatch, role, mode, link):
+    monkeypatch.setenv("PAYPAL_MODE", mode)
+    card = link_pack(credits_page(monkeypatch, role, link=link))
+    assert 'action="/paypal/start"' in card and "<button" in card and SPENTO not in card
+    assert ('<a href="/app/link">apri Link e verifica le condizioni del modulo</a>' in card) is (mode == "live")
+    assert ("Ordine con obbligo di pagare" in card) is (mode == "live")
 
 
 @pytest.mark.parametrize("role,path,link,expected", [
     ("business", "/app/link", False, "/app/start"), ("business", "/app/link", True, "/app/link"),
-    ("business", "/app/dashboard", False, "/app/dashboard"), ("winery", "/app/link", False, "/app/link"),
+    ("business", "/app/dashboard", False, "/app/dashboard"), ("winery", "/app/link", False, "/app/dashboard"),
+    ("studio", "/app/link", False, "/app/start"), ("collaborator", "/app/link", False, "/app/start"),
+    ("winery", "/app/link", True, "/app/link"), ("studio", "/app/link", True, "/app/link"),
     ("admin", "/app/link", False, "/app/link"), ("studio", "/app/start", False, "/app/start"),
 ])
 def test_first_page_after_login_exists(monkeypatch, role, path, link, expected):
