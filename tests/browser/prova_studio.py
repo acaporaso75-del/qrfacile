@@ -1,0 +1,279 @@
+"""Area studio grafico: menu, profilo, workspace, commissioni. Stessi percorsi per studio e collaboratore."""
+from __future__ import annotations
+
+import re
+import secrets
+import time
+
+import psycopg
+import pytest
+from ambiente import VINO, crea_account
+from passi_admin_studio import COMMISSIONI, arrivato, due_clic, entra, esci, scade_la_sessione, segui, segui_ancora
+from playwright.sync_api import expect
+from strumenti import vino
+
+pytestmark = pytest.mark.area("studio")
+RUOLI = {"studio": "studio", "collaborator": "collaboratore", "admin": "admin"}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def commissioni(dsn):
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute(COMMISSIONI)
+
+
+def nuovo_grafico(db, tipo):
+    account = {**crea_account(db, tipo), "ruolo": RUOLI[tipo]}
+    if tipo == "studio":
+        db.execute("INSERT INTO studios (user_id, company_name, created_at) VALUES (%s,%s,1)",
+                   (account["id"], f"Studio Segno {account['codice']}"))
+    return account
+
+
+@pytest.fixture(params=["studio", "collaborator"])
+def grafico(request, db):
+    return nuovo_grafico(db, request.param)
+
+
+@pytest.fixture(params=["studio", "collaborator", "admin"])
+def persona(request, db):
+    return nuovo_grafico(db, request.param)
+
+
+def collega(db, account, cantina, etichetta_del_vino):
+    """Collega lo studio alla cantina e gli assegna l'etichetta, come fanno invito e assegnazione."""
+    if account["ruolo"] == "admin":
+        return
+    db.execute("""INSERT INTO studio_clients (studio_user_id, winery_id, can_view, can_edit, can_create, created_at)
+                  VALUES (%s,%s,TRUE,TRUE,FALSE,1)""", (account["id"], cantina["cantina_id"]))
+    db.execute("""INSERT INTO label_collaborators (wine_label_id, collaborator_user_id, role, can_view, can_edit, can_media, can_export)
+                  VALUES (%s,%s,'studio',TRUE,TRUE,TRUE,TRUE)""", (etichetta_del_vino, account["id"]))
+
+
+@pytest.fixture
+def etichetta(db, cantina, bozza):
+    return db.execute(
+        """INSERT INTO wine_labels (wine_id, winery_id, qr_item_id, label_type, created_at, updated_at)
+           VALUES (%s,%s,%s,'front',1,1) RETURNING id""",
+        (bozza, cantina["cantina_id"], vino(db, bozza)["qr_item_id"])).fetchone()["id"]
+
+
+@pytest.mark.parametrize("elemento, arrivo, scheda", [
+    ("Home", "home", False), ("Login", "accesso", False), ("Registrati come Cantina", "registra-cantina", False),
+    ("Termini di servizio", "termini", True), ("informativa privacy", "privacy", True), ("Ho già un account", "accesso", False),
+])
+def prova_link_della_registrazione_studio(nav, elemento, arrivo, scheda):
+    zona = ".topbar-actions" if elemento in ("Home", "Login", "Registrati come Cantina") else 'form[action="/register-studio"]'
+    segui(nav, "/register-studio", "/register-studio", elemento, arrivo, "visitatore", zona, scheda)
+
+
+def prova_link_dell_area_studio(nav, db, persona):
+    entra(nav, persona)
+    ruolo = persona["ruolo"]
+    for elemento, arrivo, zona in (
+        ("Menu", "menu", ".topbar-actions"), ("Crediti", "crediti", ".topbar-actions"),
+        ("Profilo Studio", "profilo", ".topbar-actions"), ("Profilo Studio", "profilo", ".studioHero"),
+        ("Crediti e piani", "crediti", "#studio-invite-form"),
+    ):
+        segui(nav, "/studio", "/studio", elemento, arrivo, ruolo, zona)
+    for elemento in ("Invita una cantina", "Nuovo invito"):
+        segui_ancora(nav, "/studio", "/studio", elemento, "studio-invite-form", ruolo)
+    esci(nav, db, persona, "/studio", "/studio", ruolo)
+
+
+def prova_link_del_profilo_studio(nav, db, persona):
+    entra(nav, persona)
+    ruolo = persona["ruolo"]
+    link = [("Area Studio", "studio", ".topbar-actions"), ("Crediti", "crediti", ".topbar-actions"), ("Menu", "menu", ".topbar-actions")]
+    if ruolo == "admin":
+        link += [("Vai ad Area Studio", "studio", "section"), ("Console admin", "admin", "section")]
+    else:
+        link += [("Apri Area Studio", "studio", "section"), ("Crediti e piani", "crediti", "section")]
+    for elemento, arrivo, zona in link:
+        segui(nav, "/studio/settings", "/studio/settings", elemento, arrivo, ruolo, zona)
+    esci(nav, db, persona, "/studio/settings", "/studio/settings", ruolo)
+
+
+def prova_link_storico_dell_invito(nav, db, persona):
+    """Le righe con un codice leggibile sono solo quelle di prima della migrazione degli inviti."""
+    page, codice, adesso = nav.page, secrets.token_urlsafe(24), int(time.time())
+    invitata = f"storica-{persona['codice']}@example.test"
+    db.execute("""INSERT INTO studio_invites (token, inviter_user_id, studio_email, can_view, can_edit, created_at, expires_at)
+                  VALUES (%s,%s,%s,TRUE,TRUE,%s,%s)""", (codice, persona["id"], invitata, adesso, adesso + 86400))
+    entra(nav, persona)
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.goto("/studio")
+    riga = page.get_by_role("row").filter(has_text=invitata)
+    with nav.controllo("/studio", "Copia link invito", "il link giusto si incolla in un campo", persona["ruolo"]):
+        riga.get_by_role("button", name="Copia link invito").click()
+        expect(riga.get_by_role("button", name="Copiato")).to_be_visible()
+        campo = page.get_by_label("Email della cantina da invitare")
+        campo.focus()
+        page.keyboard.press("Control+V")
+        expect(campo).to_have_value(re.compile(rf"/register-winery\?invite={codice}$"))
+    with nav.controllo("/studio", "Apri registrazione", "si apre la registrazione con l'invito riconosciuto", persona["ruolo"]):
+        with page.context.expect_page() as attesa:
+            riga.get_by_role("link", name="Apri registrazione").click()
+        arrivato(attesa.value, "registra-cantina")
+        expect(attesa.value.get_by_text("Invito Studio rilevato")).to_be_visible()
+        expect(attesa.value.locator("main, body").first).to_contain_text(invitata)
+
+
+def prova_invita_una_cantina(nav, db, posta, grafico):
+    page, email = nav.page, f"cantina-{grafico['codice']}@example.test"
+    entra(nav, grafico)
+    page.goto("/studio")
+
+    def inviti():
+        return db.execute("SELECT * FROM invites WHERE inviter_user_id=%s ORDER BY id", (grafico["id"],)).fetchall()
+
+    def premi(testo):
+        page.get_by_label("Email della cantina da invitare").fill(testo)
+        page.get_by_role("button", name="Invita una cantina").click()
+
+    with nav.controllo("/studio", "Invita una cantina", "campo vuoto e indirizzo sbagliato: nessun invito", grafico["ruolo"]):
+        premi("")
+        assert page.get_by_label("Email della cantina da invitare").evaluate("e => e.validity.valueMissing")
+        premi("senza chiocciola")
+        expect(page.get_by_role("alert")).to_contain_text("Email non valida")
+        assert inviti() == []
+    with nav.controllo("/studio", "Invita una cantina", "invito salvato con i permessi scelti ed email spedita", grafico["ruolo"]):
+        page.get_by_label("Permessi richiesti alla cantina").select_option("view")
+        premi(email)
+        expect(page.get_by_text("Invito creato ed email inviata alla cantina")).to_be_visible()
+        invito, = inviti()
+        assert (invito["invitee_email"], invito["status"], invito["permissions_json"]["can_edit"]) == (email, "pending", False)
+        assert "/app/invite/winery/accept/" in posta.attendi(email)[0].get_content()
+    with nav.controllo("/studio", "Profilo Studio", "il profilo conta l'invito in attesa", grafico["ruolo"]):
+        page.locator(".topbar-actions").get_by_role("link", name="Profilo Studio").click()
+        riquadro = page.locator("section .card .card", has_text="Inviti in attesa")
+        expect(riquadro.locator(".h1")).to_have_text("1")
+
+
+def prova_link_del_workspace(nav, db, persona, cantina, bozza, etichetta):
+    collega(db, persona, cantina, etichetta)
+    if persona["ruolo"] == "admin":
+        db.execute("UPDATE users SET admin_active_winery_id=%s WHERE id=%s", (cantina["cantina_id"], persona["id"]))
+    entra(nav, persona)
+    ruolo, da, pagina = persona["ruolo"], f"/studio/winery/{cantina['cantina_id']}", "/studio/winery/…"
+    immagini = (f"/app/wine/{bozza}/images", "QRFACILE · Immagini", VINO)
+    export = (f"/app/wine/{bozza}/export", re.compile("QRFacile"), VINO)
+    for elemento, arrivo, zona in (
+        ("← Studio", "studio", ".topbar-actions"), ("Dashboard", "bacheca-vini", ".topbar-actions"),
+        ("Dashboard lotti", "bacheca-vini", ".studioWineryHero"), ("Immagini", immagini, ".studioLabelActions"),
+        ("Export QR", export, ".studioLabelActions"),
+        ("Apri etichetta", (f"/app/label/{etichetta}", re.compile("QRFACILE"), VINO), ".studioLabelActions"),
+    ):
+        segui(nav, da, pagina, elemento, arrivo, ruolo, zona)
+    segui_ancora(nav, da, pagina, "Apri etichette", "studio-labels", ruolo)
+    segui(nav, "/studio", "/studio", "Apri workspace", (da, "QRFACILE · Studio · Cantina", cantina["nome"]), ruolo,
+          f'.studioClientCard:has-text("{cantina["nome"]}")')
+    esci(nav, db, persona, da, pagina, ruolo)
+
+
+def prova_suggerimento_del_pacchetto(nav, db, persona, cantina, etichetta):
+    page, pagina = nav.page, "/studio/winery/…"
+    collega(db, persona, cantina, etichetta)
+    entra(nav, persona)
+    page.goto(f"/studio/winery/{cantina['cantina_id']}")
+    scelta = page.get_by_label("Pacchetto consigliato per la cantina")
+    salva = page.get_by_role("button", name="Salva suggerimento")
+    valore = scelta.locator("option").nth(1).get_attribute("value")
+
+    def salvato():
+        return [r["recommended_pack"] for r in db.execute("SELECT recommended_pack FROM studio_clients WHERE winery_id=%s", (cantina["cantina_id"],))]
+
+    if persona["ruolo"] == "admin":
+        with nav.controllo(pagina, "Salva suggerimento", "all'amministratore dice che lo salva lo studio e non cambia nulla", "admin"):
+            scelta.select_option(valore)
+            salva.click()
+            expect(page.get_by_role("alert")).to_contain_text("va salvato dallo Studio collegato")
+            assert salvato() == []
+        return
+    with nav.controllo(pagina, "Salva suggerimento", "scelta salvata e mostrata dopo la ricarica, anche premendo due volte", persona["ruolo"]):
+        scelta.select_option(valore)
+        due_clic(page, salva)
+        expect(page.get_by_text("Piano suggerito aggiornato")).to_be_visible()
+        assert salvato() == [valore]
+        page.reload()
+        expect(scelta).to_have_value(valore)
+    with nav.controllo(pagina, "Salva suggerimento", "«Da valutare» toglie il suggerimento", persona["ruolo"]):
+        scelta.select_option("")
+        salva.click()
+        expect(page.get_by_text("Piano suggerito aggiornato")).to_be_visible()
+        assert salvato() == [None]
+    with nav.controllo(pagina, "Salva suggerimento", "con la sessione scaduta torna all'accesso e non salva", persona["ruolo"]):
+        scelta.select_option(valore)
+        scade_la_sessione(db, persona)
+        salva.click()
+        expect(page).to_have_url(re.compile("/login"))
+        assert salvato() == [None]
+    with nav.controllo(pagina, "Salva suggerimento", "dopo la revoca della cantina l'accesso è negato", persona["ruolo"]):
+        entra(nav, persona)
+        page.goto(f"/studio/winery/{cantina['cantina_id']}")
+        db.execute("DELETE FROM studio_clients WHERE studio_user_id=%s", (persona["id"],))
+        salva.click()
+        expect(page).to_have_url(re.compile(r"/studio\?err="))
+        expect(page.get_by_role("alert")).to_contain_text("Accesso negato")
+        expect(page.get_by_text("Nessuna cantina collegata.")).to_be_visible()
+
+
+def prova_link_delle_commissioni(nav, db, grafico):
+    entra(nav, grafico)
+    segui(nav, "/studio/commissions", "/studio/commissions", "Menu", "menu", grafico["ruolo"], ".topbar-actions")
+    esci(nav, db, grafico, "/studio/commissions", "/studio/commissions", grafico["ruolo"])
+
+
+def prova_richiesta_di_pagamento(nav, db, grafico):
+    page, pagina = nav.page, "/studio/commissions"
+
+    def commissione(importo, stato="available"):
+        db.execute("INSERT INTO commission_ledger (studio_user_id, amount_eur, status) VALUES (%s,%s,%s)", (grafico["id"], importo, stato))
+
+    def stato():
+        richieste = db.execute("SELECT amount_eur, iban, beneficiary, status FROM payout_requests WHERE studio_user_id=%s", (grafico["id"],)).fetchall()
+        voci = db.execute("SELECT status FROM commission_ledger WHERE studio_user_id=%s ORDER BY id", (grafico["id"],)).fetchall()
+        return [(float(r["amount_eur"]), r["iban"], r["beneficiary"], r["status"]) for r in richieste], [v["status"] for v in voci]
+
+    commissione("150.50")
+    commissione("30", "maturing")
+    entra(nav, grafico)
+    page.goto(pagina)
+    expect(page.get_by_text("Soglia non raggiunta")).to_be_visible()
+    richiedi = page.get_by_role("button", name="Richiedi Payout")
+    expect(richiedi).to_have_count(0)
+    commissione("60")
+    page.reload()
+    with nav.controllo(pagina, "Richiedi Payout", "con i campi vuoti o di soli spazi non parte nulla", grafico["ruolo"]):
+        richiedi.click()
+        assert page.get_by_label("IBAN", exact=True).evaluate("e => e.validity.valueMissing")
+        page.get_by_label("IBAN", exact=True).fill("   ")
+        page.get_by_label("Beneficiario", exact=True).fill("   ")
+        richiedi.click()
+        expect(page.get_by_role("alert")).to_contain_text("Dati non validi")
+        assert stato() == ([], ["available", "maturing", "available"])
+    with nav.controllo(pagina, "Richiedi Payout", "richiesta salvata con l'importo disponibile, saldi aggiornati", grafico["ruolo"]):
+        page.get_by_label("IBAN", exact=True).fill("IBAN-DI-PROVA")
+        page.get_by_label("Beneficiario", exact=True).fill("Studio Prova")
+        richiedi.click()
+        expect(page.get_by_text("Richiesta inviata")).to_be_visible()
+        assert stato() == ([(210.5, "IBAN-DI-PROVA", "Studio Prova", "requested")], ["requested", "maturing", "requested"])
+        expect(page.locator(".card .card", has_text="Richiesto")).to_contain_text("210.50€")
+        expect(richiedi).to_have_count(0)
+    with nav.controllo(pagina, "Richiedi Payout", "tornando Indietro la stessa somma non si chiede due volte", grafico["ruolo"]):
+        page.go_back()
+        page.get_by_label("IBAN", exact=True).fill("IBAN-DI-PROVA")
+        page.get_by_label("Beneficiario", exact=True).fill("Studio Prova")
+        richiedi.click()
+        expect(page.get_by_role("alert")).to_contain_text("Soglia non raggiunta")
+        assert len(stato()[0]) == 1
+
+
+def prova_percorsi_chiusi_a_chi_non_e_studio(nav, cantina):
+    page = nav.page
+    nav.ammetti("403")
+    entra(nav, cantina)
+    with nav.controllo("/studio", "apertura della pagina", "la cantina non entra nelle pagine dello studio"):
+        for indirizzo in ("/studio", "/studio/settings", "/studio/commissions", f"/studio/winery/{cantina['cantina_id']}"):
+            assert page.goto(indirizzo).status == 403, indirizzo
+            expect(page.get_by_role("heading", name="Accesso non consentito")).to_be_visible()
