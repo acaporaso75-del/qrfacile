@@ -25,6 +25,7 @@ STUDIO = {"id": 2, "role": "studio", "email": "studio@example.invalid"}
 BASE = """
 CREATE TABLE users(id bigint PRIMARY KEY, email text, role text, email_verified int);
 CREATE TABLE wineries(id bigint PRIMARY KEY, owner_user_id bigint, name text);
+CREATE TABLE qr_wines(id bigint PRIMARY KEY, winery_id bigint);
 CREATE TABLE wine_labels(id bigint PRIMARY KEY, winery_id bigint, wine_id bigint);
 CREATE TABLE studio_clients(id bigserial PRIMARY KEY, studio_user_id bigint, winery_id bigint,
   can_view boolean, can_edit boolean, can_create boolean, created_at bigint);
@@ -43,6 +44,7 @@ CREATE TABLE audit_log(id bigserial PRIMARY KEY, user_id bigint, role text, acti
 INSERT INTO users VALUES (1,'cantina@example.invalid','winery',1),(2,'studio@example.invalid','studio',1),
   (3,'altro@example.invalid','studio',1);
 INSERT INTO wineries VALUES (100,1,'Cantina di prova');
+INSERT INTO qr_wines VALUES (70,100),(71,100),(72,100);
 INSERT INTO wine_labels VALUES (10,100,70),(11,100,71);
 """
 
@@ -354,6 +356,126 @@ def test_label_invites_close_only_their_label_and_respect_each_other(db):
     assert db.execute("SELECT can_edit FROM label_collaborators WHERE wine_label_id=10").fetchone()["can_edit"] is False
     revoke(first)
     assert active_labels(db) == [11] and len(links(db)) == 1
+
+
+# --- studio non ancora collegato ------------------------------------------
+
+def link_rows(db):
+    return [tuple(r.values()) for r in db.execute(
+        "SELECT studio_user_id,winery_id,can_view,can_edit,can_create FROM studio_clients").fetchall()]
+
+
+def new_label(db, label, wine):
+    db.execute("INSERT INTO wine_labels VALUES (%s,100,%s)", (label, wine))
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            invitations.assign_wine_invitees(cur, wine_id=wine, label_id=label)
+        conn.commit()
+
+
+@pytest.mark.parametrize("scope,labels", [({"kind": "label", "label_id": 10}, [10]),
+                                          ({"kind": "wine", "wine_id": 70}, [10, 12])])
+@pytest.mark.parametrize("edit", [True, False])
+def test_unlinked_studio_gets_only_what_it_was_invited_to(db, scope, labels, edit):
+    migrate(db)
+    db.execute("INSERT INTO wine_labels VALUES (12,100,70)")
+    invite = accepted(edit=edit, **scope)
+    assert link_rows(db) == [(2, 100, True, edit, False)]
+    assert active_labels(db) == labels
+    rights = db.execute("SELECT DISTINCT can_view,can_edit,can_media,can_publish FROM label_collaborators").fetchall()
+    assert [tuple(r.values()) for r in rights] == [(True, edit, edit, False)]
+    revoke(invite)
+    assert link_rows(db) == [] and active_labels(db) == []
+    assert db.execute("SELECT count(*) n FROM invitation_grants WHERE active").fetchone()["n"] == 0
+
+
+def test_invite_to_one_label_never_changes_an_existing_link(db):
+    migrate(db)
+    accepted(edit=False)
+    label = accepted("label", label_id=10)
+    assert link_rows(db) == [(2, 100, True, False, False)]
+    assert db.execute("SELECT can_edit FROM label_collaborators").fetchone()["can_edit"] is False
+    revoke(label)
+    assert active_labels(db) == [] and len(link_rows(db)) == 1
+
+
+@pytest.mark.parametrize("other", ["label", "manual", "wine", "studio", "create"])
+def test_link_survives_while_something_else_needs_it(db, other):
+    migrate(db)
+    first = accepted("label", label_id=10)
+    second = None
+    if other == "label":
+        second = accepted("label", label_id=11)
+    elif other == "wine":
+        second = accepted_without_labels(db)
+    elif other == "manual":
+        assign(db, 11)
+    elif other == "studio":
+        accepted()
+    else:
+        db.execute("UPDATE studio_clients SET can_create=true")
+    revoke(first)
+    assert len(link_rows(db)) == 1 and 10 not in active_labels(db)
+    if second:
+        revoke(second)
+        assert link_rows(db) == []
+
+
+def accepted_without_labels(db):
+    db.execute("""INSERT INTO invites(token_hash,invite_type,inviter_user_id,inviter_role,invitee_email,target_role,
+                  winery_id,wine_id,permissions_json,status,expires_at,created_at)
+                  VALUES (%s,'wine',1,'winery',%s,'studio',100,72,'{"can_view":true,"can_edit":true}','pending',
+                          now()+interval '1 day',now())""", (invitations.token_hash("w" * 43), STUDIO["email"]))
+    return invitations.decide_invitation(raw="w" * 43, user=STUDIO, decision="accept")["id"]
+
+
+def test_invite_for_a_new_wine_covers_the_labels_created_later(db):
+    migrate(db)
+    invite = accepted_without_labels(db)
+    assert active_labels(db) == [] and len(link_rows(db)) == 1
+    new_label(db, 20, 72)
+    new_label(db, 21, 72)
+    new_label(db, 22, 71)
+    assert active_labels(db) == [20, 21]
+    revoke(invite)
+    assert active_labels(db) == [] and link_rows(db) == []
+    new_label(db, 23, 72)
+    assert active_labels(db) == []
+
+
+def test_new_labels_stay_closed_once_the_winery_took_the_wine_back(db):
+    migrate(db)
+    accepted("wine", wine_id=70)
+    db.execute("UPDATE label_collaborators SET active=false")
+    new_label(db, 20, 70)
+    assert active_labels(db) == []
+
+
+def test_wine_and_label_invites_respect_each_other(db):
+    migrate(db)
+    wine, label = accepted("wine", wine_id=70), accepted("label", label_id=10, edit=False)
+    assert revoke(wine)["access_retained"] is True
+    assert active_labels(db) == [10]
+    assert db.execute("SELECT can_edit FROM label_collaborators WHERE active").fetchone()["can_edit"] is False
+    revoke(label)
+    assert active_labels(db) == [] and link_rows(db) == []
+    label, wine = accepted("label", label_id=10), accepted("wine", wine_id=70)
+    assert revoke(label)["access_retained"] is True and active_labels(db) == [10]
+    revoke(wine)
+    assert active_labels(db) == [] and link_rows(db) == []
+
+
+@pytest.mark.parametrize("breakage", ["DELETE FROM wine_labels WHERE id=10",
+                                      "UPDATE wineries SET owner_user_id=3 WHERE id=100"])
+def test_outdated_label_invite_is_refused_and_leaves_nothing(db, breakage):
+    migrate(db)
+    made = invitations.create_invitation(invite_type="label", inviter=OWNER, recipient_email=STUDIO["email"],
+                                         winery_id=100, label_id=10, permissions={"can_view": True})
+    db.execute(breakage)
+    with pytest.raises(HTTPException) as refused:
+        invitations.decide_invitation(raw=made["raw_token"], user=STUDIO, decision="accept")
+    assert refused.value.status_code == 409
+    assert link_rows(db) == [] and invitations.get_invitation(made["raw_token"])["status"] == "pending"
 
 
 # --- pagine ---------------------------------------------------------------
