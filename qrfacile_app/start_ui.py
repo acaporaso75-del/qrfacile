@@ -278,7 +278,7 @@ def start(request: Request, msg: str = "", err: str = ""):
             "Non attivo",
             disabled=True,
         )
-        tiles.append(f'''<div class="qr-choice">{off}<a href="/support" style="display:block;padding:12px;color:#075b54;font-weight:700">Chiedi informazioni all'assistenza →</a></div>''')
+        tiles.append(f'''<div class="qr-choice" id="link-spento">{off}<a href="/support" style="display:block;padding:12px;color:#075b54;font-weight:700">Chiedi informazioni all'assistenza →</a></div>''')
     else:
         tiles.append(_tile(
             "qr_link",

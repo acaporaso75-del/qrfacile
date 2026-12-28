@@ -351,9 +351,12 @@ def billing(request: Request, msg: str = "", err: str = ""):
             annual_allowances_html = _annual_allowances(cur, uid)
 
     if role == "business":
+        home = business_home()
+        # Sul telefono la testata nasconde i link al solo /app/start: si punta al riquadro che spiega lo stato di Link.
+        my_qr = "/app/start#link-spento" if home == "/app/start" else home
         actions = (
             pill(f"QR Link disponibili: {balances.get('generic', 0)}", "green") + " " +
-            top_actions((business_home(), "I miei QR"), ("/app/billing-profile", "Dati fattura"), ("/logout", "Logout"))
+            top_actions((my_qr, "I miei QR"), ("/app/billing-profile", "Dati fattura"), ("/logout", "Logout"))
         )
     else:
         actions = (

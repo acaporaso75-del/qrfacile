@@ -79,7 +79,6 @@ def prova_cantina_con_link_spento(nav, cantina):
 @pytest.mark.parametrize("da, elemento, zona, testo", [
     ("/app/billing", "🔗 I miei QR Link, PDF, mini-pagine", ".sidebar .nav", "I miei QR"),
     ("/app/billing", "Menu", ".sidebarButtons", "Menu"),
-    ("/app/billing", "I miei QR", ".topbar-actions", "I miei QR"),
 ])
 def prova_azienda_non_finisce_su_una_pagina_spenta(nav, db, da, elemento, zona, testo):
     page = nav.page
@@ -89,6 +88,16 @@ def prova_azienda_non_finisce_su_una_pagina_spenta(nav, db, da, elemento, zona, 
         page.locator(zona).get_by_role("link", name=testo).click()
         assert arrivato(page, "menu")
         expect(page.get_by_text(SPENTO)).to_be_visible()
+
+
+def prova_azienda_dalla_testata_dei_crediti(nav, db):
+    page = nav.page
+    entra(nav, persona(db, "business"))
+    page.goto("/app/billing")
+    with nav.controllo("/app/billing", "I miei QR", "con QR Link spento si apre il riquadro che dice perché", "business"):
+        page.locator(".topbar-actions").get_by_role("link", name="I miei QR", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/app/start#link-spento")
+        expect(page.get_by_text(SPENTO)).to_be_in_viewport()
 
 
 def prova_azienda_rientra_dopo_aver_usato_link(nav, db):

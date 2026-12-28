@@ -151,7 +151,7 @@ def test_business_sees_that_link_is_off_and_where_to_ask(start, accepted):
     html = start("business", link=False, accepted=accepted).get("/app/start").text
     assert SPENTO in html
     assert 'value="qr_link"' not in html and 'value="link"' not in html
-    assert '<a href="/support"' in html
+    assert '<a href="/support"' in html and 'id="link-spento"' in html
     assert 'value="wine_activate"' in html
 
 
@@ -196,7 +196,7 @@ def test_menu_opens_link_only_when_it_is_on(monkeypatch, role, link):
     assert ("I miei QR" in html) is (role == "business")
 
 
-@pytest.mark.parametrize("link,target", [(True, "/app/link"), (False, "/app/start")])
+@pytest.mark.parametrize("link,target", [(True, "/app/link"), (False, "/app/start#link-spento")])
 def test_business_credits_page_opens_a_valid_page(monkeypatch, link, target):
     connection = SimpleNamespace(cursor=lambda **k: nullcontext(None), commit=lambda: None)
     monkeypatch.setattr(billing_ui, "pg", lambda: nullcontext(connection))
