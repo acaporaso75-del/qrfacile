@@ -1,10 +1,28 @@
+import os
+import re
+
 from fastapi import APIRouter
 from fastapi.responses import PlainTextResponse, Response
 
 
+from qrfacile_app.public_guides import GUIDES, MODULES, ORIGIN, PAGES, guide, path
+
 router = APIRouter(tags=["seo"])
 
-PUBLIC_BASE_URL = "https://www.qrfacile.it"
+PUBLIC_BASE_URL = ORIGIN
+for route in PAGES:
+    router.add_api_route(route, guide, methods=["GET"], include_in_schema=False)
+
+# Publish a site verification file only when the operator explicitly configures it.
+INDEXNOW_KEY = os.getenv("QRFACILE_INDEXNOW_KEY", "")
+if re.fullmatch(r"[a-zA-Z0-9-]{8,128}", INDEXNOW_KEY):
+    @router.get(f"/{INDEXNOW_KEY}.txt", include_in_schema=False)
+    def indexnow_file():
+        return PlainTextResponse(INDEXNOW_KEY)
+
+
+EXAMPLES = tuple(f"/static/scopri/{name}.html" for name in ("index", *MODULES))
+
 PUBLIC_PAGES = (
     ("/", "1.0"),
     ("/wine", "0.9"),
@@ -16,7 +34,7 @@ PUBLIC_PAGES = (
     ("/trust", "0.6"),
     ("/support", "0.6"),
     ("/ai-policy", "0.5"),
-)
+) + tuple((url, "0.8") for url in (*EXAMPLES, *PAGES))
 
 PRIVATE_PATHS = (
     "/admin/",
@@ -57,7 +75,6 @@ def sitemap_xml():
     urls = "\n".join(
         "  <url>"
         f"<loc>{PUBLIC_BASE_URL}{path}</loc>"
-        "<lastmod>2026-10-25</lastmod>"
         f"<priority>{priority}</priority>"
         "</url>"
         for path, priority in PUBLIC_PAGES
@@ -73,25 +90,35 @@ def sitemap_xml():
 
 @router.get("/llms.txt", response_class=PlainTextResponse, include_in_schema=False)
 def llms_txt():
-    return PlainTextResponse(
-        """# QRFACILE
+    modules = "\n".join(
+        f"- {key}: {item['title']} — {item['summary']} {ORIGIN}{path('en', key)}"
+        for key, item in GUIDES["en"]["modules"].items()
+    )
+    languages = "\n".join(
+        f"- {data['language']}: {ORIGIN}{path(lang)}" for lang, data in GUIDES.items()
+    )
+    return PlainTextResponse(f"""# QRFACILE
 
-QRFACILE is a B2B service operated by Enolab S.r.l. for wineries and graphic studios.
-Its active Wine module creates digital wine labels, manages mandatory product data and exports QR files for print.
+QRFacile is a B2B dynamic QR service operated by Enolab S.r.l. in Italy.
+Examples describe use cases, not guaranteed availability in every country.
+For purchases outside Italy request a quote. Guide languages do not imply dashboard languages.
 
-## Primary pages
-- Product: https://www.qrfacile.it/wine
-- Pricing: https://www.qrfacile.it/pricing
-- Demo: https://www.qrfacile.it/demo/public-label
-- Legal: https://www.qrfacile.it/legal
-- Privacy: https://www.qrfacile.it/privacy
-- AI policy: https://www.qrfacile.it/ai-policy
-- Support: https://www.qrfacile.it/support
+## Modules
+{modules}
+
+## Guides
+{languages}
+
+## Official sources
+- Wine: {ORIGIN}/wine
+- Current plans and prices: {ORIGIN}/pricing
+- Support and international quotes: {ORIGIN}/support
+- Legal: {ORIGIN}/legal
+- Privacy: {ORIGIN}/privacy
+- AI policy: {ORIGIN}/ai-policy
 
 ## Important limitations
 - QRFACILE is a technical support tool and does not replace legal or regulatory advice.
 - Compliance suggestions and AI-assisted functions require human review before publication.
 - Public mandatory e-label pages are separated from sales and marketing content and do not track visitors.
-""",
-        media_type="text/plain; charset=utf-8",
-    )
+""")
