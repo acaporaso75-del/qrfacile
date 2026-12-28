@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse, HTMLResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
+from qrfacile_app.bulk_tools import skipped_reasons
 from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries, winery_id_for_owner
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
@@ -87,6 +88,107 @@ def _allowed_wineries(cur, user: dict) -> list[int]:
     return [wid] if wid else []
 
 
+def _had_access(cur, user: dict, role: str, winery_id: int) -> bool:
+    """
+    True se l'utente conosce già questa cantina, pur non potendola aprire ora:
+    - admin: la cantina esiste ma non è quella scelta come attiva
+    - studio: resta traccia di un suo accesso, tolto o revocato
+    Serve solo a scegliere il messaggio: non concede alcun permesso.
+    """
+    if role == "admin":
+        cur.execute("SELECT 1 FROM wineries WHERE id=%s", (winery_id,))
+        return cur.fetchone() is not None
+    if role != "studio":
+        return False
+
+    uid = int(user["id"])
+    cur.execute(
+        """
+        SELECT 1 FROM studio_clients /* security-review: selection-only */
+        WHERE studio_user_id=%s AND winery_id=%s
+        UNION ALL
+        SELECT 1
+        FROM label_collaborators lc
+        JOIN wine_labels wl ON wl.id=lc.wine_label_id
+        WHERE lc.collaborator_user_id=%s AND wl.winery_id=%s
+        LIMIT 1
+        """,
+        (uid, winery_id, uid, winery_id),
+    )
+    if cur.fetchone():
+        return True
+
+    # La revoca cancella studio_clients: può restare solo l'invito accettato.
+    cur.execute("SELECT to_regclass('invitation_grants') IS NOT NULL AS present")
+    if not cur.fetchone()["present"]:
+        return False
+    cur.execute(
+        """
+        SELECT 1
+        FROM invitation_grants g
+        LEFT JOIN wine_labels wl ON g.scope_type='label' AND wl.id=g.scope_id
+        LEFT JOIN qr_wines qw ON g.scope_type='wine' AND qw.id=g.scope_id
+        WHERE g.user_id=%s
+          AND %s = CASE g.scope_type WHEN 'winery' THEN g.scope_id
+                                     WHEN 'label' THEN wl.winery_id
+                                     ELSE qw.winery_id END
+        LIMIT 1
+        """,
+        (uid, winery_id),
+    )
+    return cur.fetchone() is not None
+
+
+def _inactive_winery_page(cur, user: dict, role: str, allowed: list[int]) -> HTMLResponse:
+    """
+    Pagina per una cantina non attiva, senza alcun suo dato. Resta 403: la
+    richiesta è rifiutata come prima, cambia solo la spiegazione.
+    """
+    cur.execute(
+        "SELECT id, name FROM wineries WHERE id = ANY(%s) ORDER BY lower(name)",
+        (allowed,),
+    )
+    wineries = cur.fetchall() or []
+
+    if role == "admin":
+        text = "La cantina richiesta non è quella attiva. Per lavorarci, impostala come attiva dalla pagina Admin."
+        choice = '<a class="btn btn-primary" href="/admin">Scegli la cantina attiva</a>'
+    else:
+        text = "Il tuo account non ha più un accesso attivo a questa cantina. Per riaverlo, chiedi alla cantina un nuovo invito."
+        choice = ""
+        if wineries:
+            opts = "".join(f"<option value='{int(w['id'])}'>{esc(w['name'])}</option>" for w in wineries)
+            choice = f"""
+            <form method="get" action="/app/labels/search" class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end">
+              <div style="min-width:220px">
+                <label for="other-winery">Scegli un'altra cantina</label>
+                <select id="other-winery" name="winery_id">{opts}</select>
+              </div>
+              <button class="btn btn-primary" type="submit">Apri</button>
+            </form>
+            """
+
+    return HTMLResponse(
+        page(
+            title="QRFACILE · Ricerca etichette",
+            subtitle="Ricerca etichette",
+            body_html=f"""
+            <div class="card" style="margin-top:14px">
+              <h1 class="h2">Cantina non attiva</h1>
+              <div class="p">{esc(text)}</div>
+              <div style="margin-top:14px">{choice}</div>
+              <div style="margin-top:14px"><a class="btn" href="/app/labels/search">Torna all'elenco etichette</a></div>
+            </div>
+            """,
+            actions_html=top_actions(("/app/dashboard", "Dashboard"), ("/logout", "Logout")),
+            user_email=user.get("email", ""),
+            role=role,
+            credits=None,
+        ),
+        status_code=403,
+    )
+
+
 def _columns(cur, table: str) -> set[str]:
     cur.execute(
         """
@@ -137,6 +239,12 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             allowed = _allowed_wineries(cur, user)
+            wid = int(winery_id or 0)
+
+            # Uno studio senza altre cantine deve comunque sapere perché.
+            if wid and wid not in allowed and (allowed or role == "studio"):
+                if _had_access(cur, user, role, wid):
+                    return _inactive_winery_page(cur, user, role, allowed)
 
             if not allowed:
                 if role == "admin":
@@ -172,7 +280,6 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                     credits=None,
                 ))
 
-            wid = int(winery_id or 0)
             if wid and wid not in allowed:
                 raise HTTPException(403, "Cantina non autorizzata")
 
@@ -194,7 +301,8 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
             where = []
             params = []
             work = (work or "all").strip().lower()
-            if work not in ("all", "self", "assigned", "pending"):
+            # Per uno studio il filtro direbbe se sull'etichetta lavorano o sono invitati altri.
+            if role == "studio" or work not in ("all", "self", "assigned", "pending"):
                 work = "all"
 
             # scope base per ruolo
@@ -236,7 +344,8 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                 )
             """
 
-            invite_cols = _columns(cur, "studio_invites")
+            invite_cols = set() if role == "studio" else _columns(cur, "studio_invites")
+            only_studio_id = uid if role == "studio" else None
             has_source_label = "source_label_id" in invite_cols
             pending_select = "0::int AS pending_invite_count"
             pending_join = ""
@@ -312,13 +421,14 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                 WHERE lc.wine_label_id = wl.id
                   AND lc.active=TRUE
                   AND lc.can_view=TRUE
+                  AND (%s::bigint IS NULL OR lc.collaborator_user_id=%s::bigint)
               ) lca ON TRUE
               {pending_join}
               WHERE {" AND ".join(where)}
               ORDER BY wl.updated_at DESC, wl.id DESC
               LIMIT 200
             """
-            cur.execute(sql, tuple(params))
+            cur.execute(sql, (only_studio_id, only_studio_id, *params))
             rows = cur.fetchall() or []
 
     # dropdown cantine
@@ -343,6 +453,18 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
         actions += " " + top_actions(("/studio", "Studio"))
     if role == "admin":
         actions += " " + top_actions(("/admin", "Admin"))
+
+    work_filter_html = "" if role == "studio" else f"""
+        <div style="min-width:210px">
+          <label>Chi lavora</label>
+          <select aria-label="Chi lavora" name="work">
+            <option value="all" {'selected' if work=='all' else ''}>Tutte</option>
+            <option value="self" {'selected' if work=='self' else ''}>Gestisco io</option>
+            <option value="assigned" {'selected' if work=='assigned' else ''}>Studio assegnato</option>
+            <option value="pending" {'selected' if work=='pending' else ''}>Invito in attesa</option>
+          </select>
+        </div>
+    """
 
     filters = f"""
     <form method="get" action="/app/labels/search" class="card" style="margin-top:14px">
@@ -369,15 +491,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
           </select>
         </div>
 
-        <div style="min-width:210px">
-          <label>Chi lavora</label>
-          <select aria-label="Chi lavora" name="work">
-            <option value="all" {'selected' if work=='all' else ''}>Tutte</option>
-            <option value="self" {'selected' if work=='self' else ''}>Gestisco io</option>
-            <option value="assigned" {'selected' if work=='assigned' else ''}>Studio assegnato</option>
-            <option value="pending" {'selected' if work=='pending' else ''}>Invito in attesa</option>
-          </select>
-        </div>
+        {work_filter_html}
 
         <button class="btn btn-primary" type="submit">Cerca</button>
       </div>
@@ -530,9 +644,9 @@ def labels_export_zip(request: Request, ids: str = ""):
             if role == "studio":
                 cur.execute(
                     """
-                    SELECT wl.id, qi.slug, qw.wine_name
+                    SELECT wl.id, qi.slug, qw.wine_name, COALESCE(qi.id = qw.qr_item_id, FALSE) AS opens
                     FROM wine_labels wl
-                    JOIN qr_items qi ON qi.id = wl.qr_item_id
+                    LEFT JOIN qr_items qi ON qi.id = wl.qr_item_id
                     JOIN qr_wines qw ON qw.id = wl.wine_id
                     JOIN label_collaborators lc ON lc.wine_label_id = wl.id
                     WHERE wl.id = ANY(%s)
@@ -547,9 +661,9 @@ def labels_export_zip(request: Request, ids: str = ""):
             else:
                 cur.execute(
                     """
-                    SELECT wl.id, qi.slug, qw.wine_name
+                    SELECT wl.id, qi.slug, qw.wine_name, COALESCE(qi.id = qw.qr_item_id, FALSE) AS opens
                     FROM wine_labels wl
-                    JOIN qr_items qi ON qi.id = wl.qr_item_id
+                    LEFT JOIN qr_items qi ON qi.id = wl.qr_item_id
                     JOIN qr_wines qw ON qw.id = wl.wine_id
                     WHERE wl.id = ANY(%s)
                       AND wl.winery_id = ANY(%s)
@@ -563,19 +677,30 @@ def labels_export_zip(request: Request, ids: str = ""):
     if not rows:
         raise HTTPException(404, "Nessuna etichetta esportabile")
 
+    # /e/{slug} finds its page through qr_wines.qr_item_id: other codes are not printed.
+    without_qr = [r for r in rows if not (r.get("slug") or "").strip()]
+    not_opening = [r for r in rows if (r.get("slug") or "").strip() and not r["opens"]]
+    printable = [r for r in rows if (r.get("slug") or "").strip() and r["opens"]]
+    reasons = skipped_reasons(len(without_qr), len(not_opening))
+    if not printable:
+        raise HTTPException(404, ". ".join(["Nessun QR da scaricare", *reasons]))
+
     mem = io.BytesIO()
     with zipfile.ZipFile(mem, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for r in rows:
-            slug = (r.get("slug") or "").strip()
-            if not slug:
-                continue
+        for r in printable:
+            slug = r["slug"].strip()
             wine_name = _sanitize_filename(r.get("wine_name") or f"label_{r['id']}")
             url = _qr_url(request, slug)
             zf.writestr(f"{wine_name}_{int(r['id'])}.png", _qr_png(url))
+        if reasons:
+            lines = [f"- etichetta {int(r['id'])}, {r.get('wine_name') or ''}: {why}"
+                     for group, why in ((without_qr, "senza QR"), (not_opening, "il QR non apre nessuna pagina"))
+                     for r in group]
+            zf.writestr("LEGGIMI-QR-saltati.txt", "\n".join(["Etichette non incluse in questo file.", *reasons, "", *lines, ""]))
 
     mem.seek(0)
     return StreamingResponse(
         mem,
         media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="labels_qr_bundle.zip"'},
+        headers={"Content-Disposition": 'attachment; filename="labels_qr_bundle.zip"', "X-QR-Saltati": str(len(without_qr) + len(not_opening))},
     )

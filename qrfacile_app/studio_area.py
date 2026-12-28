@@ -13,6 +13,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
 from qrfacile_app.services.transactional_email import send_text_email
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
@@ -711,6 +712,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
                     (uid, int(winery_id)),
                 )
             labels = cur.fetchall() or []
+            exportable = None if role == "admin" else studio_exportable_wines(cur, uid)
 
     actions = top_actions(
         ("/studio", "← Studio"),
@@ -726,6 +728,10 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
     for l in labels:
         status_text = "Pubblica" if l.get("public_enabled") else "Bozza"
         status_tone = "green" if l.get("public_enabled") else "muted"
+        export_action, export_note = "", f'<div class="note" style="margin-top:10px">{EXPORT_NOTE}</div>'
+        if exportable is None or int(l["wine_id"]) in exportable:
+            export_action = f'<a class="btn" href="/app/wine/{int(l["wine_id"])}?tab=export">Export QR</a>'
+            export_note = ""
         label_cards += f"""
         <article class="card studioLabelCard">
           <div class="studioLabelMain">
@@ -741,11 +747,12 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
                 {pill(l.get("language") or "-", "warn")}
                 {pill(status_text, status_tone)}
               </div>
+              {export_note}
             </div>
 
             <div class="studioLabelActions">
               <a class="btn" href="/app/wine/{int(l['wine_id'])}?tab=images">Immagini</a>
-              <a class="btn" href="/app/wine/{int(l['wine_id'])}?tab=export">Export QR</a>
+              {export_action}
               <a class="btn btn-primary" href="/app/label/{int(l['label_id'])}">Apri etichetta</a>
             </div>
           </div>

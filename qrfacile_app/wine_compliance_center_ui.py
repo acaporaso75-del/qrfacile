@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.db import pg
+from qrfacile_app.guided_flow import other_results, publication_problems
+from qrfacile_app.publish_routes import _can_publish, _load_wine, _publication_missing_fields
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 from qrfacile_app.ui_shell import esc
 from qrfacile_app.wine_compliance_engine_ui import _load_payload
@@ -12,32 +16,43 @@ from qrfacile_app.wine_hub_ui import wine_hub
 router = APIRouter(tags=["wine-compliance-center"])
 
 
-def _compact_compliance_html(report: dict, wine_id: int) -> str:
-    publishable = bool(report.get("publishable"))
-    counts = report.get("counts") or {}
+def _compact_compliance_html(
+    report: dict, wine_id: int, missing: list[str] | None = None, can_publish: bool = True
+) -> str:
+    """``missing`` comes from the publish gate: the box must never contradict it."""
+    problems = publication_problems({}, missing or [])
+    blocking = [
+        {"status": "error", "title": p["label"][:1].upper() + p["label"][1:],
+         "explanation": "Dato obbligatorio non ancora inserito."}
+        for p in problems
+    ] + [{**item, "status": "error"} for item in other_results(report, problems, "ERROR")]
+    advice = [{**item, "status": "warning"} for item in other_results(report, problems, "WARNING")]
+
+    publishable = bool(report.get("publishable")) and not problems
     score = int(report.get("score") or 0)
-    errors = int(counts.get("ERROR") or 0)
-    warnings = int(counts.get("WARNING") or 0)
-    passes = int(counts.get("PASS") or 0)
+    errors = len(blocking)
+    warnings = len(advice)
+    passes = int((report.get("counts") or {}).get("PASS") or 0)
 
     state_class = "ok" if publishable else "blocked"
-    state_title = "Pubblicazione consentita" if publishable else "Pubblicazione bloccata"
-    state_text = (
-        "Nessun errore bloccante rilevato dal motore deterministico."
-        if publishable
-        else "Correggi gli errori indicati prima di pubblicare."
-    )
+    if not publishable:
+        state_title = "Pubblicazione bloccata"
+        state_text = "Completa i dati indicati prima di pubblicare."
+    elif can_publish:
+        state_title = "Pubblicazione consentita"
+        state_text = "Tutti i dati obbligatori sono presenti."
+    else:
+        state_title = "Dati obbligatori completi"
+        state_text = "La pubblicazione spetta alla cantina."
 
-    priority = [
-        item for item in report.get("results", [])
-        if item.get("status") in {"ERROR", "WARNING"}
-    ][:3]
+    # Everything that blocks is shown; advice only fills the first three rows.
+    priority = blocking + advice[:max(0, 3 - len(blocking))]
 
     if priority:
         issues = "".join(
             f"""
             <li>
-              <span class='wineComplianceIssueStatus {esc(item.get('status', '').lower())}'>{esc(item.get('status', ''))}</span>
+              <span class='wineComplianceIssueStatus {item['status']}'>{'Da completare' if item['status'] == 'error' else 'Da verificare'}</span>
               <div>
                 <b>{esc(item.get('title') or item.get('rule_id') or 'Controllo')}</b>
                 <span>{esc(item.get('explanation') or '')}</span>
@@ -58,7 +73,7 @@ def _compact_compliance_html(report: dict, wine_id: int) -> str:
           <div class='p'>Cosa è a posto e cosa manca, con il collegamento per correggere.</div>
         </div>
         <div class='wineComplianceActions'>
-          <a class='btn btn-primary' href='/app/wine/{int(wine_id)}/compliance-advisor'>Piano di correzione</a>
+          <a class='btn' href='/app/wine/{int(wine_id)}/compliance-advisor'>Piano di correzione</a>
           <a class='btn' href='/app/wine/{int(wine_id)}/compliance-replays'>Storico verifiche</a>
           <a class='btn' href='/app/wine/{int(wine_id)}/compliance-report'>Report di conformità</a>
         </div>
@@ -122,7 +137,12 @@ def wine_hub_with_compliance(request: Request, wine_id: int, tab: str | None = N
 
     payload = _load_payload(int(wine_id), user)
     report = run_explainable_wine_compliance(payload)
-    compliance_html = _compact_compliance_html(report, int(wine_id))
+    # The very same checks of the publish route, read-only.
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            missing = _publication_missing_fields(cur, int(wine_id))
+            can_publish = _can_publish(user, _load_wine(cur, int(wine_id)), cur)
+    compliance_html = _compact_compliance_html(report, int(wine_id), missing, can_publish)
 
     html = base_response.body.decode(base_response.charset or "utf-8")
     marker = '<div class="card wineHubActionBar">'

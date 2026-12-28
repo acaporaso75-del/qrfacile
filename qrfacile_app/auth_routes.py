@@ -1,9 +1,13 @@
 # /opt/qrfacile/qrfacile_app/auth_routes.py
+import base64
+import hmac
+import json
 import time
 import secrets
 import hashlib
 import logging
-from urllib.parse import quote
+from types import SimpleNamespace
+from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -12,7 +16,8 @@ from psycopg import sql
 from passlib.hash import pbkdf2_sha256
 
 from qrfacile_app.db import pg
-from qrfacile_app.auth import COOKIE, SESSION_MAX_AGE_SECONDS
+from qrfacile_app.auth_core import COOKIE, SESSION_COOKIE_MAX_AGE_SECONDS
+from qrfacile_app.csrf_core import _secret as csrf_secret
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
 from qrfacile_app.services.transactional_email import send_text_email
@@ -147,6 +152,183 @@ def _base_url(request: Request) -> str:
     return base
 
 
+REGISTER_FORM_COOKIE = "register_form"
+REGISTER_FORM_MAX_AGE_SECONDS = 10 * 60
+# Proxies commonly allow 4 KB for all the response headers together.
+REGISTER_FORM_MAX_BYTES = 1200  # JSON; about 1.8 KB as a signed Set-Cookie header
+REGISTER_VALUE_MAX_LENGTH = 254
+REGISTER_INVITE_MAX_LENGTH = 200
+REGISTER_NEXT_MAX_LENGTH = 400
+EMAIL_TAKEN = "Email già registrata."
+ACCOUNT_NOT_CREATED = "Non siamo riusciti a creare l’account. Riprova tra poco."
+
+
+class EmailTaken(Exception):
+    """Raised out of the connection block, so psycopg itself closes the transaction."""
+
+
+def _register_form_signature(path: str, content: str) -> str:
+    # SHA-512 on purpose: csrf_token_for_request() publishes the SHA-256 HMAC of
+    # any session cookie value, so a SHA-256 signature could be obtained from it.
+    message = f"{REGISTER_FORM_COOKIE}|{path}|{content}".encode("utf-8", "surrogatepass")
+    return hmac.new(csrf_secret(), message, hashlib.sha512).hexdigest()[:64]
+
+
+def _read_register_form(raw: str, path: str) -> dict:
+    """Content signed by this site for this page and still fresh, otherwise empty."""
+    content, _, signature = raw.rpartition(".")
+    expected = _register_form_signature(path, content)
+    if not hmac.compare_digest(signature.encode("utf-8", "surrogatepass"), expected.encode()):
+        return {}
+    payload, _, issued = content.rpartition(".")
+    if not 0 <= now() - int(issued) <= REGISTER_FORM_MAX_AGE_SECONDS:
+        return {}
+    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+
+
+def _sent_by_another_site(request: Request) -> bool:
+    """True only when the browser says so: some send neither Origin nor Referer."""
+    own = {f"{request.url.scheme}://{request.headers.get('host', '')}".lower(), _base_url(request).lower()}
+    origin = (request.headers.get("origin") or "").strip().rstrip("/").lower()
+    if origin:
+        return origin not in own
+    referer = (request.headers.get("referer") or "").strip()
+    if not referer:
+        return False
+    try:
+        parts = urlsplit(referer)
+    except ValueError:
+        return True
+    return f"{parts.scheme}://{parts.netloc}".lower() not in own
+
+
+def _kept_values(values: dict) -> dict[str, str]:
+    """Whole values only, in form order, until the size limit is reached."""
+    kept: dict[str, str] = {}
+    for key, value in values.items():
+        value = value.strip() if isinstance(value, str) else ""
+        if not value or len(value) > REGISTER_VALUE_MAX_LENGTH:
+            continue
+        candidate = json.dumps({**kept, key: value}, ensure_ascii=False)
+        if len(candidate.encode("utf-8", "surrogatepass")) <= REGISTER_FORM_MAX_BYTES:
+            kept[key] = value
+    return kept
+
+
+def registration_error(
+    request: Request, path: str, err: str, *, values: dict, field: str = "", invite: str = "", next: str = ""
+) -> RedirectResponse:
+    """Back to the sign-up form keeping what was typed, never the password.
+
+    Personal data must not end up in the URL (access logs, history): it travels
+    in a short-lived signed HttpOnly cookie that the form page reads once and
+    deletes. It stays limited to the form path, which rules out the __Host-
+    prefix: that would send personal data along with every other request.
+    Callers pass in ``values`` only the fields that may be shown again.
+    """
+    target = safe_local_path(next, fallback="")
+    query = {
+        "err": err,
+        "field": field,
+        "invite": invite if len(quote(invite, safe="", errors="replace")) <= REGISTER_INVITE_MAX_LENGTH else "",
+        "next": target if len(quote(target, safe="", errors="replace")) <= REGISTER_NEXT_MAX_LENGTH else "",
+    }
+    response = RedirectResponse(
+        f"{path}?{urlencode({key: value for key, value in query.items() if value}, errors='replace')}", status_code=303
+    )
+    kept = {} if _sent_by_another_site(request) else _kept_values(values)
+    if kept:
+        encoded = json.dumps(kept, ensure_ascii=False).encode("utf-8", "replace")
+        content = f"{base64.urlsafe_b64encode(encoded).decode().rstrip('=')}.{now()}"
+        response.set_cookie(
+            key=REGISTER_FORM_COOKIE,
+            value=f"{content}.{_register_form_signature(path, content)}",
+            httponly=True,
+            max_age=REGISTER_FORM_MAX_AGE_SECONDS,
+            samesite="lax",
+            secure=(request.url.scheme == "https" or _base_url(request).lower().startswith("https://")),
+            path=path,
+        )
+    return response
+
+
+def registration_form(
+    request: Request | None, path: str, fields: tuple[str, ...], *, err: str, field: str
+) -> SimpleNamespace:
+    """Values to show again (only the known fields) and the field to correct."""
+    values: dict[str, str] = {}
+    raw = (getattr(request, "cookies", None) or {}).get(REGISTER_FORM_COOKIE) or ""
+    if raw:
+        # Whatever is wrong with it, a cookie must never break the page.
+        try:
+            stored = _read_register_form(raw, path)
+            values = {key: stored[key] for key in fields if isinstance(stored.get(key), str)}
+            "".join(values.values()).encode("utf-8")
+        except (ValueError, AttributeError, RecursionError):
+            values = {}
+    return SimpleNamespace(values=values, err=err, field=field if err else "", login_next="", had_cookie=bool(raw))
+
+
+def registration_response(html: str, form: SimpleNamespace, path: str) -> HTMLResponse:
+    response = HTMLResponse(html)
+    if form.had_cookie:
+        response.headers["Cache-Control"] = "no-store"
+        response.delete_cookie(REGISTER_FORM_COOKIE, path=path)
+    return response
+
+
+def field_error(form: SimpleNamespace | None, name: str) -> tuple[str, str]:
+    """Attributes for the control and the message to print next to it."""
+    if form is None or not form.field or form.field != name:
+        return "", ""
+    links = ""
+    if form.err == EMAIL_TAKEN:
+        login = "/login" + (f"?next={quote(form.login_next, safe='/')}" if form.login_next else "")
+        style = "text-decoration:underline !important"
+        links = (
+            f' <a href="{esc(login)}" style="{style}">Accedi</a> oppure '
+            f'<a href="/forgot-password" style="{style}">Password dimenticata?</a>'
+        )
+    return (
+        f' aria-invalid="true" aria-describedby="{esc(name)}-error" autofocus',
+        f'<p id="{esc(name)}-error" style="margin:6px 0 0;font-size:14px;font-weight:700;color:#b91c1c">{esc(form.err)}{links}</p>',
+    )
+
+
+def restored_note(form: SimpleNamespace) -> str:
+    if not form.values:
+        return ""
+    return (
+        '<div class="note" style="margin-top:16px">Abbiamo conservato i dati che hai scritto. '
+        "Per sicurezza scrivi di nuovo la password e conferma le caselle.</div>"
+    )
+
+
+# Added by script, so the button never appears where it could not work. The
+# fields go back to type=password on submit.
+SHOW_HIDE_SCRIPT = """
+<script>
+document.querySelectorAll('form').forEach(form => {
+  const fields = [...form.querySelectorAll('input[type="password"]')];
+  if (!fields.length) return;
+  const button = document.createElement('button');
+  const show = visible => {
+    fields.forEach(field => { field.type = visible ? 'text' : 'password'; });
+    button.textContent = visible ? 'Nascondi password' : 'Mostra password';
+  };
+  button.type = 'button';
+  button.className = 'btn';
+  button.style.marginTop = '8px';
+  button.setAttribute('aria-controls', fields.map(field => field.id).join(' '));
+  button.addEventListener('click', () => show(fields[0].type === 'password'));
+  form.addEventListener('submit', () => show(false));
+  show(false);
+  fields[0].insertAdjacentElement('afterend', button);
+});
+</script>
+"""
+
+
 def _token_hash(token: str) -> str:
     return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
 
@@ -243,7 +425,7 @@ def _reset_password_body(token: str, err: str = "") -> str:
     return f"""
     <section style="max-width:760px;margin:34px auto 0;padding:0 20px">
       <div class="card" style="padding:28px">
-        <div class="h1">Reimposta password</div>
+        <h1 class="h1">Reimposta password</h1>
         <div class="p" style="margin-top:10px;line-height:1.6">
           Scegli una nuova password per il tuo account QRFACILE.
         </div>
@@ -267,6 +449,7 @@ def _reset_password_body(token: str, err: str = "") -> str:
         </form>
       </div>
     </section>
+    {SHOW_HIDE_SCRIPT}
     """
 
 
@@ -395,7 +578,7 @@ def reset_password_get(request: Request, token: str = ""):
         <section style="max-width:760px;margin:34px auto 0;padding:0 20px">
           <div class="card" style="padding:28px">
             <h1 class="h1" style="margin:0">Link non valido</h1>
-            <div class="note note-err" style="margin-top:16px">{esc(err)}</div>
+            <div class="note note-err" role="alert" style="margin-top:16px">{esc(err)}</div>
             <div class="row" style="margin-top:18px;gap:10px;flex-wrap:wrap">
               <a class="btn btn-primary" href="/forgot-password">Richiedi nuovo link</a>
               <a class="btn" href="/login">Torna al login</a>
@@ -487,8 +670,13 @@ def reset_password_post(
 def login_get(request: Request, expired: str = "", created: str = "", reset: str = "", err: str = "", next: str = ""):
     msg = ""
 
+    expired_note = ""
     if expired == "1":
-        msg = "Sessione scaduta, effettua di nuovo l’accesso."
+        expired_note = """
+        <div class="note" role="status" style="max-width:1120px;margin:18px auto 0">
+          <b>La sessione è scaduta. Accedi di nuovo.</b>
+        </div>
+        """
     elif created == "1":
         msg = ("Account creato. Ti abbiamo inviato un’email: apri il link per attivare "
                "l’account, poi accedi qui. Non la trovi? Controlla anche nella cartella Spam; "
@@ -648,7 +836,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
                 text-transform:uppercase;
                 color:#0f766e;
               ">
-                Label Solution
+                Etichette digitali
               </div>
 
               <div class="h2" style="font-size:28px;margin-top:10px;line-height:1.15">
@@ -667,7 +855,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
                 </div>
 
                 <div class="note" style="margin:0;background:rgba(255,255,255,.70)">
-                  <b>QR code export</b><br>
+                  <b>QR per la stampa</b><br>
                   File pronti per grafica, stampa e archivio.
                 </div>
 
@@ -717,12 +905,12 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
         }
       </style>
     </section>
-    """
+    """ + SHOW_HIDE_SCRIPT
 
     return HTMLResponse(page(
         title="QRFACILE · Login",
         subtitle="Login",
-        body_html=body.replace("__LOGIN_RETURN_PATH__", esc(safe_local_path(next, fallback="")), 1),
+        body_html=expired_note + body.replace("__LOGIN_RETURN_PATH__", esc(safe_local_path(next, fallback="")), 1),
         actions_html=actions,
         msg=msg,
         err=err,
@@ -798,7 +986,7 @@ def login_post(
         key=COOKIE,
         value=token,
         httponly=True,
-        max_age=SESSION_MAX_AGE_SECONDS,
+        max_age=SESSION_COOKIE_MAX_AGE_SECONDS,
         samesite="lax",
         secure=(request.url.scheme == "https" or _base_url(request).lower().startswith("https://")),
         path="/",

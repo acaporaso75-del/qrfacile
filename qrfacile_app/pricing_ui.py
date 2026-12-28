@@ -164,6 +164,8 @@ def _link_pricing_section() -> str:
 
 @router.get("/pricing", response_class=HTMLResponse)
 def pricing_page(request: Request):
+    from qrfacile_app.modules import switches
+
     qr_cards = "".join([
         _qr_pack_card(request, key, pack)
         for key, pack in list_qr_packs()
@@ -703,10 +705,13 @@ def pricing_page(request: Request):
     """
 
     return HTMLResponse(page_public(
-        title="Prezzi QRFACILE | QR code per etichetta digitale vino",
+        title=("Prezzi QRFacile Wine e Link | Crediti per QR dinamici"
+               if switches.is_enabled("link") else "Prezzi QRFacile Wine | Etichette digitali per il vino"),
         subtitle="Prezzi",
         body_html=body,
-        description="QRFACILE Wine B2B: crediti senza scadenza, senza abbonamento obbligatorio. QR online e modificabili per 10 o 25 anni. Prezzi Wine IVA inclusa.",
+        description=("Confronta i pacchetti di crediti Wine e Link per professionisti. Per acquisti dall’estero richiedi un preventivo."
+                     if switches.is_enabled("link") else
+                     "Crediti Wine senza scadenza per etichette digitali. QR da 10 o 25 anni. Per acquisti dall’estero richiedi un preventivo."),
         canonical_path="/pricing",
         structured_data={
             "@context": "https://schema.org",

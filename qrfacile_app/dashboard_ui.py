@@ -11,6 +11,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
 from qrfacile_app.ui_shell import page, top_actions, esc
 from qrfacile_app.ui_layout import pill
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
 from qrfacile_app.services.storage import versioned_upload_url
 
 router = APIRouter()
@@ -406,6 +407,10 @@ def _onboarding_check(label: str, done: int, total: int) -> str:
     """
 
 
+def _can_export(r: dict, role: str) -> bool:
+    return role != "studio" or bool(r.get("can_export"))
+
+
 def _primary_lot_cta(r: dict, role: str) -> str:
     wine_id = int(r["wine_id"])
     slug = _h(r.get("slug") or "")
@@ -421,7 +426,7 @@ def _primary_lot_cta(r: dict, role: str) -> str:
     if is_published and slug:
         return f'<a class="btn btn-primary" href="/e/{slug}" target="_blank">Apri pagina pubblica</a>'
 
-    if is_published:
+    if is_published and _can_export(r, role):
         return f'<a class="btn btn-primary" href="/app/wine/{wine_id}?tab=export">Apri pagina pubblica</a>'
 
     if role in ("winery", "admin"):
@@ -430,6 +435,9 @@ def _primary_lot_cta(r: dict, role: str) -> str:
           <button class="btn btn-primary" type="submit">Pubblica pagina ufficiale</button>
         </form>
         """
+
+    if not _can_export(r, role):
+        return f'<a class="btn btn-primary" href="/app/wine/{wine_id}/review">Controllo finale</a>'
 
     return f'<a class="btn btn-primary" href="/app/wine/{wine_id}?tab=export">Pubblica pagina ufficiale</a>'
 
@@ -456,7 +464,7 @@ def _next_step(rows: list[dict], role: str) -> tuple[str, str, str]:
             name = (r.get("wine_name") or "lotto").strip()
             if role in ("winery", "admin"):
                 return ("Pubblica pagina ufficiale", f"{name} è completo: puoi procedere alla pubblicazione.", f"/app/wine/{wine_id}?tab=export")
-            return ("Anteprima", f"{name} è completo: controlla l’anteprima prima della consegna.", f"/app/wine/{wine_id}?tab=export")
+            return ("Anteprima", f"{name} è completo: controlla l’anteprima prima della consegna.", f"/app/wine/{wine_id}/review")
 
     first = rows[0]
     slug = (first.get("slug") or "").strip()
@@ -608,6 +616,15 @@ def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | 
     preview_link = f"/preview/{slug_safe}" if slug_safe else "#"
     primary_cta = _primary_lot_cta(r, role)
     worker_html = _worker_summary_html(r, role)
+    export_links = f"<span>{EXPORT_NOTE}</span>"
+    if _can_export(r, role):
+        export_links = f"""
+            <a class="dashboardInlineLink" href="/app/wine/{wine_id}?tab=export">
+              Esportazione QR
+            </a>
+            <a class="dashboardInlineLink" href="/app/wine/{wine_id}?tab=export">
+              Pubblicazione e QR
+            </a>"""
     management_controls = _inline_management_controls(r, role, labels_by_wine or {}, studios_by_winery or {})
 
     return f"""
@@ -661,12 +678,7 @@ def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | 
             <a class="dashboardInlineLink" href="/app/wine/{wine_id}/compliance">
               Dati obbligatori
             </a>
-            <a class="dashboardInlineLink" href="/app/wine/{wine_id}?tab=export">
-              Esportazione QR
-            </a>
-            <a class="dashboardInlineLink" href="/app/wine/{wine_id}?tab=export">
-              Pubblicazione e QR
-            </a>
+            {export_links}
           </div>
         </div>
       </div>
@@ -682,7 +694,12 @@ def _worker_summary_html(r: dict, role: str = "") -> str:
     self_count = max(label_count - assigned_count - pending_count, 0)
     states = int(bool(self_count)) + int(bool(assigned_count)) + int(bool(pending_count))
 
-    if label_count > 1 and states > 1:
+    if role == "studio":
+        # Niente gestione mista o inviti: rivelerebbero il lavoro di altri studi.
+        tone = "assigned"
+        status = "Studio assegnato"
+        detail = names
+    elif label_count > 1 and states > 1:
         tone = "mixed"
         status = "Gestione mista"
         detail = names
@@ -915,7 +932,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 """
                 params.append(uid)
             work = (work or "all").strip().lower()
-            if work not in ("all", "self", "assigned", "pending"):
+            # Per uno studio il filtro direbbe se sul vino lavorano o sono invitati altri.
+            if role == "studio" or work not in ("all", "self", "assigned", "pending"):
                 work = "all"
 
             if role == "studio":
@@ -942,7 +960,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 like = f"%{q.lower()}%"
                 params.extend([like, like, like])
 
-            invite_cols = _columns(cur, "studio_invites")
+            invite_cols = set() if role == "studio" else _columns(cur, "studio_invites")
+            only_studio_id = uid if role == "studio" else None
             has_source_wine = "source_wine_id" in invite_cols
             has_source_label = "source_label_id" in invite_cols
 
@@ -1078,6 +1097,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                   JOIN users u ON u.id = lc.collaborator_user_id
                   LEFT JOIN studios s ON s.user_id = u.id
                   WHERE lc.active=TRUE AND lc.can_view=TRUE
+                    AND (%s::bigint IS NULL OR lc.collaborator_user_id=%s::bigint)
                   GROUP BY wl.wine_id
                 ) lca ON lca.wine_id = qw.id
 
@@ -1093,7 +1113,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 ORDER BY qw.id DESC
                 LIMIT 200
                 """,
-                tuple(params),
+                (only_studio_id, only_studio_id, *params),
             )
 
             rows = cur.fetchall() or []
@@ -1104,6 +1124,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 labels_by_wine, studios_by_winery = _load_inline_management(cur, wine_ids, winery_ids)
             else:
                 labels_by_wine, studios_by_winery = {}, {}
+                exportable = studio_exportable_wines(cur, uid)
+                rows = [{**r, "can_export": int(r["wine_id"]) in exportable} for r in rows]
 
     actions = (
         pill(f"QR vino disponibili: {balances['wine']}", "green") + " " +
@@ -1175,6 +1197,18 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
     onboarding_html = _onboarding_html(rows, role)
     first_wine_html = "" if q else _first_wine_checklist(rows, master_count, role, full=view == "full")
 
+    work_filter_html = "" if role == "studio" else f"""
+          <div>
+            <label for="dash-work" style="margin-top:0">Chi lavora</label>
+            <select id="dash-work" name="work">
+              <option value="all" {'selected' if work == 'all' else ''}>Tutte</option>
+              <option value="self" {'selected' if work == 'self' else ''}>Gestisco io</option>
+              <option value="assigned" {'selected' if work == 'assigned' else ''}>Studio assegnato</option>
+              <option value="pending" {'selected' if work == 'pending' else ''}>Invito in attesa</option>
+            </select>
+          </div>
+    """
+
     # First-wine mode: until the first page is published a winery sees only
     # the step-by-step checklist (and its draft), not three overlapping
     # panels with the same buttons. ?view=full shows everything.
@@ -1230,15 +1264,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             <input id="dash-q" class="input" name="q" value="{_h(q)}" placeholder="Es. Falanghina, lotto L25, slug...">
           </div>
 
-          <div>
-            <label for="dash-work" style="margin-top:0">Chi lavora</label>
-            <select id="dash-work" name="work">
-              <option value="all" {'selected' if work == 'all' else ''}>Tutte</option>
-              <option value="self" {'selected' if work == 'self' else ''}>Gestisco io</option>
-              <option value="assigned" {'selected' if work == 'assigned' else ''}>Studio assegnato</option>
-              <option value="pending" {'selected' if work == 'pending' else ''}>Invito in attesa</option>
-            </select>
-          </div>
+          {work_filter_html}
 
           <div class="dashboardToolbarActions">
             <button class="btn btn-primary" type="submit">Cerca</button>

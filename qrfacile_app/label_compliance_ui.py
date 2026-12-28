@@ -8,6 +8,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.db import pg
 from qrfacile_app.auth import require_any_role
 from qrfacile_app import ui
+from qrfacile_app.services.collaboration_access import require_label_permission
 
 router = APIRouter()
 
@@ -59,38 +60,14 @@ def _load_label(cur, label_id: int) -> dict:
     return r
 
 
-def _studio_acl(cur, studio_user_id: int, winery_id: int) -> dict | None:
-    cur.execute("""
-      SELECT can_view, can_edit, can_create
-      FROM studio_clients
-      WHERE studio_user_id=%s AND winery_id=%s
-      LIMIT 1
-    """, (int(studio_user_id), int(winery_id)))
-    return cur.fetchone()
-
-
-def _can_view(user: dict, label: dict, cur) -> bool:
-    role = (user.get("role") or "").lower().strip()
-    if role == "admin":
-        return True
-    if role == "winery":
-        return int(label["owner_user_id"]) == int(user["id"])
-    if role == "studio":
-        acl = _studio_acl(cur, int(user["id"]), int(label["winery_id"]))
-        return bool(acl and acl.get("can_view"))
-    return False
-
-
 @router.get("/app/label/{label_id}/compliance", response_class=HTMLResponse)
 def label_compliance_page(request: Request, label_id: int):
     user = require_any_role(request, ("winery", "studio", "admin"))
-    role = (user.get("role") or "").lower().strip()
+    require_label_permission(user, int(label_id), "view")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             label = _load_label(cur, int(label_id))
-            if not _can_view(user, label, cur):
-                raise HTTPException(403, "Forbidden")
 
             # ------------ nutrition ------------
             nut = {}

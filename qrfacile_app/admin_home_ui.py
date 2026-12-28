@@ -3,8 +3,9 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
+from qrfacile_app.shield import mode as shield_mode
 from qrfacile_app.auth_core import require_any_role
-from qrfacile_app.csrf_core import require_csrf_or_same_origin
+from qrfacile_app.csrf_core import require_csrf_or_same_origin, csrf_input
 from qrfacile_app.db import pg
 from qrfacile_app.ui_shell import page, top_actions, esc
 
@@ -20,13 +21,6 @@ def _get_active_winery_id(cur, user_id: int) -> int | None:
     r = cur.fetchone() or {}
     wid = r.get("admin_active_winery_id")
     return int(wid) if wid else None
-
-
-def _set_active_winery_id(cur, user_id: int, winery_id: int | None) -> None:
-    cur.execute(
-        "UPDATE users SET admin_active_winery_id=%s WHERE id=%s",
-        (int(winery_id) if winery_id else None, int(user_id)),
-    )
 
 
 def _relation_columns(cur, table: str) -> set[str]:
@@ -108,7 +102,7 @@ def _kpi(cur) -> dict:
     return out
 
 
-def _active_winery_card(cur, winery_id: int) -> str:
+def _active_winery_card(request: Request, cur, winery_id: int) -> str:
     cur.execute(
         """
         SELECT id, name
@@ -145,6 +139,7 @@ def _active_winery_card(cur, winery_id: int) -> str:
 
         <form method="post" action="/app/clear-winery" style="display:inline">
           <input type="hidden" name="next_url" value="/admin">
+          {csrf_input(request)}
           <button class="btn" type="submit">Reset contesto</button>
         </form>
       </div>
@@ -178,7 +173,7 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
                 )
                 wineries = cur.fetchall() or []
 
-            active_card = _active_winery_card(cur, active_winery_id) if active_winery_id else ""
+            active_card = _active_winery_card(request, cur, active_winery_id) if active_winery_id else ""
 
     actions = top_actions(
         ("/app/start", "Menu"),
@@ -187,6 +182,7 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
         ("/admin/invoices", "Fatturazione"),
         ("/admin/modules", "Moduli"),
         ("/admin/abuse-reports", "Segnalazioni"),
+        *([("/admin/shield","QRFACILE Shield")] if shield_mode()!="DISABLED" else []),
         ("/logout", "Logout"),
     )
 
@@ -264,6 +260,7 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
                       <form method="post" action="/app/set-winery" style="display:inline">
                         <input type="hidden" name="winery_id" value="{wid}">
                         <input type="hidden" name="next_url" value="/admin">
+                        {csrf_input(request)}
                         <button class="btn btn-primary" type="submit">Imposta contesto</button>
                       </form>
                       <a class="btn" href="/admin/customer/{wid}">Scheda cliente</a>

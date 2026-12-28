@@ -56,7 +56,9 @@ def process_label_image(upload_file, winery_id: int, label_id: int) -> dict:
         raise LabelImageInputError(f"File troppo grande (max {MAX_ORIGINAL_MB}MB)")
 
     try:
-        img = Image.open(io.BytesIO(data))
+        img = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP"))
+        if img.width * img.height > 40000000:
+            raise ValueError("Immagine troppo grande")
     except Exception as exc:
         raise LabelImageInputError("Formato immagine non valido (usa JPG/PNG/WebP)") from exc
 
@@ -64,6 +66,7 @@ def process_label_image(upload_file, winery_id: int, label_id: int) -> dict:
     with img:
         try:
             img_rgb = _to_rgb(img)
+            img_rgb.info.clear()
         except (OSError, ValueError, SyntaxError) as exc:
             raise LabelImageInputError(
                 "Immagine incompleta o danneggiata. Riprova con il file originale."

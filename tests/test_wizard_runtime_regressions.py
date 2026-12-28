@@ -35,7 +35,7 @@ def test_nutrition_accepts_italian_decimals_and_rejects_text_and_impossible_valu
 def test_gross_kj_kcal_mismatch_is_blocking_and_small_difference_warns():
     gross = validate_nutrition_form({"energy_kj": "400", "energy_kcal": "400"})
     assert any(item.code == "energy_mismatch" for item in gross.errors)
-    plausible = validate_nutrition_form({"energy_kj": "400", "energy_kcal": "90"})
+    plausible = validate_nutrition_form({"energy_kj": "400", "energy_kcal": "90", **dict.fromkeys(("fat", "saturates", "carbs", "sugars", "protein", "salt"), "0")})
     assert not plausible.errors
     assert any(item.code == "energy_check" for item in plausible.warnings)
 
@@ -52,5 +52,5 @@ def test_final_review_and_completion_routes_exist():
     source = Path("qrfacile_app/wine_flow_ui.py").read_text(encoding="utf-8")
     assert '"/app/wine/{wine_id}/review"' in source
     assert '"/app/wine/{wine_id}/complete"' in source
-    for text in ("Pubblica etichetta", "Apri pagina pubblica", "Apri anteprima", "Visualizza QR", "Scarica QR", "Esporta PDF", "Torna alla dashboard"):
+    for text in ("Pubblica etichetta", "Apri pagina pubblica", "Apri anteprima", "Visualizza QR", "Scarica QR", "Scarica PDF per la tipografia", "Torna alla scheda del vino"):
         assert text in source

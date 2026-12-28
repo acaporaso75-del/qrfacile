@@ -57,6 +57,7 @@ REQUIRED_MIGRATIONS = (
     "2026_terms_registration_version.sql",
     "2026_legal_privacy_accessibility.sql",
     "2026_terms_commercial_wine.sql",
+    "2026_wine_ingredient_position.sql",
 )
 
 

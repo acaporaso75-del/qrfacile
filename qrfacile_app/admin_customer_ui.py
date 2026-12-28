@@ -5,6 +5,7 @@ from fastapi.responses import HTMLResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.db import pg
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
@@ -344,7 +345,8 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
           <a class="btn btn-primary" href="/admin">Torna ad Admin</a>
           <form method="post" action="/app/set-winery" style="display:inline">
             <input type="hidden" name="winery_id" value="{winery_id}">
-            <input type="hidden" name="next_url" value="/admin/customer/{winery_id}">
+            <input type="hidden" name="next_url" value="/admin">
+            {csrf_input(request)}
             <button class="btn" type="submit">Imposta contesto</button>
           </form>
         </div>

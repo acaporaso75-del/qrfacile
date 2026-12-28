@@ -1,17 +1,24 @@
+import hashlib
 import json
 import time
 from typing import Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
+from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
-from qrfacile_app.ui_shell import page, top_actions, pill, esc
+from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc
 from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
+from qrfacile_app.publish_routes import _publication_missing_fields
+from qrfacile_app.services import wine_ingredients
+from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.nutrition_estimate import FORMULA_TEXT, estimator_js_constants
+from qrfacile_app.services.nutrition_validation import FIELDS as NUTRITION_FIELDS
 
 router = APIRouter()
 
@@ -39,6 +46,7 @@ def _wine(cur, wine_id: int) -> dict:
                qw.vintage,
                qw.lot,
                qi.slug,
+               qi.status,
                w.name AS winery_name
         FROM qr_wines qw
         JOIN qr_items qi ON qi.id = qw.qr_item_id
@@ -77,14 +85,10 @@ def _balances(cur, user_id: int) -> dict:
     return out
 
 
-def _redirect(wine_id: int, msg: str = ""):
-    if msg:
-        return RedirectResponse(
-            f"/app/wine/{int(wine_id)}/compliance?msg={msg.replace(' ', '%20')}",
-            status_code=303,
-        )
-
-    return RedirectResponse(f"/app/wine/{int(wine_id)}/compliance", status_code=303)
+def _redirect(wine_id: int, msg: str = "", err: str = ""):
+    """``err`` is shown as an alert, ``msg`` as a confirmation."""
+    query = f"?err={quote(err)}" if err else f"?msg={quote(msg)}" if msg else ""
+    return RedirectResponse(f"/app/wine/{int(wine_id)}/compliance{query}", status_code=303)
 
 
 def _upsert_meta(cur, wine_id: int, extra_ingredients: str, story_text: str, public_theme: str):
@@ -121,13 +125,11 @@ def _upsert_nutrition(
     salt: str,
 ):
     def clean_num_text(v: str) -> str:
-        """
-        La tabella wine_nutrition non accetta NULL su alcuni valori.
-        Se il campo è vuoto, salviamo 0.
-        Manteniamo stringa per compatibilità con colonne numeric/text già presenti.
-        """
+        # A blank is unknown: writing 0 would declare a value nobody gave.
         v = (v or "").strip().replace(",", ".")
-        return v if v else "0"
+        if not v:
+            raise ValueError("Valore nutrizionale mancante")
+        return v
 
     cur.execute(
         """
@@ -197,10 +199,46 @@ def _upsert_recycle_item(
     )
 
 
+def _allergen_names(cur, wine_id: int) -> list[str]:
+    cur.execute(
+        """
+        SELECT COALESCE(am.name, wa.custom_text) AS name
+        FROM wine_allergens wa
+        LEFT JOIN allergens_master am ON am.id = wa.allergen_id
+        WHERE wa.wine_id=%s
+        ORDER BY COALESCE(am.name, wa.custom_text)
+        """,
+        (int(wine_id),),
+    )
+    return [r["name"] for r in (cur.fetchall() or []) if r.get("name")]
+
+
+def form_version(cur, wine_id: int) -> str:
+    """Changes whenever the data edited by the save form change."""
+    state = []
+    for query in (
+        "SELECT extra_ingredients, story_text, public_theme FROM wine_meta WHERE wine_id=%s",
+        f"SELECT {', '.join(NUTRITION_FIELDS)} FROM wine_nutrition WHERE wine_id=%s",
+        "SELECT component, product, code, extra_code, note FROM wine_recycle_items WHERE wine_id=%s ORDER BY component",
+    ):
+        cur.execute(query, (int(wine_id),))
+        state.append([{key: str(value or "") if value != 0 else "0" for key, value in dict(row).items()}
+                      for row in (cur.fetchall() or [])])
+    return hashlib.sha256(json.dumps(state, sort_keys=True).encode("utf-8")).hexdigest()[:20]
+
+
+def missing_if_published(cur, wine_id: int) -> set[str]:
+    """Mandatory data missing from a published wine; empty while it is a draft."""
+    if str(_wine(cur, wine_id).get("status") or "").strip().lower() != "attiva":
+        return set()
+    return set(_publication_missing_fields(cur, wine_id))
+
+
 def _load_page_data(wine_id: int) -> dict:
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
+            version = form_version(cur, int(wine_id))
 
             cur.execute(
                 """
@@ -213,29 +251,9 @@ def _load_page_data(wine_id: int) -> dict:
             )
             nut = cur.fetchone() or {}
 
-            cur.execute(
-                """
-                SELECT im.name
-                FROM wine_ingredients wi
-                JOIN ingredients_master im ON im.id = wi.ingredient_id
-                WHERE wi.wine_id=%s
-                ORDER BY lower(im.name)
-                """,
-                (int(wine_id),),
-            )
-            ingredients = [r["name"] for r in (cur.fetchall() or []) if r.get("name")]
-
-            cur.execute(
-                """
-                SELECT COALESCE(am.name, wa.custom_text) AS name
-                FROM wine_allergens wa
-                LEFT JOIN allergens_master am ON am.id = wa.allergen_id
-                WHERE wa.wine_id=%s
-                ORDER BY COALESCE(am.name, wa.custom_text)
-                """,
-                (int(wine_id),),
-            )
-            allergens = [r["name"] for r in (cur.fetchall() or []) if r.get("name")]
+            ingredient_rows = wine_ingredients.load(cur, int(wine_id))
+            can_reorder = wine_ingredients.has_positions(cur)
+            allergens = _allergen_names(cur, int(wine_id))
 
             cur.execute(
                 """
@@ -261,8 +279,11 @@ def _load_page_data(wine_id: int) -> dict:
 
     return {
         "wine": w,
+        "version": version,
         "nutrition": nut,
-        "ingredients": ingredients,
+        "ingredients": [r["name"] for r in ingredient_rows],
+        "ingredient_rows": ingredient_rows,
+        "can_reorder": can_reorder,
         "allergens": allergens,
         "recycle": recycle,
         "meta": meta,
@@ -273,11 +294,52 @@ def _val(x) -> str:
     return "" if x is None else str(x)
 
 
-def _chip_html(items: list[str], empty: str) -> str:
-    if not items:
-        return f"<span class='complianceMuted'>{esc(empty)}</span>"
+def _entry_button(wine_id: int, action: str, fields: dict, text: str, label: str, csrf_html: str) -> str:
+    hidden = "".join(
+        f'<input type="hidden" name="{esc(key)}" value="{esc(str(value))}">' for key, value in fields.items()
+    )
+    return (
+        f'<form method="post" action="/app/wine/{int(wine_id)}/compliance/{action}" style="display:inline">'
+        f'{csrf_html}{hidden}<button class="btn" type="submit" aria-label="{esc(label)}" '
+        f'style="width:auto!important;min-width:44px;min-height:44px;padding:6px 10px">{text}</button></form>'
+    )
 
-    return "".join([f"<span class='complianceChip'>{esc(x)}</span>" for x in items])
+
+def _entry_list(rows: list[tuple[str, str]], empty: str, tag: str) -> str:
+    if not rows:
+        return f"<span class='complianceMuted'>{esc(empty)}</span>"
+    items = "".join(
+        f"<li style='margin:6px 0'><span class='complianceChip'>{esc(name)}</span> {buttons}</li>"
+        for name, buttons in rows
+    )
+    return f"<{tag} style='margin:0;padding-left:24px'>{items}</{tag}>"
+
+
+def _ingredient_list(rows: list[dict], wine_id: int, can_reorder: bool, csrf_html: str, free_text: str = "") -> str:
+    written = f'<p style="margin:10px 0 0">Dal testo libero: <b>{esc(free_text)}</b></p>' if free_text else ""
+    if written and not rows:
+        return written
+    entries = []
+    for index, row in enumerate(rows):
+        name, fields = row["name"], {"ingredient_id": row["id"]}
+        buttons = ""
+        if can_reorder and index > 0:
+            buttons += _entry_button(
+                wine_id, "move-ingredient", {**fields, "direction": "up"}, "↑", f"Sposta su {name}", csrf_html)
+        if can_reorder and index < len(rows) - 1:
+            buttons += _entry_button(
+                wine_id, "move-ingredient", {**fields, "direction": "down"}, "↓", f"Sposta giù {name}", csrf_html)
+        buttons += _entry_button(wine_id, "remove-ingredient", fields, "Rimuovi", f"Rimuovi {name}", csrf_html)
+        entries.append((name, buttons))
+    return _entry_list(entries, "Nessun ingrediente selezionato", "ol") + written
+
+
+def _allergen_list(names: list[str], wine_id: int, csrf_html: str) -> str:
+    return _entry_list(
+        [(name, _entry_button(wine_id, "remove-allergen", {"name": name}, "Rimuovi", f"Rimuovi {name}", csrf_html))
+         for name in dict.fromkeys(names)],
+        "Nessun allergene selezionato", "ul",
+    )
 
 
 def _status_chip(label: str, ok: bool) -> str:
@@ -296,7 +358,7 @@ def _summary_html(ingredients: list[str], allergens: list[str], nut: dict, recyc
 
     ingredient_ok = bool(ingredients) or bool(extra_ingredients)
     allergen_ok = bool(allergens)
-    nutrition_ok = nut.get("energy_kj") is not None and nut.get("energy_kcal") is not None
+    nutrition_ok = all(nut.get(field) is not None for field in NUTRITION_FIELDS)
     recycle_ok = bool(recycle)
 
     checks = [
@@ -455,10 +517,12 @@ _SECTION_TABS_TEMPLATE = """
   const nav = document.querySelector('.qrfSectionTabs');
   if (!nav) return;
   const nodes = tab => tab.ids.map(id => document.getElementById(id)).filter(Boolean);
+  const hashTarget = () => document.getElementById(location.hash.replace('#', ''));
   const keyForHash = () => {
-    const id = location.hash.replace('#', '');
-    return (tabs.find(tab => tab.ids.includes(id)) || tabs[0]).key;
+    const target = hashTarget();
+    return (tabs.find(tab => target && nodes(tab).some(node => node.contains(target))) || tabs[0]).key;
   };
+  const saveAndReview = () => document.querySelector('.complianceSaveBtn');
   let nextButtons = [];
   const show = (key, scroll) => {
     tabs.forEach(tab => {
@@ -468,6 +532,8 @@ _SECTION_TABS_TEMPLATE = """
       button.tabIndex = tab.key === key ? 0 : -1;
     });
     nextButtons.forEach(({owner, button}) => button.classList.toggle('qrfSectionHidden', owner !== key));
+    // One main action per section: "Avanti", then the final check in the last one.
+    if (saveAndReview()) saveAndReview().classList.toggle('qrfSectionHidden', key !== tabs[tabs.length - 1].key);
     if (scroll) nav.scrollIntoView({behavior: 'smooth', block: 'start'});
   };
   const start = () => {
@@ -475,6 +541,10 @@ _SECTION_TABS_TEMPLATE = """
     nav.hidden = false;
     tabs.forEach((tab, index) => {
       const tabButton = nav.querySelector(`[data-tab="${tab.key}"]`);
+      nodes(tab).forEach(node => {
+        node.setAttribute('role', 'tabpanel');
+        node.setAttribute('aria-labelledby', tabButton.id);
+      });
       tabButton.addEventListener('click', () => show(tab.key, true));
       tabButton.addEventListener('keydown', event => {
         const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
@@ -500,6 +570,7 @@ _SECTION_TABS_TEMPLATE = """
     });
     show(keyForHash(), false);
     window.addEventListener('hashchange', () => show(keyForHash(), true));
+    document.addEventListener('qrf:show-section', event => show(event.detail, false));
     // A required field in a hidden section must become visible to be fixed.
     document.addEventListener('invalid', event => {
       const owner = tabs.find(tab => nodes(tab).some(node => node.contains(event.target)));
@@ -507,6 +578,18 @@ _SECTION_TABS_TEMPLATE = """
     }, true);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+  // The outcome of the last action must be seen even when the address points to a section.
+  window.addEventListener('load', () => requestAnimationFrame(() => {
+    const message = document.querySelector('#page-message .note');
+    if (!message) return;
+    const field = hashTarget();
+    if (message.matches('.note-err') && field && field.matches('input')) {
+      field.setAttribute('aria-invalid', 'true');
+      field.setAttribute('aria-describedby', 'page-message');
+      field.focus({preventScroll: true});
+    }
+    message.scrollIntoView({block: 'center'});
+  }));
 })();
 </script>
 """
@@ -514,10 +597,10 @@ _SECTION_TABS_TEMPLATE = """
 
 def _section_tabs_html(completed: set[str]) -> str:
     buttons = "".join(
-        f'<button type="button" role="tab" data-tab="{key}" class="{"done" if key in completed else ""}" '
+        f'<button type="button" role="tab" id="tab-{key}" aria-controls="{" ".join(ids)}" data-tab="{key}" class="{"done" if key in completed else ""}" '
         f'aria-selected="{"true" if index == 1 else "false"}" tabindex="{0 if index == 1 else -1}">'
         f'<span>{"✓" if key in completed else index}</span>{esc(label)}</button>'
-        for index, (key, label, _ids) in enumerate(_SECTION_TABS, 1)
+        for index, (key, label, ids) in enumerate(_SECTION_TABS, 1)
     )
     tabs = [{"key": key, "label": label, "ids": list(ids)} for key, label, ids in _SECTION_TABS]
     return (
@@ -546,6 +629,7 @@ _NUTRITION_ESTIMATOR_TEMPLATE = """
 <style>
   .nutritionEstimator{margin:0 0 16px;padding:14px 16px;border:2px solid #14b8a6;border-radius:16px;background:#f0fdfa}
   .nutritionEstimator>summary{cursor:pointer;font-weight:800;color:#0f766e}
+  .nutritionEstimator [hidden]{display:none}
   .nutritionEstimatorGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:10px 0}
   .nutritionEstimatorGrid label{display:grid;gap:6px;font-weight:700}
   .nutritionEstimatorResult{margin:10px 0;font-size:15px}
@@ -609,7 +693,7 @@ def _nutrition_estimator_html() -> str:
 
 
 @router.get("/app/wine/{wine_id}/compliance", response_class=HTMLResponse)
-def compliance_get(request: Request, wine_id: int, msg: str = ""):
+def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = ""):
     user = require_any_role(request, ("winery", "studio", "admin"))
     role = (user.get("role") or "").lower().strip()
     uid = int(user["id"])
@@ -617,12 +701,13 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
     data = _load_page_data(int(wine_id))
     w = data["wine"]
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="view",
     )
+    require_studio_wine_assignment(user, int(wine_id), "view")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -643,14 +728,6 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
         )
     )
 
-    msg_html = ""
-    if msg:
-        msg_html = f"""
-        <div class="note note-ok" style="margin-top:18px">
-          <b>OK:</b> {esc(msg)}
-        </div>
-        """
-
     wine_name = esc(w.get("wine_name") or "")
     winery_name = esc(w.get("winery_name") or "")
     lot = esc(w.get("lot") or "")
@@ -659,12 +736,15 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
     vintage_html = f"<span>Annata <b>{vintage}</b></span>" if vintage else ""
     lot_html = f"<span>Lotto <b>{lot}</b></span>" if lot else ""
 
-    ingredient_chips = _chip_html(ingredients, "Nessun ingrediente selezionato")
-    allergen_chips = _chip_html(allergens, "Nessun allergene selezionato")
     rec_html = _recycle_rows(recycle)
 
     theme = (meta.get("public_theme") or "minimal").strip() or "minimal"
     csrf_html = csrf_input(request)
+    ingredient_chips = _ingredient_list(
+        data["ingredient_rows"], int(wine_id), data["can_reorder"], csrf_html,
+        (meta.get("extra_ingredients") or "").strip(),
+    )
+    allergen_chips = _allergen_list(allergens, int(wine_id), csrf_html)
     summary_html = _summary_html(
         ingredients, allergens, nut, recycle, meta,
         role=role, wine_id=int(wine_id), csrf_html=csrf_html,
@@ -675,7 +755,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
       <div class="complianceHero">
         <div>
           <div class="complianceEyebrow">Etichetta digitale</div>
-          <div class="h1">Dati obbligatori</div>
+          <h1 class="h1">Dati obbligatori</h1>
           <div class="p">
             Compila ingredienti, allergeni, valori nutrizionali, riciclabilità e contenuti pubblici
             per il lotto <b>{wine_name}</b> della cantina <b>{winery_name}</b>.
@@ -686,7 +766,6 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
             {lot_html}
           </div>
 
-          {msg_html}
           {summary_html}
         </div>
 
@@ -697,25 +776,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
 
       <!-- page tabs removed: the guided stepper above links every page -->
 
-      <div class="complianceFlow" style="display:none">
-        <a href="/app/wine/{int(wine_id)}/images">
-          <span>1</span>
-          <b>Immagini</b>
-          <small>Carica fronte e retro</small>
-        </a>
-
-        <a class="active" href="/app/wine/{int(wine_id)}/compliance">
-          <span>2</span>
-          <b>Dati obbligatori</b>
-          <small>Compila i dati obbligatori</small>
-        </a>
-
-        <a href="/app/wine/{int(wine_id)}/export">
-          <span>3</span>
-          <b>Export</b>
-          <small>Scarica QR per stampa</small>
-        </a>
-      </div>
+      <div id="page-message">{banner(msg, err)}</div>
 
       {_section_tabs_html(completed_steps(int(wine_id)))}
 
@@ -729,9 +790,8 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
             <span class="complianceIcon">🍇</span>
           </div>
 
-          <div class="complianceChips">
-            {ingredient_chips}
-          </div>
+          <p>Ordina gli ingredienti per peso decrescente: la pagina pubblica usa questo ordine.</p>
+          {ingredient_chips}
 
           <form method="post"
                 action="/app/wine/{int(wine_id)}/compliance/add-ingredient"
@@ -748,7 +808,8 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
           </form>
 
           <div class="note" style="margin-top:14px">
-            Se l’ingrediente non esiste nel database, viene aggiunto come testo libero.
+            Se l’ingrediente non è in elenco viene aggiunto al testo libero, che compare dopo questa lista.
+            Se deve stare più in alto, scrivi l’elenco completo nel testo libero nell’ordine corretto, salva e poi togli le voci da questa lista.
           </div>
         </div>
 
@@ -761,9 +822,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
             <span class="complianceIcon">🛡️</span>
           </div>
 
-          <div class="complianceChips">
-            {allergen_chips}
-          </div>
+          {allergen_chips}
 
           <form method="post"
                 action="/app/wine/{int(wine_id)}/compliance/add-allergen"
@@ -785,8 +844,9 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
         </div>
       </div>
 
-      <form id="saveForm" method="post" action="/app/wine/{int(wine_id)}/compliance/save">
+      <form id="saveForm" method="post" action="/app/wine/{int(wine_id)}/compliance/save" autocomplete="off">
         {csrf_html}
+        <input type="hidden" name="form_version" value="{esc(data['version'])}">
         <div class="card compliancePanel" id="ingredienti-testo" style="margin-top:18px">
           <div class="compliancePanelHead">
             <div>
@@ -809,11 +869,11 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
               <div class="h2">Valori nutrizionali</div>
             </div>
 
-            <span class="pill pill-muted">kJ/kcal obbligatori</span>
+            <span class="pill pill-muted">Tutti obbligatori</span>
           </div>
 
           <div class="note" style="margin-top:0">
-            Valori riferiti a 100 ml. kJ e kcal sono obbligatori; virgola e punto sono entrambi accettati.
+            Valori riferiti a 100 ml. Tutti i campi sono obbligatori: se un valore è zero scrivi 0. Virgola e punto sono entrambi accettati.
           </div>
 
           {_nutrition_estimator_html()}
@@ -834,37 +894,37 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
             </div>
 
             <div>
-              <label for="nutrition-fat">Grassi</label>
+              <label for="nutrition-fat">Grassi (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-fat" name="fat" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('fat')))}">
             </div>
 
             <div>
-              <label for="nutrition-saturates">Saturi</label>
+              <label for="nutrition-saturates">Saturi (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-saturates" name="saturates" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('saturates')))}">
             </div>
 
             <div>
-              <label for="nutrition-carbs">Carboidrati</label>
+              <label for="nutrition-carbs">Carboidrati (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-carbs" name="carbs" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('carbs')))}">
             </div>
 
             <div>
-              <label for="nutrition-sugars">Zuccheri</label>
+              <label for="nutrition-sugars">Zuccheri (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-sugars" name="sugars" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('sugars')))}">
             </div>
 
             <div>
-              <label for="nutrition-protein">Proteine</label>
+              <label for="nutrition-protein">Proteine (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-protein" name="protein" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('protein')))}">
             </div>
 
             <div>
-              <label for="nutrition-salt">Sale</label>
+              <label for="nutrition-salt">Sale (g per 100 ml)*</label>
               <input class="input mono" id="nutrition-salt" name="salt" inputmode="decimal" min="0" max="100"
                      value="{esc(_val(nut.get('salt')))}">
             </div>
@@ -875,15 +935,17 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
           <div class="compliancePanelHead">
             <div>
               <div class="complianceSmallLabel">Riciclabilità</div>
-              <div class="h2">Componenti packaging</div>
+              <div class="h2">Parti dell’imballaggio</div>
             </div>
 
             <span class="pill pill-muted">Materiale e codice verificati</span>
           </div>
 
+          <!-- qrf-recycling-alert -->
           <div class="complianceRecycleList">
             {rec_html}
           </div>
+          <!-- qrf-recycling-help -->
         </div>
 
         <div class="card compliancePanel" id="altre-opzioni" style="margin-top:18px">
@@ -918,43 +980,161 @@ def compliance_get(request: Request, wine_id: int, msg: str = ""):
         <div class="complianceActions">
           <a class="btn" href="/app/wine/{int(wine_id)}/images">Indietro</a>
           <button class="btn" type="submit" name="continue_to" value="stay">Salva</button>
-          <button class="btn btn-primary complianceSaveBtn" type="submit" name="continue_to" value="review">Salva e continua</button>
+          <button class="btn btn-primary complianceSaveBtn" type="submit" name="continue_to" value="review">Salva e vai al controllo</button>
         </div>
       </form>
 
       <div class="card compliancePanel" id="controllo-finale" style="margin-top:18px">
-        <div class="complianceSmallLabel">Step 6</div><div class="h2">Controllo finale</div>
+        <div class="complianceSmallLabel">Passo 6</div><div class="h2">Controllo finale</div>
         <p>Qui vedi cosa manca e il collegamento per completarlo. Al momento della pubblicazione il controllo viene ripetuto automaticamente.</p>
         {summary_html}
       </div>
       <div class="card compliancePanel" id="pubblicazione" style="margin-top:18px">
-        <div class="complianceSmallLabel">Step 7</div><div class="h2">Preview e pubblicazione</div>
+        <div class="complianceSmallLabel">Passo 7</div><div class="h2">Anteprima e pubblicazione</div>
         <div class="complianceActions">
-          <a class="btn" href="/preview/{esc(w.get('slug') or '')}" target="_blank">Apri preview</a>
-          <a class="btn btn-primary" href="/app/wine/{int(wine_id)}">Vai alla pubblicazione</a>
+          <a class="btn" href="/preview/{esc(w.get('slug') or '')}" target="_blank">Apri anteprima</a>
+          <a class="btn" href="/app/wine/{int(wine_id)}">Vai alla pubblicazione</a>
         </div>
       </div>
 
       <script>
       (() => {{
         const form=document.getElementById('saveForm'); if(!form) return;
-        const storageKey='qrfacile:wine:{int(wine_id)}:draft';
-        const status=document.createElement('div'); status.className='note'; status.style.marginTop='10px'; status.textContent='Tutte le modifiche sono salvate.';
-        form.insertAdjacentElement('afterbegin',status);
-        let dirty=false; let submitting=false;
-        const fields=Array.from(document.querySelectorAll('input[name],select[name],textarea[name]')).filter(node=>node.type!=='file'&&node.name!=='csrf_token');
-        const keyFor=node=>`${{node.form?.action||'page'}}::${{node.name}}`;
-        if ({str((msg or '').startswith('Dati salvati correttamente')).lower()}) sessionStorage.removeItem(storageKey);
-        else {{
-          try {{ const draft=JSON.parse(sessionStorage.getItem(storageKey)||'{{}}'); fields.forEach(node=>{{if(Object.hasOwn(draft,keyFor(node))) node.value=draft[keyFor(node)]}}); }} catch (_) {{}}
-        }}
-        const remember=()=>{{
-          dirty=true; status.textContent='Modifiche non salvate'; status.className='note note-warn';
-          const draft={{}}; fields.forEach(node=>draft[keyFor(node)]=node.value); sessionStorage.setItem(storageKey,JSON.stringify(draft));
+        // Only editable fields of this form: the hidden fields of the other buttons say which
+        // entry to move or remove and must always come from the server.
+        // What the user changed is kept, next to the server value it was based on, until the
+        // server answers that this very save succeeded. Each user has a separate draft.
+        const storageKey='qrfacile:u{uid}:wine:{int(wine_id)}:draft';
+        const nutrition={json.dumps(list(NUTRITION_FIELDS))};
+        const status=document.createElement('div'); status.style.marginTop='10px'; status.setAttribute('role','status');
+        const choices=document.createElement('div');
+        form.prepend(status,choices);
+        const say=(text,warn)=>{{status.textContent=text; status.className=warn?'note note-warn':'note'}};
+        const fields=Array.from(form.elements).filter(node=>node.name&&node.matches('input:not([type=hidden]),select,textarea'));
+        const serverValue=node=>node.matches('select')
+          ? (Array.from(node.options).find(option=>option.defaultSelected)||node.options[0]).value : node.defaultValue;
+        const labelOf=node=>node.getAttribute('aria-label')||(node.labels&&node.labels[0]?node.labels[0].textContent.replace('*','').trim():node.name);
+        const read=()=>{{try {{return JSON.parse(sessionStorage.getItem(storageKey))||{{}}}} catch (_) {{return {{}}}}}};
+        const write=data=>{{
+          try {{
+            if(Object.keys(data.values).length||Object.keys(data.conflicts).length) sessionStorage.setItem(storageKey,JSON.stringify(data));
+            else sessionStorage.removeItem(storageKey);
+          }} catch (_) {{}}
         }};
-        fields.forEach(node=>{{node.addEventListener('input',remember);node.addEventListener('change',remember)}});
-        form.addEventListener('submit',()=>{{submitting=true}});
-        window.addEventListener('beforeunload',event=>{{if(dirty&&!submitting){{event.preventDefault();event.returnValue=''}}}});
+        // Older drafts did not say whose they were.
+        try {{sessionStorage.removeItem('qrfacile:wine:{int(wine_id)}:draft')}} catch (_) {{}}
+
+        let leaving=false, saving=false;
+        const conflicts={{}};
+        const current=()=>{{
+          const values={{}};
+          fields.forEach(node=>{{if(node.value!==serverValue(node)) values[node.name]={{base:serverValue(node),value:node.value}}}});
+          return values;
+        }};
+        const pending=()=>Object.keys(current()).length>0||Object.keys(conflicts).length>0;
+        const remember=adding=>write({{values:current(),conflicts,adding:Boolean(adding)}});
+        const update=recovered=>{{
+          remember(false);
+          if(Object.keys(conflicts).length) say('Attenzione: qualcosa è cambiato altrove. Scegli qui sotto quale testo tenere.',true);
+          else if(!pending()) say('Tutte le modifiche sono salvate.',false);
+          else say(recovered===true?'Abbiamo recuperato modifiche non ancora salvate. Premi Salva.':'Modifiche non salvate',true);
+        }};
+        const showConflicts=()=>{{
+          choices.replaceChildren(...fields.filter(node=>node.name in conflicts).map(node=>{{
+            const box=document.createElement('div'); box.className='note note-warn'; box.setAttribute('role','alert');
+            const title=document.createElement('b');
+            title.textContent=`${{labelOf(node)}}: valore cambiato altrove, in un’altra scheda o da un’altra persona.`;
+            const mine=document.createElement('div'); mine.style.whiteSpace='pre-wrap'; mine.style.overflowWrap='anywhere';
+            const option=node.matches('select')&&Array.from(node.options).find(item=>item.value===conflicts[node.name]);
+            mine.textContent='Nel modulo c’è il valore salvato. Il tuo era: '+((option?option.textContent:conflicts[node.name])||'(vuoto)');
+            const button=(text,use)=>{{
+              const item=document.createElement('button'); item.type='button'; item.className='btn'; item.textContent=text;
+              item.style.margin='8px 8px 0 0';
+              item.addEventListener('click',()=>{{
+                if(use) node.value=conflicts[node.name];
+                delete conflicts[node.name]; showConflicts(); update();
+                if(use) node.dispatchEvent(new Event('input',{{bubbles:true}}));
+              }});
+              return item;
+            }};
+            box.append(title,mine,button('Usa il mio testo',true),button('Tieni quello salvato',false));
+            return box;
+          }}));
+        }};
+
+        const draft=read();
+        fields.forEach(node=>{{
+          const server=serverValue(node);
+          const kept=(draft.values||{{}})[node.name];
+          const old=(draft.conflicts||{{}})[node.name];
+          if(old!==undefined&&old!==server) conflicts[node.name]=old;
+          if(!kept||kept.value===server) return;
+          if(server===kept.base) node.value=kept.value;
+          else if(draft.adding&&node.name==='extra_ingredients'&&(!kept.base||server.startsWith(kept.base+', '))) {{
+            // This page has just added an ingredient on the server: keep both texts.
+            const added=server.slice(kept.base.length).replace(/^,\\s*/,'');
+            node.value=[kept.value.trim(),added].filter(Boolean).join(', ');
+          }} else conflicts[node.name]=kept.value;
+        }});
+        showConflicts(); update(true);
+        form.addEventListener('input',()=>update());
+        form.addEventListener('change',()=>update());
+
+        const go=location_=>{{
+          leaving=true;
+          const target=new URL(location_,location.href);
+          // Same address: assigning it would only move to the section, without reloading.
+          if(target.pathname+target.search===location.pathname+location.search) {{history.replaceState(null,'',target); location.reload()}}
+          else location.assign(target);
+        }};
+        const failed=(text,action)=>{{
+          saving=false; form.inert=false; remember(false);
+          say('Modifiche non salvate',true);
+          const note=document.createElement('div'); note.className='note note-err'; note.setAttribute('role','alert');
+          const title=document.createElement('b'); title.textContent='Dati non salvati. ';
+          note.append(title,text+' Il tuo testo resta in questa scheda. ');
+          if(action) {{
+            const link=document.createElement('a'); link.href=location.pathname; link.textContent=action; link.style.textDecoration='underline';
+            link.addEventListener('click',event=>{{event.preventDefault(); go(location.pathname)}});
+            note.append(link);
+          }}
+          document.getElementById('page-message').replaceChildren(note);
+          note.scrollIntoView({{block:'center'}});
+        }};
+        const save=async submitter=>{{
+          saving=true; remember(false); say('Salvataggio in corso…',true);
+          const data=new URLSearchParams(new FormData(form));
+          if(submitter&&submitter.name) data.set(submitter.name,submitter.value);
+          form.inert=true;  // nothing can be typed that this save would not include
+          let answer=null, code=0;
+          try {{
+            const response=await fetch(form.action,{{method:'POST',body:data,headers:{{Accept:'application/json'}},credentials:'same-origin'}});
+            code=response.redirected?401:response.status;
+            if(response.ok&&!response.redirected) answer=await response.json();
+          }} catch (_) {{}}
+          if(!answer||!('saved' in answer)) {{
+            if(code===401) return failed('La sessione è scaduta.','Accedi di nuovo');
+            if(code===403) return failed('La pagina è scaduta o non hai più il permesso di modificare questo vino.','Ricarica la pagina');
+            return failed('Il server non ha risposto come previsto. Controlla la connessione e premi di nuovo Salva.');
+          }}
+          const values=answer.saved==='all'?{{}}:current();
+          if(answer.saved==='sections') Object.keys(values).forEach(name=>{{if(!nutrition.includes(name)) delete values[name]}});
+          write({{values,conflicts}});
+          go(answer.location);
+        }};
+        // On document, so that the packaging check has already had its say.
+        document.addEventListener('submit',event=>{{
+          if(event.defaultPrevented) return;
+          if(saving) {{event.preventDefault(); return}}
+          if(event.target===form) {{event.preventDefault(); save(event.submitter); return}}
+          leaving=true; remember(event.target.action.endsWith('/add-ingredient'));
+        }});
+        window.addEventListener('pageshow',()=>{{leaving=false}});
+        window.addEventListener('beforeunload',event=>{{
+          if(leaving) return;
+          if(!saving) remember(false);
+          if(saving||pending()) {{event.preventDefault();event.returnValue=''}}
+        }});
       }})();
       </script>
 
@@ -1477,20 +1657,22 @@ def add_ingredient(request: Request, wine_id: int, name: str = Form(...), csrf_t
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     nm = (name or "").strip()
 
     if not nm:
-        return _redirect(wine_id, "Ingrediente vuoto")
+        return _redirect(wine_id, err="Scrivi il nome dell’ingrediente.")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            wine_ingredients.lock_wine(cur, int(wine_id))
             cur.execute(
                 "SELECT id FROM ingredients_master WHERE lower(name)=lower(%s) LIMIT 1",
                 (nm,),
@@ -1498,14 +1680,7 @@ def add_ingredient(request: Request, wine_id: int, name: str = Form(...), csrf_t
             im = cur.fetchone()
 
             if im:
-                cur.execute(
-                    """
-                    INSERT INTO wine_ingredients (wine_id, ingredient_id)
-                    VALUES (%s,%s)
-                    ON CONFLICT DO NOTHING
-                    """,
-                    (int(wine_id), int(im["id"])),
-                )
+                wine_ingredients.add(cur, int(wine_id), int(im["id"]))
             else:
                 cur.execute(
                     "SELECT extra_ingredients, story_text, public_theme FROM wine_meta WHERE wine_id=%s LIMIT 1",
@@ -1539,20 +1714,26 @@ def add_allergen(request: Request, wine_id: int, name: str = Form(...), csrf_tok
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     nm = (name or "").strip()
 
     if not nm:
-        return _redirect(wine_id, "Allergene vuoto")
+        return _redirect(wine_id, err="Scrivi il nome dell’allergene.")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            wine_ingredients.lock_wine(cur, int(wine_id))
+            present = {name.casefold(): name for name in _allergen_names(cur, int(wine_id))}
+            if nm.casefold() in present:
+                conn.rollback()
+                return _redirect(wine_id, f"{present[nm.casefold()]} è già nell'elenco.")
             cur.execute(
                 "SELECT id FROM allergens_master WHERE lower(name)=lower(%s) LIMIT 1",
                 (nm,),
@@ -1579,6 +1760,106 @@ def add_allergen(request: Request, wine_id: int, name: str = Form(...), csrf_tok
             conn.commit()
 
     return _redirect(wine_id, "Allergene aggiunto")
+
+
+def _require_edit(request: Request, wine_id: int) -> dict:
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            w = _wine(cur, int(wine_id))
+    user = require_any_role(
+        request,
+        ("winery", "studio", "admin"),
+        winery_id=int(w["winery_id"]),
+        need="edit",
+    )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
+    return user
+
+
+def _published_without(cur, wine_id: int, field: str) -> bool:
+    """A printed QR code must not lose its last mandatory entry."""
+    return field in missing_if_published(cur, wine_id)
+
+
+def _audit_entries(request: Request, user: dict, wine_id: int, action: str, before: list, after: list) -> None:
+    write_audit_event(
+        action=action, resource_type="wine", resource_id=int(wine_id), actor=user, request=request,
+        metadata={"before": before, "after": after},
+    )
+
+
+@router.post("/app/wine/{wine_id}/compliance/move-ingredient")
+def move_ingredient(
+    request: Request, wine_id: int, ingredient_id: int = Form(...), direction: str = Form(...),
+    csrf_token: str = Form(""),
+):
+    require_csrf_or_same_origin(request, csrf_token)
+    user = _require_edit(request, wine_id)
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            before = [r["name"] for r in wine_ingredients.load(cur, int(wine_id))]
+            moved = wine_ingredients.move(cur, int(wine_id), ingredient_id, direction)
+            after = [r["name"] for r in wine_ingredients.load(cur, int(wine_id))]
+        conn.commit()
+    if not moved:
+        return _redirect(wine_id, "Ordine invariato")
+    _audit_entries(request, user, wine_id, "wine_ingredient_moved", before, after)
+    return _redirect(wine_id, "Ordine aggiornato")
+
+
+@router.post("/app/wine/{wine_id}/compliance/remove-ingredient")
+def remove_ingredient(
+    request: Request, wine_id: int, ingredient_id: int = Form(...), csrf_token: str = Form(""),
+):
+    require_csrf_or_same_origin(request, csrf_token)
+    user = _require_edit(request, wine_id)
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            wine_ingredients.lock_wine(cur, int(wine_id))
+            before = [r["name"] for r in wine_ingredients.load(cur, int(wine_id))]
+            cur.execute(
+                "DELETE FROM wine_ingredients WHERE wine_id=%s AND ingredient_id=%s",
+                (int(wine_id), ingredient_id),
+            )
+            removed = cur.rowcount
+            if removed and _published_without(cur, int(wine_id), "ingredienti"):
+                conn.rollback()
+                return _redirect(wine_id, err="Non rimosso: aggiungi prima l'ingrediente corretto")
+            after = [r["name"] for r in wine_ingredients.load(cur, int(wine_id))]
+        conn.commit()
+    if not removed:
+        return _redirect(wine_id, err="Ingrediente non presente")
+    _audit_entries(request, user, wine_id, "wine_ingredient_removed", before, after)
+    return _redirect(wine_id, "Ingrediente rimosso")
+
+
+@router.post("/app/wine/{wine_id}/compliance/remove-allergen")
+def remove_allergen(request: Request, wine_id: int, name: str = Form(...), csrf_token: str = Form("")):
+    require_csrf_or_same_origin(request, csrf_token)
+    user = _require_edit(request, wine_id)
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            wine_ingredients.lock_wine(cur, int(wine_id))
+            before = _allergen_names(cur, int(wine_id))
+            cur.execute(
+                """
+                DELETE FROM wine_allergens
+                WHERE wine_id=%s
+                  AND (allergen_id IN (SELECT id FROM allergens_master WHERE name=%s)
+                       OR (allergen_id IS NULL AND custom_text=%s))
+                """,
+                (int(wine_id), name, name),
+            )
+            removed = cur.rowcount
+            if removed and _published_without(cur, int(wine_id), "allergeni"):
+                conn.rollback()
+                return _redirect(wine_id, err="Non rimosso: aggiungi prima l'allergene corretto")
+            after = _allergen_names(cur, int(wine_id))
+        conn.commit()
+    if not removed:
+        return _redirect(wine_id, err="Allergene non presente")
+    _audit_entries(request, user, wine_id, "wine_allergen_removed", before, after)
+    return _redirect(wine_id, "Allergene rimosso")
 
 
 def compliance_save(
@@ -1630,18 +1911,19 @@ def compliance_save(
         with conn.cursor(row_factory=dict_row) as cur:
             w = _wine(cur, int(wine_id))
 
-    require_any_role(
+    user = require_any_role(
         request,
         ("winery", "studio", "admin"),
         winery_id=int(w["winery_id"]),
         need="edit",
     )
+    require_studio_wine_assignment(user, int(wine_id), "edit")
 
     try:
         ekj = int((energy_kj or "").strip())
         ekcal = int((energy_kcal or "").strip())
     except Exception:
-        return _redirect(wine_id, "Energia kJ kcal obbligatoria e numerica")
+        return _redirect(wine_id, err="Scrivi l’energia in kJ e in kcal.")
 
     recycle_values = {
         "bottle": (rec_bottle_product, rec_bottle_code, rec_bottle_extra, rec_bottle_note),

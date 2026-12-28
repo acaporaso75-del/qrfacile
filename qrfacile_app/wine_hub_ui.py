@@ -10,8 +10,19 @@ from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
-from qrfacile_app.guided_flow import completion_from_counts, render_guided_stepper
+from qrfacile_app.guided_flow import (
+    STEPS,
+    completion_from_missing,
+    publication_problems,
+    render_guided_stepper,
+    step_links,
+    without_problems,
+)
+from qrfacile_app.publish_routes import _publication_missing_fields
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
 from qrfacile_app.services.storage import versioned_upload_url
+from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
+from qrfacile_app.wine_compliance_engine_ui import _load_payload
 
 router = APIRouter()
 
@@ -123,33 +134,25 @@ def _wine_assets(cur, wine_id: int) -> dict:
     return {r["kind"]: r for r in (cur.fetchall() or [])}
 
 
-def _workflow_snapshot(cur, wine: dict, assets: dict, published: bool) -> dict:
-    wine_id = int(wine["wine_id"])
-    cur.execute("SELECT COUNT(*)::int AS cnt FROM wine_ingredients WHERE wine_id=%s", (wine_id,))
-    ingredients = int((cur.fetchone() or {}).get("cnt") or 0)
-    cur.execute("SELECT COUNT(*)::int AS cnt FROM wine_allergens WHERE wine_id=%s", (wine_id,))
-    allergens = int((cur.fetchone() or {}).get("cnt") or 0)
-    cur.execute("SELECT energy_kj, energy_kcal FROM wine_nutrition WHERE wine_id=%s LIMIT 1", (wine_id,))
-    nutrition = cur.fetchone() or {}
-    cur.execute("SELECT COUNT(*)::int AS cnt FROM wine_recycle_items WHERE wine_id=%s AND COALESCE(NULLIF(BTRIM(code), ''), '-') <> '-'", (wine_id,))
-    recycling = int((cur.fetchone() or {}).get("cnt") or 0)
-    # The previous version returned set(dict) = every step name, so the
-    # stepper showed "Completato" for steps that were still empty.
-    completed = completion_from_counts(
+def _workflow_snapshot(wine: dict, assets: dict, published: bool, missing_fields: list[str], report: dict) -> dict:
+    """State of the lot, decided by the same two checks of the publish route."""
+    problems = publication_problems(report, missing_fields)
+    completed = completion_from_missing(
         wine_name=str(wine.get("wine_name") or ""),
         lot=str(wine.get("lot") or ""),
         has_front_image=bool(assets.get("front")),
-        ingredients=ingredients,
-        allergens=allergens,
-        has_energy=nutrition.get("energy_kj") is not None and nutrition.get("energy_kcal") is not None,
-        recycling=recycling,
+        missing=missing_fields,
         published=published,
     )
-    missing = [label for key, label in (("wine", "dati vino"), ("images", "immagine fronte"), ("ingredients", "ingredienti e allergeni"), ("nutrition", "valori nutrizionali"), ("recycling", "riciclabilità")) if key not in completed]
+    completed = without_problems(completed, problems)
+    missing = [label for key, label in (("wine", "dati vino"), ("images", "immagine fronte")) if key not in completed]
+    missing += [problem["label"] for problem in problems if problem["step"] != "wine"]
     publishable = not missing
-    percent = round(len(completed) / 7 * 100)
+    percent = round(len(completed) / len(STEPS) * 100)
     state = "Pubblicata" if published else ("Pronta per la pubblicazione" if publishable else ("In compilazione" if completed else "Bozza"))
-    return {"completed": completed, "missing": missing, "publishable": publishable, "percent": percent, "state": state}
+    # The lot data have no page of their own: the final check says what to do.
+    next_step = next((key for key, _label in STEPS if key != "wine" and key not in completed), "review")
+    return {"completed": completed, "missing": missing, "publishable": publishable, "percent": percent, "state": state, "next_step": next_step}
 
 
 def _labels_for_wine(cur, wine_id: int, role: str, user_id: int) -> list[dict]:
@@ -217,7 +220,8 @@ def _columns(cur, table: str) -> set[str]:
     return {r["column_name"] for r in (cur.fetchall() or [])}
 
 
-def _label_management_map(cur, label_ids: list[int]) -> dict[int, dict]:
+def _label_management_map(cur, label_ids: list[int], only_studio_id: int | None = None) -> dict[int, dict]:
+    """Who works on each label. A studio passes its own id and sees only itself."""
     if not label_ids:
         return {}
 
@@ -235,15 +239,16 @@ def _label_management_map(cur, label_ids: list[int]) -> dict[int, dict]:
         WHERE lc.wine_label_id = ANY(%s)
           AND lc.active=TRUE
           AND lc.can_view=TRUE
+          AND (%s::int IS NULL OR lc.collaborator_user_id=%s::int)
         GROUP BY lc.wine_label_id
         """,
-        (label_ids,),
+        (label_ids, only_studio_id, only_studio_id),
     )
     for row in cur.fetchall() or []:
         out[int(row["label_id"])]["assigned"] = (row.get("studio_names") or "").strip()
         out[int(row["label_id"])]["active_studio_user_id"] = int(row.get("active_studio_user_id") or 0)
 
-    if "source_label_id" in _columns(cur, "studio_invites"):
+    if only_studio_id is None and "source_label_id" in _columns(cur, "studio_invites"):
         cur.execute(
             """
             SELECT source_label_id AS label_id, COUNT(*)::int AS pending_count
@@ -386,7 +391,7 @@ def _management_section(labels: list[dict], management: dict[int, dict], role: s
     """
 
 
-def _asset_card(kind: str, asset: dict | None, wine_id: int) -> str:
+def _asset_card(kind: str, asset: dict | None, wine_id: int, wine_name: str = "") -> str:
     label = "Fronte" if kind == "front" else "Retro"
     asset = asset or {}
     thumb = (asset.get("img_thumb") or "").strip()
@@ -394,7 +399,7 @@ def _asset_card(kind: str, asset: dict | None, wine_id: int) -> str:
     if thumb:
         media = f"""
         <div class="wineHubImageBox">
-          <img src="{esc(versioned_upload_url(thumb, asset.get('updated_at')))}" alt="{esc(label)}">
+          <img src="{esc(versioned_upload_url(thumb, asset.get('updated_at')))}" alt="{esc(f'{label} dell’etichetta {wine_name}'.strip())}">
         </div>
         """
     else:
@@ -464,7 +469,7 @@ def _label_row(r: dict, role: str = "") -> str:
       </div>
 
       <div class="wineHubLabelActions">
-        <a class="btn btn-primary" href="/app/label/{label_id}">Apri</a>
+        <a class="btn" href="/app/label/{label_id}">Apri</a>
         {public_btn}
       </div>
     </div>
@@ -476,6 +481,30 @@ def _safe_return_to(return_to: str, wine_id: int) -> str:
     if return_to.startswith("/app/") and not return_to.startswith("//"):
         return return_to
     return f"/app/wine/{int(wine_id)}#gestione-grafica"
+
+
+# The only messages this page shows. Senders use the code, or the exact sentence
+# when the same redirect can also land on pages that print the text themselves.
+_NOTICES = {
+    "pubblicazione_tolta": "Il vino non è più pubblicato. I dati restano salvati.",
+    "dati_completi": "I dati sono completi: puoi pubblicare normalmente.",
+    "gestione_interna": "Gestione interna attivata",
+    "studio_assegnato": "Studio assegnato al lotto",
+    "etichetta_assegnata": "Studio assegnato",
+    "invito_accettato": "Invito accettato",
+}
+_ERRORS = {
+    "studio_non_valido": "Studio non valido",
+    "studio_non_collegato": "Studio non collegato alla cantina",
+    "scelta_non_valida": "Scelta gestione non valida",
+}
+
+
+def _known_text(texts: dict[str, str], value: str, unknown: str = "") -> str:
+    """Never print free text taken from the URL."""
+    if not value:
+        return ""
+    return texts.get(value) or (value if value in texts.values() else unknown)
 
 
 def _with_notice(url: str, key: str, message: str) -> str:
@@ -686,7 +715,7 @@ def wine_management_set(
 @router.get("/app/wine/{wine_id}", response_class=HTMLResponse)
 def wine_hub(request: Request, wine_id: int, tab: str | None = None):
     """
-    Overview vino.
+    Riepilogo vino.
 
     Compat:
       - /app/wine/{id}?tab=images|compliance|export -> redirect alle pagine dedicate.
@@ -748,13 +777,17 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
 
             labels = _labels_for_wine(cur, int(wine_id), role, uid)
             label_ids = [int(row["label_id"]) for row in labels]
-            management = _label_management_map(cur, label_ids)
+            management = _label_management_map(cur, label_ids, uid if role == "studio" else None)
             connected_studios = _connected_studios(cur, int(wine["winery_id"])) if role in ("winery", "admin") else []
             # The wine is published when its main QR page is active (what
             # /e/<slug>, the dashboard and the publish button use); extra
             # public labels are counted separately as "Pubbliche".
             main_published = str(wine.get("qr_status") or "").strip().lower() == "attiva"
-            workflow = _workflow_snapshot(cur, wine, assets, main_published)
+            missing_fields = _publication_missing_fields(cur, int(wine_id))
+            can_export = role != "studio" or int(wine_id) in studio_exportable_wines(cur, uid)
+
+    report = run_explainable_wine_compliance(_load_payload(int(wine_id), user))
+    workflow = _workflow_snapshot(wine, assets, main_published, missing_fields, report)
 
     app_base = getattr(request.app.state, "app_base_url", "").rstrip("/")
 
@@ -782,37 +815,31 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
 
     public_action = ""
     if is_published and pub_url:
-        public_action = f"""
-        <a class="btn" href="{esc(pub_url)}" target="_blank">
-          Apri pubblica
-        </a>
-        """
-    else:
-        public_action = """
-        <span class="pill pill-muted">
-          Pubblica per attivare link
-        </span>
-        """
+        public_action = f'<a class="btn" href="{esc(pub_url)}" target="_blank" rel="noopener">Apri pagina pubblica</a>'
 
-    publish_action = ""
-    if role in ("winery", "admin"):
-        if is_published:
-            publish_action = f"""
-            <form method="post" action="/app/wine/{int(wine_id)}/unpublish" style="display:inline">
+    can_publish = role in ("winery", "admin")
+    unpublish_action = ""
+    if is_published:
+        main_action = f'<a class="btn btn-primary" href="/app/wine/{int(wine_id)}/export">Scarica QR</a>' if can_export else ""
+        if can_publish:
+            unpublish_action = f"""
+            <form method="post" action="/app/wine/{int(wine_id)}/unpublish" style="display:inline"
+                  onsubmit="return confirm('Togliere il vino dalla pubblicazione? Chi inquadra il QR non vedrà più i dati del vino.');">
               {csrf_input(request)}
-              <button class="btn" type="submit">Rendi bozza</button>
+              <button class="btn" type="submit">Togli dalla pubblicazione</button>
             </form>
             """
-        elif workflow["publishable"]:
-            publish_action = f"""
+    elif workflow["publishable"] and can_publish:
+        main_action = f"""
             <form method="post" action="/app/wine/{int(wine_id)}/publish" style="display:inline">
               {csrf_input(request)}
               <button class="btn btn-primary" type="submit">Pubblica</button>
             </form>
             """
-
-        else:
-            publish_action = f'<a class="btn" href="/app/wine/{int(wine_id)}/review">Controlla cosa manca</a>'
+    elif workflow["publishable"] or workflow["next_step"] == "review":
+        main_action = f'<a class="btn btn-primary" href="/app/wine/{int(wine_id)}/review">Vai al controllo finale</a>'
+    else:
+        main_action = f'<a class="btn btn-primary" href="{step_links(wine_id)[workflow["next_step"]]}">Continua compilazione</a>'
 
     new_label_action = ""
     if role in ("winery", "admin"):
@@ -822,8 +849,8 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
         </a>
         """
 
-    front_card = _asset_card("front", assets.get("front"), int(wine_id))
-    back_card = _asset_card("back", assets.get("back"), int(wine_id))
+    front_card = _asset_card("front", assets.get("front"), int(wine_id), wine_name)
+    back_card = _asset_card("back", assets.get("back"), int(wine_id), wine_name)
 
     if labels:
         labels_html = "".join(_label_row(r, role) for r in labels)
@@ -831,7 +858,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
         empty_msg = (
             "Nessuna etichetta assegnata a questo studio."
             if role == "studio"
-            else "Nessuna etichetta. Crea una etichetta front/back."
+            else "Puoi aggiungerla da “Altre opzioni”."
         )
 
         labels_html = f"""
@@ -840,9 +867,6 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
           <div>
             <div class="h2">Nessuna etichetta</div>
             <div class="p">{esc(empty_msg)}</div>
-            <div style="margin-top:16px">
-              {new_label_action}
-            </div>
           </div>
         </div>
         """
@@ -859,6 +883,8 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
           soprattutto le etichette assegnate.
         </div>
         """
+    if not can_export:
+        studio_note += f'<div class="note" style="margin-top:12px">{EXPORT_NOTE}</div>'
 
     management_section = _management_section(labels, management, role, int(wine_id), connected_studios)
 
@@ -869,7 +895,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
           <div class="wineHubEyebrow">Scheda lotto vino</div>
 
           <div class="wineHubTitleRow">
-            <div class="h1">{esc(wine_name)}</div>
+            <h1 class="h1">{esc(wine_name)}</h1>
             {status_badge}
           </div>
 
@@ -905,55 +931,31 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
         {('<div class="note note-ok"><b>Etichetta pronta per la pubblicazione</b></div>' if workflow['publishable'] and not is_published else '')}
         {('<div class="note"><b>Dati mancanti:</b> ' + esc(', '.join(workflow['missing'])) + '</div>' if workflow['missing'] else '')}
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
-          {('<a class="btn btn-primary" href="/app/wine/' + str(int(wine_id)) + '/images">Continua compilazione</a>' if not workflow['publishable'] else '')}
-          {('<a class="btn" target="_blank" href="/preview/' + esc(slug) + '">Apri preview</a>' if slug else '')}
-          {('<a class="btn" target="_blank" href="/e/' + esc(slug) + '">Apri pagina pubblica</a>' if is_published and slug else '')}
-          {('<a class="btn" href="/app/wine/' + str(int(wine_id)) + '/export">Scarica QR</a>' if slug else '')}
+          {main_action}
+          {('<a class="btn" target="_blank" rel="noopener" href="/preview/' + esc(slug) + '">Apri anteprima</a>' if slug else '')}
         </div>
-      </div>
-
-      <div class="wineHubTabs">
-        <a class="wineHubTab active" href="/app/wine/{int(wine_id)}">Overview</a>
-        <a class="wineHubTab" href="/app/wine/{int(wine_id)}/images">Immagini</a>
-        <a class="wineHubTab" href="/app/wine/{int(wine_id)}/compliance">Dati obbligatori</a>
-        <a class="wineHubTab" href="/app/wine/{int(wine_id)}/export">Export</a>
-        {f'<a class="wineHubTab" href="/app/wine/{int(wine_id)}/stampa">Stampa GS1</a>' if getattr(getattr(request.scope.get("app"), "state", None), "gs1_print", False) else ""}
       </div>
 
       <div class="card wineHubActionBar">
-        <div>
-          <div class="h2">Cosa vuoi fare adesso?</div>
-          <div class="p">
-            Continua la compilazione guidata, controlla l’anteprima oppure apri gli strumenti disponibili per questo lotto.
+        <details class="wineHubMore" id="altre-opzioni">
+          <summary>Altre opzioni</summary>
+          <div class="wineHubActionButtons">
+            {public_action}
+            {'' if is_published or not can_export else f'<a class="btn" href="/app/wine/{int(wine_id)}/export">Scarica QR</a>'}
+            {f'<a class="btn" href="/app/wine/{int(wine_id)}/stampa">Stampa GS1</a>' if getattr(getattr(request.scope.get("app"), "state", None), "gs1_print", False) else ""}
+            {new_label_action}
+            {unpublish_action}
           </div>
-        </div>
-
-        <div class="wineHubActionButtons">
-          {new_label_action}
-          {public_action}
-          {publish_action}
-        </div>
+          {management_section}
+        </details>
       </div>
-
-      <div class="wineHubFlow">
-        <a href="/app/wine/{int(wine_id)}/images">
-          <span>1</span>
-          <b>Immagini</b>
-          <small>Carica fronte e retro</small>
-        </a>
-
-        <a href="/app/wine/{int(wine_id)}/compliance">
-          <span>2</span>
-          <b>Dati obbligatori</b>
-          <small>Compila dati obbligatori</small>
-        </a>
-
-        <a href="/app/wine/{int(wine_id)}/export">
-          <span>3</span>
-          <b>Export</b>
-          <small>Scarica QR per stampa</small>
-        </a>
-      </div>
+      <script>
+        // I collegamenti a #gestione-grafica devono aprire anche il riquadro.
+        if (location.hash === '#gestione-grafica') {{
+          document.getElementById('altre-opzioni').open = true;
+          document.getElementById('gestione-grafica').scrollIntoView();
+        }}
+      </script>
 
       <div class="wineHubAssetGrid">
         {front_card}
@@ -962,8 +964,6 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
 
       {studio_note}
 
-      {management_section}
-
       <div class="card wineHubLabelsCard">
         <div class="wineHubCardHead">
           <div>
@@ -971,7 +971,6 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
             <div class="h2">Etichette del vino</div>
             {'' if role == 'studio' else '<div class="p" style="margin-top:4px">Assegna ogni etichetta allo studio grafico che la seguirà operativamente.</div>'}
           </div>
-          {new_label_action}
         </div>
 
         <div class="wineHubLabelsList">
@@ -980,8 +979,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
       </div>
 
       <div class="note" style="margin-top:18px">
-        Flusso consigliato: <b>Immagini → Dati obbligatori → Export</b>.
-        La pubblicazione la fa sempre la cantina o l’admin.
+        La pubblicazione la fa sempre la cantina o l’amministratore.
       </div>
 
       <style>
@@ -1078,94 +1076,21 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
           font-weight:950;
         }}
 
-        .wineHubTabs {{
-          display:flex;
-          gap:10px;
-          flex-wrap:wrap;
-          margin-top:18px;
-        }}
-
-        .wineHubTab {{
-          display:inline-flex;
-          align-items:center;
-          justify-content:center;
-          padding:12px 16px;
-          border-radius:18px;
-          border:1px solid rgba(2,8,23,.08);
-          background:rgba(255,255,255,.76);
-          font-weight:950;
-          box-shadow:0 12px 30px rgba(2,8,23,.04);
-        }}
-
-        .wineHubTab.active {{
-          background:linear-gradient(135deg,rgba(191,245,230,.95),rgba(207,232,255,.88));
-          border-color:rgba(20,184,166,.18);
-        }}
-
         .wineHubActionBar {{
           margin-top:18px;
-          display:flex;
-          justify-content:space-between;
-          gap:18px;
-          align-items:center;
+        }}
+
+        .wineHubMore summary {{
+          cursor:pointer;
+          font-weight:900;
         }}
 
         .wineHubActionButtons {{
           display:flex;
           gap:10px;
           flex-wrap:wrap;
-          justify-content:flex-end;
           align-items:center;
-        }}
-
-        .wineHubFlow {{
-          display:grid;
-          grid-template-columns:repeat(3,minmax(0,1fr));
-          gap:14px;
-          margin-top:18px;
-        }}
-
-        .wineHubFlow a {{
-          display:flex;
-          gap:12px;
-          align-items:flex-start;
-          border:1px solid rgba(2,8,23,.08);
-          border-radius:22px;
-          padding:16px;
-          background:rgba(255,255,255,.78);
-          box-shadow:0 12px 30px rgba(2,8,23,.04);
-        }}
-
-        .wineHubFlow a:hover {{
-          transform:translateY(-2px);
-          box-shadow:0 20px 50px rgba(2,8,23,.08);
-        }}
-
-        .wineHubFlow span {{
-          width:34px;
-          height:34px;
-          border-radius:13px;
-          display:flex;
-          align-items:center;
-          justify-content:center;
-          background:linear-gradient(135deg,rgba(191,245,230,.92),rgba(207,232,255,.92));
-          font-weight:950;
-          flex:0 0 auto;
-        }}
-
-        .wineHubFlow b {{
-          display:block;
-          font-size:15px;
-          font-weight:950;
-        }}
-
-        .wineHubFlow small {{
-          display:block;
-          margin-top:3px;
-          color:#64748b;
-          font-size:12px;
-          font-weight:750;
-          line-height:1.35;
+          margin-top:14px;
         }}
 
         .wineHubAssetGrid {{
@@ -1415,19 +1340,6 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
             grid-template-columns:1fr;
           }}
 
-          .wineHubFlow {{
-            grid-template-columns:1fr;
-          }}
-
-          .wineHubActionBar {{
-            flex-direction:column;
-            align-items:flex-start;
-          }}
-
-          .wineHubActionButtons {{
-            justify-content:flex-start;
-          }}
-
           .wineHubStats {{
             max-width:360px;
           }}
@@ -1467,8 +1379,10 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
 
     return HTMLResponse(page(
         title="QRFACILE · Lotto vino",
-        subtitle="Overview lotto",
+        subtitle="Riepilogo del lotto",
         body_html=body,
+        msg=_known_text(_NOTICES, request.query_params.get("msg", "")),
+        err=_known_text(_ERRORS, request.query_params.get("err", ""), "Operazione non riuscita. Riprova."),
         actions_html=actions,
         user_email=user.get("email", ""),
         role=role,
