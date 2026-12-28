@@ -60,7 +60,7 @@ class Shop:
 
     def form(self, **changes):
         """The fields a browser would send from a freshly opened page."""
-        fields = {"wine_master_id": "7", "vintage": "2023", "lot": "L1", "volume_ml": "750",
+        fields = {"winery_id": "9", "wine_master_id": "7", "vintage": "2023", "lot": "L1", "volume_ml": "750",
                   "alcohol": "13", "qr_duration_years": "10"}
         for tag in re.findall(r"<input\b[^>]*type=\"hidden\"[^>]*>", self.page()):
             name = re.search(r'name="([^"]+)"', tag)
