@@ -148,7 +148,7 @@ def test_export_leads_with_one_pdf_for_the_printer():
     assert "export/file?preset=a4_pdf" in source
     simple = source.index("Scarica PDF per la tipografia")
     advanced = source.index('<details class="exportAdvanced">')
-    assert simple < advanced < source.index("Preset tipografico")
+    assert simple < advanced < source.index("Formato per la tipografia")
 
 
 def test_customer_pages_avoid_technical_jargon():

@@ -435,14 +435,16 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
         <a class="btn" href="/app/wine/{int(wine_id)}">Indietro</a>
         <a class="btn btn-primary" href="/app/wine/{int(wine_id)}/review" data-images-continue>Continua</a>
       </div>
-      <noscript><div class="note">«Continua» non salva le foto: caricale prima con il pulsante accanto a ogni foto.</div></noscript>
+      <div class="note" data-images-plain>«Continua» non salva le foto: caricale prima con il pulsante accanto a ogni foto.</div>
       <script>
       (() => {{
         // Every photo chosen on the page is saved, whichever button is pressed.
         const forms=Array.from(document.querySelectorAll('.imagesUploadForm'));
         const next=document.querySelector('[data-images-continue]');
         const box=document.getElementById('page-message');
+        // Without this script the page keeps the plain link and the note that explains it.
         next.textContent='Salva e continua';
+        document.querySelector('[data-images-plain]').remove();
         const chosen=()=>forms.filter(form=>form.elements.image.files.length);
         let busy=false;
         const fail=text=>{{

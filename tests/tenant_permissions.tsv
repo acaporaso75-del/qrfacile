@@ -150,8 +150,8 @@ GET	/app/new-wine-master	view	ASCD
 POST	/app/new-wine-master	create	ASD
 GET	/app/piani	role	ABSCDU
 POST	/app/piani	role	ABSCDU
-GET	/app/print/send	print	ACD
-POST	/app/print/send	print	ACD
+GET	/app/print/send	mail	AD
+POST	/app/print/send	mail	AD
 POST	/app/quiz/new	role	ABSCDU
 GET	/app/quiz/{draft_id}	draft	A
 POST	/app/quiz/{draft_id}	draft	A

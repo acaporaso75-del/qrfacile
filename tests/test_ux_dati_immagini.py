@@ -326,6 +326,6 @@ def test_browser_draft_belongs_to_the_signed_in_user(ui):
 
 def test_images_page_without_script_says_what_continue_does(ui):
     html = ui[0].get(IMAGES).text
-    note = re.search(r"<noscript>(.*?)</noscript>", html, re.S)
-    assert note and "non salva" in note[1]
+    note = re.search(r"<div[^>]*data-images-plain>(.*?)</div>", html, re.S)
+    assert note and "«Continua» non salva le foto" in note[1]
     assert re.search(r"data-images-continue>Continua</a>", html)
