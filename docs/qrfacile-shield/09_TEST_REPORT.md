@@ -54,3 +54,7 @@
  * Storico limitato a una copia PNG sintetica. Esito clean=1, rejected=0, errors=0. Nessun file cliente o BLOB pregresso ispezionato.
 
 Le righe 24 e 32, inizialmente bloccate, sono passate in un secondo ciclo sul perimetro isolato descritto in 06 e 12. Il conteggio è cumulativo. Ricevitore nativo aziendale e ripristino di un backup aziendale restano BLOCKED. Ripetuti anche controlli scadenza, outbox, scansioni, EICAR e multipart con le nuove firme.
+
+## Estensione del collaudo vino e deleghe
+
+24 prove Linux superate su PostgreSQL isolato con tests/test_shield_wine.py e tests/test_shield.py. La matrice dei 40 casi mantiene lo stesso denominatore. Nuove prove su due cantine sintetiche, revoca e limitazione media, anteprima, ruoli e quote del proprietario. Esaminati i due documenti generati attraverso il gestore amministrativo con autenticazione e OTP simulati, secondo fattore POSIX collaudato separatamente. La pagina ASGI ha servito il testo approvato dopo rimozione dei dati nutrizionali di prova. Verificati cambio di lotto, sospensione, conferma obsoleta, recupero della copia precedente e risposta 503 se entrambe le firme non sono valide. Corretto il test del nome per la capitalizzazione applicata dal renderer. Nessuna prova fisica o migrazione aziendale.

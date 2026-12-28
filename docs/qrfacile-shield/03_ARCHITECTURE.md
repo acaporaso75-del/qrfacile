@@ -17,8 +17,12 @@ Il controllo multipart avviene prima del routing, con spool temporaneo, massimo 
 
 ## Etichette vino
 
-Il rendering /e/ di un vino attivo usa dati locali e conserva la continuità con avviso neutro se incompleto. La decorazione AI del vino è limitata alla fascia cromatica. Shield non aggiunge cookie, messaggi, tracking o chiamate esterne. Verificare anche il proxy, i log, gli asset e la conservazione prima di attestare la conformità dell'insieme. Non esiste ancora un archivio immutabile con recupero automatico dell'ultima etichetta integra.
+Il rendering /e/ di un vino attivo usa dati locali e conserva la continuità con avviso neutro se incompleto. La decorazione AI del vino è limitata alla fascia cromatica. Shield non aggiunge cookie, messaggi, tracking o chiamate esterne. Verificare anche il proxy, i log, gli asset e la conservazione prima di attestare la conformità dell'insieme. Per /e/ è disponibile su adesione esplicita una copia approvata con verifica di integrità. Vedi 15. Il database resta necessario e non è un archivio immutabile.
 
 Riferimenti [articolo 119 del regolamento 1308/2013 consolidato](https://eur-lex.europa.eu/legal-content/IT/TXT/?uri=CELEX%3A02013R1308-20260318), [modifiche del 2026](https://eur-lex.europa.eu/eli/reg/2026/471/oj/eng) e [chiarimenti della Commissione](https://eur-lex.europa.eu/legal-content/IT/TXT/?uri=OJ%3AC_202301190). Tenere le informazioni elettroniche obbligatorie in ambiente neutro separato, senza raccolta o tracciamento dei dati degli utenti né comunicazione commerciale.
 
 Separare in futuro pannello e istituzionale, etichette, landing promozionali, redirect e media su origini con cookie e policy indipendenti. Mantenere i percorsi storici mediante mapping interno senza cambiare i QR.
+
+## Perimetro delle deleghe
+
+La verifica della delega e l'anteprima richiedono la stessa cantina per vino ed etichetta. Resta necessario il doppio permesso studio e singola etichetta. Lo studio non pubblica. Il salvataggio della bozza di un biglietto condiviso verifica anche il proprietario letto all'apertura. La quota per attore rimane separata da quella del gruppo. Quando manca una cantina si aggrega per proprietario con ID negativo, anche per gli editor delegati. Sono spazi distinti dagli ID positivi delle cantine. Questo raggruppamento non ricostruisce un'organizzazione trasversale a più proprietari.

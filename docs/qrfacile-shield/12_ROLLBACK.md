@@ -19,3 +19,5 @@ python scripts/shield_restore_qa.py ../pre-shield.tar.gz "$SHA256_VERIFICATO"
 ```
 
 Backup pg_dump dello schema utenti e QR sintetici prima della migrazione, PNG separato, avvio di Uvicorn su loopback con ENFORCE, blocco e verifica di quattro risposte. pg_restore su un nuovo database e ripristino del codice e del PNG in una cartella nuova. Prima di aprire HTTP, riconciliazione obbligatoria di ID, tenant, slug e destinazione per trasferire la sospensione. Un nuovo processo con codice precedente restituisce 302, 404, 200 e 404. La prova non autorizza il downgrade su dati aziendali.
+
+Prima di un downgrade controllare le etichette fissate. Disattivare il flag riporta il rendering ai dati correnti e potrebbe esporre modifiche non approvate. Mantenere il percorso protetto fino alla riconciliazione delle due lingue e delle sospensioni. Ripristinare la chiave separatamente dal DB tramite il gestore autorizzato. La prova 32 non comprende la rotazione della chiave delle etichette.
