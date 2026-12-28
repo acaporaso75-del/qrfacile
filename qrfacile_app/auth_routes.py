@@ -847,7 +847,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
                 text-transform:uppercase;
                 color:#0f766e;
               ">
-                Un QR, contenuti sempre aggiornati
+                Etichette digitali, biglietti e QR
               </div>
 
               <div class="h2" style="font-size:28px;margin-top:10px;line-height:1.15">
