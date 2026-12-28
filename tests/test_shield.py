@@ -68,3 +68,15 @@ def test_reputation():
     assert evaluate(a, lambda _: "UNKNOWN")[0] == "REVIEW_REQUIRED"
     assert evaluate(a, provider, changes=8)[0] == "SUSPICIOUS"
     assert evaluate(a, provider, reports=1)[0] == "SUSPICIOUS"
+
+
+def test_lookup_fixture():
+    from qrfacile_app.shield.providers import WebRiskFixture
+
+    url = "https://a.example/"
+    provider = WebRiskFixture(
+        {url: {"threat": {"threatTypes": ["SOCIAL_ENGINEERING"]}}}
+    )
+    assert evaluate(url, provider) == ("BLOCKED", "CONFIRMED")
+    assert provider(url + "?private=1") == "DOWN"
+    assert provider("https://another.invalid/") == "DOWN"

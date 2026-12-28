@@ -211,7 +211,8 @@ def outbox():
 
 
 def interface():
-    worker.tick()
+    with patch.dict(os.environ, SHIELD_MARTA_ENABLED="0"):
+        worker.tick()
     with patch.object(admin, "require_any_role", side_effect=HTTPException(403)):
         try:
             admin.dashboard(REQ)
@@ -225,6 +226,87 @@ def interface():
         Path("../dashboard.html").write_bytes(page.body)
         assert b"counts" in admin.dashboard(REQ, export=True).body
     print("PASS dashboard", flush=True)
+
+
+def multipart():
+    import asyncio
+    from qrfacile_app.upload_guard import UploadGuard
+    from qrfacile_app.uploads_routes import _serve_upload
+    from qrfacile_app.services.storage import get_uploads_dir
+
+    async def exercise(body):
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        async def receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        async def downstream(scope, receive, send):
+            assert await Request(scope, receive).body() == body
+            await send({"status": 201})
+
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/app/fixture",
+            "headers": [(b"content-type", b"multipart/form-data; boundary=fixture")],
+        }
+        with patch("qrfacile_app.auth_core._session_user_id", return_value=1):
+            await UploadGuard(downstream)(scope, receive, send)
+        return sent[0]["status"]
+
+    def body(blob):
+        return (
+            b'--fixture\r\nContent-Disposition: form-data; name="image"; filename="sample.png"\r\n'
+            b"Content-Type: image/png\r\n\r\n" + blob + b"\r\n--fixture--\r\n"
+        )
+
+    f = io.BytesIO()
+    Image.new("RGB", (16, 16)).save(f, "PNG")
+    assert asyncio.run(exercise(body(f.getvalue()))) == 201
+    assert asyncio.run(exercise(body(b"invalid"))) == 422
+    with patch.object(files, "health", side_effect=TimeoutError()):
+        assert asyncio.run(exercise(body(f.getvalue()))) == 503
+    with pg() as db:
+        ref = db.execute(
+            "SELECT id FROM shield_scans WHERE state='ERROR' LIMIT 1"
+        ).fetchone()["id"]
+    held = files.private_path(1, ref)
+    assert held.exists() and not held.is_relative_to(get_uploads_dir().resolve())
+    try:
+        _serve_upload("1/" + str(ref))
+        raise AssertionError
+    except HTTPException as exc:
+        assert exc.status_code == 404
+    print("PASS multipart accepted rejected suspended private", flush=True)
+
+
+def reputation():
+    from qrfacile_app.shield.providers import phishtank
+
+    start = time.perf_counter()
+    with pg() as db:
+        cur = db.cursor()
+        assert (
+            phishtank(
+                cur,
+                io.BytesIO(
+                    b'[{"url":"https://b.example/","online":"yes","verified":"yes"}]'
+                ),
+            )
+            == 1
+        )
+        assert urls.local(cur, 2, B) == "BLOCKED"
+        assert urls.local(cur, 2, A) == "VERIFIED"
+    assert link_public(REQ, "synthetic").status_code == 404
+    assert link_public(REQ, "other").status_code == 302
+    print(
+        "PASS feed two decisions and two public reads ms",
+        round(1000 * (time.perf_counter() - start), 2),
+        flush=True,
+    )
 
 
 def bench():
@@ -246,5 +328,5 @@ def bench():
 
 if __name__ == "__main__":
     setup()
-    for phase in (decisions, outbox, interface, uploads, bench):
+    for phase in (decisions, outbox, uploads, multipart, interface, reputation, bench):
         phase()
