@@ -38,48 +38,43 @@ ARRIVI = {
 }
 
 
+def nome(arrivo):
+    return arrivo if isinstance(arrivo, str) else arrivo[0]
+
+
 def arrivato(page, arrivo):
     percorso, titolo, testo = ARRIVI[arrivo] if isinstance(arrivo, str) else arrivo
     expect(page).to_have_url(re.compile(r"^http://127\.0\.0\.1:8000" + re.escape(percorso) + r"(\?[^#]*)?$"))
     expect(page).to_have_title(titolo)
     expect(page.locator("body")).to_contain_text(testo)
+    return True
 
 
-def segui(nav, da, pagina, elemento, arrivo, ruolo, zona="main", scheda=False):
-    """Apre ``da``, preme il link e controlla indirizzo, titolo e testo della pagina di arrivo."""
-    page = nav.page
+def segui(page, da, elemento, zona="main", scheda=False):
+    """Apre ``da``, preme il link e restituisce la pagina di arrivo: la stessa o la nuova scheda."""
     page.goto(da)
     link = page.locator(zona).get_by_role("link", name=elemento, exact=True)
-    nome = arrivo if isinstance(arrivo, str) else arrivo[1]
-    with nav.controllo(pagina, elemento, f"apre la pagina giusta: {nome}", ruolo):
-        if scheda:
-            with page.context.expect_page() as attesa:
-                link.click()
-            arrivato(attesa.value, arrivo)
-            attesa.value.close()
-        else:
-            link.click()
-            arrivato(page, arrivo)
+    if not scheda:
+        link.click()
+        return page
+    with page.context.expect_page() as attesa:
+        link.click()
+    return attesa.value
 
 
-def segui_ancora(nav, da, pagina, elemento, ancora, ruolo):
-    page = nav.page
-    page.goto(da)
-    with nav.controllo(pagina, elemento, f"porta nella pagina a #{ancora}", ruolo):
-        page.locator("main").get_by_role("link", name=elemento, exact=True).click()
-        expect(page).to_have_url(re.compile(f"#{ancora}$"))
-        expect(page.locator(f"#{ancora}")).to_be_in_viewport()
+def in_vista(page, ancora):
+    expect(page).to_have_url(re.compile(f"#{ancora}$"))
+    expect(page.locator(f"#{ancora}")).to_be_in_viewport()
+    return True
 
 
-def esci(nav, db, account, da, pagina, ruolo):
-    page = nav.page
-    page.goto(da)
-    with nav.controllo(pagina, "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
-        page.locator(".topbar-actions").get_by_role("link", name="Logout", exact=True).click()
-        arrivato(page, "accesso")
-        assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (account["id"],)).fetchone()["n"] == 0
-        page.go_back()
-        expect(page).to_have_url(re.compile("/login"))
+def uscito(page, db, account):
+    """Sessione chiusa davvero: la pagina non si riapre nemmeno con Indietro."""
+    arrivato(page, "accesso")
+    assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (account["id"],)).fetchone()["n"] == 0
+    page.go_back()
+    expect(page).to_have_url(re.compile("/login"))
+    return True
 
 
 def entra(nav, account):

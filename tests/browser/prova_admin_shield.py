@@ -11,7 +11,7 @@ import ambiente
 import pytest
 from ambiente import SITO_FINTO, VINO, crea_account
 from area_admin_shield import CARTELLA_OTP, COLLEGAMENTO_MARTA
-from passi_admin_studio import entra, segui
+from passi_admin_studio import arrivato, entra, nome, segui
 from passlib.totp import TOTP
 from playwright.sync_api import expect
 from strumenti import vino
@@ -74,13 +74,14 @@ def esegui(page, evento, azione, codice, **campi):
 def prova_link_del_pannello(nav, admin):
     page = nav.page
     entra(nav, admin)
-    segui(nav, "/admin", "/admin", "QRFACILE Shield", "shield", "admin", ".topbar-actions")
-    segui(nav, PAGINA, PAGINA, "Admin", "admin", "admin", ".topbar-actions")
-    segui(nav, PAGINA, PAGINA, "Segnalazioni", "segnalazioni", "admin", ".topbar-actions")
+    for pagina, elemento, arrivo in (("/admin", "QRFACILE Shield", "shield"), (PAGINA, "Admin", "admin"), (PAGINA, "Segnalazioni", "segnalazioni")):
+        with nav.controllo(pagina, elemento, f"apre la pagina giusta: {nome(arrivo)}", "admin"):
+            assert arrivato(segui(nav.page, pagina, elemento, ".topbar-actions"), arrivo)
     # La lista di lavoro e' un altro programma: qui risponde una pagina finta.
     page.context.route(re.compile(re.escape(COLLEGAMENTO_MARTA)), lambda r: r.fulfill(
         content_type="text/html", body="<!doctype html><title>Lista finta</title><link rel=icon href='data:,'><h1>Lista finta</h1>"))
-    segui(nav, PAGINA, PAGINA, "Worklist Marta", (COLLEGAMENTO_MARTA, "Lista finta", "Lista finta"), "admin")
+    with nav.controllo(PAGINA, "Worklist Marta", "va all'indirizzo configurato", "admin"):
+        assert arrivato(segui(page, PAGINA, "Worklist Marta"), (COLLEGAMENTO_MARTA, "Lista finta", "Lista finta"))
 
 
 def prova_filtri_ed_esportazione(nav, db, admin, incidente):
@@ -97,7 +98,7 @@ def prova_filtri_ed_esportazione(nav, db, admin, incidente):
 
     for giorni, testo, gravita, visti in (("1", segno.lower(), "", {oggi, grave}), ("7", segno, "", {oggi, grave, vecchio}),
                                           ("7", segno, "P1", {grave, vecchio}), ("30", vecchio, "", {vecchio}), ("1", "nessuno", "", set())):
-        with nav.controllo(PAGINA, "Filtra", f"giorni {giorni}, testo e gravità «{gravita}»: {len(visti)} incidenti", "admin"):
+        with nav.controllo(PAGINA, "Filtra", f"giorni {giorni}, testo e gravità «{gravita or 'tutte'}»: {len(visti)} incidenti", "admin"):
             filtra(giorni, testo, gravita)
             expect(page.locator("select[name=days]")).to_have_value(giorni)
             for numero in (oggi, grave, vecchio):

@@ -7,7 +7,7 @@ import time
 import psycopg
 import pytest
 from ambiente import VINO, crea_account
-from passi_admin_studio import COMMISSIONI, arrivato, entra, esci, segui
+from passi_admin_studio import COMMISSIONI, arrivato, entra, nome, segui, uscito
 from playwright.sync_api import expect
 
 pytestmark = pytest.mark.area("admin_link")
@@ -44,9 +44,11 @@ CON_USCITA = {"/admin", "/admin/credits", "/admin/legacy", "/admin/override-requ
 def prova_link_in_alto(nav, db, admin, pagina):
     entra(nav, admin)
     for elemento, arrivo in LINK[pagina]:
-        segui(nav, pagina, pagina, elemento, arrivo, "admin", IN_ALTO)
+        with nav.controllo(pagina, elemento, f"apre la pagina giusta: {nome(arrivo)}", "admin"):
+            assert arrivato(segui(nav.page, pagina, elemento, IN_ALTO), arrivo)
     if pagina in CON_USCITA:
-        esci(nav, db, admin, pagina, pagina, "admin")
+        with nav.controllo(pagina, "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
+            assert uscito(segui(nav.page, pagina, "Logout", ".topbar-actions"), db, admin)
 
 
 def prova_link_della_scheda_cliente(nav, db, admin, cantina):
@@ -54,27 +56,32 @@ def prova_link_della_scheda_cliente(nav, db, admin, cantina):
     entra(nav, admin)
     for elemento, arrivo, zona in (("Admin", "admin", IN_ALTO), ("Dashboard", "bacheca-admin", IN_ALTO),
                                    ("Crediti", "crediti-admin", IN_ALTO), ("Torna ad Admin", "admin", "section")):
-        segui(nav, da, pagina, elemento, arrivo, "admin", zona)
-    esci(nav, db, admin, da, pagina, "admin")
+        with nav.controllo(pagina, elemento, f"apre la pagina giusta: {nome(arrivo)}", "admin"):
+            assert arrivato(segui(nav.page, da, elemento, zona), arrivo)
+    with nav.controllo(pagina, "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
+        assert uscito(segui(nav.page, da, "Logout", ".topbar-actions"), db, admin)
 
 
 def prova_link_dello_stato_del_sistema(nav, admin):
     entra(nav, admin)
-    segui(nav, "/admin/system", "/admin/system", "Amministrazione", "admin", "admin", "body")
-    segui(nav, "/admin/system", "/admin/system", "Menu", "menu", "admin", "body")
+    for elemento, arrivo in (("Amministrazione", "admin"), ("Menu", "menu")):
+        with nav.controllo("/admin/system", elemento, f"apre la pagina giusta: {nome(arrivo)}", "admin"):
+            assert arrivato(segui(nav.page, "/admin/system", elemento, "body"), arrivo)
 
 
 def prova_link_alla_coda_di_revisione(nav, admin):
     entra(nav, admin)
     pagina = "/admin/compliance/ai-systems"
-    segui(nav, pagina, pagina, "Coda revisione output AI", "revisione-ai", "admin")
+    with nav.controllo(pagina, "Coda revisione output AI", "apre la coda di revisione", "admin"):
+        assert arrivato(segui(nav.page, pagina, "Coda revisione output AI"), "revisione-ai")
 
 
 def prova_link_con_una_cantina_scelta(nav, db, admin, cantina, bozza):
     db.execute("UPDATE users SET admin_active_winery_id=%s WHERE id=%s", (cantina["cantina_id"], admin["id"]))
     entra(nav, admin)
-    segui(nav, "/admin", "/admin", "Apri Dashboard filtrata", "bacheca-vini", "admin")
-    segui(nav, "/admin", "/admin", "Apri Ricerca etichette filtrata", "ricerca", "admin")
+    for elemento, arrivo in (("Apri Dashboard filtrata", "bacheca-vini"), ("Apri Ricerca etichette filtrata", "ricerca")):
+        with nav.controllo("/admin", elemento, f"apre la pagina giusta: {nome(arrivo)}", "admin"):
+            assert arrivato(segui(nav.page, "/admin", elemento), arrivo)
 
 
 def prova_reset_delle_ricerche(nav, admin, cantina):

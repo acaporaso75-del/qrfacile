@@ -405,7 +405,7 @@ def prova_crediti_con_dati_sbagliati_e_doppio_clic(nav, dsn, db, admin, cantina)
     nav.ammetti("422")
     for quantita, messaggio in (("", "Controlla i dati inseriti"), ("dieci", "Quantità non valida"), ("0", "La quantità non può essere zero"),
                                 ("99999999999", "Quantità non valida")):
-        with nav.controllo(pagina, "Salva movimento", f"quantità «{quantita}»: spiegazione e nessun movimento", "admin"):
+        with nav.controllo(pagina, "Salva movimento", f"quantità «{quantita or 'vuota'}»: spiegazione e nessun movimento", "admin"):
             premi(quantita)
             expect(page.get_by_text(messaggio)).to_be_visible()
             assert movimenti() == []

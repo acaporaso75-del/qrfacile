@@ -8,7 +8,7 @@ import time
 import psycopg
 import pytest
 from ambiente import VINO, crea_account
-from passi_admin_studio import COMMISSIONI, arrivato, due_clic, entra, esci, scade_la_sessione, segui, segui_ancora
+from passi_admin_studio import COMMISSIONI, arrivato, due_clic, entra, in_vista, nome, scade_la_sessione, segui, uscito
 from playwright.sync_api import expect
 from strumenti import vino
 
@@ -64,7 +64,8 @@ def etichetta(db, cantina, bozza):
 ])
 def prova_link_della_registrazione_studio(nav, elemento, arrivo, scheda):
     zona = ".topbar-actions" if elemento in ("Home", "Login", "Registrati come Cantina") else 'form[action="/register-studio"]'
-    segui(nav, "/register-studio", "/register-studio", elemento, arrivo, "visitatore", zona, scheda)
+    with nav.controllo("/register-studio", elemento, f"apre la pagina giusta: {nome(arrivo)}", "visitatore"):
+        assert arrivato(segui(nav.page, "/register-studio", elemento, zona, scheda), arrivo)
 
 
 def prova_link_dell_area_studio(nav, db, persona):
@@ -75,10 +76,13 @@ def prova_link_dell_area_studio(nav, db, persona):
         ("Profilo Studio", "profilo", ".topbar-actions"), ("Profilo Studio", "profilo", ".studioHero"),
         ("Crediti e piani", "crediti", "#studio-invite-form"),
     ):
-        segui(nav, "/studio", "/studio", elemento, arrivo, ruolo, zona)
+        with nav.controllo("/studio", elemento, f"apre la pagina giusta: {nome(arrivo)}", ruolo):
+            assert arrivato(segui(nav.page, "/studio", elemento, zona), arrivo)
     for elemento in ("Invita una cantina", "Nuovo invito"):
-        segui_ancora(nav, "/studio", "/studio", elemento, "studio-invite-form", ruolo)
-    esci(nav, db, persona, "/studio", "/studio", ruolo)
+        with nav.controllo("/studio", elemento, "porta al modulo di invito nella stessa pagina", ruolo):
+            assert in_vista(segui(nav.page, "/studio", elemento), "studio-invite-form")
+    with nav.controllo("/studio", "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
+        assert uscito(segui(nav.page, "/studio", "Logout", ".topbar-actions"), db, persona)
 
 
 def prova_link_del_profilo_studio(nav, db, persona):
@@ -90,8 +94,10 @@ def prova_link_del_profilo_studio(nav, db, persona):
     else:
         link += [("Apri Area Studio", "studio", "section"), ("Crediti e piani", "crediti", "section")]
     for elemento, arrivo, zona in link:
-        segui(nav, "/studio/settings", "/studio/settings", elemento, arrivo, ruolo, zona)
-    esci(nav, db, persona, "/studio/settings", "/studio/settings", ruolo)
+        with nav.controllo("/studio/settings", elemento, f"apre la pagina giusta: {nome(arrivo)}", ruolo):
+            assert arrivato(segui(nav.page, "/studio/settings", elemento, zona), arrivo)
+    with nav.controllo("/studio/settings", "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
+        assert uscito(segui(nav.page, "/studio/settings", "Logout", ".topbar-actions"), db, persona)
 
 
 def prova_link_storico_dell_invito(nav, db, persona):
@@ -164,11 +170,15 @@ def prova_link_del_workspace(nav, db, persona, cantina, bozza, etichetta):
         ("Export QR", export, ".studioLabelActions"),
         ("Apri etichetta", (f"/app/label/{etichetta}", re.compile("QRFACILE"), VINO), ".studioLabelActions"),
     ):
-        segui(nav, da, pagina, elemento, arrivo, ruolo, zona)
-    segui_ancora(nav, da, pagina, "Apri etichette", "studio-labels", ruolo)
-    segui(nav, "/studio", "/studio", "Apri workspace", (da, "QRFACILE · Studio · Cantina", cantina["nome"]), ruolo,
-          f'.studioClientCard:has-text("{cantina["nome"]}")')
-    esci(nav, db, persona, da, pagina, ruolo)
+        with nav.controllo(pagina, elemento, f"apre la pagina giusta: {nome(arrivo)}", ruolo):
+            assert arrivato(segui(nav.page, da, elemento, zona), arrivo)
+    with nav.controllo(pagina, "Apri etichette", "porta alle etichette nella stessa pagina", ruolo):
+        assert in_vista(segui(nav.page, da, "Apri etichette"), "studio-labels")
+    with nav.controllo("/studio", "Apri workspace", "apre la cantina giusta", ruolo):
+        arrivo = segui(nav.page, "/studio", "Apri workspace", f'.studioClientCard:has-text("{cantina["nome"]}")')
+        assert arrivato(arrivo, (da, "QRFACILE · Studio · Cantina", cantina["nome"]))
+    with nav.controllo(pagina, "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
+        assert uscito(segui(nav.page, da, "Logout", ".topbar-actions"), db, persona)
 
 
 def prova_suggerimento_del_pacchetto(nav, db, persona, cantina, etichetta):
@@ -220,8 +230,10 @@ def prova_suggerimento_del_pacchetto(nav, db, persona, cantina, etichetta):
 
 def prova_link_delle_commissioni(nav, db, grafico):
     entra(nav, grafico)
-    segui(nav, "/studio/commissions", "/studio/commissions", "Menu", "menu", grafico["ruolo"], ".topbar-actions")
-    esci(nav, db, grafico, "/studio/commissions", "/studio/commissions", grafico["ruolo"])
+    with nav.controllo("/studio/commissions", "Menu", "apre il Centro Moduli", grafico["ruolo"]):
+        assert arrivato(segui(nav.page, "/studio/commissions", "Menu", ".topbar-actions"), "menu")
+    with nav.controllo("/studio/commissions", "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", grafico["ruolo"]):
+        assert uscito(segui(nav.page, "/studio/commissions", "Logout", ".topbar-actions"), db, grafico)
 
 
 def prova_richiesta_di_pagamento(nav, db, grafico):
