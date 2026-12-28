@@ -53,12 +53,17 @@ def _context(wine_id: int, user: dict) -> dict:
             # The very same checks of the publish route, read-only.
             missing = _publication_missing_fields(cur, int(wine_id))
             can_publish = _can_publish(user, _load_wine(cur, int(wine_id)), cur)
-            can_export = user.get("role") != "studio" or int(wine_id) in studio_exportable_wines(cur, int(user["id"]))
     return {
         "payload": payload, "report": run_explainable_wine_compliance(payload), "qr": dict(qr),
         "assets": assets, "missing": missing, "can_publish": can_publish,
-        "can_export": can_export,
     }
+
+
+def _can_export(wine_id: int, user: dict) -> bool:
+    if str(user.get("role") or "").lower() != "studio":
+        return True
+    with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return int(wine_id) in studio_exportable_wines(cur, int(user["id"]))
 
 
 def _image_preview(asset: dict, label: str) -> str:
@@ -167,7 +172,7 @@ def complete(request: Request, wine_id: int, msg: str = ""):
         send = f'<a class="btn" href="/app/wine/{wine_id}/export">Invialo per email</a>' if ctx.get("can_publish") else ""
         download = more = ""
         note = f'<div class="note" style="margin-top:12px">{EXPORT_NOTE}</div>'
-        if ctx.get("can_export", True):
+        if _can_export(wine_id, user):
             note = ""
             download = f'<a class="btn btn-primary" href="/app/wine/{wine_id}/export/file?preset=a4_pdf&name=qrfacile">Scarica PDF per la tipografia</a>{send}'
             more = f'''<a class="btn" target="_blank" rel="noopener" href="/app/wine/{wine_id}/export/preview.png">Visualizza QR</a><a class="btn" href="/app/wine/{wine_id}/export/file?preset=label_pro&name=qrfacile">Scarica QR</a>'''
