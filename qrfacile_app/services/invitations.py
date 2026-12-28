@@ -325,7 +325,7 @@ def _other_winery_invites(cur, *, invite_id: int, winery_id: int, studio_id: int
                   OR NOT EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id))
              AND (%s::bigint IS NULL OR extract(epoch FROM i.accepted_at) >= %s::bigint - %s)
            ORDER BY i.id""",
-        (invite_id, winery_id, studio_id, studio_id, link["id"], created_at, created_at, SAME_MOMENT_SECONDS),
+        (invite_id, winery_id, studio_id, studio_id, link.get("id"), created_at, created_at, SAME_MOMENT_SECONDS),
     )
     return cur.fetchall()
 

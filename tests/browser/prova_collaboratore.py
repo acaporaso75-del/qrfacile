@@ -229,9 +229,19 @@ def prova_invito_accettato_e_revocato(nav, db, cantina, altra_cantina, collabora
         expect(testo_pagina(interno)).to_contain_text(cantina["nome"])
         expect(interno.get_by_text(scritta, exact=True)).to_be_visible()
         expect(testo_pagina(interno)).not_to_contain_text(altra_cantina["nome"])
-    with nav.controllo("/app/new-wine-master", "cantine disponibili", "si crea un vino solo se l'invito lo permette", RUOLO):
+    if not attesi[2]:
+        nav.ammetti("403")
+    with nav.controllo("/app/new-wine-master", "Crea etichetta", "creata" if attesi[2] else "senza il permesso di creare: rifiutata e niente salvato", RUOLO):
         interno.goto("/app/new-wine-master")
-        expect(interno.get_by_text("Nessuna cantina disponibile")).to_have_count(0 if attesi[2] else 1)
+        interno.get_by_label("Cantina", exact=True).select_option(str(cantina["cantina_id"]))
+        interno.get_by_label("Nome etichetta/prodotto", exact=True).fill("Fiano di Prova")
+        interno.get_by_role("button", name="Crea etichetta", exact=True).click()
+        if attesi[2]:
+            expect(interno).not_to_have_url(re.compile("/app/new-wine-master"))
+        else:
+            expect(interno.get_by_role("heading", name="Accesso non consentito")).to_be_visible()
+        creati = db.execute("SELECT count(*) AS n FROM wines_master WHERE winery_id=%s", (cantina["cantina_id"],)).fetchone()["n"]
+        assert creati == int(attesi[2])
     page.goto("/app/invitations")
     with nav.controllo("/app/invitations", "Revoca accesso", "il collaboratore perde la cantina, anche con la sessione aperta"):
         page.get_by_role("button", name="Revoca accesso", exact=True).click()
