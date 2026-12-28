@@ -1141,7 +1141,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
         """
         if not can_create:
             no_master_notice = """
-            <div class="note" style="margin-top:12px">Per creare un nuovo lotto chiedi il permesso alla cantina.</div>
+            <div class="note" style="margin-top:12px">Per creare un lotto chiedi alla cantina il permesso di creare.</div>
             """
 
     qr_definitive_notice = """

@@ -148,7 +148,7 @@ def test_an_invalid_form_key_creates_nothing(labels):  # noqa: F811
 
 LINK = re.compile(r'<a class="btn[^"]*" href="/app/new-wine">Nuovo lotto</a>')
 OFF = re.compile(r'<span class="btn[^"]*" aria-disabled="true"[^>]*>Nuovo lotto</span>')
-MAKE_WINE, ASK = "Crea prima una <b>etichetta/prodotto</b>", "Per creare un nuovo lotto chiedi il permesso alla cantina."
+MAKE_WINE, ASK = "Crea prima una <b>etichetta/prodotto</b>", "Per creare un lotto chiedi alla cantina il permesso di creare."
 
 
 def dashboard(studio_site, uid, role):  # noqa: F811

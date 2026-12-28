@@ -5,7 +5,7 @@ import re
 
 import pytest
 from aiuti_collaboratore import (  # noqa: F401 - fixture comprese
-    RUOLO, affida, altra_cantina, collaboratore, collega_persona, crea_lotto, incarico, scade,
+    RUOLO, affida, altra_cantina, collaboratore, collega_persona, crea_lotto, incarico, rifiutata, scade,
 )
 from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture
     CRUSCOTTO, NUOVO_LOTTO, crea_etichetta, crea_vino, entra, prepara, testo_pagina,
@@ -18,6 +18,7 @@ from strumenti import crediti, vino
 pytestmark = pytest.mark.area("collaboratore_lotti")
 LOTTO, MASTER, ETICHETTA = "/app/new-wine", "/app/new-wine-master", "/app/new-label"
 CREA = "Crea il lotto (usa 1 QR)"
+CHIEDI = "Per creare un lotto chiedi alla cantina il permesso di creare."
 
 
 @pytest.fixture
@@ -126,11 +127,19 @@ def prova_scelta_della_cantina(nav, db, cantina, altra_cantina, creatore):  # no
     with nav.controllo(LOTTO, "Cantina", "dove non può creare, i QR della cantina non si vedono", RUOLO):
         scegli_cantina(page, altra_cantina)
         expect(page.locator(".newWineCreditValue")).to_have_count(0)
+    with nav.controllo(LOTTO, CREA, "dove non può creare il pulsante è spento e dice a chi chiedere", RUOLO):
+        expect(page.get_by_role("button", name=CREA)).to_be_disabled()
+        expect(page.get_by_text(CHIEDI)).to_be_visible()
+        expect(page.get_by_role("link", name="Crea il vino", exact=True)).to_have_count(0)
+    permesso = "UPDATE studio_clients SET can_create=%s WHERE winery_id=%s"
+    db.execute(permesso, (True, altra_cantina["cantina_id"]))
+    page.reload()
     with nav.controllo(LOTTO, "Crea il vino", "cantina senza vini: il lotto è bloccato e si va a creare il vino", RUOLO):
         expect(page.get_by_role("button", name=CREA)).to_be_disabled()
         page.get_by_role("link", name="Crea il vino", exact=True).click()
         expect(page).to_have_url(re.compile(f"{MASTER}$"))
         expect(page.get_by_label("Nome etichetta/prodotto", exact=True)).to_be_visible()
+    db.execute(permesso, (False, altra_cantina["cantina_id"]))
     nav.ammetti("403")
     with nav.controllo(MASTER, "Crea etichetta", "per la cantina senza permesso di creare: rifiutato, niente salvato", RUOLO):
         page.get_by_label("Cantina", exact=True).select_option(str(altra_cantina["cantina_id"]))
@@ -184,8 +193,11 @@ def prova_senza_permesso_di_creare(nav, db, cantina, incarico, collaboratore):  
         assert vini(db, cantina) == [VINO]
     page.goto(f"{LOTTO}?winery_id={cantina['cantina_id']}")
     with nav.controllo(LOTTO, CREA, "senza permesso di creare: nessun lotto e nessun QR usato", RUOLO):
-        page.get_by_role("button", name=CREA).click()
-        expect(negato).to_be_visible()
+        expect(page.get_by_role("button", name=CREA)).to_be_disabled()
+        expect(page.get_by_text(CHIEDI)).to_be_visible()
+        # Il pulsante spento non basta: anche il server rifiuta un invio completo.
+        numero = db.execute("SELECT id FROM wines_master WHERE winery_id=%s", (cantina["cantina_id"],)).fetchone()["id"]
+        rifiutata(page, LOTTO, {"winery_id": str(cantina["cantina_id"]), "wine_master_id": str(numero), "volume_ml": "750"})
         assert len(lotti(db, cantina)) == 1 and crediti(db, cantina) == 3
     page.goto(f"{ETICHETTA}?wine_id={dati['w']}")
     with nav.controllo(ETICHETTA, "Crea etichetta", "senza permesso di creare: nessuna etichetta in più", RUOLO):
@@ -264,4 +276,4 @@ def prova_cruscotto_senza_permesso_di_creare(nav, incarico, collaboratore):  # n
     page.goto("/app/dashboard")
     with nav.controllo("/app/dashboard", "Nuovo lotto", "senza permesso di creare resta spento e dice a chi chiederlo", RUOLO):
         expect(page.locator(".dashboardHeroActions").get_by_role("link", name="Nuovo lotto", exact=True)).to_have_count(0)
-        expect(testo_pagina(page)).to_contain_text("Per creare un nuovo lotto chiedi il permesso alla cantina.")
+        expect(testo_pagina(page)).to_contain_text(CHIEDI)
