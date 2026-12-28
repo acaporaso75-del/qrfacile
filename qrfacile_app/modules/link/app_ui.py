@@ -431,9 +431,9 @@ def link_detail(request: Request, qr_id: int, msg: str = "", err: str = ""):
           {draft_hint}
           <div class="row" style="gap:8px;flex-wrap:wrap">
             {status_form}{try_link}
+            <a class="btn{' btn-primary' if active else ''}" href="/app/link/{qid}/qr.pdf" download>Scarica PDF per la stampa</a>
             <a class="btn" href="/app/link/{qid}/qr.png" download>Scarica PNG</a>
             <a class="btn" href="/app/link/{qid}/qr.svg" download>Scarica SVG</a>
-            <a class="btn" href="/app/link/{qid}/qr.pdf" download>Scarica PDF</a>
           </div>
         </div>
       </div>
