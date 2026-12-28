@@ -781,16 +781,21 @@ def test_posizione_dubbia_lascia_la_riga_non_abbinata(matrice, vetrina, posizion
     assert not voci and motivo in scarto, scarto
 
 
+def _senza_contenitori(voce):
+    """Come se il codice non dicesse dove finisce il pezzo di HTML scritto da doppia(), per esempio dopo un replace()."""
+    return voce if voce["funzione"] != "doppia" else {**voce, "_posti": [{**p, "sopra": []} for p in voce["_posti"]]}
+
+
 def test_un_contenitore_con_parti_dinamiche_o_citato_altrove_non_esclude_nulla(matrice, vetrina):
     assert {"lato", "latoPulsanti"} & set(vetrina["_chiusi"]) == {"latoPulsanti"}, "\"lato\" e' anche il nome di una funzione"
     assert "barra" not in vetrina["_chiusi"]
-    copia = {**vetrina, "_chiusi": []}
+    copia = {**vetrina, "_chiusi": [], "elementi": [_senza_contenitori(e) for e in vetrina["elementi"]]}
     voci, (scarto,) = _visto(matrice, copia, ESCI, posizione=_posto(*LATO))
     assert not voci and "ambiguo: 2 voci" in scarto
 
 
 def test_un_contenitore_chiuso_non_toglie_l_unica_voce(matrice, vetrina):
-    sola = next(e for e in vetrina["elementi"] if e["funzione"] == "doppia" and e["testo"] == "Esci")
+    sola = _senza_contenitori(next(e for e in vetrina["elementi"] if e["funzione"] == "doppia" and e["testo"] == "Esci"))
     candidate = [(sola, matrice.CERTO, matrice.CERTO)]
     assert matrice._per_posto(candidate, {"posizione": _posto(*LATO)}, {"latoPulsanti"}) == candidate
 
@@ -872,3 +877,288 @@ def test_rifiuto_negli_esiti_vecchi_e_controllo_del_rifiuto_fallito(matrice, vet
     "una prova di 90 giorni e nessun ordine", "invito revocato e collegamento non più valido", "studio e cantina collegati in sola vista"])
 def test_un_azione_riuscita_non_sembra_un_rifiuto(matrice, atteso):
     assert not matrice.RIFIUTO.search(atteso)
+
+
+# --- voci riconosciute dal posto, moduli inviati, metodi per interfaccia, combinazioni impossibili ----------------
+BOTTEGA = '''
+from fastapi import APIRouter, Request
+
+router = APIRouter()
+
+
+def require_any_role(request, ruoli): ...
+def clienti(): ...
+
+
+def guscio(corpo, azioni=""):
+    if not azioni:
+        azioni = '<a class="btn" href="/entra">Accedi</a>'
+    testata = f'<div class="testata"><h1>Bottega</h1><a href="/">Inizio</a>{azioni}</div>'
+    return f'<html><body><main class="corpo">{testata}{corpo}</main></body></html>'
+
+
+def riga(prima, x):
+    return f'<a class="voce{" scelta" if prima else ""}" href="/articolo/{x["id"]}">{x["titolo"]}</a>'
+
+
+def consiglio(x):
+    return ("Completa la scheda", f"/articolo/{x}") if x else ("Tutto pronto", "/elenco")
+
+
+@router.get("/elenco")
+def elenco(request: Request):
+    require_any_role(request, ("winery",))
+    righe = "".join(f"<li>{riga(i == 0, x)}</li>" for i, x in enumerate(leggi()))
+    testo, dove = consiglio(1)
+    corpo = f'<ul class="lista">{righe}</ul><div class="aiuto"><a class="btn" href="{dove}">{testo}</a></div>'
+    return guscio(corpo, '<a class="btn" href="/entra">Accedi</a>')
+
+
+@router.get("/articolo/{id}")
+def articolo(request: Request, id: int):
+    require_any_role(request, ("winery",))
+    html = f'<form class="scheda" method="post" action="/articolo/{id}">'
+    html += '<button class="btn" name="che" value="bozza">Salva</button><button class="btn" name="che" value="via">Pubblica</button>'
+    html += "</form>"
+    html += f'<form class="via" method="post" action="/articolo/{id}/togli"><button class="btn">Togli</button></form>'
+    html += f'<form class="cerca" action="/elenco"><button {extra(id)}>Cerca</button></form>'
+    return guscio(html)
+
+
+@router.post("/articolo/{id}")
+def salva(request: Request, id: int):
+    require_any_role(request, ("winery",))
+
+
+@router.post("/articolo/{id}/togli")
+def togli(id: int): ...
+
+
+@router.get("/entra")
+def entra(): ...
+
+
+@router.get("/scelta")
+def scelta(request: Request):
+    ruoli = ("admin", "winery") if clienti() else ("admin",)
+    require_any_role(request, ruoli)
+    return ""
+
+
+def collega(url, testo):
+    return f'<a href="{url}">{testo}</a>' if url else ""
+
+
+@router.get("/scheda/{slug}")
+def scheda(slug: str = ""):
+    base = "/scheda/" + (slug or "nuova")
+    indirizzo = "https://uno.example" if clienti() else "https://due.example"
+    html = f'<a href="{indirizzo}">{indirizzo}</a>' + collega("tel:" + carica() if carica() else "", "Chiama")
+    if slug:
+        html += collega(base + "/stampa", "Stampa")
+    return html
+
+
+@router.get("/scheda/{slug}/stampa")
+def stampa(slug: str): ...
+
+
+class Uno:
+    def mostra(self):
+        return '<a href="/elenco">Dal primo</a>'
+
+    def dimenticato(self):
+        return '<a href="/elenco">Mai</a>'
+
+
+class Due:
+    def mostra(self):
+        return '<a href="/elenco">Dal secondo</a>'
+
+
+TIPI = {"uno": Uno(), "due": Due()}
+
+
+@router.get("/tipo/{quale}")
+def tipo(quale: str):
+    return TIPI[quale].mostra()
+
+
+@router.get("/tipo/speciale")
+def coperta():
+    return '<a href="/elenco">Coperto</a>'
+
+
+@router.post("/tipo/speciale")
+def aperta(righe=None):
+    testo, dove = "Gestisci" if righe else "Invita", "#gestisci" if righe else "#invita"
+    if righe:
+        return '<a href="/elenco">Con righe</a>'
+    return f'<a href="/elenco">Aperto</a><a href="{dove}">{testo}</a>'
+    return '<a href="/elenco">Dopo la fine</a>'
+'''
+PROVE_BOTTEGA = '''
+def prova_clic(nav, page, pagina, nome, atteso):
+    with nav.controllo(pagina, nome, atteso):
+        page.get_by_role("button", name=nome).click()
+        expect(page).to_have_url("x")
+
+def prova_stato(nav, page, pagina, nome, atteso):
+    with nav.controllo(pagina, nome, atteso):
+        page.get_by_role("button", name=nome).click()
+        assert risposta.status == 200
+'''
+REGISTRO_BOTTEGA = "\n".join(f'INFO: "{r} HTTP/1.1" 200 OK' for r in (
+    "GET /elenco", "GET /articolo/7", "POST /articolo/7", "POST /articolo/7/togli", "GET /tipo/uno", "GET /entra"))
+
+
+@pytest.fixture(scope="module")
+def bottega(matrice, tmp_path_factory):
+    radice = tmp_path_factory.mktemp("bottega")
+    for cartella in ("finta_bottega", "tests"):
+        (radice / cartella).mkdir()
+    (radice / "finta_bottega/__init__.py").write_text("", encoding="utf-8")
+    (radice / "finta_bottega/pagine.py").write_text(BOTTEGA, encoding="utf-8")
+    sys.path.insert(0, str(radice))
+    try:
+        from finta_bottega.pagine import router
+
+        app = FastAPI()
+        app.include_router(router)
+        yield matrice.costruisci(radice, matrice.Progetto.da_cartella(radice, "finta_bottega"), matrice.rotte_app(app), sha="abc")
+    finally:
+        sys.path.remove(str(radice))
+
+
+def _bottega(matrice, dati, clic, posizione, ruolo="cantina", prova="prova_clic", risposte=None, dopo=(), registro=REGISTRO_BOTTEGA):
+    """(voci provate, motivi degli scarti) per un clic visto dal browser in quel posto."""
+    pagina, pulsante, destinazione = clic
+    visto = {"schema": "http", "dominio": "", "sito": "", "query": [], "ancora": ""}
+    premuti = [{**visto, "pagina": p, "pulsante": t, "destinazione": d, "posizione": _posto(*x)} for p, t, d, x in ((*clic, posizione), *dopo)]
+    riga = {**_riga(prova, pulsante, "fatto", ruolo=ruolo, pagina=pagina), "destinazione": "", "premuti": premuti,
+            "risposte": [{"richiesta": destinazione, "stato": 200, "verso": ""}] if risposte is None else risposte}
+    esiti, scarti = matrice.abbina(dati, {"commit": SHA_PROVA, "controlli": [riga]}, matrice.Prove({"p": PROVE_BOTTEGA}),
+                                   matrice.richieste_da_log(registro), GIRO, matrice.errori_da_log(registro))
+    voci = {e["id"]: e for e in dati["elementi"]}
+    assert all(list(e["ruoli"]) == [ruolo] for e in esiti.values()), "vale solo per il ruolo che ha premuto"
+    return sorted((voci[i]["tipo"], voci[i]["testo"]) for i in esiti), [s["motivo"] for s in scarti]
+
+
+LISTA = ("main.corpo", "ul.lista", "li")
+SCHEDA = ("main.corpo", "form.scheda", "button.btn")
+TITOLO = ("/elenco", "Un titolo dal database", "GET /articolo/…")
+PUBBLICA = ("/articolo/…", "Pubblica", "POST /articolo/…")
+
+
+@pytest.mark.parametrize("clic, posizione, voci", [
+    # il titolo arriva dal database: bastano pagina, destinazione e posto, con la classe scelta da una condizione
+    (TITOLO, (*LISTA, "a.voce"), [("link", '{x["titolo"]}')]),
+    (TITOLO, (*LISTA, "a.voce.scelta"), [("link", '{x["titolo"]}')]),
+    # testo e destinazione vengono da una funzione
+    (("/elenco", "Completa la scheda", "GET /articolo/…"), ("main.corpo", "div.aiuto", "a.btn"), [("link", "{testo}")]),
+    # il modulo e' aperto in un'altra stringa: si provano insieme il pulsante e il modulo
+    (PUBBLICA, SCHEDA, [("modulo", ""), ("pulsante di invio", "Pubblica")]),
+    (("/articolo/…", "Togli", "POST /articolo/…/togli"), ("main.corpo", "form.via", "button.btn"), [("modulo", ""), ("pulsante di invio", "Togli")]),
+])
+def test_voci_riconosciute_dal_posto(matrice, bottega, clic, posizione, voci):
+    trovate, scarti = _bottega(matrice, bottega, clic, posizione)
+    assert not scarti and [(t, x.replace("'", '"')) for t, x in trovate] == voci
+
+
+@pytest.mark.parametrize("clic, posizione, altro, motivo", [
+    (TITOLO, (*LISTA, "a.altra"), {}, "nessuna voce"),  # posto diverso
+    (TITOLO, ("main.corpo", "div.aiuto", "a.voce"), {}, "nessuna voce"),  # contenitore diverso
+    (TITOLO, (), {}, "nessuna voce"),  # posto non annotato
+    (("/elenco", "Un titolo dal database", "GET /elenco"), (*LISTA, "a.voce"), {}, "nessuna voce"),  # destinazione diversa
+    (("/articolo/…", "Un titolo dal database", "GET /articolo/…"), (*LISTA, "a.voce"), {}, "nessuna voce"),  # pagina diversa
+    (TITOLO, (*LISTA, "a.voce"), {"ruolo": "studio"}, "ruolo non previsto"),
+    (TITOLO, (*LISTA, "a.voce"), {"prova": "prova_stato"}, "senza un controllo"),  # sola risposta 200
+    (TITOLO, (*LISTA, "a.voce"), {"dopo": [("/articolo/…", "Altro", "", ("main.corpo", "button"))]}, "clic successivo"),
+    (TITOLO, (*LISTA, "a.voce"), {"registro": 'INFO: "GET /elenco HTTP/1.1" 200 OK'}, "mai chiesta"),
+    (PUBBLICA, SCHEDA, {"ruolo": "studio"}, "ruolo non previsto"),
+    (PUBBLICA, SCHEDA, {"prova": "prova_stato"}, "senza un controllo"),
+    (PUBBLICA, SCHEDA, {"risposte": []}, "non ha ricevuto la richiesta"),
+    (PUBBLICA, SCHEDA, {"risposte": [{"richiesta": "POST /articolo/…", "stato": 422, "verso": ""}]}, "verifica un rifiuto"),
+    (("/elenco", "Pubblica", "POST /articolo/…"), SCHEDA, {}, "nessuna voce"),
+    # il pulsante puo' avere un aria-label che il codice non mostra: non si dice mai che e' lui
+    (("/articolo/…", "Altro nome", "GET /elenco"), ("main.corpo", "form.cerca", "button"), {}, "nessuna voce"),
+])
+def test_dal_posto_nessun_abbinamento_se_resta_un_dubbio(matrice, bottega, clic, posizione, altro, motivo):
+    voci, (scarto,) = _bottega(matrice, bottega, clic, posizione, **altro)
+    assert not voci and motivo in scarto, scarto
+
+
+def test_due_voci_nello_stesso_posto_restano_ambigue(matrice, bottega):
+    copia = json.loads(json.dumps(bottega))
+    titolo = next(e for e in copia["elementi"] if "titolo" in e["testo"])
+    copia["elementi"].append({**titolo, "id": "E-gemella", "_testo": matrice.din("altro"), "_tag": None})
+    voci, (scarto,) = _bottega(matrice, copia, TITOLO, (*LISTA, "a.voce"))
+    assert not voci and "nessuna voce" in scarto
+
+
+def test_il_modulo_si_prova_solo_se_e_uno_solo(matrice, bottega):
+    pulsante = [("pulsante di invio", "Pubblica")]
+    # il browser non vede alcun modulo intorno, o ne vede un altro: resta provato il solo pulsante
+    assert _bottega(matrice, bottega, PUBBLICA, ("main.corpo", "button.btn"))[0] == pulsante
+    copia = json.loads(json.dumps(bottega))
+    modulo = next(e for e in copia["elementi"] if e["tipo"] == "modulo" and e["destinazione"] == "/articolo/{id}")
+    copia["elementi"].append({**modulo, "id": "E-gemello", "_tag": None})
+    assert _bottega(matrice, copia, PUBBLICA, SCHEDA)[0] == pulsante
+
+
+def test_il_codice_dice_dove_finisce_un_pezzo_di_html(bottega):
+    (accedi,) = [e for e in bottega["elementi"] if e["testo"] == "Accedi" and e["funzione"] == "guscio"]
+    assert accedi["pagine"] == ["/articolo/{id}"], "/elenco passa sempre le sue azioni"
+    (proprio,) = [e for e in bottega["elementi"] if e["testo"] == "Accedi" and e["funzione"] == "elenco"]
+    for voce in (accedi, proprio):
+        assert [[c for n in p["sopra"] for c in n["classi"]] for p in voce["_posti"]] == [["corpo", "testata"]]
+
+
+def test_ruoli_scelti_da_un_opzione(bottega):
+    (scelta,) = [r for r in bottega["rotte"] if r["percorso"] == "/scelta"]
+    assert scelta["ruoli"] == ["cantina", "admin"]
+
+
+def test_combinazioni_che_il_codice_non_puo_mostrare(bottega):
+    voci = {(e["testo"], e["destinazione"]) for e in bottega["elementi"] if e["funzione"] in ("scheda", "collega")}
+    # lo stesso valore per testo e indirizzo; nessun link vuoto; "nuova" non ha la stampa, che serve solo con uno slug
+    assert voci == {("https://uno.example", "https://uno.example"), ("https://due.example", "https://due.example"),
+                    ("Chiama", "tel:{carica()}"), ("Stampa", "/scheda/{slug}/stampa")}
+
+
+def test_due_scelte_con_la_stessa_condizione_vanno_insieme(bottega):
+    voci = {(e["testo"], e["destinazione"]) for e in bottega["elementi"] if e["funzione"] == "aperta" and "#" in e["destinazione"]}
+    assert voci == {("Invita", "#invita"), ("Gestisci", "#gestisci")}
+
+
+def test_codice_non_raggiunto_solo_con_la_prova(bottega):
+    voci = {e["testo"]: e for e in bottega["elementi"] if e["funzione"].startswith(("Uno", "Due"))}
+    assert voci["Dal primo"]["in_uso"] == voci["Dal secondo"]["in_uso"] == "si", "un metodo chiamato per interfaccia e' vivo"
+    assert voci["Dal primo"]["pagine"] == ["/tipo/{quale}"] and voci["Dal primo"]["ruoli"] != "da determinare"
+    altre = {e["testo"]: e for e in bottega["elementi"] if e["funzione"] in ("coperta", "aperta")}
+    assert altre["Con righe"]["in_uso"] == "si", "un return dentro un if non chiude la funzione"
+    assert altre["Dopo la fine"]["in_uso"].startswith("no") and "esce sempre prima" in altre["Dopo la fine"]["prova_non_uso"]
+    assert altre["Aperto"]["in_uso"] == "si", "un altro metodo non e' coperto"
+    assert altre["Coperto"]["in_uso"].startswith("no") and "GET /tipo/speciale non risponde mai: prima risponde" in altre["Coperto"]["prova_non_uso"]
+    assert voci["Mai"]["in_uso"].startswith("no") and voci["Mai"]["prova_non_uso"] == "nessun punto del codice la nomina"
+
+
+def test_pagina_di_errore_provata_solo_se_la_risposta_era_un_errore(matrice, bottega):
+    copia = json.loads(json.dumps(bottega))
+    entra = next(e for e in copia["elementi"] if e["testo"] == "Accedi" and e["funzione"] == "guscio")
+    copia["elementi"].append({**entra, "id": "E-errore", "file": matrice.PAGINE_DI_ERRORE, "_pagine": [], "_possibili": [], "_tag": None,
+                              "_testo": "Torna", "testo": "Torna", "ruoli": list(matrice.RUOLI)})
+    clic, posto = ("/elenco", "Torna", "GET /entra"), ("main.corpo", "div.testata", "a.btn")
+    guasto = REGISTRO_BOTTEGA + '\nINFO: "GET /elenco HTTP/1.1" 403 Forbidden'
+    for stato, voci in ((403, [("link", "Torna")]), (200, [])):
+        risposte = [{"richiesta": "GET /elenco", "stato": stato, "verso": ""}, {"richiesta": "GET /entra", "stato": 200, "verso": ""}]
+        assert _bottega(matrice, copia, clic, posto, ruolo="studio", risposte=risposte, registro=guasto)[0] == voci
+
+
+def test_un_ruolo_ammesso_dal_codice_sulla_propria_risorsa(matrice, bottega):
+    copia = json.loads(json.dumps(bottega))
+    rotta = next(r for r in copia["rotte"] if r["percorso"] == "/elenco")
+    rotta["ruoli_in_piu_nel_codice"] = ["studio"]
+    assert _bottega(matrice, copia, TITOLO, (*LISTA, "a.voce"), ruolo="studio")[0]
+    voci, (scarto,) = _bottega(matrice, copia, TITOLO, (*LISTA, "a.voce"), ruolo="business")
+    assert not voci and "ruolo non previsto" in scarto
