@@ -599,7 +599,9 @@ class Progetto:
         if isinstance(nodo, ast.IfExp):
             vero = legami.get(("prova", id(self.ambito(nodo)[1]), codice_di(nodo.test)))
             rami = [nodo.body] * (vero is not False) + [nodo.orelse] * (vero is not True)
-            esito = [x for r in rami for x in self.risolvi(r, legami, livello + 1)]
+            # "a if righe else b" e "c if righe else d" scelgono insieme, se "righe" non cambia mai.
+            chiave = ("prova", id(self.ambito(nodo)[1]), codice_di(nodo.test)) if self._fissa(nodo.test) else None
+            esito = [x for r in rami for x in self.risolvi(r, {**legami, chiave: r is nodo.body} if chiave else legami, livello + 1)]
         elif isinstance(nodo, ast.BoolOp) and isinstance(nodo.op, ast.Or):
             # "x or ''" e "x or 0" sono ripieghi per un dato mancante, non destinazioni.
             utili = [v for v in nodo.values if not (isinstance(v, ast.Constant) and not v.value)]
@@ -651,10 +653,12 @@ class Progetto:
 
     def _pieno(self, nodo, legami):
         """Una variabile che qui non puo' essere vuota: il codice l'ha appena controllata e non la cambia mai."""
-        if not isinstance(nodo, ast.Name):
-            return False
-        f = self.ambito(nodo)[1]
-        return f is not None and len(f.assegnati.get(nodo.id, ())) + (nodo.id in f.parametri) == 1 and legami.get(("prova", id(f), nodo.id)) is True
+        return self._fissa(nodo) and legami.get(("prova", id(self.ambito(nodo)[1]), nodo.id)) is True
+
+    def _fissa(self, nodo):
+        """Una variabile della funzione che riceve un valore una volta sola."""
+        f = self.ambito(nodo)[1] if isinstance(nodo, ast.Name) else None
+        return f is not None and len(f.assegnati.get(nodo.id, ())) + (nodo.id in f.parametri) == 1
 
     def _alternative(self, nodi, legami, livello):
         if not nodi or any(n is None for n in nodi):
@@ -1439,6 +1443,20 @@ def perche_non_in_uso(progetto, funzione):
     return "la nominano solo funzioni non raggiunte: " + ", ".join(chi[:5]) if chi else "nessun punto del codice la nomina"
 
 
+def dopo_un_ritorno(progetto, nodo):
+    """Riga del return o raise che, nello stesso blocco, viene sempre eseguito prima di questo codice; 0 se non c'e'."""
+    precedente = nodo
+    for x in progetto.ambito(nodo)[2]:
+        for blocco in (getattr(x, c, None) for c in ("body", "orelse", "finalbody")):
+            if isinstance(blocco, list) and any(precedente is y for y in blocco):
+                prima = itertools.takewhile(lambda y: y is not precedente, blocco)
+                riga = next((y.lineno for y in prima if isinstance(y, (ast.Return, ast.Raise))), 0)
+                if riga:
+                    return riga
+        precedente = x
+    return 0
+
+
 def pagine_per_interfaccia(progetto, gestori):
     """{funzione: pagine da cui puo' essere usata} contando anche i metodi e le funzioni ricevute che il codice non dice con certezza."""
     esito = defaultdict(set)
@@ -1857,12 +1875,14 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         stato, rotta = classifica(v, instradatore, radice, dove)
         if stato in ROTTI and v.get("gruppo") in validi:
             stato = ALCUNI
-        vivo = "si"
+        vivo, prova = "si", ""
         if v["file"].startswith("templates/"):
             vivo = "no: template mai caricato dal codice"
         elif funzione and funzione not in vive:
             vivo = "no: funzione non raggiunta da alcuna rotta"
-            senza_uso[funzione] = senza_uso.get(funzione) or "; ".join(filter(None, [coperti.get(funzione), perche_non_in_uso(progetto, funzione)]))
+            prova = senza_uso[funzione] = senza_uso.get(funzione) or "; ".join(filter(None, [coperti.get(funzione), perche_non_in_uso(progetto, funzione)]))
+        elif funzione and v.get("nodo") and (ritorno := dopo_un_ritorno(progetto, v["nodo"])):
+            vivo, prova = "no: codice scritto dopo la fine della funzione", f"{v['file']}:{ritorno} esce sempre prima"
         if rotta and vivo == "si":
             collegate[rotta["id"]] += 1
         if v["file"].startswith("static/scopri/") or v["file"].startswith("static/") and dove:
@@ -1892,7 +1912,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             "rotta_id": rotta["id"] if rotta else "", "ruoli": ruoli or SCONOSCIUTO, "fonte_ruoli": fonte,
             "ruoli_destinazione": (rotta["ruoli"] or SCONOSCIUTO) if rotta else SCONOSCIUTO,
             "csrf_nel_modulo": v["csrf"], "csrf_server": rotta["csrf_server"] if rotta else "",
-            "in_uso": vivo, "prova_non_uso": senza_uso.get(funzione, "") if vivo != "si" else "", "nota": v["nota"], "inviato_da_script": v.get("inviato_da_script", False), "esito": ESITO, "sha_provato": "", "prova": "",
+            "in_uso": vivo, "prova_non_uso": prova, "nota": v["nota"], "inviato_da_script": v.get("inviato_da_script", False), "esito": ESITO, "sha_provato": "", "prova": "",
             "test_esistente": sorted(provate.get((rotta["metodo"], rotta["percorso"]), ())) if rotta else [],
             "esiti_per_ruolo": {}, "esito_altro_sha": "",
         })

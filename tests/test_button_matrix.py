@@ -990,8 +990,12 @@ def coperta():
 
 
 @router.post("/tipo/speciale")
-def aperta():
-    return '<a href="/elenco">Aperto</a>'
+def aperta(righe=None):
+    testo, dove = "Gestisci" if righe else "Invita", "#gestisci" if righe else "#invita"
+    if righe:
+        return '<a href="/elenco">Con righe</a>'
+    return f'<a href="/elenco">Aperto</a><a href="{dove}">{testo}</a>'
+    return '<a href="/elenco">Dopo la fine</a>'
 '''
 PROVE_BOTTEGA = '''
 def prova_clic(nav, page, pagina, nome, atteso):
@@ -1122,11 +1126,18 @@ def test_combinazioni_che_il_codice_non_puo_mostrare(bottega):
                     ("Chiama", "tel:{carica()}"), ("Stampa", "/scheda/{slug}/stampa")}
 
 
+def test_due_scelte_con_la_stessa_condizione_vanno_insieme(bottega):
+    voci = {(e["testo"], e["destinazione"]) for e in bottega["elementi"] if e["funzione"] == "aperta" and "#" in e["destinazione"]}
+    assert voci == {("Invita", "#invita"), ("Gestisci", "#gestisci")}
+
+
 def test_codice_non_raggiunto_solo_con_la_prova(bottega):
     voci = {e["testo"]: e for e in bottega["elementi"] if e["funzione"].startswith(("Uno", "Due"))}
     assert voci["Dal primo"]["in_uso"] == voci["Dal secondo"]["in_uso"] == "si", "un metodo chiamato per interfaccia e' vivo"
     assert voci["Dal primo"]["pagine"] == ["/tipo/{quale}"] and voci["Dal primo"]["ruoli"] != "da determinare"
     altre = {e["testo"]: e for e in bottega["elementi"] if e["funzione"] in ("coperta", "aperta")}
+    assert altre["Con righe"]["in_uso"] == "si", "un return dentro un if non chiude la funzione"
+    assert altre["Dopo la fine"]["in_uso"].startswith("no") and "esce sempre prima" in altre["Dopo la fine"]["prova_non_uso"]
     assert altre["Aperto"]["in_uso"] == "si", "un altro metodo non e' coperto"
     assert altre["Coperto"]["in_uso"].startswith("no") and "GET /tipo/speciale non risponde mai: prima risponde" in altre["Coperto"]["prova_non_uso"]
     assert voci["Mai"]["in_uso"].startswith("no") and voci["Mai"]["prova_non_uso"] == "nessun punto del codice la nomina"
