@@ -278,14 +278,16 @@ def assign(conn, uid, key, slug, previous, design, intent):
 
 def already_done(conn, uid, key, slug, design, intent):
     """The same form sent twice: the page already is as this request wants it, nothing else to do."""
+    if not conn.execute(
+        f"SELECT 1 FROM ({targets(key)}) t WHERE t.uid=%s AND t.slug=%s", (uid, slug)
+    ).fetchone():
+        return False
     row = conn.execute(
         "SELECT owner_id,design_id FROM ai_page_bindings WHERE module=%s AND slug=%s", (key, slug)
     ).fetchone()
     if intent == "apply":
         return bool(row) and (row["owner_id"], row["design_id"]) == (uid, design["id"])
-    return intent == "remove" and not row and bool(conn.execute(
-        f"SELECT 1 FROM ({targets(key)}) t WHERE t.uid=%s AND t.slug=%s", (uid, slug)
-    ).fetchone())
+    return intent == "remove" and not row
 
 
 def bind(

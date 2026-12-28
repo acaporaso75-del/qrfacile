@@ -31,6 +31,7 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 
 router = APIRouter()
+PRINT_LIMIT = 1000
 
 
 # ----------------------------
@@ -72,13 +73,29 @@ def nothing_to_print(message: str, reasons: list[str]) -> str:
     return " ".join(part.rstrip(".") + "." for part in (message, *reasons))
 
 
-def _skipped_page(request: Request, printable: int, reasons: list[str]) -> HTMLResponse:
+def _remaining_labels(request: Request, total: int) -> str:
+    """How to print the labels over the maximum: one larger file, or a smaller choice when even that is not enough."""
+    if total <= PRINT_LIMIT:
+        url = request.url.remove_query_params("avviso_letto").include_query_params(limit=PRINT_LIMIT)
+        return f'<p><a class="btn" href="/app/labels/printpack.pdf?{escape(url.query)}">Prepara un solo PDF con tutte</a></p>'
+    now = request.query_params
+    hidden = "".join(f'<input type="hidden" name="{escape(name)}" value="{escape(value)}">'
+                     for name, value in now.items() if name not in ("q", "lot", "avviso_letto"))
+    return f"""<form method="get" action="/app/labels/printpack.pdf">{hidden}
+<p>Scrivi il nome del vino o il lotto: avrai un PDF più piccolo. Ripeti per gli altri.</p>
+<label>Vino<input class="input" name="q" value="{escape(now.get('q', ''))}"></label>
+<label>Lotto<input class="input" name="lot" value="{escape(now.get('lot', ''))}"></label>
+<p><button class="btn" type="submit">Prepara il PDF</button></p></form>"""
+
+
+def _skipped_page(request: Request, printable: int, reasons: list[str], total: int) -> HTMLResponse:
     query = str(request.url.include_query_params(avviso_letto=1).query)
     items = "".join(f"<li>{escape(reason)}</li>" for reason in reasons)
+    remaining = _remaining_labels(request, total) if total > printable else ""
     return HTMLResponse(f"""<!doctype html><html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>QRFacile · PDF per la tipografia</title>
 <link rel="stylesheet" href="/static/app.css"></head><body><main class="container"><div class="card">
-<h1 class="h1">Alcune etichette non saranno nel PDF</h1><ul>{items}</ul><p>QR nel PDF: {printable}</p>
+<h1 class="h1">Alcune etichette non saranno nel PDF</h1><ul>{items}</ul><p>QR nel PDF: {printable}</p>{remaining}
 <p><a class="btn btn-primary" href="/app/labels/printpack.pdf?{escape(query)}">Scarica il PDF</a>
 <a class="btn" href="/app/labels/search">Torna alle etichette</a></p></div></main></body></html>""")
 
@@ -377,7 +394,7 @@ def printpack_pdf(
                     raise HTTPException(403, "Cantina non autorizzata")
                 allowed = [int(winery_id)]
 
-            limit = max(1, min(int(limit), 1000))
+            limit = max(1, min(int(limit), PRINT_LIMIT))
 
             cond = ["wl.winery_id = ANY(%s)"]
             params = [allowed]
@@ -442,7 +459,7 @@ def printpack_pdf(
     if not rows:
         raise HTTPException(404, nothing_to_print("Nessun QR da stampare con questi filtri", reasons))
     if reasons and not avviso_letto:
-        return _skipped_page(request, len(rows), reasons)
+        return _skipped_page(request, len(rows), reasons, int(counts["printable"]))
 
     # Build PDF
     buf = io.BytesIO()

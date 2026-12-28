@@ -227,7 +227,7 @@ def test_beyond_the_largest_file_one_chooses_wine_or_lot(area, two_wines):  # no
     assert "Etichette oltre il massimo di 1000 per file: 2" in warning and "Prepara un solo PDF" not in warning
     assert "Scrivi il nome del vino o il lotto: avrai un PDF più piccolo" in warning
     form = re.search(r'<form method="get" action="/app/labels/printpack.pdf">(.*?)</form>', warning, re.S)[1]
-    assert re.findall(r'<input[^>]* name="([^"]+)"', form) == ["language", "limit", "q", "lot"]
+    assert re.findall(r'<input[^>]* name="([^"]+)"', form) == ["limit", "language", "q", "lot"]
     answer = area.client.get(PRINT, params={"language": "it", "limit": 1000, "q": "Bianco", "lot": ""})
     assert answer.headers["content-type"] == "application/pdf"
 
