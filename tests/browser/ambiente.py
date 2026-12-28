@@ -102,6 +102,11 @@ def percorso(url: str) -> str:
                     for a, p in zip(prima, parti))
 
 
+def dominio(url: str) -> str:
+    sito = urlsplit(url).netloc
+    return "" if sito == urlsplit(BASE).netloc else sito
+
+
 def mascherata(coppie) -> list[list[str]]:
     """Le coppie di una query, con "…" al posto di numeri e codici, come nel percorso."""
     return [[k, "…" if re.fullmatch(r"\d+|[\w-]{24,}", v) else v] for k, v in coppie]
@@ -356,8 +361,8 @@ class Navigazione:
             destinazione = f"{dati['metodo']} {percorso(dati['url'])}" if dati["metodo"] else ""
             url = urlsplit(dati["url"])
             self.clic.append({"pulsante": dati["testo"], "destinazione": destinazione, "pagina": percorso(dati["pagina"]),
-                              # "dominio" e' vuoto per le pagine dell'app
-                              "schema": url.scheme, "dominio": "" if url.netloc == urlsplit(BASE).netloc else url.netloc,
+                              # "dominio" della destinazione e "sito" della pagina sono vuoti quando e' l'app
+                              "schema": url.scheme, "dominio": dominio(dati["url"]), "sito": dominio(dati["pagina"]),
                               "query": mascherata(parse_qsl(url.query, keep_blank_values=True)), "ancora": url.fragment,
                               "posizione": dati["posizione"]})
 

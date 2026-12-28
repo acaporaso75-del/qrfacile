@@ -87,11 +87,15 @@ def doppio_invio(page, pulsante, percorso):
     rete.on("Fetch.requestPaused", lambda e: ferme.append(e["requestId"]) if e["request"]["method"] == "POST"
             else rete.send("Fetch.continueRequest", {"requestId": e["requestId"]}))
     rete.send("Fetch.enable", {"patterns": [{"urlPattern": BASE + percorso, "requestStage": "Response"}]})
-    for numero in (1, 2):
-        # Senza no_wait_after il clic aspetterebbe la pagina nuova, che qui e' trattenuta apposta.
-        pulsante.click(no_wait_after=True)
-        attendi(numero)
-    rete.send("Fetch.disable")  # lascia passare le risposte trattenute
+    try:
+        # Il mouse e non Locator.click: quello aspetterebbe la pagina nuova, che qui e' trattenuta apposta.
+        pulsante.hover()
+        for numero in (1, 2):
+            page.mouse.down(click_count=numero)
+            page.mouse.up(click_count=numero)
+            attendi(numero)
+    finally:
+        rete.send("Fetch.disable")  # lascia passare le risposte trattenute
     rete.detach()
 
 

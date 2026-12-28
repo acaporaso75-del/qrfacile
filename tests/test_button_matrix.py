@@ -554,6 +554,20 @@ def carte(): return MENU.pagina()
 
 @router.get("/carte/nuovo")
 def nuova_carta(): ...
+
+
+def lato():
+    return """<aside class="lato"><div class="latoPulsanti"><a class="btn" href="/note">Esci</a></div></aside>"""
+
+
+@router.get("/doppia")
+def doppia():
+    azioni = '<a class="btn" href="/note">Esci</a>'
+    return f'<div class="barra">{azioni}</div>' + lato()
+
+
+@router.get("/semplice")
+def semplice(): return lato()
 '''
 PROVE_VETRINA = '''
 SITI = re.compile("^https://enti")
@@ -707,3 +721,137 @@ def test_pagina_di_errore_possibile_solo_dove_il_registro_mostra_un_errore(matri
     assert _premi(matrice, copia, *clic)[0] == [("Leggi le note", "/note")]
     guasto = REGISTRO_VETRINA + '\nINFO: "GET /vetrina HTTP/1.1" 404 Not Found'
     assert "ambiguo: 2 voci" in _premi(matrice, copia, *clic, registro=guasto)[1][0]
+
+
+# --- dominio, query, ancora e posizione annotati dal browser, e prove che verificano soltanto un rifiuto ---------
+def _posto(*tag):
+    """"div.barra a.btn": i tag dal piu' esterno, come li annota la spia dei clic."""
+    pezzi = [re.fullmatch(r"([a-z]+)(?:#([\w-]+))?((?:\.[\w-]+)*)", t) for t in tag]
+    return [{"tag": p[1], "id": p[2] or "", "classi": p[3].split(".")[1:]} for p in pezzi]
+
+
+BARRA, LATO = ("main.pagina", "div.barra", "a.btn"), ("aside.lato", "div.latoPulsanti", "a.btn")
+
+
+def _visto(matrice, dati, clic, atteso="arrivo", risposte=None, esito="riuscita", ruolo="visitatore", **visti):
+    nuovi = {"schema": "http", "dominio": "", "query": [], "ancora": "", "posizione": [], **visti}
+    pagina, pulsante, destinazione = clic
+    riga = {**_riga("prova_premi", pulsante, atteso, esito, "assert 1 == 2" if esito == "fallita" else "come atteso", ruolo, pagina),
+            "destinazione": "", "premuti": [{"pagina": pagina, "pulsante": pulsante, "destinazione": destinazione, **nuovi}]}
+    riga["risposte"] = [{"richiesta": destinazione, "stato": 200, "verso": ""}] if risposte is None else risposte
+    registro = REGISTRO_VETRINA + '\nINFO: "GET /doppia HTTP/1.1" 200 OK\nINFO: "GET /semplice HTTP/1.1" 200 OK'
+    esiti, scarti = matrice.abbina(dati, {"commit": SHA_PROVA, "controlli": [riga]}, matrice.Prove({"p": PROVE_VETRINA}),
+                                   matrice.richieste_da_log(registro), GIRO, matrice.errori_da_log(registro))
+    voci = {e["id"]: e for e in dati["elementi"]}
+    return [voci[i] for i in esiti], [s["motivo"] for s in scarti]
+
+
+ESCI = ("/doppia", "Esci", "GET /note")
+
+
+@pytest.mark.parametrize("posizione, funzione", [(BARRA, "doppia"), (LATO, "lato"), (("body.x", *LATO), "lato")])
+def test_la_posizione_distingue_due_pulsanti_uguali(matrice, vetrina, posizione, funzione):
+    (voce,), scarti = _visto(matrice, vetrina, ESCI, posizione=_posto(*posizione))
+    assert voce["funzione"] == funzione and not scarti
+
+
+@pytest.mark.parametrize("posizione, motivo", [
+    ((), "ambiguo: 2 voci"),
+    (("main.pagina", "div.barra", "a.btn.altro"), "la posizione non basta"),  # una classe che il codice non spiega
+    (("main.pagina", "details", "summary"), "non e' quella di nessuna voce"),
+    (("aside.lato", "div.latoPulsanti", "a.altro"), "non e' quella di nessuna voce"),
+])
+def test_posizione_dubbia_lascia_la_riga_non_abbinata(matrice, vetrina, posizione, motivo):
+    voci, (scarto,) = _visto(matrice, vetrina, ESCI, posizione=_posto(*posizione))
+    assert not voci and motivo in scarto, scarto
+
+
+def test_un_contenitore_con_parti_dinamiche_o_citato_altrove_non_esclude_nulla(matrice, vetrina):
+    assert {"lato", "latoPulsanti"} & set(vetrina["_chiusi"]) == {"latoPulsanti"}, "\"lato\" e' anche il nome di una funzione"
+    assert "barra" not in vetrina["_chiusi"]
+    copia = {**vetrina, "_chiusi": []}
+    voci, (scarto,) = _visto(matrice, copia, ESCI, posizione=_posto(*LATO))
+    assert not voci and "ambiguo: 2 voci" in scarto
+
+
+def test_un_contenitore_chiuso_non_toglie_l_unica_voce(matrice, vetrina):
+    sola = next(e for e in vetrina["elementi"] if e["funzione"] == "doppia" and e["testo"] == "Esci")
+    candidate = [(sola, matrice.CERTO, matrice.CERTO)]
+    assert matrice._per_posto(candidate, {"posizione": _posto(*LATO)}, {"latoPulsanti"}) == candidate
+
+
+def test_due_pulsanti_uguali_premuti_nello_stesso_controllo(matrice, vetrina):
+    clic = {"pagina": "/doppia", "pulsante": "Esci", "destinazione": "GET /note", "dominio": "", "query": [], "ancora": ""}
+    riga = {"pagina": "/doppia", "elemento": "Esci", "premuti": [{**clic, "posizione": _posto(*p)} for p in (BARRA, LATO)]}
+    with pytest.raises(LookupError, match="piu' clic con lo stesso testo"):
+        matrice._clic_della_prova(riga)
+    riga["premuti"] = [{**clic, "posizione": _posto(*BARRA)}] * 2
+    assert matrice._clic_della_prova(riga)["pagina"] == "/doppia"
+
+
+@pytest.mark.parametrize("clic, visti, testo", [
+    (("/vetrina", "Ente", "GET /scheda"), {"schema": "https", "dominio": "enti.example.org"}, "Ente"),
+    (("/vetrina", "Ente", "GET /scheda"), {"schema": "https", "dominio": "altri.example.org"}, None),
+    (("/vetrina", "Vai in fondo", "GET /vetrina"), {"ancora": "fondo"}, "Vai in fondo"),
+    (("/vetrina", "Vai in fondo", "GET /vetrina"), {"ancora": "cima"}, None),
+    (("/vetrina", "Scrivici", "GET aiuto@example.org"), {"schema": "mailto", "query": [["subject", "Aiuto"]]}, "Scrivici"),
+    (("/vetrina", "Scrivici", "GET aiuto@example.org"), {"schema": "mailto", "query": [["subject", "Altro"]]}, None),
+    (("/stili", "Avorio", "GET /stili"), {"query": [["stile", "a"]]}, "Avorio"),
+    (("/stili", "Avorio", "GET /stili"), {"query": [["stile", "b"]]}, None),
+    (("/vetrina", "Leggi le note", "GET /note"), {}, "Leggi le note"),
+    (("/vetrina", "Leggi le note", "GET /note"), {"dominio": "altri.example.org"}, None),
+    (("/vetrina", "Leggi le note", "GET /note"), {"query": [["voce", "1"]]}, None),
+    (("/vetrina", "Come arrivare", "GET /mappa"), {"dominio": "mappe.example.org"}, None),
+])
+def test_dominio_query_e_ancora_devono_coincidere(matrice, vetrina, clic, visti, testo):
+    voci, _ = _visto(matrice, vetrina, clic, **visti)
+    assert [v["testo"] for v in voci] == ([testo] if testo else [])
+
+
+def test_indirizzo_dichiarato_ma_dominio_visto_diverso(matrice, vetrina):
+    clic, atteso = ("/vetrina", "Come arrivare", "GET /mappa"), "apre https://mappe.example.org/mappa"
+    assert _visto(matrice, vetrina, clic, atteso, dominio="mappe.example.org")[0]
+    assert not _visto(matrice, vetrina, clic, atteso, dominio="altri.example.org")[0]
+
+
+SALVA_NUOVA = ("/nuova", "Salva", "POST /cose/nuova")
+
+
+@pytest.mark.parametrize("atteso, risposta, motivo", [
+    ("salvato", (303, "/cose/…"), None),
+    ("salvato", (200, ""), None),
+    ("salvato", None, "non ha ricevuto la richiesta"),  # il browser ha fermato l'invio
+    ("salvato", (422, ""), "verifica un rifiuto"),
+    ("salvato", (303, "/nuova?err"), "verifica un rifiuto"),
+    ("salvato", (303, "/login?next&expired"), "verifica un rifiuto"),
+    ("volume sbagliato: lo spiega, tiene i dati e non usa QR", (200, ""), "verifica un rifiuto"),
+    ("QR finiti: lo spiega e non crea", (303, "/altra"), "verifica un rifiuto"),
+])
+def test_un_rifiuto_non_prova_l_azione_riuscita(matrice, vetrina, atteso, risposta, motivo):
+    risposte = [{"richiesta": SALVA_NUOVA[2], "stato": risposta[0], "verso": risposta[1]}] if risposta else []
+    voci, scarti = _visto(matrice, vetrina, SALVA_NUOVA, atteso, risposte)
+    assert (len(voci), len(scarti)) == ((0, 1) if motivo else (1, 0)) and (not motivo or motivo in scarti[0])
+
+
+def test_un_link_con_la_sessione_scaduta_non_si_e_aperto(matrice, vetrina):
+    copia = json.loads(json.dumps(vetrina))
+    for e in copia["elementi"]:
+        e["ruoli"] = ["visitatore", "cantina"]
+    clic, accesso = ("/vetrina", "Leggi le note", "GET /note"), [{"richiesta": "GET /note", "stato": 303, "verso": "/login?expired&next"}]
+    assert _visto(matrice, copia, clic, risposte=accesso)[0], "il visitatore viene invitato a entrare"
+    for atteso, risposte in (("si apre", accesso), ("a sessione scaduta chiede di accedere", None)):
+        voci, (scarto,) = _visto(matrice, copia, clic, atteso, risposte, ruolo="cantina")
+        assert not voci and "verifica un rifiuto" in scarto
+
+
+def test_rifiuto_negli_esiti_vecchi_e_controllo_del_rifiuto_fallito(matrice, vetrina):
+    voci, (scarto,) = _premi(matrice, vetrina, *SALVA_NUOVA, "sessione scaduta: si torna al login")
+    assert not voci and "verifica un rifiuto" in scarto
+    assert _visto(matrice, vetrina, SALVA_NUOVA, "volume sbagliato: non salva", [], "fallita")[0], "un controllo fallito resta un segnale"
+
+
+@pytest.mark.parametrize("atteso", [
+    "lotto salvato, QR assegnato, un credito usato e passo successivo aperto", "doppio clic con la rete lenta: salvato, nessuna pagina d'errore",
+    "una prova di 90 giorni e nessun ordine", "invito revocato e collegamento non più valido", "studio e cantina collegati in sola vista"])
+def test_un_azione_riuscita_non_sembra_un_rifiuto(matrice, atteso):
+    assert not matrice.RIFIUTO.search(atteso)
