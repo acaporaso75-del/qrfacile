@@ -131,7 +131,7 @@ jobs:
       - name: SEC-001 tenant isolation on local PostgreSQL
         run: |
           test -n "$QRFACILE_TEST_DATABASE_URL"
-          pytest -q -p no:cacheprovider tests/test_tenant_isolation.py
+          pytest -q -p no:cacheprovider tests/test_tenant_isolation.py tests/test_tenant_matrix.py
 
       - name: Check SQL migrations are transactional
         run: python scripts/check_sql_transactions.py

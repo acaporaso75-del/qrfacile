@@ -9,9 +9,25 @@
 - Nel commit di test `2d78d39`, B ha ottenuto HTTP 303 cancellando l’immagine di A. Da una riga e tre file si è passati a zero righe e zero file. Alcuni altri casi RED hanno raggiunto dipendenze fuori dalla fixture ridotta e non dimostrano autonomamente una scrittura.
 - Da `de1c950`, il controllo centrale confronta insieme ID della cantina e proprietario. Per le deleghe usa il permesso richiesto in studio_clients e passa il ruolo effettivo studio ai successivi controlli, senza cambiare la sessione. Le ACL più restrittive e il contesto amministrativo restano in vigore.
 - Il controllo della pagina da solo non copriva i file. Su staging con `de1c950` la miniatura di una bozza sintetica di A era ancora leggibile da B con HTTP 200. I due test in `087615a` lo confermano sia con mount statico sia con router di fallback. La correzione in `0fcbde6` protegge anche GET e HEAD. Solo miniature e immagini ottimizzate registrate per il QR attivo restano pubbliche tra i file wine_assets. Per labels serve il permesso di lettura dell’etichetta. Le copie già memorizzate da cache esterne non sono state invalidate.
-- [Inventario](tenant-routes-inventory.md) di 266 combinazioni metodo e percorso. Comprende anche filtri, moduli opzionali, operazioni riservate, pagine pubbliche e form senza un ID di risorsa. La matrice specifica SEC-001 copre 19 combinazioni con cinque ruoli e 124 con B. Per le altre 123 manca una prova mirata in questa matrice. L’esito non certifica la copertura integrale richiesta.
-- Per la matrice positiva delle 17 rotte applicative la prova termina dopo il controllo reale di autorizzazione. File diretti e cancellazione sono provati anche negli effetti. I casi negativi confrontano dati sintetici e contenuto dei file. Il test di annullamento PayPal usa una firma non valida. Nessun pagamento o invio di posta.
-- I controlli pubblici e amministrativi hanno requisiti differenti. Per esempio una pagina pubblicata è leggibile da B e una cantina proprietaria non ottiene privilegi amministrativi.
+## Copertura integrale delle autorizzazioni · PR #23
+
+L’[inventario](tenant-routes-inventory.md) copre **266 combinazioni di metodo e percorso**. Alle 19 già provate con cinque ruoli si aggiungono le 124 prima verificate solo con B e le 123 prima senza prova mirata. Ogni combinazione è ora provata con sette profili, per un totale di **1.862 casi HTTP**. Un test aggiuntivo verifica la corrispondenza fra OpenAPI, inventario e [matrice dei permessi](../../tests/tenant_permissions.tsv). La CI esegue [la matrice](../../tests/test_tenant_matrix.py) sia nella suite completa sia nel passaggio SEC-001.
+
+| Profilo sintetico | Regola nello scenario | Ammessi su 226 protette | Respinti o senza effetto | Pubbliche |
+|---|---|---:|---:|---:|
+| A | Proprietario della cantina 11 | 188 | 38 | 40 |
+| B | Proprietario della cantina 22 | 44 | 182 | 40 |
+| S | Studio su 11, lettura e creazione, ACL etichetta in lettura, destinatario dell’invito | 93 | 133 | 40 |
+| C | Collaboratore su 11, lettura e modifica, ACL anche media ed export | 101 | 125 | 40 |
+| D | Admin, contesto attivo 11 | 164 | 62 | 40 |
+| U | Business senza legami con 11 | 27 | 199 | 40 |
+| Anonimo | Nessuna sessione | 0 | 226 | 40 |
+
+Le 44 ammissioni di B riguardano operazioni disponibili al suo ruolo o alla propria sessione. Le risorse di A restano protette. Anche l’admin è soggetto ai vincoli personali su ordini, inviti e moduli privati. Le rotte pubbliche verificano il comportamento atteso per tutti, comprese bozze indisponibili, inviti con token, redirect, registrazioni con dati non validi e webhook senza firma.
+
+Le prove usano router FastAPI, identità sintetiche iniettate, funzionalità opzionali abilitate e tabelle temporanee PostgreSQL. Il test controlla la rotta effettivamente selezionata. Il GET di invito studio raggiunge il gestore tipizzato, quindi la prova richiama anche il router storico separatamente. Ogni richiesta ha una transazione con rollback. I dinieghi confrontano le righe e il contenuto dei file di prova. Per PayPal si usa anche una firma di annullamento valida e si verifica che solo A cambi lo stato dell’ordine, pur ricevendo tutti gli utenti autenticati un redirect. Per il pacchetto consigliato l’admin riceve un redirect con errore. L’anonimo viene rinviato al login oppure riceve 403 sui file.
+
+La copertura riguarda l’autorizzazione. Dove basta il ruolo, la prova si ferma dopo il controllo di ruolo. Dove conta la risorsa, verifica la proprietà, la delega o l’ACL fino al passaggio protetto oppure controlla la risposta finale. La cancellazione immagine è provata anche negli effetti dalla suite originaria. Non sono stati eseguiti pagamenti o invii reali. Questa estensione modifica soltanto test, CI e documentazione. Il collaudo di staging riportato sotto resta riferito alla release applicativa `0fcbde6`.
 
 ## 27 combinazioni con controlli modificati
 
