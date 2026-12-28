@@ -116,7 +116,7 @@ def compila_riciclo(page):
 
 def carica(page, lato, nome, tipo, dati):
     page.locator(f"#image-upload-{lato}").set_input_files({"name": nome, "mimeType": tipo, "buffer": dati})
-    page.locator("form.imagesUploadForm", has=page.locator(f"#image-upload-{lato}")).get_by_role("button").click()
+    page.locator("form.imagesUploadForm", has=page.locator(f"#image-upload-{lato}")).locator("button[type=submit]").click()
 
 
 def carica_fronte(nav, wine_id):
@@ -294,7 +294,7 @@ def prova_bozza_vuota_non_si_pubblica(nav, db, cantina, bozza):
     page.goto(f"/app/wine/{bozza}/review")
     with nav.controllo("/app/wine/…/review", "controllo finale di una bozza vuota", "dati mancanti elencati e nessun pulsante Pubblica"):
         expect(page.get_by_text("Stato: Dati da completare")).to_be_visible()
-        for regola in ("Dichiarazione degli ingredienti", "Valore energetico", "Informazioni ambientali"):
+        for regola in ("Ingredienti mancanti", "Valore energetico incompleto", "Informazioni ambientali assenti"):
             expect(page.get_by_text(regola).first).to_be_visible()
         expect(page.get_by_role("button", name="Pubblica etichetta")).to_have_count(0)
     with nav.controllo("/app/wine/…/review", "Correggi dati", "si apre la pagina dei dati e il vino resta bozza"):
