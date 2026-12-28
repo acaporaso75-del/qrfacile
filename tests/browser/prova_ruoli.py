@@ -198,10 +198,10 @@ def prova_studio_accetta_l_invito(nav, dsn, db, cantina, nuovo_studio):
         riga = collegamento(db, cantina, studio)
         assert (riga["can_view"], riga["can_edit"], riga["can_create"]) == (True, True, False)
         assert collegamento(db, cantina, estraneo) is None
-    with nav.controllo("/studio", "Apri workspace", "lo studio vede la cantina e nessuna etichetta non assegnata", "studio"):
+    with nav.controllo("/studio", "Apri cantina", "lo studio vede la cantina e nessuna etichetta non assegnata", "studio"):
         page.goto("/studio")
         expect(page.get_by_text(cantina["nome"])).to_be_visible()
-        page.get_by_role("link", name="Apri workspace").click()
+        page.get_by_role("link", name="Apri cantina").click()
         expect(page.get_by_text("Nessuna etichetta assegnata a questo studio per questa cantina.")).to_be_visible()
     with nav.controllo("/app/invite/studio/accept/…", "collegamento già usato", "dice che l'invito è già accettato", "studio"):
         page.goto(link)

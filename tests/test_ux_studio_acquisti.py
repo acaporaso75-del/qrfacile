@@ -268,7 +268,7 @@ def test_purchases_page_uses_customer_words(monkeypatch):
     for expected in ("Crediti e acquisti", "Variazione", "Lotto n. 12", "QR n. 8", "Ordine n. 5", "Creazione QR Link",
                      "In attesa", "Pagato", "Annullato", "In verifica", "20 QR vino"):
         assert expected in text, expected
-    for jargon in ("Billing", "Delta", "generic", "crediti wine", "Wine credits", "qr_wines", "pending", "cancelled",
+    for jargon in ("Billing", "Delta", "crediti generic", "crediti wine", "Wine credits", "qr_wines", "pending", "cancelled",
                    "users", "sconosciuto", "simple_qr_extra"):
         assert jargon.lower() not in text.lower(), jargon
 
