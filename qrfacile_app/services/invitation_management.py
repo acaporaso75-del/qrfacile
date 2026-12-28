@@ -45,7 +45,7 @@ def _send_email(*, to_email: str, winery_name: str, invite_url: str) -> tuple[bo
 
 def create_invite(*, winery_id: int, actor_user_id: int, studio_email: str, preset: str, base_url: str) -> dict[str, Any]:
     """Compatibility adapter into the canonical hash-only invitations service."""
-    from qrfacile_app.services.invitations import create_invitation
+    from qrfacile_app.services.invitations import create_invitation, record_delivery
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SELECT id,email,role FROM users WHERE id=%s",(actor_user_id,)); actor=cur.fetchone()
@@ -56,6 +56,7 @@ def create_invite(*, winery_id: int, actor_user_id: int, studio_email: str, pres
         winery_id=winery_id,permissions={"can_view":can_view,"can_edit":can_edit,"can_create":can_create})
     raw=result.pop("raw_token"); invite_url=f"{base_url.rstrip('/')}/app/invite/studio/accept/{raw}"
     sent,error=_send_email(to_email=result["invitee_email"],winery_name=str(winery["name"]),invite_url=invite_url)
+    record_delivery(invite_id=result["id"],sent=sent)
     return {**result,"studio_email":result["invitee_email"],"email_sent":sent,"email_error":error,"invite_url":invite_url}
 
 
@@ -94,7 +95,7 @@ def _legacy_revoke_invite(*, winery_id: int, token_hash: str, actor_user_id: int
 
 
 def resend_invite(*, winery_id: int, token_hash: str, base_url: str, actor_user_id: int | None = None) -> dict[str, Any]:
-    from qrfacile_app.services.invitations import revoke_or_resend
+    from qrfacile_app.services.invitations import record_delivery, revoke_or_resend
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SELECT id,inviter_user_id FROM invites WHERE token_hash=%s AND winery_id=%s",(token_hash,winery_id)); row=cur.fetchone()
@@ -105,7 +106,8 @@ def resend_invite(*, winery_id: int, token_hash: str, base_url: str, actor_user_
     result=revoke_or_resend(invite_id=row["id"],actor=actor,resend=True)
     raw=result.pop("raw_token"); link=f"{base_url.rstrip('/')}/app/invite/{result['invite_type']}/accept/{raw}"
     sent,error=_send_email(to_email=result["invitee_email"],winery_name=winery["name"],invite_url=link)
-    return {"token_hash":result["token_hash"],"email_sent":sent,"email_error":error}
+    record_delivery(invite_id=result["id"],sent=sent)
+    return {"id":result["id"],"token_hash":result["token_hash"],"email_sent":sent,"email_error":error}
 
 
 def _legacy_resend_invite(*, winery_id: int, token_hash: str, base_url: str) -> dict[str, Any]:

@@ -16,11 +16,16 @@ def _request():
 
 def test_http_exception_details_are_escaped_in_all_html_responses():
     malicious = '<script>alert("xss")</script>'
-    for status_code in (404, 422, 500):
+    for status_code in (404, 422):
         response = asyncio.run(http_exception_handler(_request(), HTTPException(status_code, malicious)))
         body = response.body.decode("utf-8")
         assert malicious not in body
         assert "&lt;script&gt;" in body
+
+    # Un errore del server non mostra più il dettaglio, nemmeno con i caratteri protetti.
+    response = asyncio.run(http_exception_handler(_request(), HTTPException(500, malicious)))
+    assert response.status_code == 500
+    assert "alert(" not in response.body.decode("utf-8")
 
     def reject(_token):
         raise HTTPException(400, malicious)

@@ -7,11 +7,104 @@ STEPS = (
     ("wine", "Dati vino"),
     ("ingredients", "Ingredienti e allergeni"),
     ("nutrition", "Valori nutrizionali"),
-    ("images", "Immagini"),
     ("recycling", "Riciclabilità"),
+    ("images", "Immagini"),
     ("review", "Controllo finale"),
-    ("publish", "Preview e pubblicazione"),
+    ("publish", "Anteprima e pubblicazione"),
 )
+
+# Fields of publish_routes._publication_missing_fields -> (step, words shown).
+# Every other field is a nutrition value: new ones need no change here.
+_MISSING_FIELDS = {
+    "ingredienti": ("ingredients", "ingredienti"),
+    "allergeni": ("ingredients", "allergeni"),
+    "riciclabilità": ("recycling", "imballaggi"),
+}
+# Engine rules that only repeat a field already reported as missing.
+_SAME_AS_MISSING = {
+    "QRF-ELABEL-ING-001": "ingredients",
+    "QRF-ELABEL-ALL-001": "ingredients",
+    "QRF-ELABEL-NUT-001": "nutrition",
+    "QRF-PACK-001": "recycling",
+}
+
+
+def _missing_field(field: str) -> tuple[str, str]:
+    return _MISSING_FIELDS.get(field, ("nutrition", field))
+
+
+def _result_step(item: dict) -> str:
+    field = str(item.get("field") or "")
+    if field.startswith("nutrition"):
+        return "nutrition"
+    if field.startswith("wine"):
+        return "wine"
+    return "recycling" if field == "recycle" else "ingredients"
+
+
+def publication_problems(report: dict, missing: list[str]) -> list[dict]:
+    """Everything that makes the server refuse the publication, as one list.
+
+    ``missing`` must come from publish_routes._publication_missing_fields and
+    ``report`` from the compliance engine: the two checks of the publish route.
+    """
+    problems = []
+    for field in missing:
+        step, label = _missing_field(field)
+        problems.append({"step": step, "label": label, "detail": ""})
+    for item in other_results(report, problems, "ERROR"):
+        if item.get("blocking"):
+            problems.append({
+                "step": _result_step(item),
+                "label": str(item.get("title") or ""),
+                "detail": str(item.get("remediation") or item.get("explanation") or ""),
+            })
+    return problems
+
+
+def publication_warnings(report: dict, problems: list[dict]) -> list[dict]:
+    """Checks that do not stop the publication, without repeating the problems."""
+    return [
+        {
+            "step": _result_step(item),
+            "label": str(item.get("title") or ""),
+            "detail": str(item.get("remediation") or item.get("explanation") or ""),
+        }
+        for item in other_results(report, problems, "WARNING")
+    ]
+
+
+def other_results(report: dict, problems: list[dict], status: str) -> list[dict]:
+    """Engine results of one status that do not repeat a field already listed."""
+    steps = {problem["step"] for problem in problems}
+    return [
+        item for item in report.get("results") or []
+        if item.get("status") == status
+        and not (status == "WARNING" and item.get("rule_id") == "QRF-ELABEL-NUT-004" and "nutrition" in steps)
+        and _SAME_AS_MISSING.get(item.get("rule_id")) not in steps
+    ]
+
+
+def problems_sentence(problems: list[dict]) -> str:
+    return "Prima di pubblicare completa: " + ", ".join(p["label"] for p in problems) + "."
+
+
+def without_problems(completed: set[str], problems: list[dict]) -> set[str]:
+    """A step with something to fix, and the final check, are not complete."""
+    return completed - {p["step"] for p in problems} - {"review"} if problems else completed
+
+
+def step_links(wine_id: int) -> dict[str, str]:
+    base = f"/app/wine/{int(wine_id)}"
+    return {
+        "wine": base,
+        "ingredients": f"{base}/compliance#ingredienti",
+        "nutrition": f"{base}/compliance#nutrizione",
+        "recycling": f"{base}/compliance#riciclabilita",
+        "images": f"{base}/images",
+        "review": f"{base}/review",
+        "publish": f"{base}/complete",
+    }
 
 
 def completion_from_counts(
@@ -44,25 +137,38 @@ def completion_from_counts(
     return done
 
 
+def completion_from_missing(
+    *, wine_name: str, lot: str, has_front_image: bool, missing: list[str], published: bool
+) -> set[str]:
+    """Same steps, judged by the fields the publication gate reports as missing."""
+    steps = {_missing_field(field)[0] for field in missing}
+    return completion_from_counts(
+        wine_name=wine_name,
+        lot=lot,
+        has_front_image=has_front_image,
+        ingredients=int("ingredients" not in steps),
+        allergens=int("ingredients" not in steps),
+        has_energy="nutrition" not in steps,
+        recycling=int("recycling" not in steps),
+        published=published,
+    )
+
+
 def completed_steps(wine_id: int) -> set[str]:
     """Load the real step state of a wine; empty set if it cannot be read."""
     try:
         from psycopg.rows import dict_row
 
         from qrfacile_app.db import pg
+        from qrfacile_app.publish_routes import _publication_missing_fields
+        from qrfacile_app.services.recycling_catalog import validate_recycling_items
 
         with pg() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """
                     SELECT qw.wine_name, qw.lot, COALESCE(qi.status, '') AS status,
-                      (SELECT COUNT(*) FROM wine_assets a WHERE a.wine_id=qw.id AND a.kind='front')::int AS fronts,
-                      (SELECT COUNT(*) FROM wine_ingredients i WHERE i.wine_id=qw.id)::int AS ingredients,
-                      (SELECT COUNT(*) FROM wine_allergens al WHERE al.wine_id=qw.id)::int AS allergens,
-                      (SELECT COUNT(*) FROM wine_nutrition n WHERE n.wine_id=qw.id
-                          AND n.energy_kj IS NOT NULL AND n.energy_kcal IS NOT NULL)::int AS nutrition,
-                      (SELECT COUNT(*) FROM wine_recycle_items r WHERE r.wine_id=qw.id
-                          AND COALESCE(NULLIF(BTRIM(r.code), ''), '-') <> '-')::int AS recycling
+                      (SELECT COUNT(*) FROM wine_assets a WHERE a.wine_id=qw.id AND a.kind='front')::int AS fronts
                     FROM qr_wines qw
                     LEFT JOIN qr_items qi ON qi.id = qw.qr_item_id
                     WHERE qw.id=%s
@@ -71,35 +177,35 @@ def completed_steps(wine_id: int) -> set[str]:
                     (int(wine_id),),
                 )
                 row = cur.fetchone()
+                missing = _publication_missing_fields(cur, int(wine_id)) if row else []
+                cur.execute(
+                    "SELECT component, product, code, extra_code, note FROM wine_recycle_items WHERE wine_id=%s",
+                    (int(wine_id),),
+                )
+                packaging = validate_recycling_items({r["component"]: dict(r) for r in cur.fetchall()})
+                # The gate only asks for a component; the engine also refuses
+                # one without a code or with a code of another material.
+                if (packaging["missing_codes"] or packaging["mismatches"]) and "riciclabilità" not in missing:
+                    missing = [*missing, "riciclabilità"]
     except Exception:
         return set()
     if not row:
         return set()
-    return completion_from_counts(
+    return completion_from_missing(
         wine_name=row.get("wine_name") or "",
         lot=row.get("lot") or "",
         has_front_image=int(row.get("fronts") or 0) > 0,
-        ingredients=int(row.get("ingredients") or 0),
-        allergens=int(row.get("allergens") or 0),
-        has_energy=int(row.get("nutrition") or 0) > 0,
-        recycling=int(row.get("recycling") or 0),
+        missing=missing,
         published=str(row.get("status") or "").lower() == "attiva",
     )
 
 
 def render_guided_stepper(wine_id: int, active: str, completed: set[str] | None = None) -> str:
     done = completed or set()
-    links = {
-        "wine": f"/app/wine/{wine_id}",
-        "images": f"/app/wine/{wine_id}/images",
-        "ingredients": f"/app/wine/{wine_id}/compliance#ingredienti",
-        "nutrition": f"/app/wine/{wine_id}/compliance#nutrizione",
-        "recycling": f"/app/wine/{wine_id}/compliance#riciclabilita",
-        "review": f"/app/wine/{wine_id}/review",
-        "publish": f"/app/wine/{wine_id}/complete",
-    }
+    links = step_links(wine_id)
     if wine_id <= 0:
-        links = {key: ("/app/new-wine" if key == "wine" else "#") for key, _label in STEPS}
+        # The lot does not exist yet: the next steps are plain text, not links.
+        links = {"wine": "/app/new-wine"}
     items = []
     for number, (key, label) in enumerate(STEPS, 1):
         classes = "qrfWizardStep"
@@ -110,9 +216,11 @@ def render_guided_stepper(wine_id: int, active: str, completed: set[str] | None 
         if key == active:
             classes += " active"
             state = "Passaggio attuale"
+        current = ' aria-current="step"' if key == active else ""
+        tag, href = ("a", f' href="{links[key]}"') if key in links else ("div", "")
         items.append(
-            f'<a class="{classes}" href="{links[key]}"><span>{number}</span>'
-            f'<b>{escape(label)}</b><small>{state}</small></a>'
+            f'<{tag} class="{classes}"{href}{current}><span>{number}</span>'
+            f'<b>{escape(label)}</b><small>{state}</small></{tag}>'
         )
     return f"""
     <nav class="qrfWizard" aria-label="Percorso creazione etichetta">

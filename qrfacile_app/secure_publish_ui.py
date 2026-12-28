@@ -12,7 +12,6 @@ from qrfacile_app.publish_routes import (
     _can_publish,
     _load_wine,
     _publication_missing_fields,
-    _quote_msg,
     _set_labels_public,
     _set_qr_status,
     _upsert_override_request,
@@ -22,6 +21,11 @@ from qrfacile_app.services.wine_compliance_explainability import run_explainable
 from qrfacile_app.wine_compliance_engine_ui import _load_payload
 
 router = APIRouter(tags=["secure-publishing"])
+
+
+def _refused(wine_id: int, code: str) -> RedirectResponse:
+    """Back to the final check, which turns the code into words and lists what is missing."""
+    return RedirectResponse(f"/app/wine/{int(wine_id)}/review?err={code}", status_code=303)
 
 
 @router.post("/app/wine/{wine_id}/publish")
@@ -38,16 +42,7 @@ def secure_publish_wine(
     payload = _load_payload(int(wine_id), user)
     report = run_explainable_wine_compliance(payload)
     if not report["publishable"]:
-        blocking = [
-            item["title"]
-            for item in report["results"]
-            if item["status"] == "ERROR" and item.get("blocking")
-        ]
-        msg = "Pubblicazione bloccata dal Compliance Engine: " + ", ".join(blocking)
-        return RedirectResponse(
-            f"/app/wine/{int(wine_id)}/compliance?msg={_quote_msg(msg)}",
-            status_code=303,
-        )
+        return _refused(wine_id, "dati_mancanti")
     if force_publish:
         raise HTTPException(409, "Override non necessario: il gate di conformità è superato")
 
@@ -58,10 +53,7 @@ def secure_publish_wine(
             reason="publication",
         )
     except Exception:
-        return RedirectResponse(
-            f"/app/wine/{int(wine_id)}/review?msg=Pubblicazione%20non%20completata%3A%20audit%20non%20disponibile",
-            status_code=303,
-        )
+        return _refused(wine_id, "verifica_non_registrata")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -70,11 +62,7 @@ def secure_publish_wine(
                 raise HTTPException(403, "Pubblicazione non autorizzata")
             missing = _publication_missing_fields(cur, int(wine_id))
             if missing:
-                msg = "Pubblicazione bloccata. Mancano dati obbligatori: " + ", ".join(missing)
-                return RedirectResponse(
-                    f"/app/wine/{int(wine_id)}/compliance?msg={_quote_msg(msg)}",
-                    status_code=303,
-                )
+                return _refused(wine_id, "dati_mancanti")
             _set_qr_status(cur, int(wine["qr_item_id"]), "attiva")
             _set_labels_public(cur, int(wine_id), True)
         conn.commit()
@@ -117,7 +105,7 @@ def secure_unpublish_wine(
         actor=user,
         request=request,
     )
-    return RedirectResponse(f"/app/wine/{int(wine_id)}?tab=export&msg=In%20bozza", status_code=303)
+    return RedirectResponse(f"/app/wine/{int(wine_id)}?msg=pubblicazione_tolta", status_code=303)
 
 
 @router.post("/app/wine/{wine_id}/request-publish-override")
@@ -137,7 +125,7 @@ def secure_request_publish_override(
             missing = _publication_missing_fields(cur, int(wine_id))
             if not missing:
                 return RedirectResponse(
-                    f"/app/wine/{int(wine_id)}?msg=Dati%20completi%3A%20pubblicazione%20normale%20disponibile",
+                    f"/app/wine/{int(wine_id)}?msg=dati_completi",
                     status_code=303,
                 )
             request_id = _upsert_override_request(
