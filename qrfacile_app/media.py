@@ -136,6 +136,7 @@ def process_logo(upload: UploadFile, winery_id: int) -> Dict[str, str]:
     img, _fmt = _validate_image(data)
 
     img = _normalize_for_logo(img)
+    img.info.clear()
     thumb = _make_thumb(img)
 
     ts = int(time.time())

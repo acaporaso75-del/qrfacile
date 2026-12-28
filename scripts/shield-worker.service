@@ -1,0 +1,15 @@
+[Unit]
+Description=QRFACILE Shield scheduled checks
+After=network.target
+
+[Service]
+Type=oneshot
+User=qrfacile-shield
+WorkingDirectory=/opt/qrfacile-shield
+EnvironmentFile=/etc/qrfacile-shield/worker.env
+ExecStart=/opt/qrfacile-shield/venv/bin/python -m qrfacile_app.shield.worker
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+TimeoutStartSec=90

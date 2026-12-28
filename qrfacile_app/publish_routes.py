@@ -7,6 +7,7 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.services.nutrition_validation import LABELS, MACROS
 from qrfacile_app.services.recycling_catalog import normalize_recycling_items
 
 router = APIRouter()
@@ -162,7 +163,7 @@ def _publication_missing_fields(cur, wine_id: int) -> list[str]:
 
     cur.execute(
         """
-        SELECT energy_kj, energy_kcal
+        SELECT energy_kj, energy_kcal, fat, saturates, carbs, sugars, protein, salt
         FROM wine_nutrition
         WHERE wine_id=%s
         LIMIT 1
@@ -176,6 +177,8 @@ def _publication_missing_fields(cur, wine_id: int) -> list[str]:
 
     if nut.get("energy_kcal") is None:
         missing.append("energia kcal")
+
+    missing.extend(LABELS[field].lower() for field in MACROS if nut.get(field) is None)
 
     cur.execute(
         """

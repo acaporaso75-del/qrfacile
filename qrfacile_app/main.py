@@ -24,6 +24,12 @@ app = FastAPI(title="QRFACILE")
 app.state.app_base_url = RUNTIME_CONFIG.app_base_url
 app.state.gs1_print = RUNTIME_CONFIG.environment == "staging" and os.getenv("QRFACILE_GS1_PRINT", "1") == "1"
 app.state.gs1_base_url = os.getenv("QRFACILE_GS1_BASE_URL") or app.state.app_base_url
+from qrfacile_app.shield import mode as shield_mode
+if shield_mode() != "DISABLED":
+    from qrfacile_app.upload_guard import UploadGuard
+    from qrfacile_app.shield.admin import router as shield_router
+    app.add_middleware(UploadGuard)
+    app.include_router(shield_router)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(PublicRecyclingCatalogMiddleware)
 app.add_middleware(ComplianceScoreMiddleware)

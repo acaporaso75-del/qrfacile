@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
+from qrfacile_app.services import wine_ingredients
 from qrfacile_app.services.collaboration_access import require_wine_access
 from qrfacile_app.services.recycling_catalog import normalize_recycling_items
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
@@ -43,13 +44,7 @@ def _load_payload(wine_id: int, user: dict) -> dict:
             )
             nutrition = cur.fetchone() or {}
 
-            cur.execute(
-                """SELECT im.name FROM wine_ingredients wi
-                   JOIN ingredients_master im ON im.id=wi.ingredient_id
-                   WHERE wi.wine_id=%s ORDER BY lower(im.name)""",
-                (int(wine_id),),
-            )
-            ingredients = [row["name"] for row in cur.fetchall() if row.get("name")]
+            ingredients = [row["name"] for row in wine_ingredients.load(cur, int(wine_id))]
 
             cur.execute(
                 """SELECT COALESCE(am.name, wa.custom_text) AS name

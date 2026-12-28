@@ -339,3 +339,35 @@ def test_sidebar_link_entry_follows_switch(monkeypatch):
     monkeypatch.setattr(switches, "is_enabled", lambda key: False)
     html = ui_shell._sidebar("winery", "w@example.test", {"wine": 1, "generic": 0})
     assert 'href="/app/new-external"' in html and 'href="/app/link"' not in html
+
+
+def test_shield_enforcement_preserves_approved_link_and_credits(area, monkeypatch):
+    from pathlib import Path
+    from qrfacile_app.shield import digest
+    from qrfacile_app.modules import public
+
+    for key, value in {
+        "SHIELD_ENABLED": "1", "SHIELD_ENFORCEMENT_MODE": "ENFORCE",
+        "SHIELD_URL_CHECK_ENABLED": "1", "SHIELD_REPUTATION_PROVIDER": "local",
+        "SHIELD_MARTA_ENABLED": "0", "DATABASE_URL": area.url,
+    }.items():
+        monkeypatch.setenv(key, value)
+    migration = Path(__file__).parents[1] / "sql" / "2026_shield_v1.sql"
+    with psycopg.connect(area.url, autocommit=True) as db:
+        db.execute(migration.read_text(encoding="utf-8"))
+        db.execute("ALTER TABLE users ADD COLUMN email_verified int DEFAULT 1")
+    _create(area)
+    row = area.sql("SELECT id,slug FROM qr_items")[0]
+    target = "https://approved.example/"
+    area.sql("INSERT INTO shield_rules VALUES(1,%s,'VERIFIED',now()+interval '10 minutes',8)", (digest(target),))
+    def edit(url):
+        return asyncio.run(area.ui.link_content_post(_request({"type":"link","link_url":url}), row["id"]))
+    assert "err=" not in edit(target).headers["location"]
+    area.ui.link_status_post(_request(), row["id"], status="attiva")
+    assert public.link_public(_request(), row["slug"]).headers["location"] == target
+    assert area.sql("SELECT bool_and(v.valid_until <= r.expires) AS bounded FROM shield_versions v JOIN shield_rules r USING (tenant,digest)")[0]["bounded"]
+    assert "err=" in edit("https://pending.example/").headers["location"]
+    assert public.link_public(_request(), row["slug"]).headers["location"] == target
+    area.sql("INSERT INTO shield_rules VALUES(1,%s,'BLOCKED','infinity',8)", (digest(target),))
+    assert public.link_public(_request(), row["slug"]).status_code == 404
+    assert area.sql("SELECT count(*) AS n FROM credit_ledger")[0]["n"] == 0

@@ -1,0 +1,8 @@
+[Unit]
+Description=Run Shield once per minute
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
