@@ -74,3 +74,27 @@ def test_submission_is_opt_in_and_verified(monkeypatch):
     with pytest.raises(SystemExit):
         notify_indexnow.main(["--submit"])
     assert sent == []
+
+
+def test_verified_indexnow_batch(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    sent = []
+    key = "public-test-value"
+
+    def read(origin, url, timeout):
+        assert origin == ORIGIN
+        return (key, {}) if url == f"/{key}.txt" else render(url)
+
+    def send(request, timeout):
+        assert request.full_url == "https://api.indexnow.org/indexnow"
+        sent.append(json.loads(request.data))
+        return nullcontext(SimpleNamespace(status=202))
+
+    monkeypatch.setattr(notify_indexnow, "INDEXNOW_KEY", key)
+    monkeypatch.setattr(notify_indexnow, "fetch", read)
+    monkeypatch.setattr(notify_indexnow, "urlopen", send)
+    assert notify_indexnow.main(["--submit"]) == 0
+    assert sent == [{"host": "www.qrfacile.it", "key": key,
+                     "urlList": [ORIGIN + url for url in ("/", "/pricing", *seo_ui.EXAMPLES, *PAGES)]}]
