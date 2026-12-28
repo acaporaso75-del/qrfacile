@@ -62,6 +62,25 @@ def menu_dal_telefono(page):
     return page.locator("#menu .sidebarButtons").get_by_role("link", name="Menu", exact=True)
 
 
+def pulsante_uscita(page, testo: str, dove: str = "body"):
+    """Il pulsante che chiude la sessione: sta in un modulo inviato in POST, non e' un link."""
+    return page.locator(f'{dove} form[method="post"][action="/logout"]').get_by_role("button", name=testo, exact=True).first
+
+
+ASPETTO = """e => {
+  const s = getComputedStyle(e);
+  const voci = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textTransform', 'cursor', 'display',
+                'paddingTop', 'paddingLeft', 'marginTop', 'marginLeft', 'borderTopWidth', 'borderTopLeftRadius'];
+  return {...Object.fromEntries(voci.map(v => [v, s[v]])), altezza: Math.round(e.getBoundingClientRect().height)};
+}"""
+
+
+def stesso_aspetto(pulsante, link) -> None:
+    """Il pulsante si presenta come il link che gli sta accanto."""
+    expect(pulsante).to_be_visible()
+    assert pulsante.evaluate(ASPETTO) == link.evaluate(ASPETTO)
+
+
 def vino(db, wine_id):
     return db.execute(
         "SELECT q.*, i.slug, i.status FROM qr_wines q JOIN qr_items i ON i.id=q.qr_item_id WHERE q.id=%s", (wine_id,)

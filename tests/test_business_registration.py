@@ -112,8 +112,9 @@ def test_business_login_lands_on_link():
 
 def test_business_sidebar_has_no_wine_entries():
     html = ui_shell._sidebar("business", "bar@example.test", {"wine": 0, "generic": 7})
-    for href in ("/app/link", "/app/billing", "/app/billing-profile", "/logout"):
+    for href in ("/app/link", "/app/billing", "/app/billing-profile"):
         assert f'href="{href}"' in html
+    assert 'method="post" action="/logout"' in html
     for href in ("/app/dashboard", "/app/new-wine", "/app/new-wine-master", "/app/new-external"):
         assert f'href="{href}"' not in html
     assert "QR vino" not in html

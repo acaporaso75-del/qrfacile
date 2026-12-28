@@ -10,7 +10,7 @@ import pytest
 from ambiente import BASE, VINO, crea_account
 from playwright.sync_api import expect
 from sito import ARRIVI, attendi_file, collegamenti, controlla_contenuto, nomi, premi, raccogli_file
-from strumenti import vino
+from strumenti import pulsante_uscita, stesso_aspetto, vino
 
 pytestmark = pytest.mark.area("sito_menu")
 
@@ -79,10 +79,9 @@ def prova_menu_laterale(nav, persona, ruolo):
     partenza = "/app/start"
     page.goto(partenza)
     trovati = nomi(page, ".sidebar")
-    assert set(trovati) == {*voci, "Logout"}, f"menu diverso: {set(trovati) ^ {*voci, 'Logout'}}"
+    assert set(trovati) == set(voci), f"menu diverso: {set(trovati) ^ set(voci)}"
+    stesso_aspetto(pulsante_uscita(page, "Logout", ".sidebar"), page.locator(".sidebarButtons a"))
     for indice, nome in enumerate(trovati):
-        if nome == "Logout":
-            continue
         arrivo, testo = voci[nome]
         with nav.controllo(partenza, nome, f"apre {arrivo}", ruolo, destinazione=arrivo):
             page.goto(partenza)
@@ -102,7 +101,7 @@ def prova_salto_e_uscita(nav, db, persona, ruolo):
         expect(page).to_have_url(f"{BASE}/app/start#main-content")
         expect(page.locator("#main-content")).to_be_focused()
     with nav.controllo("/app/start", "Logout", "sessione cancellata; Indietro e l'indirizzo diretto non riaprono l'area", ruolo):
-        page.locator(".sidebar").get_by_role("link", name="Logout").click()
+        pulsante_uscita(page, "Logout", ".sidebar").click()
         expect(page).to_have_url(f"{BASE}/login")
         controlla_contenuto(page, "/login")
         assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (account["id"],)).fetchone()["n"] == 0

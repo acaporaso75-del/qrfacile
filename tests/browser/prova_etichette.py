@@ -13,6 +13,7 @@ from ambiente import VINO
 from PIL import Image
 from playwright.sync_api import expect
 from prova_primo_qr import figura
+from strumenti import stesso_aspetto
 
 pytestmark = pytest.mark.area("etichette")
 S, L = "/app/wine/{w}", "/app/label/{l}"
@@ -107,7 +108,10 @@ def prova_uscita_dalle_pagine_etichetta(nav, db, cantina, stato):
             with errori.voce(partenza), nav.controllo(pagina, "Logout", "sessione chiusa: la pagina torna a chiedere l'accesso"):
                 entra(nav, cantina)
                 page.goto(partenza.format(**dati))
-                collegamento_a(page, "Logout", "/logout", "main" if page.locator("main").count() else "body").click()
+                uscita = collegamento_a(page, "Logout", "/logout", "main" if page.locator("main").count() else "body")
+                accanto = page.locator(".topbar a:not(.menuJump):visible").filter(has_not_text="Menu").last
+                stesso_aspetto(uscita, accanto)
+                uscita.click()
                 expect(page).to_have_url(re.compile("/login$"))
                 assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (cantina["id"],)).fetchone()["n"] == 0
                 page.goto(partenza.format(**dati))

@@ -5,7 +5,7 @@ import re
 
 from ambiente import VINO
 from playwright.sync_api import expect
-from strumenti import menu_dal_telefono
+from strumenti import menu_dal_telefono, pulsante_uscita
 
 # commission_ledger esiste solo in produzione: nel repository non c'e' la sua migrazione.
 # Le colonne sono ricavate dalle query di studio_payout_ui.py e admin_payouts_ui.py.
@@ -57,6 +57,8 @@ def segui(page, da, elemento, zona="main", scheda=False):
     link = page.locator(zona).get_by_role("link", name=elemento, exact=True)
     if elemento == "Menu":
         link = menu_dal_telefono(page) or link
+    if elemento == "Logout":
+        link = pulsante_uscita(page, elemento, zona)
     if not scheda:
         link.click()
         return page
