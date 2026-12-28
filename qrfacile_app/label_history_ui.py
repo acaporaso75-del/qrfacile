@@ -161,7 +161,7 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
 def label_rollback(request: Request, label_id: int, history_id: int, csrf_token: str = Form("")):
     require_csrf(request, csrf_token)
     user = require_any_role(request, ("winery", "studio", "admin"))
-    require_label_permission(user, int(label_id), "edit")
+    permission = require_label_permission(user, int(label_id), "edit")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -182,19 +182,20 @@ def label_rollback(request: Request, label_id: int, history_id: int, csrf_token:
                 except Exception:
                     snap = {}
 
-            # ripristino base su wine_labels (campi principali)
+            # ripristino base su wine_labels (campi principali); lo stato pubblico cambia solo per chi può pubblicare
             ts = int(time.time())
             cur.execute("""
               UPDATE wine_labels
               SET
                 title_override = %s,
                 lot_override = %s,
-                public_enabled = %s,
+                public_enabled = CASE WHEN %s THEN %s ELSE public_enabled END,
                 updated_at = %s
               WHERE id=%s
             """, (
                 snap.get("title_override"),
                 snap.get("lot_override"),
+                permission.can_publish,
                 bool(snap.get("public_enabled")) if "public_enabled" in snap else False,
                 ts,
                 int(label_id),

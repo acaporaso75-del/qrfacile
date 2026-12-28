@@ -368,6 +368,48 @@ def prova_permesso_di_sola_vista(nav, db, cantina, collegati, etichetta, vino_co
         assert db.execute("SELECT count(*) AS n FROM wine_allergens WHERE wine_id=%s", (vino_completo,)).fetchone()["n"] == 1
 
 
+def prova_storico_e_stato_pubblico(nav, db, cantina, collegati, etichetta):
+    db.execute("""CREATE TABLE IF NOT EXISTS wine_label_history (
+        id BIGSERIAL PRIMARY KEY, wine_label_id BIGINT NOT NULL, actor_user_id BIGINT, action TEXT,
+        snapshot JSONB NOT NULL, created_at BIGINT NOT NULL)""")
+    db.execute(
+        """INSERT INTO wine_label_history (wine_label_id, actor_user_id, action, snapshot, created_at)
+           VALUES (%s,%s,'prova','{"title_override":"Titolo storico","public_enabled":true}',1)""", (etichetta, cantina["id"]))
+
+    def ripristina(page):
+        db.execute("UPDATE wine_labels SET title_override='Titolo nuovo', public_enabled=FALSE WHERE id=%s", (etichetta,))
+        page.goto(f"/app/label/{etichetta}")
+        page.get_by_role("link", name="Storico", exact=True).click()
+        page.get_by_role("button", name="Rollback", exact=True).click()
+        expect(page.get_by_text("Rollback eseguito")).to_be_visible()
+        riga = db.execute("SELECT title_override, public_enabled FROM wine_labels WHERE id=%s", (etichetta,)).fetchone()
+        return riga["title_override"], riga["public_enabled"]
+
+    with nav.controllo("/app/label/…/history", "Rollback", "allo studio torna il titolo, lo stato pubblico resta com'è", "studio"):
+        assert ripristina(nav.altro_accesso(collegati)) == ("Titolo storico", False)
+    with nav.controllo("/app/label/…/history", "Rollback", "alla cantina tornano titolo e stato pubblico"):
+        nav.entra(cantina["email"], cantina["parola"])
+        nav.page.wait_for_url(re.compile("/app/dashboard"))
+        assert ripristina(nav.page) == ("Titolo storico", True)
+
+
+def prova_file_di_stampa_e_permesso_di_scaricare(nav, db, cantina, collegati, etichetta):
+    lavoro = nav.altro_accesso(collegati)
+    nav.entra(cantina["email"], cantina["parola"])
+    nav.page.wait_for_url(re.compile("/app/dashboard"))
+    indirizzi = {"/app/labels/printpack.pdf": "application/pdf", f"/app/labels/export-zip?ids={etichetta}": "application/zip"}
+    for permesso in (True, False):
+        db.execute("UPDATE label_collaborators SET can_export=%s WHERE wine_label_id=%s AND active", (permesso, etichetta))
+        for indirizzo, tipo in indirizzi.items():
+            with nav.controllo(indirizzo.split("?")[0], "file aperto dall'indirizzo", f"permesso di scaricare {'dato' if permesso else 'tolto'}", "studio"):
+                risposta = lavoro.request.get(f"{BASE}{indirizzo}")
+                assert risposta.status == (200 if permesso else 404), indirizzo
+                assert (risposta.headers["content-type"] == tipo) is permesso, indirizzo
+            with nav.controllo(indirizzo.split("?")[0], "file aperto dall'indirizzo", "la cantina scarica sempre"):
+                risposta = nav.page.request.get(f"{BASE}{indirizzo}")
+                assert (risposta.status, risposta.headers["content-type"]) == (200, tipo), indirizzo
+
+
 def prova_revoca_dell_accesso(nav, db, cantina, collegati, etichetta, vino_completo):
     page = nav.page
     lavoro = nav.altro_accesso(collegati)

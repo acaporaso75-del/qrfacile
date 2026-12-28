@@ -616,7 +616,7 @@ def labels_export_zip(request: Request, ids: str = ""):
     Export ZIP QR di più etichette.
     Per ora mantenuto semplice e sicuro:
     - winery/admin: possono esportare solo etichette nel loro scope
-    - studio: solo etichette assegnate e con accesso view
+    - studio: solo etichette assegnate e con permesso di scaricare
     """
     user = require_any_role(request, ("winery", "studio", "admin"))
     role = (user.get("role") or "").lower().strip()
@@ -650,6 +650,7 @@ def labels_export_zip(request: Request, ids: str = ""):
                       AND lc.collaborator_user_id=%s
                       AND lc.active=TRUE
                       AND lc.can_view=TRUE
+                      AND lc.can_export=TRUE
                     ORDER BY wl.id
                     """,
                     (label_ids, allowed, uid),

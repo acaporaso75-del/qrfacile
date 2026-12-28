@@ -3,6 +3,7 @@
 Lo studio collegato alla cantina ma non assegnato all'etichetta non legge e non modifica
 immagini, conformità e storico. Gli effetti sono verificati su righe e file.
 """
+import json
 from contextlib import nullcontext
 
 import pytest
@@ -149,6 +150,21 @@ def test_rollback_is_a_protected_post(acl, actor):
     else:
         assert response.status_code == 403
         assert snapshot() == before
+
+
+@pytest.mark.parametrize("now,stored", [(False, True), (True, False), (True, None)])
+@pytest.mark.parametrize("actor", sorted(EDITORS))
+def test_rollback_and_public_state(acl, actor, now, stored):
+    """Il testo torna per chi modifica; lo stato pubblico segue lo storico solo per chi può pubblicare."""
+    client, _, db, login = acl
+    saved = {"title_override": "Titolo storico"} | ({} if stored is None else {"public_enabled": stored})
+    db.execute("UPDATE wine_labels SET public_enabled=%s WHERE id=91", (now,))
+    db.execute("UPDATE wine_label_history SET snapshot=%s::jsonb WHERE id=1", (json.dumps(saved),))
+    login(actor)
+    assert client.post("/app/label/91/rollback/1", data={"csrf_token": token()}).status_code == 303
+    assert title(db) == "Titolo storico"
+    expected = now if actor == "collaboratore" else bool(stored)
+    assert db.execute("SELECT public_enabled FROM wine_labels WHERE id=91").fetchone()[0] is expected
 
 
 def test_old_rollback_get_changes_nothing(acl):
