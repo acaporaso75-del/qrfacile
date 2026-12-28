@@ -84,7 +84,8 @@ def _load_connected_studios(cur, winery_id: int) -> list[dict]:
     return cur.fetchall() or []
 
 
-def _load_current_collabs(cur, label_id: int) -> list[dict]:
+def _load_current_collabs(cur, label_id: int, only_user_id: int | None = None) -> list[dict]:
+    """Collaboratori dell'etichetta; con only_user_id soltanto quell'utente."""
     cur.execute(
         """
         SELECT
@@ -106,9 +107,10 @@ def _load_current_collabs(cur, label_id: int) -> list[dict]:
         JOIN users u ON u.id = lc.collaborator_user_id
         LEFT JOIN studios s ON s.user_id = u.id
         WHERE lc.wine_label_id=%s
+          AND (%s::bigint IS NULL OR lc.collaborator_user_id=%s::bigint)
         ORDER BY lc.active DESC, lc.id DESC
         """,
-        (int(label_id),),
+        (int(label_id), only_user_id, only_user_id),
     )
     return cur.fetchall() or []
 
@@ -227,7 +229,9 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
             if _is_admin(u) or _is_winery_owner(u, label):
                 connected = _load_connected_studios(cur, int(label["winery_id"]))
 
-            collabs = _load_current_collabs(cur, int(label_id))
+            # Uno studio vede solo il proprio accesso, mai nomi ed email di altri studi.
+            only_user_id = int(u["id"]) if role == "studio" else None
+            collabs = _load_current_collabs(cur, int(label_id), only_user_id)
 
     # UI header
     actions = top_actions(
@@ -239,6 +243,9 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
     badge = pill("Pubblica", "green") if bool(label.get("public_enabled")) else pill("Bozza", "warn")
 
     # current assigned
+    collabs_title, collabs_intro = "Collaboratori assegnati", "Chi può lavorare su questa etichetta."
+    if role == "studio":
+        collabs_title, collabs_intro = "Il tuo accesso", "Cosa puoi fare su questa etichetta."
     if collabs:
         rows = []
         for c in collabs:
@@ -264,8 +271,8 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
             """)
         current_html = f"""
         <div class="card" style="margin-top:14px">
-          <div class="h2">Collaboratori assegnati</div>
-          <div class="p">Chi può lavorare su questa etichetta.</div>
+          <div class="h2">{collabs_title}</div>
+          <div class="p">{collabs_intro}</div>
           <div style="margin-top:12px;overflow:auto">
             <table>
               <thead>
