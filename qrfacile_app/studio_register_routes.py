@@ -12,7 +12,7 @@ from passlib.hash import pbkdf2_sha256
 from qrfacile_app.auth_routes import (
     ACCOUNT_NOT_CREATED,
     EMAIL_TAKEN,
-    PASSWORD_TOGGLE,
+    SHOW_HIDE_SCRIPT,
     field_error,
     registration_error,
     registration_form,
@@ -448,7 +448,7 @@ def register_studio_get(
         }}
       </style>
     </section>
-    {PASSWORD_TOGGLE}
+    {SHOW_HIDE_SCRIPT}
     """
 
     return registration_response(page(

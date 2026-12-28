@@ -240,7 +240,7 @@ def restored_note(form: SimpleNamespace) -> str:
 
 # Added by script, so the button never appears where it could not work. The
 # fields go back to type=password on submit.
-PASSWORD_TOGGLE = """
+SHOW_HIDE_SCRIPT = """
 <script>
 document.querySelectorAll('form').forEach(form => {
   const fields = [...form.querySelectorAll('input[type="password"]')];
@@ -383,7 +383,7 @@ def _reset_password_body(token: str, err: str = "") -> str:
         </form>
       </div>
     </section>
-    {PASSWORD_TOGGLE}
+    {SHOW_HIDE_SCRIPT}
     """
 
 
@@ -834,7 +834,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
         }
       </style>
     </section>
-    """ + PASSWORD_TOGGLE
+    """ + SHOW_HIDE_SCRIPT
 
     return HTMLResponse(page(
         title="QRFACILE · Login",
