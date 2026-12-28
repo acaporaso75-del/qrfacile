@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import psycopg
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import Request
 from fastapi.testclient import TestClient
 from test_tenant_isolation import DDL
 
@@ -16,7 +16,7 @@ from qrfacile_app import csrf_core, guided_flow, wine_hub_ui
 
 LABELS_FOR_WINE = wine_hub_ui._labels_for_wine
 MANAGEMENT_MAP = wine_hub_ui._label_management_map
-PAGES = ("wine_flow_ui", "wine_hub_ui", "secure_publish_ui")
+PAGES = ("wine_flow_ui", "wine_compliance_center_ui", "wine_hub_ui", "secure_publish_ui")
 CAN_PUBLISH = "puoi pubblicare"
 MACROS = "fat,saturates,carbs,sugars,protein,salt"
 INGREDIENT = "INSERT INTO wine_ingredients VALUES (71,1)"
@@ -42,7 +42,8 @@ STATES = {
 
 @pytest.fixture
 def site(local_test_database_url, monkeypatch):
-    app = FastAPI()
+    # The whole application, so that /app/wine/71 is the page really served.
+    app = import_module("qrfacile_app.main").app
     user = {"id": 1, "role": "winery", "email": "a@example.invalid"}
     with psycopg.connect(local_test_database_url, autocommit=True) as db:
         db.execute("SET search_path TO pg_temp")
@@ -52,8 +53,6 @@ def site(local_test_database_url, monkeypatch):
             ALTER TABLE qr_items ADD updated_at bigint;
             CREATE TEMP TABLE users(id int,admin_active_winery_id int);
             INSERT INTO users VALUES (5,22)""")
-        for name in PAGES:
-            app.include_router(import_module("qrfacile_app." + name).router)
         for name, mod in list(sys.modules.items()):
             if name.startswith("qrfacile_app") and hasattr(mod, "pg"):
                 monkeypatch.setattr(mod, "pg", lambda: nullcontext(db))
@@ -94,8 +93,11 @@ def test_screens_and_server_always_agree(site, state):
         site.db.execute(statement)
     review = site.get("/app/wine/71/review")
     hub = site.get("/app/wine/71")
+    assert 'class=\'card wineComplianceCenter' in hub  # the page served by the app, not the bare function
     target = site.publish()
 
+    assert ("Pubblicazione consentita" in hub) is publishable
+    assert ("Pubblicazione bloccata" in hub) is not publishable
     assert _status(site.db) == ("attiva" if publishable else "bozza")
     assert (CAN_PUBLISH in review) is publishable
     assert ('action="/app/wine/71/publish"' in review) is publishable
@@ -133,7 +135,9 @@ def test_fields_added_later_to_the_gate_are_followed(site, monkeypatch):
     assert CAN_PUBLISH not in review
     assert "Prima di pubblicare completa: acidi grassi saturi, sale." in review
     assert re.search(r'href="/app/wine/71/compliance#nutrizione"[^>]*><b>Sale</b>', review)
-    assert 'action="/app/wine/71/publish"' not in site.get("/app/wine/71")
+    hub = site.get("/app/wine/71")
+    assert 'action="/app/wine/71/publish"' not in hub
+    assert "Pubblicazione bloccata" in hub and "<b>Acidi grassi saturi</b>" in hub and "<b>Sale</b>" in hub
     assert "sale" in parse_qs(urlsplit(site.publish()).query)["err"][0]
     assert _status(site.db) == "bozza"
 
@@ -237,3 +241,21 @@ def test_studio_sees_only_its_own_name_in_the_hub(site, monkeypatch):
     page = site.get("/app/wine/71")
     assert "Studio assegnato: Studio Mio" in page
     assert not [name for name in others if name in page]
+
+
+def test_hub_box_lists_what_the_server_misses_once(site):
+    for statement in (INGREDIENT, NUTRITION):
+        site.db.execute(statement)
+    box = site.get("/app/wine/71").split("wineComplianceIssues'>", 1)[1].split("</ul>", 1)[0]
+    assert box.count("<b>Allergeni</b>") == box.count("<b>Imballaggi</b>") == 1
+    assert "Allergeni non dichiarati" not in box and "Informazioni ambientali assenti" not in box
+    assert "ERROR" not in box and "WARNING" not in box
+
+
+def test_hub_box_does_not_promise_a_studio_that_it_can_publish(site, monkeypatch):
+    for statement in STATES["completo"][1]:
+        site.db.execute(statement)
+    monkeypatch.setattr(wine_hub_ui, "_studio_can_access_wine", lambda *a: True)
+    site.user.update({"id": 3, "role": "studio"})
+    hub = site.get("/app/wine/71")
+    assert "Pubblicazione consentita" not in hub and "Dati obbligatori completi" in hub
