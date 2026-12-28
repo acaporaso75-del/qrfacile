@@ -1,0 +1,81 @@
+name: Autopilot Browser
+
+# Prove con un browser vero, un lavoro per area. Nessun segreto: database,
+# posta, utenti e password sono inventati e vivono solo dentro la CI.
+on:
+  push:
+    branches: ["autopilot/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autopilot-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  area:
+    name: area ${{ matrix.area }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        area: [accesso, primo_qr]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: qrfacile_test_browser
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: qrfacile_test_only # pragma: allowlist secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d qrfacile_test_browser"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      PROVE_DATABASE_URL: postgresql://postgres:qrfacile_test_only@127.0.0.1:5432/qrfacile_test_browser # pragma: allowlist secret
+      PROVE_GRUPPO_SENZA_RETE: senzarete
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
+          python -m pip install -q -r requirements.txt pytest playwright
+          python -m playwright install --with-deps chromium
+      - name: Block the app from reaching any external service
+        run: |
+          sudo groupadd "$PROVE_GRUPPO_SENZA_RETE"
+          for comando in iptables ip6tables; do
+            sudo "$comando" -I OUTPUT 1 ! -o lo -m owner --gid-owner "$PROVE_GRUPPO_SENZA_RETE" -j REJECT
+          done
+          curl -sS -o /dev/null --max-time 15 https://github.com
+          if sudo setpriv --reuid="$(id -u)" --regid="$PROVE_GRUPPO_SENZA_RETE" --clear-groups \
+            curl -sS -o /dev/null --max-time 5 https://github.com; then
+            echo "Il blocco di rete non funziona"; exit 1
+          fi
+      - name: Run the browser checks for this area
+        env:
+          AREA: ${{ matrix.area }}
+          PYTHONPATH: tests/browser
+          PROVE_USCITA: ${{ runner.temp }}/prove
+        run: pytest -c tests/browser/pytest.ini --rootdir . -p ambiente -p no:cacheprovider -ra --durations=5 "tests/browser/prova_${AREA}.py"
+      - name: Save the results and the evidence of failures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: prove-${{ matrix.area }}
+          path: ${{ runner.temp }}/prove
+          if-no-files-found: warn
+          retention-days: 14
