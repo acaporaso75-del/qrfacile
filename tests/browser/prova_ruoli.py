@@ -312,8 +312,15 @@ def prova_assegnazione_dalla_scheda_vino(nav, db, cantina, collegati, etichetta,
         page.get_by_label("Gestione grafica").select_option(f"studio:{collegati['id']}")
         page.get_by_role("button", name="Salva", exact=True).click()
         expect(page.get_by_text(f"Studio assegnato: {collegati['nome']}")).to_be_visible()
+    # L'assegnazione dalla scheda vino non dà il permesso di scaricare: chi può darlo lo decide la cantina.
+    lavoro = nav.altro_accesso(collegati)
+    with nav.controllo("/studio/winery/…", "Export QR", "senza permesso il pulsante non c'è e la pagina dice a chi chiederlo", "studio"):
+        for indirizzo in (f"/studio/winery/{cantina['cantina_id']}", "/app/dashboard", f"/app/wine/{vino_completo}"):
+            lavoro.goto(indirizzo)
+            expect(lavoro.get_by_text("Per scaricare il QR chiedi il permesso alla cantina.").first).to_be_visible()
+            assert lavoro.locator('main a[href*="export"]').count() == 0, indirizzo
+    db.execute("UPDATE label_collaborators SET can_export=TRUE WHERE wine_label_id=%s AND active", (etichetta,))
     with nav.controllo("/studio/winery/…", "Export QR", "il pulsante offerto allo studio funziona", "studio"):
-        lavoro = nav.altro_accesso(collegati)
         lavoro.goto(f"/studio/winery/{cantina['cantina_id']}")
         with lavoro.expect_navigation() as attesa:
             lavoro.get_by_role("link", name="Export QR").click()

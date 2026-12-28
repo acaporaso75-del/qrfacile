@@ -218,6 +218,9 @@ def prova_login_campo_vuoto(nav, db, cantina, campo):
 def _scade(nav, db, cantina):
     nav.entra(cantina["email"], cantina["parola"])
     expect(nav.page).to_have_url(FATTO)
+    # Il cookie deve durare più della sessione, altrimenti l'avviso non comparirebbe mai.
+    cookie = next(c for c in nav.contesto.cookies() if c["name"] == "session_token")
+    assert cookie["expires"] > time.time() + 15 * 86400
     db.execute("UPDATE sessions SET created_at=%s WHERE user_id=%s", (int(time.time()) - 15 * 86400, cantina["id"]))
 
 
@@ -237,10 +240,10 @@ def prova_sessione_scaduta(nav, db, cantina):
 
 def prova_sessione_scaduta_avvisa(nav, db, cantina):
     _scade(nav, db, cantina)
-    with nav.controllo("/login", "sessione scaduta", "avviso «Sessione scaduta, effettua di nuovo l’accesso.»"):
+    with nav.controllo("/login", "sessione scaduta", "avviso «La sessione è scaduta. Accedi di nuovo.»"):
         nav.page.goto("/app/dashboard")
         expect(nav.page).to_have_url(re.compile("/login"))
-        expect(nav.page.get_by_text("Sessione scaduta, effettua di nuovo l’accesso.")).to_be_visible()
+        expect(nav.page.get_by_text("La sessione è scaduta. Accedi di nuovo.")).to_be_visible()
 
 
 def prova_uscita(nav, db, cantina):
