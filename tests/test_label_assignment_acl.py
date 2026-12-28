@@ -10,7 +10,7 @@ from fastapi import Request
 from test_tenant_isolation import exercise, tenants  # noqa: F401 - fixture condivisa
 
 from qrfacile_app import (
-    auth_core, csrf_core, guided_flow, label_compliance_ui, label_history_ui, premium_ui,
+    auth_core, csrf_core, db as app_db, label_compliance_ui, label_history_ui, premium_ui,
 )
 from qrfacile_app.services import collaboration_access
 
@@ -62,7 +62,7 @@ WINE_ROUTES = [
 def acl(tenants, monkeypatch):  # noqa: F811
     client, snapshot, db = tenants
     db.execute(EXTRA)
-    for mod in (collaboration_access, guided_flow, label_compliance_ui, label_history_ui):
+    for mod in (app_db, collaboration_access, label_compliance_ui, label_history_ui):
         monkeypatch.setattr(mod, "pg", lambda: nullcontext(db))
     for mod in (label_compliance_ui, label_history_ui):
         client.app.include_router(mod.router)
