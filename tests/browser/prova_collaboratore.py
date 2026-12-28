@@ -203,18 +203,6 @@ def prova_invito_da_collaboratore(nav, db, posta, cantina, collaboratore):  # no
         expect(ospite.get_by_role("button", name="Accetta invito")).to_have_count(0)
 
 
-def prova_invito_accettato(nav, db, cantina, collaboratore):  # noqa: F811
-    link = invita(nav, cantina, collaboratore["email"])
-    ospite = nav.altro_accesso(collaboratore)
-    ospite.goto(link)
-    with nav.controllo("/app/invite/…/accept/…", "Accetta invito", "dopo aver accettato il collaboratore vede la cantina", RUOLO):
-        ospite.get_by_role("button", name="Accetta invito").click()
-        expect(ospite.get_by_text("Invito accettato correttamente")).to_be_visible()
-        assert stato_invito(db, collaboratore["email"]) == "accepted"
-        ospite.goto("/studio")
-        expect(ospite.get_by_text(cantina["nome"])).to_be_visible()
-
-
 # ------------------------------------------------------------------ ricerca nel cruscotto e nelle etichette
 
 

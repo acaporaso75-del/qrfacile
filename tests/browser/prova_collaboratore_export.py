@@ -22,6 +22,12 @@ TUTTI = "Scarica tutti i formati (ZIP) PNG, SVG, PDF e A4 in un solo file"
 NOTA = "Per scaricare il QR chiedi il permesso alla cantina."
 
 
+def apri_avanzate(page):
+    riquadro = page.locator("details.exportAdvanced")
+    if riquadro.get_attribute("open") is None:
+        riquadro.locator("summary").click()
+
+
 def prova_scarica_i_file(nav, incarico, collaboratore):  # noqa: F811
     page, dati = nav.page, incarico("completo")
     indirizzo = f"{BASE}/e/{dati['slug']}"
@@ -32,7 +38,7 @@ def prova_scarica_i_file(nav, incarico, collaboratore):  # noqa: F811
         assert nome.endswith("_A4.pdf") and leggi_file(nav, nome, contenuto) == indirizzo
     for formato, finale in (("label_pro", ".png"), ("vector_svg", ".svg"), ("square_pdf", ".pdf")):
         with nav.controllo(PAGINA, "Aggiorna l’anteprima", f"{formato}: anteprima del formato e nome scelti", RUOLO):
-            page.locator("details.exportAdvanced > summary").click()
+            apri_avanzate(page)
             page.get_by_label("Formato per la tipografia").select_option(formato)
             page.get_by_label("Nome file", exact=True).fill("lavoro grafico")
             page.get_by_role("button", name="Aggiorna l’anteprima").click()
@@ -40,7 +46,7 @@ def prova_scarica_i_file(nav, incarico, collaboratore):  # noqa: F811
             anteprima = page.get_by_alt_text("Anteprima del QR")
             page.wait_for_function("e => e.complete && e.naturalWidth > 0", arg=anteprima.element_handle())
         with nav.controllo(PAGINA, SINGOLO, f"{formato}: file valido con il QR giusto", RUOLO):
-            page.locator("details.exportAdvanced > summary").click()
+            apri_avanzate(page)
             nome, contenuto = scarica(page, page.get_by_role("link", name=SINGOLO))
             assert nome.startswith("lavoro_grafico") and nome.endswith(finale), nome
             assert leggi_file(nav, nome, contenuto) == indirizzo

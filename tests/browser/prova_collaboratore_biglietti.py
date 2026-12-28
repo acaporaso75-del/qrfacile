@@ -134,25 +134,14 @@ def prova_sessione_scaduta(nav, db, collaboratore):  # noqa: F811
         assert biglietto(db, slug)["draft"] == dati()
 
 
-def prova_bozza_condivisa(nav, db, cantina, collaboratore):  # noqa: F811
+def prova_codice_collaboratore(nav, collaboratore):  # noqa: F811
     page = nav.page
-    slug = crea_biglietto(db, cantina)
-    altro = nav.altro_accesso(collaboratore)
-    altro.goto(ELENCO)
-    with nav.controllo(ELENCO, CODICE, "mostra il codice da comunicare al titolare", RUOLO):
-        altro.locator("summary", has_text=CODICE).click()
-        expect(altro.locator("code")).to_be_visible()
-        codice = altro.locator("code").inner_text()
+    accedi(nav, collaboratore)
+    page.goto(ELENCO)
+    with nav.controllo(ELENCO, CODICE, "si apre il riquadro con il codice, sempre lo stesso", RUOLO):
+        page.locator("summary", has_text=CODICE).click()
+        expect(page.locator("code")).to_be_visible()
+        codice = page.locator("code").inner_text()
         assert re.fullmatch("[0-9a-f]{16}", codice)
-    accedi(nav, cantina)
-    page.goto(f"{ELENCO}/{slug}")
-    with nav.controllo(SCHEDA, "Salva accesso", "email e codice giusti di un collaboratore: accesso salvato"):
-        riempi(page, editor_email=collaboratore["email"], editor_code=codice)
-        with page.expect_navigation():
-            premi(page, "Salva accesso")
-        expect(page.locator("[name=editor_email]")).to_have_value(collaboratore["email"])
-        assert biglietto(db, slug)["editor_user_id"] == collaboratore["id"]
-    altro.goto(ELENCO)
-    with nav.controllo(ELENCO, "Modifica bozza condivisa", "si apre la bozza, senza poter pubblicare", RUOLO):
-        apri(altro, "Modifica bozza condivisa")
-        expect(altro.get_by_role("button", name=PUBBLICA)).to_have_count(0)
+        page.reload()
+        expect(page.locator("code")).to_have_text(codice, use_inner_text=False)

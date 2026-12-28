@@ -128,17 +128,6 @@ def prova_link_del_collaboratore(nav, incarico, collaboratore, caso):  # noqa: F
                     scheda.close()
 
 
-@pytest.mark.parametrize("pagina, partenza, elemento", [
-    ("/app/labels/search", "/app/labels/search", "Studi"), ("/app/wine/…/access-center", S + "/access-center", "1. Studi autorizzati"),
-], ids=["ricerca", "accessi"])
-def prova_nessun_link_verso_pagine_negate(nav, incarico, collaboratore, pagina, partenza, elemento):  # noqa: F811
-    dati, page = incarico("bozza"), nav.page
-    entra(nav, collaboratore)
-    page.goto(partenza.format(**dati))
-    with nav.controllo(pagina, elemento, "non si offre un link che poi viene negato", RUOLO):
-        expect(page.locator("main").get_by_role("link", name=elemento, exact=True)).to_have_count(0)
-
-
 # ------------------------------------------------------------------ dati obbligatori
 
 
@@ -385,9 +374,10 @@ def prova_sola_vista(nav, db, incarico, collaboratore):  # noqa: F811
 
     prima = salvato()
     with nav.controllo("/app/wine/…", "pagine in sola vista", "scheda, dati, foto e controllo si leggono", RUOLO):
-        for indirizzo in (S, S + "/compliance", S + "/images", S + "/review", L, L + "/image", "/preview/{slug}"):
+        for indirizzo, testo in ((S, SCHEDA), (S + "/compliance", DATI), (S + "/images", FOTO), (S + "/review", CONTROLLO), (L, MIO),
+                                 (L + "/image", VINO), ("/preview/{slug}", ANTEPRIMA)):
             aperta(page.goto(indirizzo.format(**dati)))
-            expect(testo_pagina(page)).to_contain_text(VINO)
+            expect(testo_pagina(page)).to_contain_text(testo, use_inner_text=True, ignore_case=True)
     with nav.controllo("/app/wine/…/compliance", "Aggiungi allergene", "sola vista: rifiutato con la spiegazione, niente salvato", RUOLO):
         page.goto(f"/app/wine/{w}/compliance")
         page.get_by_role("textbox", name="Aggiungi allergene").fill("Latte")

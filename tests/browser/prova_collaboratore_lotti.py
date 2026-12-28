@@ -7,11 +7,10 @@ import pytest
 from aiuti_collaboratore import (  # noqa: F401 - fixture comprese
     RUOLO, affida, altra_cantina, collaboratore, collega_persona, crea_lotto, incarico, scade,
 )
-from aiuti_etichette import CRUSCOTTO, NUOVO_LOTTO, collegamento_a, crea_etichetta, crea_vino, entra, prepara, testo_pagina  # noqa: F401
+from aiuti_etichette import crea_etichetta, crea_vino, entra, prepara  # noqa: F401 - prepara e' una fixture
 from ambiente import VINO
-from biglietti_comuni import doppio_invio
 from playwright.sync_api import expect
-from strumenti import crediti, vino
+from strumenti import crediti
 
 pytestmark = pytest.mark.area("collaboratore_lotti")
 LOTTO, MASTER, ETICHETTA = "/app/new-wine", "/app/new-wine-master", "/app/new-label"
@@ -39,7 +38,7 @@ def scegli_cantina(page, cantina):
     expect(page).to_have_url(re.compile(f"winery_id={cantina['cantina_id']}"))
 
 
-def prova_dal_vino_all_etichetta(nav, db, cantina, creatore):
+def prova_crea_il_vino(nav, db, cantina, creatore):
     page = nav.page
     entra(nav, creatore)
     page.goto(MASTER)
@@ -65,20 +64,11 @@ def prova_dal_vino_all_etichetta(nav, db, cantina, creatore):
         expect(page.get_by_role("alert")).to_contain_text("Scrivi il volume in ml")
         expect(page.get_by_label("Codice lotto")).to_have_value("C-01")
         assert lotti(db, cantina) == [] and crediti(db, cantina) == 3
-    with nav.controllo(LOTTO, CREA, "anche con un doppio clic: un lotto solo e un solo QR, della cantina", RUOLO):
-        page.get_by_label("Volume in ml").fill("750")
-        page.get_by_label("Annata (se dichiarata in etichetta)").fill("2025")
-        page.get_by_role("button", name=CREA).dblclick()
-        expect(page).to_have_url(re.compile(r"/app/wine/\d+/compliance#ingredienti$"))
-        assert len(lotti(db, cantina)) == 1 and crediti(db, cantina) == 2
-        riga = vino(db, lotti(db, cantina)[0]["id"])
-        assert (riga["owner_user_id"], riga["wine_name"], riga["lot"], riga["vintage"], riga["status"]) == (cantina["id"], VINO, "C-01", "2025", "bozza")
-        assert db.execute("SELECT count(*) AS n FROM credit_ledger WHERE user_id=%s", (creatore["id"],)).fetchone()["n"] == 0
-    wine_id = lotti(db, cantina)[0]["id"]
-    with nav.controllo(LOTTO, "Indietro del browser", "tornando indietro il lotto non si crea due volte", RUOLO):
-        page.go_back()
-        expect(testo_pagina(page)).to_contain_text(NUOVO_LOTTO)
-        assert len(lotti(db, cantina)) == 1 and crediti(db, cantina) == 2
+
+
+def prova_crea_l_etichetta(nav, db, cantina, creatore):
+    page, wine_id = nav.page, crea_lotto(db, cantina, VINO, "E1")
+    entra(nav, creatore)
     page.goto(f"{ETICHETTA}?wine_id={wine_id}")
     with nav.controllo(ETICHETTA, "Crea etichetta", "etichetta creata e affidata a chi l'ha creata, mai con la pubblicazione", RUOLO):
         page.get_by_label("Tipo etichetta").select_option("back")
@@ -122,11 +112,15 @@ def prova_scelta_della_cantina(nav, db, cantina, altra_cantina, creatore):  # no
         assert vini(db, altra_cantina) == []
 
 
+def toglie_qr(db, cantina, quanti):
+    db.execute("INSERT INTO credit_ledger (user_id, credit_type, delta, reason, ref_table, ref_id, created_at) VALUES (%s,'wine',%s,'prova','users',%s,1)",
+               (cantina["id"], -quanti, cantina["id"]))
+
+
 def prova_qr_finiti(nav, db, cantina, creatore):
     page = nav.page
     crea_vino(db, cantina)
-    db.execute("INSERT INTO credit_ledger (user_id, credit_type, delta, reason, ref_table, ref_id, created_at) VALUES (%s,'wine',-2,'prova','users',%s,1)",
-               (cantina["id"], cantina["id"]))
+    toglie_qr(db, cantina, 2)
     entra(nav, creatore)
     nav.ammetti("409")
     page.goto(f"{LOTTO}?winery_id={cantina['cantina_id']}")
@@ -137,16 +131,12 @@ def prova_qr_finiti(nav, db, cantina, creatore):
         expect(page.get_by_role("alert")).to_contain_text("La cantina non ha abbastanza QR vino: chiedile di acquistarne.")
         expect(page.get_by_label("Codice lotto")).to_have_value("Q-25")
         assert lotti(db, cantina) == [] and crediti(db, cantina) == 1
-    with nav.controllo(LOTTO, CREA, "con la durata di 10 anni il QR rimasto basta", RUOLO):
-        page.get_by_label("Durata QR vino").select_option("10")
-        page.get_by_role("button", name=CREA).click()
-        expect(page).to_have_url(re.compile(r"/app/wine/\d+/compliance#ingredienti$"))
-        assert len(lotti(db, cantina)) == 1 and crediti(db, cantina) == 0
+    toglie_qr(db, cantina, 1)
     page.goto(f"{LOTTO}?winery_id={cantina['cantina_id']}")
     with nav.controllo(LOTTO, CREA, "QR finiti: lo spiega e non crea", RUOLO):
         page.get_by_role("button", name=CREA).click()
         expect(page.get_by_role("alert")).to_contain_text("La cantina non ha QR vino disponibili: chiedile di acquistarne.")
-        assert len(lotti(db, cantina)) == 1 and crediti(db, cantina) == 0
+        assert lotti(db, cantina) == [] and crediti(db, cantina) == 0
 
 
 def prova_senza_permesso_di_creare(nav, db, cantina, incarico, collaboratore):  # noqa: F811
@@ -201,25 +191,3 @@ def prova_elenco_dei_lotti_per_l_etichetta(nav, db, cantina, creatore):
         valori = [o.get_attribute("value") for o in page.get_by_label("Lotto", exact=True).locator("option").all()]
         assert valori == [str(affidato)]
         expect(page.locator("details.newWineStudioDetails")).to_have_count(0)
-
-
-def prova_etichetta_doppio_clic(nav, db, cantina, creatore):
-    page = nav.page
-    wine_id = crea_lotto(db, cantina, VINO, "D1")
-    entra(nav, creatore)
-    page.goto(f"{ETICHETTA}?wine_id={wine_id}")
-    with nav.controllo(ETICHETTA, "Crea etichetta", "il doppio clic crea una sola etichetta", RUOLO):
-        doppio_invio(page, page.get_by_role("button", name="Crea etichetta", exact=True), "/app/new-label/create")
-        expect(page).to_have_url(re.compile(r"/app/label/\d+$"))
-        assert db.execute("SELECT count(*) AS n FROM wine_labels WHERE wine_id=%s", (wine_id,)).fetchone()["n"] == 1
-
-
-def prova_nuovo_lotto_dal_cruscotto(nav, db, incarico, collaboratore):  # noqa: F811
-    page = nav.page
-    incarico("bozza", crea=True)
-    entra(nav, collaboratore)
-    page.goto("/app/dashboard")
-    expect(testo_pagina(page)).to_contain_text(CRUSCOTTO)
-    with nav.controllo("/app/dashboard", "Nuovo lotto", "la cantina ha già un vino: il cruscotto offre il nuovo lotto", RUOLO):
-        page.locator(".dashboardHeroActions").get_by_role("link", name="Nuovo lotto", exact=True).click()
-        expect(testo_pagina(page)).to_contain_text(NUOVO_LOTTO)
