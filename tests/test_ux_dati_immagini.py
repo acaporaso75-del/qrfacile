@@ -4,12 +4,13 @@ from io import BytesIO
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from PIL import Image
 from test_wine_mandatory_data_corrections import FULL, post, site  # noqa: F401 - fixture condivisa
 
 from qrfacile_app import (
+    csrf_core,
     recycling_guidance_ui,
     recycling_validation_ui,
     wine_compliance_ui,
@@ -218,3 +219,113 @@ def test_pages_use_plain_italian(ui, path):
     text = re.sub(r"<[^>]+>", " ", main)
     for word in ("Preview", "Step", "Export", "Overview", "packaging", "upload"):
         assert not re.search(rf"\b{word}\b", text, re.I), word
+
+
+def fill_all(db, *, status, extra="Uva", allergen=True, bottle=("Vetro verde", "GL 71"), nutrition=True):
+    db.execute("INSERT INTO wine_meta(wine_id, extra_ingredients, story_text) VALUES (71,%s,'Prima')", (extra,))
+    if allergen:
+        db.execute("INSERT INTO wine_allergens VALUES (71,NULL,'Solfiti')")
+    if nutrition:
+        db.execute("INSERT INTO wine_nutrition VALUES (71,300,72,0,0,0,0,0,0)")
+    if bottle:
+        db.execute("INSERT INTO wine_recycle_items(wine_id,component,product,code) VALUES (71,'bottle',%s,%s)", bottle)
+    db.execute("UPDATE qr_items SET status=%s WHERE id=61", (status,))
+    db.commit()
+
+
+def whole_form(**changes):
+    return {**FULL, "extra_ingredients": "Uva", "story_text": "Dopo", "public_theme": "minimal", **BOTTLE, **changes}
+
+
+REMOVALS = {
+    "ingredienti": {"extra_ingredients": ""},
+    "imballaggi": {"rec_bottle_product": "", "rec_bottle_code": ""},
+}
+WRONG_NUTRITION = {"energy_kj": "300", "energy_kcal": "300"}
+
+
+@pytest.mark.parametrize("nutrition", [{}, WRONG_NUTRITION, dict.fromkeys(FULL, "")], ids=["giusta", "errata", "vuota"])
+@pytest.mark.parametrize("name", REMOVALS)
+def test_published_wine_keeps_its_last_mandatory_data(ui, name, nutrition):
+    client, db = ui
+    fill_all(db, status="attiva")
+    error = said(post(client, "save", **whole_form(**REMOVALS[name], **nutrition)))["err"]
+    assert "pubblicato" in error and name in error
+    assert saved(db) == ({"extra_ingredients": "Uva", "story_text": "Prima"}, {"bottle": "GL 71"})
+
+
+@pytest.mark.parametrize("name", REMOVALS)
+def test_draft_wine_can_still_be_emptied(ui, name):
+    client, db = ui
+    fill_all(db, status="bozza")
+    assert set(said(post(client, "save", **whole_form(**REMOVALS[name])))) == {"msg"}
+
+
+def test_published_free_text_can_go_when_the_list_has_an_ingredient(ui):
+    client, db = ui
+    fill_all(db, status="attiva")
+    post(client, "add-ingredient", name="Uva")
+    assert set(said(post(client, "save", **whole_form(extra_ingredients="")))) == {"msg"}
+
+
+def test_old_incomplete_published_wine_is_corrected_one_piece_at_a_time(ui):
+    client, db = ui
+    fill_all(db, status="attiva", extra="", allergen=False, bottle=None, nutrition=False)
+    blank = dict.fromkeys(FULL, "")
+    texts = {"extra_ingredients": "", "public_theme": "minimal"}
+    assert set(said(post(client, "save", **blank, **texts, story_text="Uno"))) == {"msg"}
+    assert set(said(post(client, "save", **blank, **{**texts, "extra_ingredients": "Uva"}, story_text="Due"))) == {"msg"}
+    assert set(said(post(client, "save", **whole_form()))) == {"msg"}
+    assert saved(db) == ({"extra_ingredients": "Uva", "story_text": "Dopo"}, {"bottle": "GL 71"})
+
+
+def test_old_packaging_without_code_does_not_stop_other_corrections(ui):
+    client, db = ui
+    fill_all(db, status="attiva", bottle=("Vetro verde", None))
+    old = {"rec_bottle_product": "Vetro verde", "rec_bottle_code": ""}
+    assert set(said(post(client, "save", **whole_form(**old)))) == {"msg"}
+    assert saved(db)[0]["story_text"] == "Dopo"
+    changed = {**old, "rec_bottle_product": "Vetro bianco"}
+    assert "Bottiglia" in said(post(client, "save", **whole_form(**changed)))["err"]
+
+
+def answer(client, **data):
+    token = csrf_core.csrf_token_for_request(Request({"type": "http", "headers": []}))
+    response = client.post(f"{PAGE}/save", data=data, headers={"x-csrf-token": token, "accept": "application/json"})
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_page_script_is_told_exactly_what_was_saved(ui):
+    client, _ = ui
+    whole = answer(client, **whole_form(), continue_to="review")
+    assert whole["saved"] == "all" and whole["location"].startswith("/app/wine/71/review?msg=")
+    part = answer(client, **whole_form(**WRONG_NUTRITION))
+    assert part["saved"] == "sections" and "err" in said(part["location"])
+    assert answer(client, **whole_form(rec_bottle_code=""))["saved"] == ""
+
+
+def version(client):
+    return re.search(r'name="form_version" value="([^"]+)"', client.get(PAGE).text)[1]
+
+
+def test_a_page_left_behind_does_not_overwrite_newer_data(ui):
+    client, db = ui
+    old = version(client)
+    assert set(said(post(client, "save", **whole_form(form_version=old)))) == {"msg"}
+    error = said(post(client, "save", **whole_form(form_version=old, extra_ingredients="Altro")))["err"]
+    assert "un'altra scheda" in error
+    assert saved(db)[0]["extra_ingredients"] == "Uva"
+    assert set(said(post(client, "save", **whole_form(form_version=version(client), extra_ingredients="Altro")))) == {"msg"}
+
+
+def test_browser_draft_belongs_to_the_signed_in_user(ui):
+    html = ui[0].get(PAGE).text
+    assert "'qrfacile:u1:wine:71:draft'" in html and "example.invalid:wine" not in html
+
+
+def test_images_page_without_script_says_what_continue_does(ui):
+    html = ui[0].get(IMAGES).text
+    note = re.search(r"<noscript>(.*?)</noscript>", html, re.S)
+    assert note and "non salva" in note[1]
+    assert re.search(r"data-images-continue>Continua</a>", html)
