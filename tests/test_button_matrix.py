@@ -80,6 +80,11 @@ def muta(request: Request):
     require_any_role(request, ("winery", "business"))
 
 
+@router.post("/app/link/{qr_id}/muta")
+def muta_link(request: Request, qr_id: int):
+    require_any_role(request, ("winery", "business"))
+
+
 @router.get("/app/ignota")
 def ignota(): ...
 
@@ -112,7 +117,7 @@ def dati(matrice, tmp_path_factory):
     (radice / "templates/vecchio.html").write_text('<form method="post" action="/x/{{ id }}"></form>', encoding="utf-8")
     (radice / "tests/test_cose.py").write_text('def test_x(client):\n    client.get("/cose/7")\n', encoding="utf-8")
     (radice / "tests/tenant_permissions.tsv").write_text(
-        "method\tpath\tpolicy\tallowed\nPOST\t/cose/{cosa_id}/elimina\trole\tAD-\nGET\t/file/{nome}\trole\tD\nPOST\t/app/muta\trole\tA\n", encoding="utf-8")
+        "method\tpath\tpolicy\tallowed\nPOST\t/cose/{cosa_id}/elimina\trole\tAD-\nGET\t/file/{nome}\trole\tD\nPOST\t/app/muta\trole\tA\nPOST\t/app/link/{qr_id}/muta\tlink\tA\n", encoding="utf-8")
     sys.path.insert(0, str(radice))
     try:
         from finto_sito.pagine import router
@@ -176,6 +181,8 @@ def test_ruoli_dai_permessi_dal_codice_o_da_determinare(dati, matrice):
     assert rotta(dati, "POST", "/cose/{cosa_id}/elimina")["ruoli"] == ["visitatore", "cantina", "admin"]
     assert rotta(dati, "GET", "/file/{nome}")["ruoli"] == ["admin"]
     assert rotta(dati, "POST", "/app/muta")["ruoli_in_piu_nel_codice"] == ["business"]
+    assert rotta(dati, "POST", "/app/muta")["ruoli"] == ["cantina"]
+    assert rotta(dati, "POST", "/app/link/{qr_id}/muta")["ruoli"] == ["cantina", "business"]
     assert rotta(dati, "GET", "/app/ignota")["ruoli"] == matrice.SCONOSCIUTO
     assert rotta(dati, "GET", "/cose")["ruoli"] == ["cantina", "studio", "collaboratore"]
     assert elementi(dati, "Elenco")[0]["ruoli"] == ["cantina", "studio", "collaboratore"]
@@ -256,7 +263,7 @@ def con_esiti(dati, matrice):
     for e in copia["elementi"]:
         if e["testo"] in ("Salva ora", "Elimina"):
             e["ruoli"] = ["cantina", "studio"]
-    copia["elementi"] += [{**elementi(copia, "Elenco")[0], "id": f"E-doppio-{n}", "testo": "Doppio"} for n in (1, 2)]
+    copia["elementi"] += [{**elementi(copia, "Elenco")[0], "id": f"E-doppio-{n}", "testo": "Doppio", "_testo": "Doppio"} for n in (1, 2)]
 
     def abbina(*righe, richieste=(("POST", "/cose/1/salva"), ("GET", "/cose"))):
         return matrice.abbina(copia, {"commit": SHA_PROVA, "controlli": list(righe)}, matrice.Prove({"p": PROVE}), set(richieste), GIRO)
@@ -318,3 +325,121 @@ def test_esiti_conservati_e_mai_spacciati_per_attuali(con_esiti, matrice, tmp_pa
     assert conteggi["provati sul codice attuale"] == 1 and conteggi["provati per tutti i ruoli previsti"] == 0
     assert (conteggi["provati sul codice attuale"] + conteggi["falliti sul codice attuale"] + conteggi["da provare sul codice attuale"]
             == conteggi["elementi in uso"] == len([e for e in copia["elementi"] if e["in_uso"] == "si"]))
+
+
+def _osservata(prova, elemento, atteso, *clic, pagina="/cose/…", **altro):
+    premuti = [dict(zip(("pagina", "pulsante", "destinazione"), c)) for c in clic]
+    return {**_riga(prova, elemento, atteso, pagina=pagina, **altro), "destinazione": "", "premuti": premuti}
+
+
+SALVA = ("/cose/…", "Salva ora", "POST /cose/…/salva")
+
+
+def test_clic_osservato_abbinato_per_pagina_testo_e_destinazione(con_esiti):
+    copia, abbina = con_esiti
+    (salva,) = elementi(copia, "Salva ora")
+    esiti, scarti = abbina(_osservata("prova_salva", "Salva ora", "salvato", SALVA),
+                           _osservata("prova_salva", "Salva ora", "salvato", ("/login", "Entra", "POST /login"), SALVA))
+    assert not scarti and list(esiti) == [salva["id"]]
+    assert [c["pulsante"] for c in esiti[salva["id"]]["ruoli"]["cantina"][SHA_PROVA]["controlli"]] == ["Salva ora"] * 2
+
+
+@pytest.mark.parametrize("riga, motivo", [
+    (_osservata("prova_salva", "Salva ora", "salvato"), "non preme nulla"),
+    (_osservata("prova_salva", "Salva ora", "salvato", ("/cose/…", "Salva ora", "POST /cose/…/elimina")), "destinazione vista dal browser e' diversa"),
+    (_osservata("prova_salva", "Salva ora", "salvato", ("/cose/…", "Salva ora", "GET /cose/…/salva")), "destinazione vista dal browser e' diversa"),
+    (_osservata("prova_salva", "Salva ora", "salvato", ("/cose/…", "Salva", "POST /cose/…/salva")), "nessuna voce in uso"),
+    (_osservata("prova_salva", "Salva ora", "salvato", ("/cose", "Entra", "POST /cose/…/salva")), "nessun clic nella pagina"),
+    (_osservata("prova_salva", "Salva ora", "salvato", ("/cose/…", "Uno", ""), ("/cose/…", "Due", "")), "ambiguo: piu' clic e nessuno"),
+    (_osservata("prova_salva", "Salva ora", "salvato", SALVA, ("/cose/…", "Salva ora", "POST /cose/…/elimina")), "ambiguo: piu' clic con lo stesso testo"),
+    (_osservata("prova_solo_aperta", "Salva ora", "pagina aperta", SALVA), "senza un controllo"),
+    (_osservata("prova_doppia", "Doppio", "aperto", ("/cose", "Doppio", "GET /cose"), pagina="/cose"), "ambiguo: 2 voci"),
+    (_osservata("prova_salva", "Salva ora", "salvato", SALVA, ruolo="business"), "ruolo non previsto"),
+    (_osservata("prova_salva", "Salva ora", "salvato", SALVA, esito="fallita", ottenuto="Page.goto: net::ERR"), "interrotta"),
+])
+def test_nel_dubbio_resta_da_provare(con_esiti, riga, motivo):
+    _, abbina = con_esiti
+    esiti, (scarto,) = abbina(riga)
+    assert not esiti and motivo in scarto["motivo"], scarto["motivo"]
+
+
+def test_testo_dinamico_solo_con_una_parte_fissa_e_solo_per_la_variante(con_esiti, matrice):
+    def voce(testo, nome=""):
+        return {"_testo": testo, "_nome": nome}
+
+    assert matrice.testo_corrisponde(voce("Usa " + matrice.din("x") + " e salva"), "Usa Link\ne salva")
+    assert not matrice.testo_corrisponde(voce("Usa " + matrice.din("x") + " e salva"), "Usa Link e pubblica")
+    assert not matrice.testo_corrisponde(voce(matrice.din("titolo")), "Qualunque cosa")
+    assert not matrice.testo_corrisponde(voce(matrice.din("n") + " ml"), "750 ml")
+    assert matrice.testo_corrisponde(voce("↑", "Sposta su " + matrice.din("nome")), "Sposta su Uva")
+    assert not matrice.testo_corrisponde(voce("↑", "Sposta su " + matrice.din("nome")), "↑")
+
+    copia, abbina = con_esiti
+    (salva,) = elementi(copia, "Salva ora")
+    salva.update(_testo="Salva " + matrice.din("quando"), testo_dinamico=True)
+    esiti, _ = abbina(_osservata("prova_salva", "Salva ora", "salvato", SALVA))
+    copia["sha_codice"] = SHA_PROVA
+    archivio = {"voci": {}, "non_abbinati": {}}
+    matrice.unisci_archivio(archivio, esiti, [], GIRO)
+    matrice.applica_esiti(copia, archivio)
+    assert "provato (cantina) solo per «Salva ora»" in matrice.esito_md(salva)
+
+
+def test_percorso_osservato_segue_l_ordine_dell_app(matrice):
+    rotte = ["/a/{tipo}/b/{id}", "/a/studio/b/{id}", "/x/{n}/un-percorso-fisso-molto-lungo", "/x/{n}/{altro}", "/q/{n}/qr.{fmt}"]
+    assert matrice.percorsi_osservati("/a/studio/b/…", rotte) == {"/a/{tipo}/b/{id}"}
+    assert matrice.percorsi_osservati("/x/…/…", rotte) == {"/x/{n}/un-percorso-fisso-molto-lungo", "/x/{n}/{altro}"}
+    assert matrice.percorsi_osservati("/x/…/breve", rotte) == {"/x/{n}/{altro}"}
+    assert matrice.percorsi_osservati("/q/…/qr.png", rotte) == {"/q/{n}/qr.{fmt}"}
+    assert matrice.percorsi_osservati("/q/…/altro.png", rotte) == set()
+
+
+def test_doppioni_uniti_solo_se_davvero_uguali(dati, matrice):
+    base = {**elementi(dati, "Elenco")[0], "doppioni": []}
+
+    def unite(**diverso):
+        return len(matrice.unisci_doppioni([{**base, "doppioni": []}, {**base, "id": "E-2", "riga": 99, "doppioni": [], **diverso}])) == 1
+
+    assert unite()
+    assert not unite(_pagine=["/cose", "/altra"])
+    assert not unite(_testo="Altro")
+    assert not unite(destinazione="/cose?tipo=2")
+    assert not unite(metodo="POST")
+    assert not unite(_testo="", testo="")
+    dinamica = {**base, "destinazione": "{a}"}
+    assert len(matrice.unisci_doppioni([dinamica, {**dinamica, "id": "E-2", "destinazione": "{b}"}])) == 2
+    stesso_tag = [{**base, "id": f"E-{n}", "doppioni": [], "destinazione": f"/cose?tipo=1&nome={v}"} for n, v in enumerate(("{nome}", "prova"))]
+    assert [d["id"] for d in matrice.unisci_doppioni(stesso_tag)[0]["doppioni"]] == ["E-1"]
+
+
+def test_un_fallimento_non_sparisce_unendo_le_aree_e_rileggendo_il_giro(con_esiti, matrice):
+    copia, abbina = con_esiti
+    (salva,) = elementi(copia, "Salva ora")
+    male, _ = abbina(_osservata("prova_salva", "Salva ora", "salvato", SALVA, esito="fallita", ottenuto="assert 1 == 2"))
+    bene, _ = abbina(_osservata("prova_salva", "Salva ora", "salvato", SALVA))
+    totale = {}
+    matrice.somma_esiti(totale, male)
+    matrice.somma_esiti(totale, bene)
+    record = totale[salva["id"]]["ruoli"]["cantina"][SHA_PROVA]
+    assert (record["esito"], len(record["controlli"])) == ("fallito", 2)
+    archivio = {"voci": {}, "non_abbinati": {}}
+    matrice.unisci_archivio(archivio, totale, [], GIRO)
+    matrice.unisci_archivio(archivio, {}, [], GIRO)
+    assert archivio["voci"] == {}
+
+
+def test_da_provare_elenca_ogni_voce_una_volta_sola(con_esiti, matrice):
+    copia, abbina = con_esiti
+    (salva,) = elementi(copia, "Salva ora")
+    esiti, _ = abbina(_osservata("prova_salva", "Salva ora", "salvato", SALVA))
+    archivio = {"voci": {}, "non_abbinati": {}}
+    matrice.unisci_archivio(archivio, esiti, [], GIRO)
+    copia["sha_codice"] = "b" * 40
+    matrice.applica_esiti(copia, archivio, lambda sha: False)
+    assert f"| {salva['id']} |" in matrice.in_da_provare(copia), "un altro codice non chiude la voce"
+    matrice.applica_esiti(copia, archivio, lambda sha: True)
+    testo = matrice.in_da_provare(copia)
+    assert salva["esito"] == "da provare" and f"| {salva['id']} |" not in testo
+    righe = re.findall(r"^\| (E-\S+) \|", testo, re.M)
+    numeri = [int(n) for n in re.findall(r"^\| [^|]+ \| (\d+) \|$", testo, re.M)]
+    assert len(righe) == len(set(righe)) == numeri[4] and numeri[0] == sum(numeri[1:5])
