@@ -213,3 +213,108 @@ def test_json_e_markdown_hanno_gli_stessi_numeri(dati, matrice, tmp_path):
         assert len(re.findall(r"^- [RE]-", blocco, re.M)) == len(ids) == letti["conteggi"][nome]
     identificativi = [x["id"] for x in letti["rotte"] + letti["elementi"]]
     assert len(identificativi) == len(set(identificativi))
+
+
+SHA_PROVA, GIRO = "a" * 40, "https://github.com/x/y/actions/runs/7"
+PROVE = '''
+def registra(page):
+    page.get_by_role("button", name="Salva ora").click()
+
+def scarica(elemento):
+    elemento.click()
+
+def prova_salva(nav, page):
+    with nav.controllo("/cose/…", "Salva ora", "salvato"):
+        registra(page)
+        expect(page).to_have_url("x")
+
+def prova_solo_aperta(nav, page):
+    with nav.controllo("/cose/…", "Salva ora", "pagina aperta"):
+        page.get_by_role("button", name="Salva ora").click()
+        assert risposta.status == 200
+
+def prova_non_premuta(nav, page):
+    with nav.controllo("/cose/…", "Elimina", "visibile"):
+        expect(page.get_by_role("button", name="Elimina")).to_be_visible()
+
+def prova_doppia(nav, page):
+    with nav.controllo("/cose", "Doppio", "aperto"):
+        scarica(page.get_by_role("link", name="Doppio"))
+        assert page.url == "x"
+'''
+
+
+def _riga(prova, elemento, atteso, esito="riuscita", ottenuto="come atteso", ruolo="cantina", pagina="/cose/…"):
+    return {"pagina": pagina, "elemento": elemento, "ruolo": ruolo, "vista": "desktop", "prova": prova + "-desktop",
+            "atteso": atteso, "esito": esito, "ottenuto": ottenuto}
+
+
+@pytest.fixture
+def con_esiti(dati, matrice):
+    """La matrice inventata, con /cose/{cosa_id} riservata alla cantina e un testo doppio."""
+    copia = json.loads(json.dumps(dati))
+    for e in copia["elementi"]:
+        if e["testo"] in ("Salva ora", "Elimina"):
+            e["ruoli"] = ["cantina", "studio"]
+    copia["elementi"] += [{**elementi(copia, "Elenco")[0], "id": f"E-doppio-{n}", "testo": "Doppio"} for n in (1, 2)]
+
+    def abbina(*righe, richieste=(("POST", "/cose/1/salva"), ("GET", "/cose"))):
+        return matrice.abbina(copia, {"commit": SHA_PROVA, "controlli": list(righe)}, matrice.Prove({"p": PROVE}), set(richieste), GIRO)
+
+    return copia, abbina
+
+
+def test_esito_solo_se_premuto_e_controllato(con_esiti):
+    copia, abbina = con_esiti
+    esiti, scarti = abbina(
+        _riga("prova_salva", "Salva ora", "salvato"),
+        _riga("prova_solo_aperta", "Salva ora", "pagina aperta"),
+        _riga("prova_non_premuta", "Elimina", "visibile"),
+        _riga("prova_doppia", "Doppio", "aperto", pagina="/cose"),
+        _riga("prova_salva", "Salva ora", "salvato", ruolo="admin"),
+        _riga("prova_salva", "Salva ora", "salvato", "fallita", "Locator.click: Timeout 30000ms exceeded."),
+    )
+    (salva,) = elementi(copia, "Salva ora")
+    assert list(esiti) == [salva["id"]] and list(esiti[salva["id"]]["ruoli"]) == ["cantina"]
+    record = esiti[salva["id"]]["ruoli"]["cantina"][SHA_PROVA]
+    assert (record["esito"], record["giro"], len(record["controlli"])) == ("provato", GIRO, 1)
+    motivi = [s["motivo"] for s in scarti]
+    assert motivi[0] == "premuto ma senza un controllo dell'effetto"
+    assert motivi[1] == "la prova non preme un elemento con questo nome"
+    assert motivi[2].startswith("ambiguo: 2 voci")
+    assert motivi[3] == "ruolo non previsto per la voce"
+    assert motivi[4] == "la prova si e' interrotta prima del controllo"
+
+
+def test_destinazione_mai_chiesta_o_controllo_fallito(con_esiti):
+    copia, abbina = con_esiti
+    esiti, (scarto,) = abbina(_riga("prova_salva", "Salva ora", "salvato"), richieste=[("GET", "/cose/1/salva")])
+    assert not esiti and scarto["motivo"] == "destinazione mai chiesta nel registro dell'app"
+    esiti, _ = abbina(_riga("prova_salva", "Salva ora", "salvato"), _riga("prova_salva", "Salva ora", "salvato", "fallita", "assert 1 == 2"))
+    assert next(iter(esiti.values()))["ruoli"]["cantina"][SHA_PROVA]["esito"] == "fallito"
+
+
+def test_esiti_conservati_e_mai_spacciati_per_attuali(con_esiti, matrice, tmp_path):
+    copia, abbina = con_esiti
+    esiti, scarti = abbina(_riga("prova_salva", "Salva ora", "salvato"), _riga("prova_non_premuta", "Elimina", "visibile"))
+    archivio = matrice.leggi_archivio(tmp_path / "ESITI.json")
+    matrice.unisci_archivio(archivio, {**esiti, "E-sparita": next(iter(esiti.values()))}, scarti, GIRO)
+    (tmp_path / "ESITI.json").write_text(json.dumps(archivio), encoding="utf-8")
+    archivio = matrice.leggi_archivio(tmp_path / "ESITI.json")
+
+    copia["sha_codice"] = "b" * 40
+    matrice.applica_esiti(copia, archivio)
+    (salva,) = elementi(copia, "Salva ora")
+    assert (salva["esito"], salva["esito_altro_sha"], salva["sha_provato"], salva["prova"]) == ("da provare", "provato", SHA_PROVA, GIRO)
+    assert [v["id"] for v in copia["esiti_senza_voce"]] == ["E-sparita"]
+    assert [v["elemento"] for v in copia["non_abbinati"]] == ["Elimina"]
+    assert copia["conteggi_esiti"]["provati sul codice attuale"] == 0
+    assert "da provare sul codice attuale; provato (cantina) su altro SHA" in matrice.in_markdown(copia)
+
+    copia["sha_codice"] = SHA_PROVA
+    matrice.applica_esiti(copia, archivio)
+    conteggi = copia["conteggi_esiti"]
+    assert salva["esito"] == "provato" and "provato (cantina); da provare per studio" in matrice.in_markdown(copia)
+    assert conteggi["provati sul codice attuale"] == 1 and conteggi["provati per tutti i ruoli previsti"] == 0
+    assert (conteggi["provati sul codice attuale"] + conteggi["falliti sul codice attuale"] + conteggi["da provare sul codice attuale"]
+            == conteggi["elementi in uso"] == len([e for e in copia["elementi"] if e["in_uso"] == "si"]))
