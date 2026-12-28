@@ -1,19 +1,16 @@
 import io
 import json
 import re
-from html import escape
+import time
 from typing import List
 
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
-from psycopg.errors import CheckViolation
 from psycopg.rows import dict_row
 
-from qrfacile_app.annual_packages import anniversary
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
-from qrfacile_app.pricing_config import QR_STANDARD_YEARS, credit_cost_for_duration
 from qrfacile_app.util import now_epoch, new_slug
 
 # QR generation (PNG for PDF)
@@ -166,46 +163,14 @@ def _label_owner_check(cur, user: dict, label_id: int) -> dict:
 
 def _parse_lots(text: str) -> List[str]:
     """
-    One lot per line. Trims empties and repetitions: every lot uses wine units.
+    One lot per line. Trims empties. Max 500.
     """
-    lots = list(dict.fromkeys(line.strip() for line in (text or "").splitlines() if line.strip()))
-    if len(lots) > 500:
-        raise HTTPException(422, "Puoi creare al massimo 500 lotti per volta")
-    if any(len(lot) > 60 for lot in lots):
-        raise HTTPException(422, "Ogni lotto può avere al massimo 60 caratteri")
-    return lots
-
-
-# Data the wine page shows. Photos are not copied: their files belong to the source wine.
-_COPY_WINE_DATA = (
-    """INSERT INTO wine_meta(wine_id, extra_ingredients, story_text, public_theme, updated_at)
-       SELECT %(new)s, extra_ingredients, story_text, public_theme, %(ts)s FROM wine_meta WHERE wine_id=%(old)s""",
-    """INSERT INTO wine_nutrition(wine_id, energy_kj, energy_kcal, fat, saturates, carbs, sugars, protein, salt, updated_at)
-       SELECT %(new)s, energy_kj, energy_kcal, fat, saturates, carbs, sugars, protein, salt, %(ts)s
-       FROM wine_nutrition WHERE wine_id=%(old)s""",
-    """INSERT INTO wine_ingredients(wine_id, ingredient_id)
-       SELECT %(new)s, ingredient_id FROM wine_ingredients WHERE wine_id=%(old)s""",
-    """INSERT INTO wine_allergens(wine_id, allergen_id, custom_text)
-       SELECT %(new)s, allergen_id, custom_text FROM wine_allergens WHERE wine_id=%(old)s""",
-    """INSERT INTO wine_recycle_items(wine_id, component, code, note, updated_at, product, extra_code)
-       SELECT %(new)s, component, code, note, %(ts)s, product, extra_code
-       FROM wine_recycle_items WHERE wine_id=%(old)s""",
-)
-
-
-def _clone_wine(cur, source: dict, qr_item_id: int, lot: str, years: int, ts: int) -> int:
-    """/e/{slug} finds its page through qr_wines.qr_item_id: every new QR needs its own wine row."""
-    cur.execute("""
-      INSERT INTO qr_wines(qr_item_id, winery_id, wine_master_id, wine_name, vintage, lot, alcohol, volume_ml,
-                           qr_duration_years, expires_at, created_at, updated_at)
-      SELECT %s, winery_id, wine_master_id, wine_name, vintage, %s, alcohol, volume_ml, %s, %s, %s, %s
-      FROM qr_wines WHERE id=%s
-      RETURNING id
-    """, (qr_item_id, lot, years, anniversary(ts, years), ts, ts, int(source["id"])))
-    wine_id = int(cur.fetchone()["id"])
-    for statement in _COPY_WINE_DATA:
-        cur.execute(statement, {"new": wine_id, "old": int(source["id"]), "ts": ts})
-    return wine_id
+    lots = []
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if s:
+            lots.append(s)
+    return lots[:500]
 
 
 # ----------------------------
@@ -227,13 +192,13 @@ def bulk_clone_form(request: Request, label_id: int = 0):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Copia un vino in più lotti</title>
+<title>Bulk clone</title>
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
 <div class="container">
-  <div class="h1">Copia un vino in più lotti</div>
-  <div class="p">Per ogni lotto creiamo una bozza con il suo QR e gli stessi dati del vino. Ogni lotto usa i QR vino della cantina, come un lotto nuovo. Controlla i dati, aggiungi le foto e pubblica ogni lotto.</div>
+  <div class="h1">Bulk clone etichette</div>
+  <div class="p">Replica una etichetta N volte cambiando lotto (1 per riga). Crea nuovi QR.</div>
 
   <form class="card" method="post" action="/app/bulk/clone" style="max-width:760px">
     <label>ID etichetta sorgente</label>
@@ -269,8 +234,7 @@ def bulk_clone_post(request: Request, label_id: int = Form(...), lots: str = For
     if not lot_list:
         raise HTTPException(400, "Inserisci almeno un lotto")
 
-    created = []
-    not_enough = "I QR vino della cantina non bastano per questi lotti. Nessun lotto è stato creato."
+    created = 0
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -284,26 +248,6 @@ def bulk_clone_post(request: Request, label_id: int = Form(...), lots: str = For
             else:
                 src = _label_owner_check(cur, user, int(label_id))
 
-            # Same rule and cost as /app/new-wine: one QR per lot, paid by the winery.
-            cur.execute("SELECT * FROM qr_wines WHERE id=%s", (int(src["wine_id"]),))
-            source_wine = cur.fetchone()
-            years = int(source_wine.get("qr_duration_years") or QR_STANDARD_YEARS)
-            cost = credit_cost_for_duration(years)
-
-            # owner_user_id: cantina owner_user_id (NOT studio id)
-            cur.execute("SELECT owner_user_id FROM wineries WHERE id=%s", (int(src["winery_id"]),))
-            ow = cur.fetchone()
-            owner_user_id = int(ow["owner_user_id"]) if ow and ow.get("owner_user_id") else None
-            if not owner_user_id:
-                raise HTTPException(500, "Owner cantina non trovato")
-
-            cur.execute(
-                "SELECT COALESCE(SUM(delta),0) AS balance FROM available_credit_ledger WHERE user_id=%s AND credit_type='wine'",
-                (owner_user_id,),
-            )
-            if int(cur.fetchone()["balance"]) < cost * len(lot_list):
-                raise HTTPException(409, not_enough)
-
             for lot in lot_list:
                 # create new qr_items
                 slug = new_slug()
@@ -312,6 +256,13 @@ def bulk_clone_post(request: Request, label_id: int = Form(...), lots: str = For
                     {"type": "wine_label", "label_type": src["label_type"], "lang": src["language"]},
                     ensure_ascii=False
                 )
+
+                # owner_user_id: cantina owner_user_id (NOT studio id)
+                cur.execute("SELECT owner_user_id FROM wineries WHERE id=%s", (int(src["winery_id"]),))
+                ow = cur.fetchone()
+                owner_user_id = int(ow["owner_user_id"]) if ow and ow.get("owner_user_id") else None
+                if not owner_user_id:
+                    raise HTTPException(500, "Owner cantina non trovato")
 
                 cur.execute("""
                   INSERT INTO qr_items(owner_user_id, winery_id, qr_type, status, slug, title, public_path, has_back, payload, created_at, updated_at)
@@ -328,7 +279,6 @@ def bulk_clone_post(request: Request, label_id: int = Form(...), lots: str = For
                     ts
                 ))
                 qr_item_id = int(cur.fetchone()["id"])
-                wine_id = _clone_wine(cur, source_wine, qr_item_id, lot, years, ts)
 
                 # clone wine_labels
                 cur.execute("""
@@ -340,8 +290,9 @@ def bulk_clone_post(request: Request, label_id: int = Form(...), lots: str = For
                     created_by_user_id
                   )
                   VALUES (%s,%s,%s,%s,%s,%s,%s,TRUE,FALSE,NULL,%s,%s,%s)
+                  RETURNING id
                 """, (
-                    wine_id,
+                    int(src["wine_id"]),
                     int(src["winery_id"]),
                     qr_item_id,
                     src["label_type"],
@@ -351,25 +302,12 @@ def bulk_clone_post(request: Request, label_id: int = Form(...), lots: str = For
                     ts, ts,
                     int(user["id"]) if role == "studio" else None
                 ))
-                try:
-                    cur.execute(
-                        """INSERT INTO credit_ledger(user_id, credit_type, delta, reason, ref_table, ref_id, created_at)
-                           VALUES (%s,'wine',%s,'wine_lot_create','qr_wines',%s,%s)""",
-                        (owner_user_id, -cost, wine_id, ts),
-                    )
-                except CheckViolation as exc:  # another request used the last units meanwhile
-                    if exc.diag.message_primary != "Insufficient available wine units":
-                        raise
-                    raise HTTPException(409, not_enough) from exc
-                created.append((wine_id, lot))
+                _ = cur.fetchone()["id"]
+                created += 1
 
         conn.commit()
 
-    items = "".join(f"<li><a href='/app/wine/{wine_id}'>Lotto {escape(lot)}</a></li>" for wine_id, lot in created)
-    return HTMLResponse(
-        f"<h2>Lotti creati: {len(created)}</h2><p>Sono bozze: controlla i dati, aggiungi le foto e pubblica ogni lotto.</p>"
-        f"<ul>{items}</ul><p><a href='/app/labels/search'>Torna alla ricerca</a></p>"
-    )
+    return HTMLResponse(f"<h2>OK</h2><p>Clonate: <b>{created}</b></p><p><a href='/app/labels/search'>Torna alla ricerca</a></p>")
 
 
 # ----------------------------
@@ -439,11 +377,22 @@ def printpack_pdf(
               ORDER BY wl.id DESC
               LIMIT %s
             """, params + [limit])
-            # The join on qw.qr_item_id leaves out codes whose /e/{slug} would be a 404.
             rows = cur.fetchall() or []
 
+            # /e/{slug} finds its page through qr_wines.qr_item_id: other codes are not printed.
+            cur.execute(f"""
+              SELECT COUNT(*) AS n
+              FROM wine_labels wl
+              JOIN qr_wines qw ON qw.id=wl.wine_id
+              JOIN wineries w ON w.id=wl.winery_id
+              JOIN qr_items qi ON qi.id=wl.qr_item_id AND qi.id IS DISTINCT FROM qw.qr_item_id
+              WHERE {where}
+            """, params)
+            skipped = int(cur.fetchone()["n"])
+
     if not rows:
-        raise HTTPException(404, "Nessun QR da stampare con questi filtri")
+        reason = f". QR saltati perché non aprono nessuna pagina: {skipped}" if skipped else ""
+        raise HTTPException(404, f"Nessun QR da stampare con questi filtri{reason}")
 
     # Build PDF
     buf = io.BytesIO()
@@ -481,11 +430,16 @@ def printpack_pdf(
         draw_cell(ix, iy, title, qr_png)
 
     c.showPage()
+    if skipped:
+        c.setFont("Helvetica", 12)
+        c.drawString(margin_x, H - margin_y - 12, f"Nota: pagina da non stampare. QR saltati: {skipped}")
+        c.drawString(margin_x, H - margin_y - 30, "Non sono in questo file perché non aprono nessuna pagina.")
+        c.showPage()
     c.save()
     buf.seek(0)
 
     return StreamingResponse(
         buf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="qrfacile_printpack.pdf"'},
+        headers={"Content-Disposition": 'inline; filename="qrfacile_printpack.pdf"', "X-QR-Saltati": str(skipped)},
     )

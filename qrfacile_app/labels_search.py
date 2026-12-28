@@ -643,7 +643,7 @@ def labels_export_zip(request: Request, ids: str = ""):
             if role == "studio":
                 cur.execute(
                     """
-                    SELECT wl.id, qi.slug, qw.wine_name
+                    SELECT wl.id, qi.slug, qw.wine_name, qi.id = qw.qr_item_id AS opens
                     FROM wine_labels wl
                     JOIN qr_items qi ON qi.id = wl.qr_item_id
                     JOIN qr_wines qw ON qw.id = wl.wine_id
@@ -660,7 +660,7 @@ def labels_export_zip(request: Request, ids: str = ""):
             else:
                 cur.execute(
                     """
-                    SELECT wl.id, qi.slug, qw.wine_name
+                    SELECT wl.id, qi.slug, qw.wine_name, qi.id = qw.qr_item_id AS opens
                     FROM wine_labels wl
                     JOIN qr_items qi ON qi.id = wl.qr_item_id
                     JOIN qr_wines qw ON qw.id = wl.wine_id
@@ -676,19 +676,27 @@ def labels_export_zip(request: Request, ids: str = ""):
     if not rows:
         raise HTTPException(404, "Nessuna etichetta esportabile")
 
+    # /e/{slug} finds its page through qr_wines.qr_item_id: other codes are not printed.
+    printable = [r for r in rows if r["opens"] and (r.get("slug") or "").strip()]
+    skipped = [r for r in rows if r not in printable]
+    if not printable:
+        raise HTTPException(404, f"Nessun QR da scaricare. QR saltati perché non aprono nessuna pagina: {len(skipped)}")
+
     mem = io.BytesIO()
     with zipfile.ZipFile(mem, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for r in rows:
-            slug = (r.get("slug") or "").strip()
-            if not slug:
-                continue
+        for r in printable:
+            slug = r["slug"].strip()
             wine_name = _sanitize_filename(r.get("wine_name") or f"label_{r['id']}")
             url = _qr_url(request, slug)
             zf.writestr(f"{wine_name}_{int(r['id'])}.png", _qr_png(url))
+        if skipped:
+            lines = [f"- etichetta {int(r['id'])}: {r.get('wine_name') or ''}" for r in skipped]
+            zf.writestr("LEGGIMI-QR-saltati.txt", "\n".join([
+                f"QR saltati: {len(skipped)}", "Non sono in questo file perché non aprono nessuna pagina.", *lines, ""]))
 
     mem.seek(0)
     return StreamingResponse(
         mem,
         media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="labels_qr_bundle.zip"'},
+        headers={"Content-Disposition": 'attachment; filename="labels_qr_bundle.zip"', "X-QR-Saltati": str(len(skipped))},
     )

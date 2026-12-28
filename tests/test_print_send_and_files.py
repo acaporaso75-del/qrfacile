@@ -1,11 +1,13 @@
-"""Invio alla tipografia, clonazione dei lotti e pagina di export su PostgreSQL vero.
+"""Invio alla tipografia, file di stampa e pagina di export su PostgreSQL vero.
 
 L'SMTP e' sempre finto: nessun test di questo file puo' spedire un'email.
 """
 from __future__ import annotations
 
+import io
 import re
 import secrets
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +20,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from psycopg import sql
 
-from qrfacile_app import auth_core, bulk_tools, csrf_core, export_qr_ui, public, send_print
+from qrfacile_app import auth_core, bulk_tools, csrf_core, export_qr_ui, labels_search, public, send_print
 from qrfacile_app.services import transactional_email
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,7 +115,7 @@ def area(local_test_database_url, monkeypatch):
     schema = "print_test_" + uuid4().hex
     app = FastAPI()
     app.state.app_base_url = "https://qr.example.test"
-    for module in (send_print, bulk_tools, export_qr_ui, public):
+    for module in (send_print, bulk_tools, export_qr_ui, labels_search, public):
         app.include_router(module.router)
     actor = SimpleNamespace(value=OWNER)
     monkeypatch.setattr(auth_core, "get_current_user", lambda request: {
@@ -257,11 +259,7 @@ def test_admin_needs_the_matching_active_winery(area, mailbox):
     assert mailbox.messages == []
 
 
-# ---------------------------------------------------------------- clonazione
-
-def clone(area, lots="L2\nL3"):
-    return area.client.post("/app/bulk/clone", data={"label_id": 91, "lots": lots})
-
+# ---------------------------------------------------------------- file di stampa
 
 def printed_paths(area, monkeypatch):
     seen = []
@@ -271,63 +269,8 @@ def printed_paths(area, monkeypatch):
     return response, [urlsplit(url).path for url in seen]
 
 
-def test_clones_open_as_drafts_and_every_printed_code_opens(area, monkeypatch):
-    assert clone(area).status_code == 200
-    rows = area.db.execute("""
-        SELECT qw.lot, qi.status, qi.slug, qi.public_path, wl.public_enabled, wl.lot_override
-        FROM wine_labels wl JOIN qr_wines qw ON qw.id=wl.wine_id JOIN qr_items qi ON qi.id=qw.qr_item_id
-        WHERE wl.id<>91 AND wl.qr_item_id=qi.id ORDER BY qw.lot""").fetchall()
-    assert [(r[0], r[1], r[4], r[5]) for r in rows] == [("L2", "bozza", False, "L2"), ("L3", "bozza", False, "L3")]
-    for _, _, slug, path, _, _ in rows:
-        assert path == f"/e/{slug}"
-        page = area.client.get(path)
-        assert page.status_code == 200 and "non ancora pubblicata" in page.text
-    response, paths = printed_paths(area, monkeypatch)
-    assert response.status_code == 200
-    assert sorted(paths) == sorted(["/e/originale"] + [r[3] for r in rows])
-
-
-def test_clones_copy_the_wine_data_and_leave_the_original_alone(area):
-    assert clone(area, "L2").status_code == 200
-    new = area.db.execute("SELECT id FROM qr_wines WHERE lot='L2'").fetchone()[0]
-    for table, columns in {
-        "qr_wines": "wine_name,vintage,alcohol,volume_ml,wine_master_id,qr_duration_years,winery_id",
-        "wine_meta": "extra_ingredients,story_text,public_theme",
-        "wine_nutrition": "energy_kj,energy_kcal,fat,saturates,carbs,sugars,protein,salt",
-        "wine_ingredients": "ingredient_id", "wine_allergens": "allergen_id,custom_text",
-        "wine_recycle_items": "component,product,code,extra_code,note",
-    }.items():
-        key = "id" if table == "qr_wines" else "wine_id"
-        read = f"SELECT {columns} FROM {table} WHERE {key}=%s ORDER BY 1,2" if "," in columns else (
-            f"SELECT {columns} FROM {table} WHERE {key}=%s ORDER BY 1")
-        copied = area.db.execute(read, (new,)).fetchall()
-        assert copied and copied == area.db.execute(read, (71,)).fetchall(), table
-    assert area.db.execute("SELECT status FROM qr_items WHERE id=61").fetchone() == ("attiva",)
-    assert area.db.execute("SELECT expires_at > created_at FROM qr_wines WHERE id=%s", (new,)).fetchone() == (True,)
-
-
-def test_each_clone_uses_one_wine_unit_like_a_new_lot(area):
-    assert clone(area).status_code == 200
-    spent = area.db.execute("SELECT delta, reason, ref_table FROM credit_ledger WHERE delta<0").fetchall()
-    assert spent == [(-1, "wine_lot_create", "qr_wines")] * 2
-
-
-def test_clone_is_all_or_nothing_without_enough_units(area):
-    response = clone(area, "\n".join(f"L{n}" for n in range(2, 8)))
-    assert response.status_code == 409
-    assert area.db.execute("SELECT count(*) FROM qr_items").fetchone() == (1,)
-    assert area.db.execute("SELECT count(*) FROM credit_ledger").fetchone() == (1,)
-
-
-def test_repeated_or_too_long_lots_do_not_waste_units(area):
-    assert clone(area, "L2\nL2\n L2 ").status_code == 200
-    assert area.db.execute("SELECT count(*) FROM qr_items").fetchone() == (2,)
-    assert clone(area, "x" * 61).status_code == 422
-    assert area.db.execute("SELECT count(*) FROM qr_items").fetchone() == (2,)
-
-
 @pytest.fixture
-def broken_clone(area):
+def unlinked_label(area):
     """Etichetta il cui QR non e' collegato ad alcun vino."""
     area.db.execute("""
         INSERT INTO qr_items(id,owner_user_id,winery_id,qr_type,status,slug,public_path)
@@ -337,15 +280,46 @@ def broken_clone(area):
     assert area.client.get("/e/rotto").status_code == 404
 
 
-def test_code_that_does_not_open_is_never_printed_or_sent(area, broken_clone, mailbox, monkeypatch):
+def test_code_that_does_not_open_is_never_printed_or_sent(area, unlinked_label, mailbox, monkeypatch):
     response, paths = printed_paths(area, monkeypatch)
     assert response.status_code == 200 and paths == ["/e/originale"]
     assert send(area, slug="rotto").status_code == 409
     assert mailbox.messages == []
 
 
-def test_print_pack_with_nothing_printable_is_not_a_blank_file(area, broken_clone):
-    assert area.client.get("/app/labels/printpack.pdf?lot=L9").status_code == 404
+def test_print_pack_with_nothing_printable_is_not_a_blank_file(area, unlinked_label):
+    response = area.client.get("/app/labels/printpack.pdf?lot=L9")
+    assert response.status_code == 404 and "non aprono nessuna pagina: 1" in response.json()["detail"]
+
+
+def test_print_pack_says_how_many_codes_were_skipped(area, unlinked_label):
+    response = area.client.get("/app/labels/printpack.pdf")
+    assert response.headers["x-qr-saltati"] == "1"
+    assert len(re.findall(rb"/Type /Page\b", response.content)) == 2
+    area.db.execute("DELETE FROM wine_labels WHERE id=990")
+    response = area.client.get("/app/labels/printpack.pdf")
+    assert response.headers["x-qr-saltati"] == "0"
+    assert len(re.findall(rb"/Type /Page\b", response.content)) == 1
+
+
+@pytest.mark.parametrize("actor", [OWNER, STUDIO])
+def test_zip_leaves_out_the_same_codes_and_lists_them(area, unlinked_label, monkeypatch, actor):
+    area.db.execute("INSERT INTO label_collaborators VALUES (990,3,true,true,true,true,true)")
+    area.actor.value = actor
+    seen = []
+    draw = labels_search._qr_png
+    monkeypatch.setattr(labels_search, "_qr_png", lambda url: seen.append(url) or draw(url))
+    response = area.client.get("/app/labels/export-zip?ids=91,990")
+    assert response.status_code == 200 and response.headers["x-qr-saltati"] == "1"
+    assert [urlsplit(url).path for url in seen] == ["/e/originale"]
+    with zipfile.ZipFile(io.BytesIO(response.content)) as files:
+        assert len(files.namelist()) == 2
+        note = files.read("LEGGIMI-QR-saltati.txt").decode("utf-8")
+    assert "QR saltati: 1" in note and "etichetta 990: Rosso" in note
+    only_valid = area.client.get("/app/labels/export-zip?ids=91")
+    with zipfile.ZipFile(io.BytesIO(only_valid.content)) as files:
+        assert files.namelist() == ["Rosso_91.png"]
+    assert area.client.get("/app/labels/export-zip?ids=990").status_code == 404
 
 
 # ---------------------------------------------------------------- pagina di export
