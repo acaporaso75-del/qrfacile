@@ -142,7 +142,7 @@ GET	/app/modules/wine/activate	role	ABSCDU
 POST	/app/modules/wine/activate	role	ABSCDU
 GET	/app/new-external	role	ABSCD
 POST	/app/new-external/create	role	ABSCD
-GET	/app/new-label	select	ASCD
+GET	/app/new-label	select	ACD
 POST	/app/new-label/create	create	ASD
 GET	/app/new-wine	view	ASCD
 POST	/app/new-wine	create	ASD

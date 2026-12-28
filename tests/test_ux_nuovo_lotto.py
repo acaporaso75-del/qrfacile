@@ -14,6 +14,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from qrfacile_app import auth_core, premium_ui
+from qrfacile_app.services import collaboration_access
 
 WINERY = {"id": 1, "role": "winery", "email": "cantina@example.invalid"}
 STUDIO = {"id": 3, "role": "studio", "email": "studio@example.invalid"}
@@ -42,6 +43,13 @@ CREATE TABLE qr_items(id bigserial PRIMARY KEY,owner_user_id bigint,winery_id bi
 CREATE TABLE qr_wines(id bigserial PRIMARY KEY,qr_item_id bigint REFERENCES qr_items(id),winery_id bigint,
        wine_name text,vintage text,expires_at bigint,created_at bigint,updated_at bigint,
        wine_master_id bigint,lot text,volume_ml int,alcohol text,qr_duration_years int);
+CREATE TABLE wine_labels(id bigserial PRIMARY KEY,wine_id bigint REFERENCES qr_wines(id),winery_id bigint,
+       qr_item_id bigint,label_type text,language text,title_override text,active bool,public_enabled bool,
+       created_at bigint,updated_at bigint,created_by_user_id bigint);
+CREATE TABLE label_collaborators(id bigserial PRIMARY KEY,wine_label_id bigint,collaborator_user_id bigint,role text,
+       can_view bool,can_edit bool,can_media bool,can_export bool,can_publish bool,commission_rate numeric,
+       active bool,created_at timestamptz,updated_at timestamptz);
+CREATE UNIQUE INDEX ON label_collaborators(wine_label_id,collaborator_user_id) WHERE active;
 """
 
 
@@ -112,7 +120,7 @@ def shop(local_test_database_url, monkeypatch):
             app = FastAPI()
             app.include_router(premium_ui.router)
             state = Shop(conn, app)
-            for module in (auth_core, premium_ui):
+            for module in (auth_core, premium_ui, collaboration_access):
                 monkeypatch.setattr(module, "pg", connect)
             monkeypatch.setattr(auth_core, "get_current_user", lambda request: dict(state.user))
             monkeypatch.setattr(premium_ui, "require_csrf_or_same_origin", lambda request: None)
@@ -303,3 +311,138 @@ def test_plain_words_and_accessible_headings(shop):
     assert "Governance" not in label_page and "Chi pubblica" in label_page
     for html in (lot_msg, label_page):
         assert re.search(r'class="note note-ok"[^>]*role="status"', html)
+
+
+# ---------------------------------------------------------------- nuova etichetta: assegnazione dello studio
+
+
+OTHER_STUDIO = {"id": 4, "role": "studio", "email": "altro-studio@example.invalid"}
+
+
+@pytest.fixture
+def labels(shop):
+    """Wine 1 belongs to winery 9 and has label 1; wine 2 has no labels yet."""
+    shop.conn.execute("""
+        INSERT INTO users VALUES (4,'altro-studio@example.invalid','studio');
+        INSERT INTO studio_clients VALUES (4,9,true,true,true);
+        INSERT INTO qr_items(owner_user_id,winery_id,slug) VALUES (1,9,'uno'),(1,9,'due');
+        INSERT INTO qr_wines(qr_item_id,winery_id,wine_name) VALUES (1,9,'Vino riservato'),(2,9,'Vino senza etichette');
+        INSERT INTO wine_labels(wine_id,winery_id,qr_item_id,label_type) VALUES (1,9,1,'front');
+    """)
+    shop.user = dict(STUDIO)
+    return shop
+
+
+def assign(shop, *, edit=True, active=True, studio=3):
+    shop.conn.execute("""
+        INSERT INTO label_collaborators(wine_label_id,collaborator_user_id,role,can_view,can_edit,can_media,active)
+        VALUES (1,%s,'studio',true,%s,%s,%s)
+    """, (studio, edit, edit, active))
+
+
+def label_state(shop):
+    return (
+        shop.conn.execute("SELECT count(*) FROM wine_labels").fetchone()[0],
+        shop.conn.execute("""SELECT wine_label_id,collaborator_user_id FROM label_collaborators
+                             WHERE active ORDER BY 1,2""").fetchall(),
+    )
+
+
+def new_label(shop, wine_id=1):
+    with shop.client() as http:
+        return http.post("/app/new-label/create", data={"wine_id": wine_id, "label_type": "back"})
+
+
+def open_label_page(shop, wine_id=0):
+    with shop.client() as http:
+        return http.get("/app/new-label", params={"wine_id": wine_id})
+
+
+def wait_for_blocked_request(shop, seconds=3):
+    """True when another connection is really waiting for a lock."""
+    deadline = time.monotonic() + seconds
+    with psycopg.connect(shop.conn.info.dsn, password=shop.conn.info.password, autocommit=True) as watcher:
+        while time.monotonic() < deadline:
+            if watcher.execute("SELECT 1 FROM pg_locks WHERE NOT granted").fetchone():
+                return True
+            time.sleep(0.02)
+    return False
+
+
+@pytest.mark.parametrize("case", ["mai assegnato", "revocato che prova a rientrare", "sola lettura"])
+def test_studio_cannot_add_a_label_to_get_into_a_wine(labels, case):
+    if case == "revocato che prova a rientrare":
+        assign(labels)
+        labels.conn.execute("UPDATE label_collaborators SET active=FALSE")
+    elif case == "sola lettura":
+        assign(labels, edit=False)
+    before = label_state(labels)
+    assert new_label(labels).status_code == 403
+    assert open_label_page(labels, 1).status_code == 403
+    assert "Vino riservato" not in open_label_page(labels).text
+    assert label_state(labels) == before
+
+
+def test_assigned_studio_can_add_another_label(labels):
+    assign(labels)
+    page = open_label_page(labels, 1)
+    assert page.status_code == 200 and "Vino riservato" in page.text
+    assert "Vino riservato" in open_label_page(labels).text
+    assert new_label(labels).status_code == 303
+    assert label_state(labels) == (2, [(1, 3), (2, 3)])
+
+
+@pytest.mark.parametrize("can_edit", [True, False])
+def test_wine_without_labels_works_as_before(labels, can_edit):
+    labels.conn.execute("UPDATE studio_clients SET can_edit=%s WHERE studio_user_id=3", (can_edit,))
+    assert open_label_page(labels, 2).status_code == 200
+    assert "Vino senza etichette" in open_label_page(labels).text
+    assert new_label(labels, 2).status_code == 303
+    assert label_state(labels) == (2, [(2, 3)])
+
+
+def test_winery_can_always_add_a_label_to_its_wine(labels):
+    labels.user = dict(WINERY)
+    assert open_label_page(labels, 1).status_code == 200
+    assert new_label(labels).status_code == 303
+    assert label_state(labels)[0] == 2
+
+
+def test_revocation_in_progress_wins_over_a_new_label(labels, monkeypatch):
+    assign(labels)
+    schema = labels.conn.execute("SELECT current_schema()").fetchone()[0]
+    with psycopg.connect(labels.conn.info.dsn, password=labels.conn.info.password,
+                         options=f"-csearch_path={schema}") as revoker, ThreadPoolExecutor(1) as pool:
+        revoker.execute("UPDATE label_collaborators SET active=FALSE")
+        request = pool.submit(new_label, labels)
+        waited = wait_for_blocked_request(labels)
+        revoker.commit()
+        answer = request.result(timeout=20)
+    assert answer.status_code == 403
+    assert waited
+    assert label_state(labels) == (1, [])
+
+
+def test_two_studios_racing_for_the_first_label(labels, monkeypatch):
+    people = {STUDIO["id"]: dict(STUDIO), OTHER_STUDIO["id"]: dict(OTHER_STUDIO)}
+    monkeypatch.setattr(auth_core, "get_current_user", lambda request: people[int(request.headers["x-test-user"])])
+    original = premium_ui._assign_connected_studio_to_label
+    start = Barrier(2)
+
+    def slow(*args):
+        # Keep the first transaction open until the other request waits for it.
+        wait_for_blocked_request(labels)
+        return original(*args)
+
+    monkeypatch.setattr(premium_ui, "_assign_connected_studio_to_label", slow)
+
+    def create(uid):
+        with labels.client() as http:
+            start.wait(timeout=10)
+            return http.post("/app/new-label/create", data={"wine_id": 2}, headers={"x-test-user": str(uid)}).status_code
+
+    with ThreadPoolExecutor(2) as pool:
+        codes = list(pool.map(create, people))
+    assert sorted(codes) == [303, 403]
+    count, active = label_state(labels)
+    assert count == 2 and len(active) == 1
