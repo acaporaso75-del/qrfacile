@@ -3,6 +3,7 @@
 import ast
 import errno
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -101,14 +102,15 @@ def test_json_validation_keeps_the_field_list(client):
 
 
 @pytest.mark.parametrize("path", ["/guasto", "/api/guasto"])
-def test_unexpected_error_is_logged_but_never_shown(client, caplog, path):
-    with caplog.at_level(logging.ERROR):
-        response = client.get(path, headers=BROWSER)
+def test_unexpected_error_reaches_the_server_log_but_not_the_page(client, path):
+    response = client.get(path, headers=BROWSER)
     assert response.status_code == 500
     assert INTERNAL not in response.text and "RuntimeError" not in response.text
     assert "Qualcosa non ha funzionato" in response.text
     assert response.headers["x-content-type-options"] == "nosniff"
-    assert any(r.exc_info and INTERNAL in str(r.exc_info[1]) for r in caplog.records)
+    # Il server registra ciò che l'applicazione rilancia dopo aver risposto.
+    with pytest.raises(RuntimeError, match=INTERNAL):
+        TestClient(client.app).get(path, headers=BROWSER)
 
 
 @pytest.mark.parametrize("path", ["/errore/503", "/api/errore/500"])
@@ -174,6 +176,8 @@ def test_real_application_uses_the_page():
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
 @pytest.mark.parametrize("mounted", [True, False])
 def test_very_long_upload_name_is_not_found(tmp_path, monkeypatch, mounted, method):
+    if mounted and os.name == "nt":
+        pytest.skip("il limite sui nomi riguarda i file system Linux, dove gira la CI")
     app = FastAPI()
     if mounted:
         app.mount("/uploads", uploads_routes.VersionedUploadStaticFiles(directory=tmp_path))

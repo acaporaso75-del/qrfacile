@@ -3,16 +3,16 @@ import os
 import warnings
 from importlib import import_module
 
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from qrfacile_app.compliance_score_middleware import ComplianceScoreMiddleware
+from qrfacile_app.error_pages import error_response, http_error as http_exception_handler, unexpected_error, validation_error
 from qrfacile_app.public_recycling_catalog_middleware import PublicRecyclingCatalogMiddleware
 from qrfacile_app.runtime_config import get_runtime_config
 from qrfacile_app.security_middleware import SecurityHeadersMiddleware
-from qrfacile_app.ui_shell import esc
 from qrfacile_app.uploads_routes import VersionedUploadStaticFiles, canonical_upload_path
 
 logger = logging.getLogger("qrfacile.main")
@@ -20,7 +20,11 @@ logging.basicConfig(level=logging.INFO)
 
 RUNTIME_CONFIG = get_runtime_config(validate=True)
 
-app = FastAPI(title="QRFACILE")
+# Le pagine tecniche servono solo a chi sviluppa; app.openapi() resta sempre disponibile al codice.
+app = FastAPI(
+    title="QRFACILE",
+    **({"openapi_url": None, "docs_url": None, "redoc_url": None} if RUNTIME_CONFIG.environment == "production" else {}),
+)
 app.state.app_base_url = RUNTIME_CONFIG.app_base_url
 app.state.gs1_print = RUNTIME_CONFIG.environment == "staging" and os.getenv("QRFACILE_GS1_PRINT", "1") == "1"
 app.state.gs1_base_url = os.getenv("QRFACILE_GS1_BASE_URL") or app.state.app_base_url
@@ -44,9 +48,7 @@ async def _private_module_files(request, call_next):
         try:
             canonical_upload_path(path[len("/uploads/"):])
         except StarletteHTTPException:
-            from fastapi.responses import PlainTextResponse
-
-            return PlainTextResponse("Not found", status_code=404)
+            return error_response(request, 404)
     return await call_next(request)
 
 
@@ -150,26 +152,9 @@ def include_router_safe(module_path: str, router_attr: str = "router") -> None:
         logger.warning("Router opzionale non caricato: %s (%s)", module_path, exc)
 
 
-@app.exception_handler(StarletteHTTPException)
-async def http_exception_handler(request: Request, exc: StarletteHTTPException):
-    code = exc.status_code
-    msg = str(exc.detail or "").strip()
-    if 300 <= code < 400:
-        return Response(status_code=code, headers=dict(exc.headers or {}))
-    if code in (404, 405, 403):
-        title = "Pagina non trovata" if code == 404 else ("Metodo non consentito" if code == 405 else "Accesso negato")
-        body = f"""
-        <div class="card" style="margin-top:14px;max-width:860px">
-          <div class="h2">{esc(title)}</div><div class="p">{esc(msg)}</div>
-          <div class="row" style="margin-top:14px">
-            <a class="btn btn-primary" href="/app/start">Menu</a>
-            <a class="btn" href="/app/dashboard">Dashboard</a>
-            <a class="btn" href="/login">Login</a>
-          </div>
-        </div>"""
-        html = f"""<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>QRFACILE · {esc(title)}</title><link rel="stylesheet" href="/static/app.css"></head><body><div class="shell" style="grid-template-columns:1fr;max-width:980px"><main class="content">{body}</main></div></body></html>"""
-        return HTMLResponse(html, status_code=code)
-    return HTMLResponse(esc(str(exc.detail)), status_code=code, headers=dict(exc.headers or {}))
+app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+app.add_exception_handler(RequestValidationError, validation_error)
+app.add_exception_handler(Exception, unexpected_error)
 
 
 include_router_safe("qrfacile_app.auth_routes")
