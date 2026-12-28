@@ -228,7 +228,7 @@ def prova_lo_studio_non_gestisce_l_etichetta(nav, db, cantina, nuovo_studio, pre
     with nav.controllo("/app/label/…/acl", "permesso mancante", "lo studio non ha i pulsanti e il server rifiuta", "studio"):
         page.goto(f"/app/label/{dati['l']}/acl")
         expect(testo_pagina(page)).to_contain_text("Il tuo accesso")
-        expect(page.locator("main button")).to_have_count(0)
+        expect(page.locator("main button")).to_have_text(["Logout"])  # solo l'uscita, nessun pulsante di gestione
         nav.ammetti("403")
         for azione in ("assign", "clear"):
             stato_risposta = page.evaluate(
