@@ -357,7 +357,7 @@ def prova_permesso_di_sola_vista(nav, db, cantina, collegati, etichetta, vino_co
         if campo.count():
             campo.fill("Latte")
             lavoro.get_by_role("button", name="Aggiungi allergene").click()
-            expect(lavoro.get_by_text("Accesso negato").first).to_be_visible()
+            expect(lavoro.get_by_text("Accesso non consentito")).to_be_visible()
         assert db.execute("SELECT count(*) AS n FROM wine_allergens WHERE wine_id=%s", (vino_completo,)).fetchone()["n"] == 1
 
 
