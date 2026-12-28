@@ -104,7 +104,7 @@ def _allowed_wineries_macro(cur, user: dict) -> List[int]:
 
 
 def _studio_acl_where(studio_user_id: int) -> str:
-    # General connection and explicit per-label assignment are both required.
+    # Used by the print file: connection, label assignment and download permission are all required.
     return f"""EXISTS (
         SELECT 1
         FROM label_collaborators lc
@@ -113,7 +113,7 @@ def _studio_acl_where(studio_user_id: int) -> str:
          AND sc.winery_id=wl.winery_id
         WHERE lc.wine_label_id=wl.id
           AND lc.collaborator_user_id={int(studio_user_id)}
-          AND lc.active=TRUE AND lc.can_view=TRUE AND sc.can_view=TRUE
+          AND lc.active=TRUE AND lc.can_view=TRUE AND lc.can_export=TRUE AND sc.can_view=TRUE
     )"""
 
 
