@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -79,6 +80,7 @@ def verify_sitemap(body: str) -> list[str]:
     locations = {str(node.text or "").strip() for node in root.findall("sm:url/sm:loc", namespace)}
     expected = {f"{PUBLIC_BASE_URL}{path}" for path, _priority in PUBLIC_PAGES}
     errors = [f"sitemap_missing:{url}" for url in sorted(expected - locations)]
+    errors.extend(f"sitemap_unexpected:{url}" for url in sorted(locations - expected))
     if any(urlparse(url).path.startswith(PRIVATE_PATHS) for url in locations):
         errors.append("sitemap_contains_private_path")
     return errors
@@ -90,6 +92,14 @@ def verify_llms(body: str) -> list[str]:
         if required not in body:
             errors.append(f"llms_missing:{required}")
     return errors
+
+
+# These published consent documents pin the complete response, including the head.
+# Exempt only these exact snapshots from the JSON-LD requirement.
+CONSENT_HTML = {
+    "/privacy": "55b28e347929a648a772ad091fe722cc92af71a84772326bb992d3f4fbffc84e",
+    "/terms": "40f5ebde7c695d1b14c564a50d39511e0aa1fbdcc4d724bdfbcde5933b37047b",
+}
 
 
 def verify_public_page(path: str, body: str, headers: dict[str, str]) -> list[str]:
@@ -105,7 +115,10 @@ def verify_public_page(path: str, body: str, headers: dict[str, str]) -> list[st
         errors.append(f"page_noindex:{path}")
     if not parser.description.strip():
         errors.append(f"page_missing_description:{path}")
-    if parser.structured_data < 1:
+    if path in CONSENT_HTML and not parser.structured_data:
+        if hashlib.sha256(body.encode("utf-8")).hexdigest() != CONSENT_HTML[path]:
+            errors.append(f"page_unrecognized_consent_html:{path}")
+    elif parser.structured_data < 1:
         errors.append(f"page_missing_structured_data:{path}")
     return errors
 
