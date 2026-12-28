@@ -246,7 +246,7 @@ def test_another_account_cannot_see_or_close_the_purchase(site, shop):  # noqa: 
     assert shop.orders()[0]["status"] == "pending"
 
 
-def test_card_list_shows_the_message_as_plain_text(site):  # noqa: F811
+def test_card_list_shows_the_message_as_plain_text(site, shop):  # noqa: F811
     page = visit(site, CARDS, {"msg": "Fatto <b>", "err": "No <i>"}).text
     assert '<p class="card" role="status">Fatto &lt;b&gt;</p>' in page
     assert '<p class="card" role="alert">No &lt;i&gt;</p>' in page
