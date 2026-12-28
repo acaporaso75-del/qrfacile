@@ -433,14 +433,16 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
 
       <div class="complianceActions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px">
         <a class="btn" href="/app/wine/{int(wine_id)}">Indietro</a>
-        <a class="btn btn-primary" href="/app/wine/{int(wine_id)}/review" data-images-continue>Salva e continua</a>
+        <a class="btn btn-primary" href="/app/wine/{int(wine_id)}/review" data-images-continue>Continua</a>
       </div>
+      <noscript><div class="note">«Continua» non salva le foto: caricale prima con il pulsante accanto a ogni foto.</div></noscript>
       <script>
       (() => {{
         // Every photo chosen on the page is saved, whichever button is pressed.
         const forms=Array.from(document.querySelectorAll('.imagesUploadForm'));
         const next=document.querySelector('[data-images-continue]');
         const box=document.getElementById('page-message');
+        next.textContent='Salva e continua';
         const chosen=()=>forms.filter(form=>form.elements.image.files.length);
         let busy=false;
         const fail=text=>{{
@@ -460,14 +462,14 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
             const type=response.headers.get('content-type')||'';
             if(!response.ok) return fail(type.includes('text/plain')?await response.text():'Non siamo riusciti a caricare la foto. Riprova.');
             last=response.url;
-            if(new URL(last).pathname!==location.pathname||new URL(last).searchParams.has('err')) {{location.href=last; return}}
+            if(new URL(last).pathname!==location.pathname) return fail('Foto non caricata: la sessione è scaduta. Accedi di nuovo in un’altra scheda, poi riprova qui.');
+            if(new URL(last).searchParams.has('err')) {{location.href=last; return}}
             form.reset();
           }}
           location.href=after||last;
         }};
         forms.forEach(form=>form.addEventListener('submit',event=>{{
-          if(chosen().length>1) {{event.preventDefault(); saveAll('')}}
-          else busy=true;
+          event.preventDefault(); saveAll('');
         }}));
         next.addEventListener('click',event=>{{
           if(busy||chosen().length) {{event.preventDefault(); saveAll(next.href)}}
