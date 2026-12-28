@@ -709,30 +709,31 @@ class Righe:
 
 def rotte_app(app, condizione=""):
     """Tutte le registrazioni nell'ordine con cui l'app le prova, OpenAPI o no."""
+    from fastapi import routing
 
-    def scorri(rotte, prefisso=""):
-        for r in rotte:
-            if hasattr(r, "effective_candidates"):
-                yield from scorri(r.effective_candidates(), prefisso)
+    # Da FastAPI 0.14x i router inclusi restano annidati: questa e' l'API pubblica per elencarli.
+    contesti = getattr(routing, "iter_route_contexts", iter)(app.routes)
+    esito = []
+    for r in contesti:
+        vera = getattr(r, "original_route", None) or r
+        percorso = getattr(r, "path", None) or getattr(r, "path_format", None)
+        if percorso is None:
+            raise RuntimeError(f"Rotta senza percorso leggibile: {vera!r}. La matrice sarebbe incompleta.")
+        base = {"percorso": percorso, "condizione": condizione}
+        if getattr(vera, "app", None) is not None and not getattr(vera, "endpoint", None):
+            esito.append({**base, "metodo": "MOUNT", "funzione": type(vera.app).__name__, "file": "", "riga": 0,
+                          "in_openapi": False, "endpoint": None})
+            continue
+        funzione = inspect.unwrap(getattr(vera, "endpoint", None))
+        codice = getattr(funzione, "__code__", None)
+        metodi = getattr(vera, "methods", None) or {"WEBSOCKET"}
+        for metodo in sorted(metodi):
+            if metodo == "HEAD" and "GET" in metodi:
                 continue
-            vera = getattr(r, "original_route", None) or r
-            nuda = getattr(r, "starlette_route", None) or r
-            percorso = getattr(r, "path_format", None) or getattr(nuda, "path_format", None) or getattr(r, "path", None) or getattr(nuda, "path", "")
-            if getattr(vera, "app", None) is not None and not getattr(vera, "endpoint", None):
-                yield {"metodo": "MOUNT", "percorso": (getattr(vera, "path", "") or percorso), "funzione": type(vera.app).__name__,
-                       "file": "", "riga": 0, "in_openapi": False, "endpoint": None}
-                continue
-            funzione = inspect.unwrap(getattr(vera, "endpoint", None))
-            codice = getattr(funzione, "__code__", None)
-            metodi = getattr(vera, "methods", None) or {"WEBSOCKET"}
-            for metodo in sorted(metodi):
-                if metodo == "HEAD" and "GET" in metodi:
-                    continue
-                yield {"metodo": metodo, "percorso": percorso, "funzione": getattr(funzione, "__qualname__", str(funzione)),
-                       "file": codice.co_filename if codice else "", "riga": codice.co_firstlineno if codice else 0,
-                       "in_openapi": bool(getattr(vera, "include_in_schema", True)), "endpoint": funzione}
-
-    return [{**r, "condizione": condizione} for r in scorri(app.routes)]
+            esito.append({**base, "metodo": metodo, "funzione": getattr(funzione, "__qualname__", str(funzione)),
+                          "file": codice.co_filename if codice else "", "riga": codice.co_firstlineno if codice else 0,
+                          "in_openapi": bool(getattr(vera, "include_in_schema", True)), "endpoint": funzione})
+    return esito
 
 
 def carica_rotte(radice: Path, progetto: Progetto):
