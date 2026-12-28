@@ -17,16 +17,20 @@ def test_winery_revokes_accepted_studio_invitation(local_test_database_url, monk
             monkeypatch.setenv("DATABASE_URL", dsn)
             with psycopg.connect(dsn, autocommit=True) as db:
                 db.execute("""
-                    CREATE TABLE users(id bigint PRIMARY KEY, role text, email_verified int);
+                    CREATE TABLE users(id bigint PRIMARY KEY, role text, email_verified int, email text);
+                    CREATE TABLE wineries(id bigint PRIMARY KEY, owner_user_id bigint);
                     CREATE TABLE wine_labels(id bigint PRIMARY KEY, winery_id bigint);
                     CREATE TABLE studio_clients(studio_user_id bigint, winery_id bigint,
                         can_view boolean, can_edit boolean, can_create boolean, PRIMARY KEY (studio_user_id, winery_id));
                     CREATE TABLE label_collaborators(wine_label_id bigint, collaborator_user_id bigint, role text,
                         active boolean, can_view boolean, can_edit boolean, can_media boolean,
                         can_export boolean, can_publish boolean, updated_at timestamptz);
-                    CREATE TABLE invites(id bigint PRIMARY KEY, inviter_user_id bigint, status text, invite_type text);
+                    CREATE TABLE invites(id bigint PRIMARY KEY, inviter_user_id bigint, status text, invite_type text,
+                        inviter_role text, winery_id bigint, accepted_at timestamptz, accepted_by_user_id bigint,
+                        permissions_json jsonb, audit_metadata jsonb, label_id bigint, wine_id bigint,
+                        invitee_email text, expires_at timestamptz, revoked_at timestamptz, revoked_by_user_id bigint);
                     CREATE TABLE invitation_grants(invitation_id bigint, user_id bigint, scope_type text, scope_id bigint,
-                        active boolean, revoked_at timestamptz, revoked_by_user_id bigint);
+                        active boolean, revoked_at timestamptz, revoked_by_user_id bigint, permissions jsonb);
                     CREATE TABLE audit_log(user_id bigint, role text, action text, entity_type text, entity_id bigint, meta jsonb);
                 """)
                 migration = Path(__file__).resolve().parents[1] / "sql/2026_collaboration_access_hardening.sql"

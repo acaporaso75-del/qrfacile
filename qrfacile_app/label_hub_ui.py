@@ -89,7 +89,8 @@ def _studio_can_access_label(cur, studio_user_id: int, label_id: int, winery_id:
     return bool(cur.fetchone())
 
 
-def _connected_studios_for_label(cur, label_id: int) -> list[dict]:
+def _connected_studios_for_label(cur, label_id: int, only_user_id: int | None = None) -> list[dict]:
+    """Studi assegnati all'etichetta; con only_user_id soltanto quell'utente."""
     cur.execute(
         """
         SELECT
@@ -107,9 +108,10 @@ def _connected_studios_for_label(cur, label_id: int) -> list[dict]:
         LEFT JOIN studios s ON s.user_id = u.id
         WHERE lc.wine_label_id=%s
           AND lc.active=TRUE
+          AND (%s::bigint IS NULL OR lc.collaborator_user_id=%s::bigint)
         ORDER BY lc.collaborator_user_id
         """,
-        (int(label_id),),
+        (int(label_id), only_user_id, only_user_id),
     )
     return cur.fetchall() or []
 
@@ -170,7 +172,9 @@ def label_hub(request: Request, label_id: int):
                 if not _studio_can_access_label(cur, uid, int(label_id), int(label["winery_id"])):
                     raise HTTPException(403, "Forbidden")
 
-            assigned_studios = _connected_studios_for_label(cur, int(label_id))
+            # Uno studio vede solo il proprio accesso, mai nomi ed email di altri studi.
+            only_user_id = uid if role == "studio" else None
+            assigned_studios = _connected_studios_for_label(cur, int(label_id), only_user_id)
             pending_invites = _pending_invites_for_label(cur, int(label_id))
 
     wine_name = esc(label.get("wine_name") or "")
@@ -214,12 +218,18 @@ def label_hub(request: Request, label_id: int):
             </div>
             """)
 
+        box_title = "Chi lavora su questa etichetta?"
+        box_text = "Questa etichetta è assegnata agli studi grafici operativi indicati sotto."
+        if role == "studio":
+            box_title = "Il tuo accesso"
+            box_text = "Questa etichetta è assegnata al tuo studio."
+
         studio_box = f"""
         <div class="card" style="margin-top:14px;border-left:4px solid rgba(34,197,94,.55)">
-          <div class="h2">Chi lavora su questa etichetta?</div>
+          <div class="h2">{box_title}</div>
           <div class="p">
             <span class="pill pill-green">Studio assegnato</span><br>
-            Questa etichetta è assegnata agli studi grafici operativi indicati sotto.
+            {box_text}
             La pubblicazione resta sotto controllo della cantina o dell’admin.
           </div>
           {''.join(cards)}

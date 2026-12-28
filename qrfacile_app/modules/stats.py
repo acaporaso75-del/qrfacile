@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timedelta
 
+from psycopg.rows import dict_row
+
 STATS_LEVELS = ("none", "counts", "detailed")
 
 _UPSERT = """
@@ -53,25 +55,23 @@ def record_scan(cur, *, qr_item_id: int, level: str, user_agent: str, accept_lan
 def summary(cur, *, qr_item_id: int, days: int = 30, today: date | None = None) -> dict:
     since = (today or date.today()) - timedelta(days=max(1, int(days)) - 1)
     params = (int(qr_item_id), since)
-    cur.execute(
-        "SELECT day, SUM(scans)::int FROM qr_scan_daily WHERE qr_item_id=%s AND day>=%s GROUP BY day ORDER BY day",
-        params,
-    )
-    by_day = [(row[0], int(row[1])) for row in cur.fetchall()]
 
-    def grouped(column: str, where: str) -> list[tuple]:
-        cur.execute(
-            f"SELECT {column}, SUM(scans)::int AS n FROM qr_scan_daily "
-            f"WHERE qr_item_id=%s AND day>=%s AND {where} GROUP BY {column} ORDER BY n DESC, {column}",
-            params,
-        )
-        return [(row[0], int(row[1])) for row in cur.fetchall()]
+    # Own cursor: the result must not depend on the caller's row format.
+    with cur.connection.cursor(row_factory=dict_row) as rows:
 
-    by_hour = sorted(grouped("hour", "hour >= 0"))
-    return {
-        "total": sum(n for _, n in by_day),
-        "by_day": by_day,
-        "by_device": grouped("device", "device <> ''"),
-        "by_lang": grouped("lang", "lang <> ''"),
-        "by_hour": by_hour,
-    }
+        def grouped(column: str, where: str, order: str) -> list[tuple]:
+            rows.execute(
+                f"SELECT {column} AS k, SUM(scans)::int AS n FROM qr_scan_daily "
+                f"WHERE qr_item_id=%s AND day>=%s AND {where} GROUP BY {column} ORDER BY {order}",
+                params,
+            )
+            return [(row["k"], int(row["n"])) for row in rows.fetchall()]
+
+        by_day = grouped("day", "TRUE", "k")
+        return {
+            "total": sum(n for _, n in by_day),
+            "by_day": by_day,
+            "by_device": grouped("device", "device <> ''", "n DESC, k"),
+            "by_lang": grouped("lang", "lang <> ''", "n DESC, k"),
+            "by_hour": grouped("hour", "hour >= 0", "k"),
+        }

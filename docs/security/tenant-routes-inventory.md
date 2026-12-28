@@ -120,7 +120,7 @@ POST | `/app/label/{label_id}/management/set` | `safe_label_management_set` | Ru
 POST | `/app/label/{label_id}/rollback/{history_id}` | `label_rollback` | Proprietario o ACL etichetta, gestione riservata | A C D · rollback
 GET | `/app/labels/export-zip` | `labels_export_zip` | Filtro cantine consentite e ACL etichette | A S C D · search
 GET | `/app/labels/printpack.pdf` | `printpack_pdf` | Filtro per cantine autorizzate, filtro estraneo ignorato | A S C D · search
-GET | `/app/labels/search` | `labels_search` | Filtro per cantine autorizzate, filtro estraneo ignorato | A S C D · search
+GET | `/app/labels/search` | `labels_search` | Filtro per cantine autorizzate, cantina estranea o non attiva rifiutata con 403 | A S C D · search
 GET | `/app/link` | `link_list` | Account del modulo, risorsa o delega per utente | A B S C D U · role
 POST | `/app/link/accept` | `link_accept_post` | Account del modulo, risorsa o delega per utente | A B S C D U · role
 GET | `/app/link/new` | `link_new_get` | Account del modulo, risorsa o delega per utente | A B S C D U · role
@@ -151,8 +151,8 @@ GET | `/app/modules/wine/activate` | `wine_activate_get` | Proprietario o ACL vi
 POST | `/app/modules/wine/activate` | `wine_activate_post` | Proprietario o ACL vino, azioni gestionali limitate per ruolo | A B S C D U · role
 GET | `/app/new-external` | `new_external_get` | Sessione o contesto account, filtro per utente | A B S C D · role
 POST | `/app/new-external/create` | `new_external_create` | Sessione o contesto account, filtro per utente | A B S C D · role
-GET | `/app/new-label` | `new_label_get` | Cantina del vino nella lista autorizzata | A S C D · select
-POST | `/app/new-label/create` | `new_label_create` | SEC-001 · create, proprietà assente | A S D · create
+GET | `/app/new-label` | `new_label_get` | Cantina del vino nella lista autorizzata; studio: assegnazione edit se il vino ha etichette | A C D · select
+POST | `/app/new-label/create` | `new_label_create` | SEC-001 · create, proprietà assente; studio: assegnazione edit se il vino ha etichette | A S D · create
 GET | `/app/new-wine` | `new_wine_get` | Lista cantine consentite, selezione master solo visiva | A S C D · view
 POST | `/app/new-wine` | `new_wine_post` | SEC-001 · create, proprietà assente | A S D · create
 GET | `/app/new-wine-master` | `new_wine_master_get` | Lista cantine consentite, selezione master solo visiva | A S C D · view
