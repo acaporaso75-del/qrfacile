@@ -682,7 +682,12 @@ def _worker_summary_html(r: dict, role: str = "") -> str:
     self_count = max(label_count - assigned_count - pending_count, 0)
     states = int(bool(self_count)) + int(bool(assigned_count)) + int(bool(pending_count))
 
-    if label_count > 1 and states > 1:
+    if role == "studio":
+        # Niente gestione mista o inviti: rivelerebbero il lavoro di altri studi.
+        tone = "assigned"
+        status = "Studio assegnato"
+        detail = names
+    elif label_count > 1 and states > 1:
         tone = "mixed"
         status = "Gestione mista"
         detail = names
@@ -915,7 +920,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 """
                 params.append(uid)
             work = (work or "all").strip().lower()
-            if work not in ("all", "self", "assigned", "pending"):
+            # Per uno studio il filtro direbbe se sul vino lavorano o sono invitati altri.
+            if role == "studio" or work not in ("all", "self", "assigned", "pending"):
                 work = "all"
 
             if role == "studio":
@@ -942,7 +948,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 like = f"%{q.lower()}%"
                 params.extend([like, like, like])
 
-            invite_cols = _columns(cur, "studio_invites")
+            invite_cols = set() if role == "studio" else _columns(cur, "studio_invites")
+            only_studio_id = uid if role == "studio" else None
             has_source_wine = "source_wine_id" in invite_cols
             has_source_label = "source_label_id" in invite_cols
 
@@ -1078,6 +1085,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                   JOIN users u ON u.id = lc.collaborator_user_id
                   LEFT JOIN studios s ON s.user_id = u.id
                   WHERE lc.active=TRUE AND lc.can_view=TRUE
+                    AND (%s::bigint IS NULL OR lc.collaborator_user_id=%s::bigint)
                   GROUP BY wl.wine_id
                 ) lca ON lca.wine_id = qw.id
 
@@ -1093,7 +1101,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 ORDER BY qw.id DESC
                 LIMIT 200
                 """,
-                tuple(params),
+                (only_studio_id, only_studio_id, *params),
             )
 
             rows = cur.fetchall() or []
@@ -1175,6 +1183,18 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
     onboarding_html = _onboarding_html(rows, role)
     first_wine_html = "" if q else _first_wine_checklist(rows, master_count, role, full=view == "full")
 
+    work_filter_html = "" if role == "studio" else f"""
+          <div>
+            <label for="dash-work" style="margin-top:0">Chi lavora</label>
+            <select id="dash-work" name="work">
+              <option value="all" {'selected' if work == 'all' else ''}>Tutte</option>
+              <option value="self" {'selected' if work == 'self' else ''}>Gestisco io</option>
+              <option value="assigned" {'selected' if work == 'assigned' else ''}>Studio assegnato</option>
+              <option value="pending" {'selected' if work == 'pending' else ''}>Invito in attesa</option>
+            </select>
+          </div>
+    """
+
     # First-wine mode: until the first page is published a winery sees only
     # the step-by-step checklist (and its draft), not three overlapping
     # panels with the same buttons. ?view=full shows everything.
@@ -1230,15 +1250,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             <input id="dash-q" class="input" name="q" value="{_h(q)}" placeholder="Es. Falanghina, lotto L25, slug...">
           </div>
 
-          <div>
-            <label for="dash-work" style="margin-top:0">Chi lavora</label>
-            <select id="dash-work" name="work">
-              <option value="all" {'selected' if work == 'all' else ''}>Tutte</option>
-              <option value="self" {'selected' if work == 'self' else ''}>Gestisco io</option>
-              <option value="assigned" {'selected' if work == 'assigned' else ''}>Studio assegnato</option>
-              <option value="pending" {'selected' if work == 'pending' else ''}>Invito in attesa</option>
-            </select>
-          </div>
+          {work_filter_html}
 
           <div class="dashboardToolbarActions">
             <button class="btn btn-primary" type="submit">Cerca</button>
