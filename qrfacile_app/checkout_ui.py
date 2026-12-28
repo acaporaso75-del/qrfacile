@@ -75,7 +75,7 @@ def paypal_checkout_form(
       <input type="hidden" name="next" value="/app/billing">
       <input type="hidden" name="pack" value="{esc(pack)}">
       {fiscal_html}
-      <button class="{esc(button_class)}" type="submit"{disabled_attr}{accessible}>
+      <button class="{esc(button_class)}" type="submit" data-paypal-submit{disabled_attr}{accessible}>
         {esc(label)}
       </button>
     </form>

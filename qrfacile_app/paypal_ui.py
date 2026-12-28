@@ -1002,7 +1002,7 @@ def paypal_cancel(request: Request, order_id: int, signature: str):
                 UPDATE orders SET status='cancelled' WHERE id=%s AND user_id=%s
                 AND status='pending' AND paid_at IS NULL AND paypal_capture_requested_at IS NULL
                 AND payment_environment=%s
-                RETURNING pack
+                RETURNING *
             """, (order_id, int(user["id"]), PAYPAL_MODE))
             cancelled = getattr(cur, "rowcount", 0) == 1
             pack = (cur.fetchone() or {}).get("pack") if cancelled else None
