@@ -6,7 +6,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
-from qrfacile_app.csrf_core import require_csrf_or_same_origin
+from qrfacile_app.csrf_core import require_csrf_or_same_origin, csrf_input
 from qrfacile_app.db import pg
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
@@ -51,6 +51,17 @@ def _status_pill(status: str) -> str:
         return pill("Rifiutata", "muted")
 
     return pill(s or "-", "muted")
+
+
+def _open_wine(token: str, row: dict, page_path: str, label: str) -> str:
+    """Le pagine del vino chiedono all'admin la cantina giusta: la si sceglie aprendole."""
+    return f"""
+                  <form method="post" action="/app/set-winery" style="display:inline">
+                    {token}
+                    <input type="hidden" name="winery_id" value="{int(row['winery_id'])}">
+                    <input type="hidden" name="next_url" value="/app/wine/{int(row['wine_id'])}{page_path}">
+                    <button class="btn" type="submit">{label}</button>
+                  </form>"""
 
 
 @router.get("/admin/override-requests", response_class=HTMLResponse)
@@ -130,10 +141,10 @@ def override_requests_page(request: Request, status: str = "pending"):
 
     if rows:
         rows_html = ""
+        token = csrf_input(request)
 
         for r in rows:
             req_id = int(r["id"])
-            wine_id = int(r["wine_id"])
             st = (r.get("status") or "").strip().lower()
             wine_name = r.get("wine_name") or "-"
             winery_name = r.get("winery_name") or "-"
@@ -204,8 +215,8 @@ def override_requests_page(request: Request, status: str = "pending"):
                 </div>
 
                 <div class="overrideActions">
-                  <a class="btn" href="/app/wine/{wine_id}">Apri lotto</a>
-                  <a class="btn" href="/app/wine/{wine_id}/compliance">Compliance</a>
+                  {_open_wine(token, r, "", "Apri lotto")}
+                  {_open_wine(token, r, "/compliance", "Compliance")}
                   {manage_forms}
                 </div>
               </div>
@@ -491,13 +502,13 @@ def mark_reviewed(request: Request, request_id: int):
                     reviewed_by_user_id=%s,
                     reviewed_at=%s,
                     updated_at=%s
-                WHERE id=%s
+                WHERE id=%s AND status='pending'
                 """,
                 (int(user["id"]), now(), now(), int(request_id)),
             )
 
             if cur.rowcount == 0:
-                raise HTTPException(404, "Richiesta non trovata")
+                raise HTTPException(404, "Richiesta non trovata o già gestita")
 
             conn.commit()
 
@@ -518,13 +529,13 @@ def reject_request(request: Request, request_id: int):
                     reviewed_by_user_id=%s,
                     reviewed_at=%s,
                     updated_at=%s
-                WHERE id=%s
+                WHERE id=%s AND status='pending'
                 """,
                 (int(user["id"]), now(), now(), int(request_id)),
             )
 
             if cur.rowcount == 0:
-                raise HTTPException(404, "Richiesta non trovata")
+                raise HTTPException(404, "Richiesta non trovata o già gestita")
 
             conn.commit()
 

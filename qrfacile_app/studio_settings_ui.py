@@ -310,12 +310,13 @@ def studio_settings_profile(request: Request, msg: str = "", err: str = ""):
                 cur.execute(
                     """
                     SELECT COUNT(*)::int AS cnt
-                    FROM studio_invites
+                    FROM invites
                     WHERE inviter_user_id=%s
-                      AND used_at IS NULL
-                      AND expires_at>%s
+                      AND invite_type='winery'
+                      AND status='pending'
+                      AND expires_at>now()
                     """,
-                    (uid, int(time.time())),
+                    (uid,),
                 )
                 pending_invites = int((cur.fetchone() or {}).get("cnt") or 0)
 

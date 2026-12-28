@@ -91,7 +91,7 @@ def invoice_handoff_page(request: Request, msg: str = "", err: str = ""):
         resend = (
             f"""
             <form method="post" action="/admin/invoices/{order_id}/send" style="display:inline">
-              {token}
+              {token}<input type="hidden" name="attempt" value="{int(order.get('invoice_handoff_attempts') or 0)}">
               <button class="btn" type="submit">{'Reinvia' if order.get('invoice_handoff_sent_at') else 'Invia'} a fatturazione</button>
             </form>
             """
@@ -166,10 +166,20 @@ def download_easyfatt(request: Request, order_id: int):
 
 
 @router.post("/admin/invoices/{order_id}/send")
-def resend_invoice_handoff(request: Request, order_id: int):
+def resend_invoice_handoff(request: Request, order_id: int, attempt: int = Form(...)):
     require_csrf_or_same_origin(request)
     require_any_role(request, ("admin",))
-    result = send_invoice_handoff(int(order_id), force=True)
+    # Doppio clic o pagina vecchia: si spedisce solo se nel frattempo non e' partito un altro invio.
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended('qrf:invoice-form:' || %s::text, 0))", (int(order_id),))
+            cur.execute("SELECT invoice_handoff_attempts AS attempts FROM orders WHERE id=%s", (int(order_id),))
+            order = cur.fetchone()
+            if order and int(order["attempts"]) != attempt:
+                return RedirectResponse(
+                    "/admin/invoices?err=L%27ordine%20%C3%A8%20gi%C3%A0%20stato%20inviato%3A%20controlla%20lo%20stato%20prima%20di%20reinviarlo",
+                    status_code=303)
+            result = send_invoice_handoff(int(order_id), force=True)
     if result == "sent":
         return RedirectResponse("/admin/invoices?msg=Inviato%20a%20fatturazione", status_code=303)
     message = _ERRORS.get(result, "Invio non riuscito")

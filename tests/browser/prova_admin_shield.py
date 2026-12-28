@@ -168,7 +168,7 @@ def prova_autorizza_e_blocca_un_indirizzo(nav, db, admin, incidente):
     numero = incidente(tenant=azienda["id"], qr=qr)
 
     def regole():
-        return {r["decision"]: r["actor"] for r in db.execute("SELECT * FROM shield_rules WHERE tenant=%s AND digest=%s", (azienda["id"], impronta))}
+        return {r["decision"]: r["actor"] for r in db.execute("SELECT decision, actor FROM shield_rules WHERE tenant=%s AND digest=%s", (azienda["id"], impronta))}
 
     entra(nav, admin)
     page.goto(PAGINA)

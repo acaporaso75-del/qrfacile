@@ -10,6 +10,8 @@ from qrfacile_app.ui_shell import page, top_actions, esc
 
 router = APIRouter()
 
+MAX_DELTA = 2_147_483_647  # massimo della colonna INTEGER credit_ledger.delta
+
 
 def _now_epoch() -> int:
     return int(time.time())
@@ -275,6 +277,8 @@ def admin_credits_load(
     except Exception:
         raise HTTPException(400, "Quantità non valida")
 
+    if abs(delta_int) > MAX_DELTA:
+        raise HTTPException(400, "Quantità non valida")
     if delta_int == 0:
         raise HTTPException(400, "La quantità non può essere zero")
 
