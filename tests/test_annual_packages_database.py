@@ -238,5 +238,5 @@ def test_parallel_gs1_lots_leave_only_the_paid_wine(gs1_creation, monkeypatch, s
         JOIN qr_items i ON i.id=w.qr_item_id
         WHERE g.gtin='04006381333931'
     """).fetchall()
-    assert location == f"/app/wine/{wine_id}"
+    assert location == f"/app/wine/{wine_id}/compliance#ingredienti"
     assert details == [winning_lot, winning_lot, 1500, 25, -2]

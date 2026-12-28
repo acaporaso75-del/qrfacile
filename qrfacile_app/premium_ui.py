@@ -1,6 +1,10 @@
+import hashlib
+import json
+import re
 import time
 import secrets
 from typing import Set
+from urllib.parse import quote
 
 from qrfacile_app.pricing_config import credit_cost_for_duration, QR_STANDARD_YEARS, QR_EXTENDED_YEARS
 from fastapi import APIRouter, Request, Form, HTTPException
@@ -19,10 +23,17 @@ from qrfacile_app.auth_core import (
 )
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 from qrfacile_app.guided_flow import render_guided_stepper
+from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 
 router = APIRouter()
 
 QR_WINES_QR_ITEM_UNIQUE_CONSTRAINT = "uq_qr_wines_qr_item_id"
+MAX_VOLUME_ML = 5000
+VOLUME_ERROR = f"Scrivi il volume in ml, da 1 a {MAX_VOLUME_ML}."
+LOT_ALREADY_CREATED = (
+    "Questo lotto era già stato creato: non abbiamo usato altri QR. "
+    "Per farne un altro uguale apri di nuovo la pagina Nuovo lotto."
+)
 
 
 def now() -> int:
@@ -169,7 +180,7 @@ def _studio_assignment_box(
             <input type="radio" name="studio_work_mode" value="invite">
             <span>
               <b>Invita nuovo Studio Grafico</b>
-              <small>Creo un invito collegato a questo lavoro. Dopo l'accettazione lo studio arriva qui se lo schema supporta il contesto.</small>
+              <small>Prepariamo un invito per questa etichetta. Lo trovi nel Centro inviti: da qui non parte nessuna email.</small>
             </span>
           </label>
           <div class="newWineWorkNested">
@@ -234,7 +245,6 @@ def _create_studio_invite_for_context(
     if not studio_email or "@" not in studio_email or "." not in studio_email:
         return False
 
-    import hashlib, json
     token = secrets.token_urlsafe(32)
     invite_type = "label" if label_id else ("wine" if wine_id else "studio")
     cur.execute(
@@ -367,6 +377,24 @@ def new_wine_get(
     err: str = "",
 ):
     user = require_any_role(request, ("winery", "studio", "admin"), winery_id=winery_id or None, need="view")
+    return _new_lot_page(request, user, winery_id, wine_master_id, msg=msg, err=err)
+
+
+def _new_lot_page(
+    request: Request,
+    user: dict,
+    winery_id: int,
+    wine_master_id: int = 0,
+    *,
+    msg: str = "",
+    err: str = "",
+    values: dict | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    """The new lot form. `values` puts back what was written after an error."""
+    values = values or {}
+    creation_key = values.get("creation_key") or secrets.token_urlsafe(24)
+    duration = int(values.get("qr_duration_years") or QR_STANDARD_YEARS)
 
     role = (user.get("role") or "").lower().strip()
     uid = int(user["id"])
@@ -399,8 +427,11 @@ def new_wine_get(
     selected_winery = None
     wine_masters = []
     trade_formats = []
-    studios = []
     balances = {"wine": 0, "generic": 0}
+    # The lot always uses the QR of the winery, also when a studio creates it.
+    # A studio sees that number only where it is allowed to use it.
+    payer_balance = None
+    can_create = role != "studio" or int(winery_id or 0) in _allowed_winery_ids(user, need="create")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -411,6 +442,8 @@ def new_wine_get(
                     raise HTTPException(403, "Forbidden")
 
                 selected_winery = _winery(cur, int(winery_id))
+                if can_create:
+                    payer_balance = _balances(cur, int(selected_winery["owner_user_id"]))["wine"]
 
                 try:
                     cur.execute(
@@ -434,7 +467,6 @@ def new_wine_get(
                         WHERE m.winery_id=%s ORDER BY m.name, f.volume_ml
                     ''', (int(winery_id),))
                     trade_formats = cur.fetchall()
-                studios = _connected_studios(cur, int(winery_id))
 
             cur.execute(
                 """
@@ -469,7 +501,8 @@ def new_wine_get(
     format_picker = ""
     if gs1_enabled(request) and sel_wid:
         format_options = "".join(
-            f'<option value="{f["id"]}" data-master="{f["wine_master_id"]}" data-volume="{f["volume_ml"]}">'
+            f'<option value="{f["id"]}" data-master="{f["wine_master_id"]}" data-volume="{f["volume_ml"]}"'
+            f'{" selected" if int(f["id"]) == values.get("trade_format_id") else ""}>'
             f'{esc(f["name"])} · {f["volume_ml"]} ml{(" · " + esc(f["gtin"])) if f["gtin"] else ""}</option>'
             for f in trade_formats
         )
@@ -508,24 +541,30 @@ def new_wine_get(
               {''.join(opts)}
             </select>
             <div class="note" style="margin-top:10px">
-              Se non hai permesso <b>create</b>, il salvataggio verrà bloccato.
+              Se non hai il permesso di creare, il salvataggio verrà bloccato.
             </div>
         """
 
     subtitle = "Crea nuovo lotto vino"
-    winery_hint = "Seleziona la cantina, scegli una etichetta esistente e compila i dati principali del lotto."
+    winery_hint = "Seleziona la cantina, scegli il vino e compila i dati principali del lotto."
 
     if selected_winery:
         subtitle = f"Nuovo lotto per {esc(selected_winery.get('name') or '')}"
-        winery_hint = "La cantina è già preselezionata. Scegli una etichetta/prodotto esistente a cui collegare il lotto."
+        winery_hint = "La cantina è già selezionata. Scegli il vino a cui collegare il lotto."
+
+    balance_title = "QR vino disponibili" if role == "winery" else "QR vino della cantina"
+    balance_pill = "" if payer_balance is None else pill(f"{balance_title}: {payer_balance}", "green") + " "
+    balance_value = "" if payer_balance is None else f'''
+          <div class="newWineHeroCardTitle">{balance_title}</div>
+          <div class="newWineCreditValue">{payer_balance}</div>'''
 
     actions = (
-        pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green") + " " +
+        balance_pill +
         top_actions(
             ("/app/start", "Menu"),
             ("/app/dashboard", "Dashboard"),
-            ("/app/new-wine-master", "Nuova etichetta"),
-            ("/app/billing", "Crediti"),
+            ("/app/new-wine-master", "Nuovo vino"),
+            ("/app/billing", "Acquisti"),
             ("/logout", "Logout"),
         )
     )
@@ -533,7 +572,7 @@ def new_wine_get(
     msg_html = ""
     if msg:
         msg_html = f"""
-        <div class="note note-ok" style="margin-top:18px">
+        <div class="note note-ok" role="status" style="margin-top:18px">
           <b>OK:</b> {esc(msg)}
         </div>
         """
@@ -545,22 +584,30 @@ def new_wine_get(
         create_disabled = "disabled"
         no_master_html = """
         <div class="note" style="margin-top:16px">
-          Prima di creare un lotto devi creare almeno una <b>etichetta/prodotto</b>.
-          Il lotto verrà collegato all’etichetta selezionata e genererà il QR definitivo.
+          Prima di creare un lotto devi aggiungere almeno un <b>vino</b>.
+          Il lotto verrà collegato al vino scelto e avrà il suo QR definitivo.
           <div style="margin-top:12px">
-            <a class="btn btn-primary" href="/app/new-wine-master">Crea nuova etichetta</a>
+            <a class="btn btn-primary" href="/app/new-wine-master">Crea il vino</a>
           </div>
         </div>
         """
 
-    studio_select_html = ""
-    if role in ("winery", "admin") and selected_winery:
-        studio_select_html = _studio_assignment_box(
-            section_no=3,
-            studios=studios,
-            invite_enabled=True,
-            context="Puoi invitare subito uno studio o scegliere uno studio collegato; l'assegnazione operativa resta sulla singola etichetta.",
-        )
+    studio_note_html = ""
+    if role == "winery":
+        studio_note_html = """
+        <div class="note" style="margin-top:16px">
+          Lavori con uno studio grafico? Potrai invitarlo dopo, dalle
+          <a class="dashboardInlineLink" href="/app/winery/settings">impostazioni della cantina</a>.
+        </div>
+        """
+
+    duration_options = "".join(
+        f'<option value="{years}" data-cost="{credit_cost_for_duration(years)}"'
+        f'{" selected" if years == duration else ""}>'
+        f'{years} anni · usa {credit_cost_for_duration(years)} QR vino</option>'
+        for years in (QR_STANDARD_YEARS, QR_EXTENDED_YEARS)
+    )
+    volume_invalid = ' aria-invalid="true"' if err == VOLUME_ERROR else ""
 
     body = f"""
     <section class="newWineWrap">
@@ -577,19 +624,19 @@ def new_wine_get(
         </div>
 
         <div class="newWineHeroCard">
-          <div class="newWineHeroCardTitle">QR vino disponibili</div>
-          <div class="newWineCreditValue">{int((balances or {}).get("wine", 0) or 0)}</div>
+          {balance_value}
           <div class="newWineHeroCardText">Questo lotto ne usa 1 (2 per la durata di 25 anni)</div>
         </div>
       </div>
 
       {render_guided_stepper(0, "wine")}
 
-      <form class="card newWineForm" method="post" action="/app/new-wine">
+      <form class="card newWineForm" method="post" action="/app/new-wine" id="new-lot-form">
+        <input type="hidden" name="creation_key" value="{esc(creation_key)}" autocomplete="off">
         <div class="newWineSectionTitle">
           <span>1</span>
           <div>
-            <b>Cantina ed etichetta</b>
+            <b>Cantina e vino</b>
             <small>{winery_hint}</small>
           </div>
         </div>
@@ -625,29 +672,32 @@ def new_wine_get(
 
           <div>
             <label for="f-vintage">Annata (se dichiarata in etichetta)</label>
-            <input id="f-vintage" class="input" name="vintage" placeholder="2023">
+            <input id="f-vintage" class="input" name="vintage" value="{esc(values.get("vintage") or "")}" placeholder="2023">
           </div>
 
           <div>
             <label for="f-lot">Codice lotto</label>
-            <input id="f-lot" class="input" name="lot" placeholder="L001/7">
+            <input id="f-lot" class="input" name="lot" value="{esc(values.get("lot") or "")}" placeholder="L001/7" aria-describedby="new-lot-hint">
+            <div class="note" id="new-lot-hint" style="margin-top:10px">
+              Lo trovi stampato sulla bottiglia o sul cartone, spesso dopo la lettera L.
+              Senza codice il passo “Dati vino” resta da completare.
+            </div>
           </div>
 
           <div>
-            <label for="wine-volume-ml">Volume ml</label>
-            <input class="input" id="wine-volume-ml" name="volume_ml" value="750" inputmode="numeric">
+            <label for="wine-volume-ml">Volume in ml</label>
+            <input class="input" id="wine-volume-ml" name="volume_ml" value="{esc(values.get("volume_ml", "750"))}" inputmode="numeric" required{volume_invalid}>
           </div>
 
           <div>
             <label for="f-alcohol">Grado alcolico (% vol)</label>
-            <input id="f-alcohol" class="input" name="alcohol" placeholder="13.5">
+            <input id="f-alcohol" class="input" name="alcohol" value="{esc(values.get("alcohol") or "")}" placeholder="13.5">
           </div>
 
           <div>
             <label for="wine-qr-duration">Durata QR vino</label>
             <select id="wine-qr-duration" name="qr_duration_years">
-              <option value="10" selected>10 anni · usa 1 QR vino</option>
-              <option value="25">25 anni · usa 2 QR vino</option>
+              {duration_options}
             </select>
             <div class="note" style="margin-top:10px">
               Puoi creare un QR standard da 10 anni oppure un QR esteso da 25 anni.
@@ -656,16 +706,16 @@ def new_wine_get(
         </div>
 
         {no_master_html}
-        {studio_select_html}
+        {studio_note_html}
 
         <div class="newWineActions">
-          <button class="btn btn-primary" type="submit" {create_disabled}>Crea lotto + QR</button>
+          <button class="btn btn-primary" type="submit" id="new-lot-submit" {create_disabled}>Crea il lotto (usa {credit_cost_for_duration(duration)} QR)</button>
           <a class="btn" href="/app/dashboard">Torna alla dashboard</a>
         </div>
 
         <div class="note" style="margin-top:16px">
-          Dopo la creazione entrerai nella scheda del lotto, dove potrai caricare immagini,
-          completare i dati obbligatori ed esportare il QR.
+          Dopo la creazione si apre il passo successivo: ingredienti e allergeni.
+          Poi aggiungerai le immagini e scaricherai il QR per la stampa.
         </div>
       </form>
 
@@ -904,6 +954,28 @@ def new_wine_get(
           tradeFormat.addEventListener("change", syncFormat);
           syncFormat();
         }}
+        (function () {{
+          // Only a help for the user: the server refuses the double lot by itself.
+          const form = document.getElementById("new-lot-form");
+          const button = document.getElementById("new-lot-submit");
+          const years = document.getElementById("wine-qr-duration");
+          const blocked = button.disabled;
+          let sending = false;
+          function ready() {{
+            sending = false;
+            button.disabled = blocked;
+            button.textContent = "Crea il lotto (usa " + years.selectedOptions[0].dataset.cost + " QR)";
+          }}
+          years.addEventListener("change", function () {{ if (!sending) ready(); }});
+          form.addEventListener("submit", function (event) {{
+            if (sending) {{ event.preventDefault(); return; }}
+            sending = true;
+            button.disabled = true;
+            button.textContent = "Creazione in corso…";
+            window.setTimeout(ready, 20000);
+          }});
+          window.addEventListener("pageshow", ready);
+        }})();
         function newWineReloadForWinery(selectEl) {{
           var wineryId = selectEl && selectEl.value ? selectEl.value : "0";
           if (!wineryId || wineryId === "0") return;
@@ -935,8 +1007,7 @@ def new_wine_get(
         user_email=user.get("email", ""),
         role=role,
         credits=balances,
-    ))
-
+    ), status_code=status_code)
 
 
 def _subscription_gate_for_new_wine(cur, user: dict, owner_user_id: int, winery_id: int) -> tuple[bool, str]:
@@ -984,9 +1055,35 @@ def _subscription_gate_for_new_wine(cur, user: dict, owner_user_id: int, winery_
 
 def _insufficient_wine_credits() -> RedirectResponse:
     return RedirectResponse(
-        url="/app/billing?err=Crediti%20wine%20insufficienti%3A%20acquista%20un%20pacchetto",
+        url="/app/billing?err=QR%20vino%20insufficienti%3A%20acquista%20un%20pacchetto",
         status_code=303,
     )
+
+
+def _claim_lot_creation(cur, winery_id: int, creation: str) -> int | None:
+    """Serialize equal submissions of one form; return the lot already created.
+
+    The lock lasts until commit or rollback, so a second identical request waits
+    for the first one and then reads its committed result. The mark lives in
+    qr_items.payload: no extra table or column is needed.
+    """
+    cur.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended('qrf:new-lot:' || %s::text, 0))",
+        (creation,),
+    )
+    cur.execute(
+        """
+        SELECT qw.id
+        FROM qr_items qi
+        JOIN qr_wines qw ON qw.qr_item_id = qi.id
+        WHERE qi.winery_id=%s AND qi.payload->>'creation'=%s
+        ORDER BY qw.id
+        LIMIT 1
+        """,
+        (int(winery_id), creation),
+    )
+    row = cur.fetchone()
+    return int(row["id"]) if row else None
 
 
 @router.post("/app/new-wine")
@@ -997,12 +1094,13 @@ def new_wine_post(
     wine_name: str = Form(""),
     vintage: str = Form(""),
     lot: str = Form(""),
-    volume_ml: str = Form("750"),
+    volume_ml: str = Form(""),
     alcohol: str = Form(""),
     qr_duration_years: int = Form(QR_STANDARD_YEARS),
     studio_work_mode: str = Form("self"),
     invite_studio_email: str = Form(""),
     trade_format_id: int = Form(0),
+    creation_key: str = Form(""),
 ):
     require_csrf_or_same_origin(request)
     user = require_any_role(request, ("winery", "studio", "admin"))
@@ -1021,13 +1119,6 @@ def new_wine_post(
     alcohol = (alcohol or "").strip()[:20] or None
 
     try:
-        vol = int(str(volume_ml or "750").strip() or "750")
-        if vol <= 0 or vol > 5000:
-            vol = 750
-    except Exception:
-        vol = 750
-
-    try:
         duration_years = int(qr_duration_years or QR_STANDARD_YEARS)
     except Exception:
         duration_years = QR_STANDARD_YEARS
@@ -1037,6 +1128,43 @@ def new_wine_post(
 
     credit_cost = credit_cost_for_duration(duration_years)
 
+    # Direct Python callers may leave the form defaults in place.
+    format_id = trade_format_id if type(trade_format_id) is int else 0
+    creation_key = creation_key if isinstance(creation_key, str) else ""
+
+    def form_again(message: str, status_code: int = 422) -> HTMLResponse:
+        return _new_lot_page(
+            request, user, int(winery_id), wine_master_id, err=message, status_code=status_code,
+            values={
+                "creation_key": creation_key, "vintage": vintage, "lot": lot, "volume_ml": volume_ml,
+                "alcohol": alcohol, "qr_duration_years": duration_years, "trade_format_id": format_id,
+            },
+        )
+
+    def no_credits(balance: int = 0):
+        if (user.get("role") or "").lower().strip() == "winery":
+            return _insufficient_wine_credits()
+        # The lot uses the QR of the winery: the studio cannot buy them for itself.
+        missing = "abbastanza QR vino" if balance > 0 else "QR vino disponibili"
+        return form_again(f"La cantina non ha {missing}: chiedile di acquistarne.", 409)
+
+    if creation_key and not re.fullmatch(r"[A-Za-z0-9_-]{20,80}", creation_key):
+        creation_key = ""
+        return form_again("La pagina non era più valida. Controlla i dati e riprova.")
+
+    volume_text = str(volume_ml or "").strip()
+    vol = int(volume_text) if re.fullmatch(r"[0-9]{1,6}", volume_text) else 0
+    if not format_id and not 1 <= vol <= MAX_VOLUME_ML:
+        return form_again(VOLUME_ERROR)
+
+    # Same form and same data = same request sent twice. A page opened again has
+    # another key, so two equal lots made on purpose stay two lots.
+    creation = ""
+    if creation_key:
+        creation = hashlib.sha256(json.dumps([
+            creation_key, int(winery_id), wine_master_id, format_id, vol, vintage, lot, alcohol, duration_years,
+        ]).encode()).hexdigest()
+
     ts = now()
     from qrfacile_app.annual_packages import anniversary
     expires_at = anniversary(ts, duration_years)
@@ -1045,6 +1173,15 @@ def new_wine_post(
         with conn.cursor(row_factory=dict_row) as cur:
             w = _winery(cur, int(winery_id))
             owner_user_id = int(w["owner_user_id"])
+
+            if creation:
+                existing_id = _claim_lot_creation(cur, int(winery_id), creation)
+                if existing_id:
+                    conn.rollback()
+                    return RedirectResponse(
+                        f"/app/wine/{existing_id}/compliance?msg={quote(LOT_ALREADY_CREATED)}#ingredienti",
+                        status_code=303,
+                    )
 
             if wine_master_id > 0:
                 cur.execute(
@@ -1066,19 +1203,16 @@ def new_wine_post(
 
             else:
                 conn.rollback()
-                return RedirectResponse(
-                    f"/app/new-wine?winery_id={int(winery_id)}&err=Seleziona%20prima%20una%20etichetta%20esistente",
-                    status_code=303,
-                )
+                return form_again("Scegli prima il vino.")
 
             gs1_code = None
-            if type(trade_format_id) is int and trade_format_id:
+            if format_id:
                 if not gs1_enabled(request):
                     raise HTTPException(422, "Formato non disponibile")
                 cur.execute('''
                     SELECT volume_ml, gtin FROM wine_trade_formats
                     WHERE id=%s AND wine_master_id=%s FOR SHARE
-                ''', (trade_format_id, wine_master_id))
+                ''', (format_id, wine_master_id))
                 trade_format = cur.fetchone()
                 if not trade_format:
                     raise HTTPException(422, "Il formato non appartiene al vino selezionato.")
@@ -1099,7 +1233,7 @@ def new_wine_post(
 
             if not sub_ok:
                 conn.rollback()
-                return _insufficient_wine_credits()
+                return no_credits()
 
             cur.execute(
                 """
@@ -1113,7 +1247,7 @@ def new_wine_post(
 
             if balance_wine < credit_cost:
                 conn.rollback()
-                return _insufficient_wine_credits()
+                return no_credits(balance_wine)
 
             slug = new_slug()
             public_path = f"/e/{slug}"
@@ -1124,7 +1258,7 @@ def new_wine_post(
                   owner_user_id, winery_id, qr_type, status, slug, title,
                   has_back, public_path, payload, created_at, updated_at
                 )
-                VALUES (%s,%s,'cantina','bozza',%s,%s,1,%s,'{}'::jsonb,%s,%s)
+                VALUES (%s,%s,'cantina','bozza',%s,%s,1,%s,%s::jsonb,%s,%s)
                 RETURNING id
                 """,
                 (
@@ -1133,6 +1267,7 @@ def new_wine_post(
                     slug,
                     wine_name_final,
                     public_path,
+                    json.dumps({"creation": creation} if creation else {}),
                     ts,
                     ts,
                 ),
@@ -1236,7 +1371,7 @@ def new_wine_post(
                 if exc.diag.message_primary != "Insufficient available wine units":
                     raise
                 conn.rollback()
-                return _insufficient_wine_credits()
+                return no_credits(balance_wine - credit_cost)
 
             if (studio_work_mode or "").strip().lower() == "invite":
                 _create_studio_invite_for_context(
@@ -1249,12 +1384,69 @@ def new_wine_post(
 
             conn.commit()
 
-    return RedirectResponse(f"/app/wine/{wine_id}", status_code=303)
+    return RedirectResponse(f"/app/wine/{wine_id}/compliance#ingredienti", status_code=303)
 
 
 # ============================================================
 # NEW LABEL
 # ============================================================
+
+# Wines on which a studio may add a label: those still without labels, or those
+# where it already has an active assignment with edit permission.
+_STUDIO_LABEL_FILTER = """
+  AND (%s <> 'studio'
+       OR NOT EXISTS (SELECT 1 FROM wine_labels wl WHERE wl.wine_id=qw.id)
+       OR EXISTS (
+          SELECT 1
+          FROM wine_labels wl
+          JOIN label_collaborators lc ON lc.wine_label_id=wl.id
+          JOIN studio_clients sc ON sc.studio_user_id=lc.collaborator_user_id AND sc.winery_id=wl.winery_id
+          WHERE wl.wine_id=qw.id AND lc.collaborator_user_id=%s
+            AND lc.active=TRUE AND lc.can_view=TRUE AND lc.can_edit=TRUE
+            AND sc.can_view=TRUE AND sc.can_edit=TRUE))
+"""
+
+
+def _require_label_assignment(cur, user: dict, wine_id: int) -> None:
+    """A new label gives access to the wine: a studio may not use it to let itself in."""
+    if (user.get("role") or "").lower().strip() != "studio":
+        return
+    cur.execute("SELECT 1 FROM wine_labels WHERE wine_id=%s LIMIT 1", (int(wine_id),))
+    if cur.fetchone():
+        require_studio_wine_assignment(user, int(wine_id), "edit")
+
+
+def _lock_label_creation(cur, user: dict, wine: dict) -> None:
+    """Hold until commit what the assignment check reads.
+
+    Labels of one wine are created one at a time, and a revocation in progress is
+    awaited: the check that follows sees its result, and a later one waits for us.
+    """
+    wine_id = int(wine["wine_id"])
+    cur.execute("SELECT id FROM qr_wines WHERE id=%s FOR UPDATE", (wine_id,))
+    if (user.get("role") or "").lower().strip() != "studio":
+        return
+    cur.execute(
+        """
+        SELECT can_create FROM studio_clients /* security-review: selection-only */
+        WHERE winery_id=%s AND studio_user_id=%s
+        FOR SHARE
+        """,
+        (int(wine["winery_id"]), int(user["id"])),
+    )
+    if not any(row["can_create"] for row in cur.fetchall()):
+        raise HTTPException(403, "Forbidden")
+    cur.execute(
+        """
+        SELECT lc.wine_label_id
+        FROM label_collaborators lc
+        JOIN wine_labels wl ON wl.id=lc.wine_label_id
+        WHERE wl.wine_id=%s AND lc.collaborator_user_id=%s
+        FOR SHARE OF lc
+        """,
+        (wine_id, int(user["id"])),
+    )
+
 
 @router.get("/app/new-label", response_class=HTMLResponse)
 def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
@@ -1298,33 +1490,34 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
                 if int(selected_wine["winery_id"]) not in allowed:
                     raise HTTPException(403, "Forbidden")
 
+                _require_label_assignment(cur, user, int(wine_id))
                 filter_winery = int(selected_wine["winery_id"])
 
             if filter_winery:
                 cur.execute(
-                    """
+                    f"""
                     SELECT qw.id AS wine_id, qw.wine_name, qw.vintage, qw.lot,
                            qw.winery_id, w.name AS winery_name
                     FROM qr_wines qw
                     JOIN wineries w ON w.id = qw.winery_id
-                    WHERE qw.winery_id=%s
+                    WHERE qw.winery_id=%s {_STUDIO_LABEL_FILTER}
                     ORDER BY lower(qw.wine_name), qw.id DESC
                     LIMIT 400
                     """,
-                    (filter_winery,),
+                    (filter_winery, role, uid),
                 )
             else:
                 cur.execute(
-                    """
+                    f"""
                     SELECT qw.id AS wine_id, qw.wine_name, qw.vintage, qw.lot,
                            qw.winery_id, w.name AS winery_name
                     FROM qr_wines qw
                     JOIN wineries w ON w.id = qw.winery_id
-                    WHERE qw.winery_id = ANY(%s)
+                    WHERE qw.winery_id = ANY(%s) {_STUDIO_LABEL_FILTER}
                     ORDER BY w.name, lower(qw.wine_name), qw.id DESC
                     LIMIT 400
                     """,
-                    (allowed,),
+                    (allowed, role, uid),
                 )
 
             wines = cur.fetchall() or []
@@ -1332,7 +1525,10 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
             if filter_winery:
                 studios = _connected_studios(cur, int(filter_winery))
 
-                if len(studios) == 1:
+                if role == "studio":
+                    # Which other studios work for the winery is not their business.
+                    studios = []
+                elif len(studios) == 1:
                     who = (
                         (studios[0].get("company_name") or "").strip()
                         or (studios[0].get("email") or "Studio")
@@ -1384,7 +1580,7 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
     msg_html = ""
     if msg:
         msg_html = f"""
-        <div class="note note-ok" style="margin-top:18px">
+        <div class="note note-ok" role="status" style="margin-top:18px">
           <b>OK:</b> {esc(msg)}
         </div>
         """
@@ -1402,20 +1598,20 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
       <div class="newWineHero">
         <div>
           <div class="newWineEyebrow">Etichette</div>
-          <div class="h1">{subtitle}</div>
+          <h1 class="h1" style="margin:0">{subtitle}</h1>
           <div class="p">
             Seleziona un lotto e crea una nuova etichetta fronte o retro.
-            Lo studio deve avere permesso <b>create</b>.
+            Lo studio deve avere il permesso di creare.
           </div>
           {msg_html}
           {auto_assign_note}
         </div>
 
         <div class="newWineHeroCard">
-          <div class="newWineHeroCardTitle">Governance</div>
+          <div class="newWineHeroCardTitle">Chi pubblica</div>
           <div class="newWineCreditValue">✓</div>
           <div class="newWineHeroCardText">
-            Pubblicazione sempre sotto controllo cantina/admin.
+            Pubblica sempre la cantina, mai lo studio.
           </div>
         </div>
       </div>
@@ -1476,7 +1672,7 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
         </div>
 
         <div class="note" style="margin-top:16px">
-          Regola: <b>pubblicazione sempre cantina/admin</b>. Lo studio può preparare file e immagini.
+          <b>Pubblica sempre la cantina.</b> Lo studio può preparare file e immagini.
         </div>
       </form>
 
@@ -1719,6 +1915,8 @@ def new_label_create(
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            _lock_label_creation(cur, user, wine)
+            _require_label_assignment(cur, user, int(wine["wine_id"]))
             cur.execute(
                 """
                 INSERT INTO wine_labels

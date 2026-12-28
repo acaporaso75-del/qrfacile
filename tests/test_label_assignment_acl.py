@@ -185,7 +185,7 @@ def test_studio_keeps_access_to_the_wine_it_just_created(acl, monkeypatch):
         "qr_item_id", "winery_id", "wine_name", "expires_at", "created_at", "updated_at"})
     login("studio_non_assegnato")
     created = exercise(client, "POST", "new-wine")
-    assert (created.status_code, created.headers["location"]) == (303, "/app/wine/72")
+    assert (created.status_code, created.headers["location"]) == (303, "/app/wine/72/compliance#ingredienti")
     for method, path in WINE_ROUTES:
         response = exercise(client, method, f"wine/72/{path}")
         assert reached(method, response), (method, path, response.status_code)
