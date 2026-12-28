@@ -446,3 +446,35 @@ def test_two_studios_racing_for_the_first_label(labels, monkeypatch):
     assert sorted(codes) == [303, 403]
     count, active = label_state(labels)
     assert count == 2 and len(active) == 1
+
+
+@pytest.mark.parametrize("viewer,others", [
+    ({"id": 5, "role": "collaborator", "email": "interno@example.invalid"}, [3]),
+    (dict(STUDIO), [4]),
+    (dict(STUDIO), [4, 6]),
+])
+def test_a_studio_never_sees_the_other_studios(labels, viewer, others):
+    labels.conn.execute("""
+        INSERT INTO users VALUES (5,'interno@example.invalid','collaborator'),(6,'terzo-studio@example.invalid','studio');
+        DELETE FROM studio_clients;
+        INSERT INTO studios VALUES (3,'Grafica Uno'),(4,'Grafica Due');
+    """)
+    for uid in {viewer["id"], *others}:
+        labels.conn.execute("INSERT INTO studio_clients VALUES (%s,9,true,true,true)", (uid,))
+    labels.user = viewer
+    pages = [labels.page(), open_label_page(labels, 2)]
+    assert pages[1].status_code == 200
+    names = {3: ("Grafica Uno", "studio@example.invalid"), 4: ("Grafica Due", "altro-studio@example.invalid"),
+             6: ("terzo-studio@example.invalid",)}
+    for html in (pages[0], pages[1].text):
+        for uid in others:
+            for name in names[uid]:
+                assert name not in html
+        assert "studi collegati" not in html and "studio collegato" not in html
+
+
+def test_the_winery_still_chooses_among_its_studios(labels):
+    labels.conn.execute("INSERT INTO studios VALUES (3,'Grafica Uno'),(4,'Grafica Due')")
+    labels.user = dict(WINERY)
+    html = open_label_page(labels, 1).text
+    assert "Grafica Uno" in html and "Grafica Due" in html
