@@ -138,6 +138,11 @@ def prova_filtri_e_link_degli_sblocchi(nav, db, admin, cantina, bozza):
             expect(page).to_have_url(re.compile(rf"status={stato}$"))
             for quale, motivo in motivi.items():
                 expect(page.locator(".overrideCard", has_text=motivo)).to_have_count(int(quale in visti))
-    zona = f'.overrideCard:has-text("{motivi["pending"]}")'
-    segui(nav, pagina, pagina, "Apri lotto", (f"/app/wine/{bozza}", "QRFACILE · Lotto vino", VINO), "admin", zona)
-    segui(nav, pagina, pagina, "Compliance", (f"/app/wine/{bozza}/compliance", "QRFACILE · Dati obbligatori", VINO), "admin", zona)
+    for elemento, arrivo in (("Apri lotto", (f"/app/wine/{bozza}", "QRFACILE · Lotto vino", VINO)),
+                             ("Compliance", (f"/app/wine/{bozza}/compliance", "QRFACILE · Dati obbligatori", VINO))):
+        db.execute("UPDATE users SET admin_active_winery_id=NULL WHERE id=%s", (admin["id"],))
+        page.goto(pagina)
+        with nav.controllo(pagina, elemento, "apre il vino della richiesta e lavora sulla sua cantina", "admin"):
+            page.locator(".overrideCard", has_text=motivi["pending"]).get_by_role("button", name=elemento, exact=True).click()
+            arrivato(page, arrivo)
+            assert db.execute("SELECT admin_active_winery_id AS id FROM users WHERE id=%s", (admin["id"],)).fetchone()["id"] == cantina["cantina_id"]

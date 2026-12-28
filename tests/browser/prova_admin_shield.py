@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 
+import ambiente
 import pytest
 from ambiente import SITO_FINTO, VINO, crea_account
 from area_admin_shield import CARTELLA_OTP, COLLEGAMENTO_MARTA
@@ -17,6 +18,16 @@ from strumenti import vino
 
 pytestmark = pytest.mark.area("admin_shield")
 PAGINA = "/admin/shield"
+
+
+@pytest.fixture(autouse=True)
+def destinazione_del_modulo(monkeypatch):
+    """Il modulo ha un campo di nome "action", che nella spia dei clic copre l'indirizzo del modulo.
+
+    Solo in quel caso si scrive nel registro l'indirizzo vero del modulo; l'invio non cambia.
+    """
+    originale = ambiente.percorso
+    monkeypatch.setattr(ambiente, "percorso", lambda url: originale("/admin/shield/action" if isinstance(url, dict) else url))
 
 
 @pytest.fixture
@@ -192,6 +203,8 @@ def prova_approvazione_di_una_etichetta(nav, db, admin, vino_completo):
         page.get_by_role("button", name="Esamina").click()
 
     entra(nav, admin)
+    # Voluto: l'anteprima e' in un riquadro chiuso che non esegue gli script della pagina.
+    nav.ammetti("Blocked script execution in 'about:srcdoc'")
     with nav.controllo(PAGINA, "Esamina", "codice inesistente: pagina di errore e nessuna approvazione", "admin"):
         nav.ammetti("404")
         esamina("codice-che-non-esiste")

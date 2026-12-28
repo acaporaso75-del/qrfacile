@@ -260,13 +260,20 @@ def prova_richiesta_di_pagamento(nav, db, grafico):
         assert stato() == ([(210.5, "IBAN-DI-PROVA", "Studio Prova", "requested")], ["requested", "maturing", "requested"])
         expect(page.locator(".card .card", has_text="Richiesto")).to_contain_text("210.50€")
         expect(richiedi).to_have_count(0)
-    with nav.controllo(pagina, "Richiedi Payout", "tornando Indietro la stessa somma non si chiede due volte", grafico["ruolo"]):
-        page.go_back()
-        page.get_by_label("IBAN", exact=True).fill("IBAN-DI-PROVA")
-        page.get_by_label("Beneficiario", exact=True).fill("Studio Prova")
-        richiedi.click()
-        expect(page.get_by_role("alert")).to_contain_text("Soglia non raggiunta")
-        assert len(stato()[0]) == 1
+    page.go_back()
+    expect(page.get_by_text("Soglia non raggiunta")).to_be_visible()
+    expect(richiedi).to_have_count(0)
+    commissione("250")
+    page.reload()
+    vecchia = page.context.new_page()
+    vecchia.goto(pagina)
+    with nav.controllo(pagina, "Richiedi Payout", "da una pagina vecchia la stessa somma non si chiede due volte", grafico["ruolo"]):
+        for scheda, messaggio in ((page, "Richiesta inviata"), (vecchia, "Soglia non raggiunta")):
+            scheda.get_by_label("IBAN", exact=True).fill("IBAN-DI-PROVA")
+            scheda.get_by_label("Beneficiario", exact=True).fill("Studio Prova")
+            scheda.get_by_role("button", name="Richiedi Payout").click()
+            expect(scheda.locator(".note", has_text=messaggio).first).to_be_visible()
+        assert [r[0] for r in stato()[0]] == [210.5, 250.0]
 
 
 def prova_percorsi_chiusi_a_chi_non_e_studio(nav, cantina):
