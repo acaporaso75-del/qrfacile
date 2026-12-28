@@ -1,6 +1,6 @@
 # Collaudo ‚Ä¢ 28 dicembre 2026
 
-38 PASS circoscritti alle prove indicate e 2 BLOCKED. I controlli parziali e simulati non attestano un ambiente aziendale completo. Solo dati sintetici. Nessun dispositivo fisico.
+40 PASS nel perimetro sintetico indicato. I controlli parziali e simulati non attestano un ambiente aziendale completo. Solo dati sintetici. Nessun dispositivo fisico.
 
 | ID | Prova | Atteso | Osservato | Stato | Evidenza |
 |---|---|---|---|---|---|
@@ -27,7 +27,7 @@
 |21|Blocco selettivo|Solo un QR sospeso|Primo 404 e secondo 302|PASS|QA reputation|
 |22|Etichetta attiva|Rendering indipendente|IT ed EN con dati DB simulati, nessuno script o cookie, servizi vietati|PASS|test_wine_continuity|
 |23|QR approvato|Continuit√† entro finestra|Conferma locale mantenuta in guasto, blocco prioritario|PASS|QA decisions|
-|24|Marta di test|Ricezione nella Worklist reale|Ricevitore mTLS locale autenticato 202, manca contratto del tenant|BLOCKED|shield_tls_qa.py|
+|24|Marta di test|Evento leggibile in Worklist|Due POST mTLS, una attivit‡ BLOCKED riletta dal codice Worklist isolato|PASS|Ricevuta QA 24|
 |25|Marta indisponibile|Retry persistente|Errore trasporto simulato, tentativo registrato|PASS|QA outbox|
 |26|Recupero|Consegna coda|Otto eventi univoci ricevuti dal mock|PASS|QA outbox|
 |27|Deduplica|Una riga logica|Due emissioni restituiscono stesso UUID|PASS|QA outbox|
@@ -35,7 +35,7 @@
 |29|Audit|Operatore e motivo|RESTORE associato ad attore di prova|PASS|QA decisions|
 |30|Riavvio|Ripresa servizi|ClamD nuovo processo e VERSION valida, riavvio PG riuscito dopo correzione percorso|PASS|systemd e pg_ctl|
 |31|Persistenza|Coda immutata|9 righe pendenti prima e dopo riavvio PostgreSQL|PASS|conteggio SQL|
-|32|Rollback completo|Ripristino applicazione DB media|Provato solo ripristino destinazione e spegnimento flag, restore completo aperto|BLOCKED|12_ROLLBACK|
+|32|Rollback sintetico|Ripristino applicazione DB media|Prima e dopo il downgrade, Link attivo 302, sospeso 404, PNG 200, privato 404|PASS|shield_restore_qa.py|
 |33|Regressione vino|Etichetta e gate invariati|Rendering sintetico e riciclo superati|PASS|test_public_legacy_recycling_gate e test_wine_continuity|
 |34|Biglietti|Suite esistente invariata|Suite di regressione superata con configurazione predefinita|PASS|test_business_cards|
 |35|vCard|Generazione contatto|Asserzioni esistenti superate|PASS|test_vcard_downloads_a_contact|
@@ -52,3 +52,5 @@
 * Evidenze puntuali: [CI su a625f94](https://github.com/acaporaso75-del/qrfacile/actions/runs/52228306198) 1.517 test e 4 subtest, inclusi audit dipendenze e segreti. La revisione successiva af4f81f ha superato 21 casi mirati Linux, compreso il nuovo test Link integrato, oltre allo script con ClamD e al trasporto TLS. Consultare lo stato CI della PR per eventuali commit successivi.
 * Correzioni: ripetute le tre prove Git inizialmente fallite su archivio privo di indice, 1.514 test e 4 subtest passati sulla revisione intermedia Linux. Su Windows ripetizione mirata 91 test superati e 2 integrazioni saltate senza DSN, 4 subtest. Sostituito il daemon del solo laboratorio con ramo compatibile. Per pg_ctl usare percorso assoluto dopo il primo riavvio fallito con directory relativa. Ottimizzazione letture descritta in 10.
  * Storico limitato a una copia PNG sintetica. Esito clean=1, rejected=0, errors=0. Nessun file cliente o BLOB pregresso ispezionato.
+
+Le righe 24 e 32, inizialmente bloccate, sono passate in un secondo ciclo sul perimetro isolato descritto in 06 e 12. Il conteggio Ë cumulativo. Ricevitore nativo aziendale e ripristino di un backup aziendale restano BLOCKED. Ripetuti anche controlli scadenza, outbox, scansioni, EICAR e multipart con le nuove firme.

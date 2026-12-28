@@ -11,3 +11,5 @@ Nel laboratorio Ubuntu isolato sono stati verificati sei pacchetti contro l'indi
 5. Installare il timer di esempio dopo aver adattato utente, directory e ambiente. Il processo deve usare il database di staging e solo gli accessi necessari. Misurare risorse con firme correnti e carico realistico. Budget da verificare di 2 vCPU, 4–8 GiB e 30 GiB oltre alla quarantena. Non intervenire su agenti già attivi.
 
 Storico disattivato. scripts/check_upload_archive.py richiede ambiente test o staging, flag dedicato e UPLOADS_DIR puntato a una copia sintetica. Usa clamdscan di sistema con SHIELD_CLAMD_CONFIG per il socket dedicato. Non comprende BLOB, non effettua bonifiche.
+
+Secondo ciclo su copia isolata. FreshClam 1.4.7 esterno al guest ha scaricato e validato da zero main 63, daily 28224 e bytecode 339. Verificati i tre SHA-256 dopo il trasferimento. Copia di sicurezza dei dati locali, caricamento su socket 1.4.7/28224 e nuovo rilevamento EICAR. Nessuna apertura della rete del guest. La prova copre un aggiornamento completo. La continuit� del rinnovo periodico va misurata nella rete prevista.
