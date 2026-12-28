@@ -399,6 +399,47 @@ def test_zip_leaves_out_the_same_codes_and_lists_them(area, unlinked_label, labe
     assert area.client.get("/app/labels/export-zip?ids=990").status_code == 404
 
 
+PRINT_FILES = ["/app/labels/printpack.pdf?avviso_letto=1", "/app/labels/export-zip?ids=91,992"]
+
+
+@pytest.fixture
+def two_wines(area):
+    """Due vini della stessa cantina, entrambi affidati allo studio."""
+    area.db.execute("""
+        INSERT INTO qr_items(id,owner_user_id,winery_id,qr_type,status,slug,public_path)
+            VALUES (902,1,11,'cantina','attiva','secondo','/e/secondo');
+        INSERT INTO qr_wines(id,qr_item_id,winery_id,wine_name,lot) VALUES (72,902,11,'Bianco','L2');
+        INSERT INTO wine_labels(id,wine_id,winery_id,qr_item_id,label_type,language,active,public_enabled)
+            VALUES (992,72,11,902,'back','it',true,true);
+        INSERT INTO label_collaborators VALUES (992,3,true,true,true,true,true)""")
+
+
+@pytest.mark.parametrize("path", PRINT_FILES)
+@pytest.mark.parametrize("actor,can_view,can_export,expected", [
+    (STUDIO, True, True, {"/e/originale", "/e/secondo"}),
+    (STUDIO, True, False, {"/e/originale"}),
+    (STUDIO, False, True, {"/e/originale"}),
+    (OWNER, True, False, {"/e/originale", "/e/secondo"}),
+    (ADMIN, True, False, {"/e/originale", "/e/secondo"}),
+])
+def test_print_files_follow_the_download_permission(area, two_wines, monkeypatch, path, actor, can_view, can_export, expected):
+    area.db.execute("UPDATE label_collaborators SET can_view=%s, can_export=%s WHERE wine_label_id=992", (can_view, can_export))
+    area.actor.value = actor
+    seen = []
+    for module, name in ((bulk_tools, "_qr_png_bytes"), (labels_search, "_qr_png")):
+        draw = getattr(module, name)
+        monkeypatch.setattr(module, name, lambda url, draw=draw: seen.append(urlsplit(url).path) or draw(url))
+    assert area.client.get(path).status_code == 200
+    assert len(seen) == len(expected) and set(seen) == expected
+
+
+@pytest.mark.parametrize("path", PRINT_FILES)
+def test_no_print_file_without_any_download_permission(area, path):
+    area.db.execute("UPDATE label_collaborators SET can_export=false")
+    area.actor.value = STUDIO
+    assert area.client.get(path).status_code == 404
+
+
 # ---------------------------------------------------------------- pagina di export
 
 def visible_text(html):
