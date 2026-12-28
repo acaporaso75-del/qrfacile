@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from aiuti_collaboratore import affida, collega_persona, nuovo_collaboratore, rifiutata
+from aiuti_collaboratore import affida, collega_persona, crea_lotto, nuovo_collaboratore, rifiutata
 from aiuti_etichette import CONTROLLO, entra, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture condivisa
 from playwright.sync_api import expect
 from prova_primo_qr import carica, figura, sezione
@@ -95,6 +95,21 @@ def prova_g4_chi_guarda(nav, db, cantina, persona, affidato):
         page.goto(f"/app/label/{dati['l']}/image")
         expect(page.get_by_text(f"Chiedilo alla cantina {cantina['nome']}.")).to_be_visible()
         expect(page.locator("input[type=file]")).to_have_count(0)
+
+
+def prova_g4_cruscotto_di_chi_crea_ma_non_modifica(nav, db, cantina, persona):
+    page, w = nav.page, crea_lotto(db, cantina, "Fiano Da Guardare", "G6")
+    collega_persona(db, cantina, persona, modifica=False, crea=True)
+    entra(nav, persona)
+    page.goto("/app/dashboard")
+    scheda = page.locator(f"#wine-{w}")
+    with nav.controllo("/app/dashboard", "Guarda i dati", "niente invito a completare: si aprono i dati in sola vista", persona["ruolo"]):
+        expect(scheda.get_by_role("link", name="Completa i dati obbligatori")).to_have_count(0)
+        nello_schermo(page)
+        scheda.get_by_role("link", name="Guarda i dati", exact=True).click()
+        expect(page).to_have_url(re.compile(f"/app/wine/{w}/compliance$"))
+        expect(page.get_by_text(solo_guardare(cantina), exact=True)).to_be_visible()
+        assert page.evaluate(COMANDI) == []
 
 
 def prova_g4_permesso_tolto_a_pagina_aperta(nav, db, persona, affidato):
