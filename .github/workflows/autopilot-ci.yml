@@ -1,0 +1,87 @@
+name: Autopilot CI
+
+# Prove rapide sui rami autopilot, divise in parti indipendenti.
+# Non sostituisce Compliance CI, che resta obbligatoria sulle PR.
+on:
+  push:
+    branches: ["autopilot/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autopilot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [tenant-matrix, "0", "1", "2"]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: qrfacile_test_pr2
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: qrfacile_test_only # pragma: allowlist secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d qrfacile_test_pr2"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      QRFACILE_TEST_DATABASE_URL: postgresql://postgres:qrfacile_test_only@127.0.0.1:5432/qrfacile_test_pr2 # pragma: allowlist secret
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
+          python -m pip install -q -r requirements.txt pytest 'httpx2>=2.12.0' pglast shellcheck-py
+      - name: Run this part of the suite
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ "$SHARD" = tenant-matrix ]; then
+            files=tests/test_tenant_matrix.py
+          else
+            files=$(ls tests/test_*.py | grep -v '^tests/test_tenant_matrix.py$' | awk -v s="$SHARD" 'NR % 3 == s')
+          fi
+          pytest -q --durations=5 $files
+
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
+          python -m pip install -q -r requirements.txt detect-secrets pglast
+      - run: git diff --check origin/main...HEAD
+      - run: python -m compileall -q qrfacile_app scripts tests main.py
+      - run: python -W error -c "from qrfacile_app.main import app; assert len(app.routes) >= 70"
+      - run: python scripts/project_security_audit.py --fail-on critical
+      - run: git ls-files -z | xargs -0 detect-secrets-hook
+      - run: python scripts/check_sql_transactions.py
