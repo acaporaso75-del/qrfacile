@@ -174,16 +174,16 @@ def test_long_note_is_refused(area, mailbox):
     assert send(area, note="x" * 500).status_code == 303
 
 
-@pytest.mark.parametrize("note", ["paga su https://male.example", "HTTP://male.example", "vai su www.male.example"])
-def test_note_cannot_carry_links(area, mailbox, note):
+@pytest.mark.parametrize("note", ["vedi https://example.org", "HTTP://example.org", "vedi www.example.org"])
+def test_note_is_text_without_links(area, mailbox, note):
     assert send(area, note=note).status_code == 422
     assert mailbox.messages == []
 
 
-def test_note_cannot_forge_other_lines_of_the_message(area, mailbox):
-    assert send(area, note="ok\r\n\r\nQRFacile: conto sospeso\u202e\x00").status_code == 303
+def test_note_is_a_single_line_of_text(area, mailbox):
+    assert send(area, note="ok\r\n\r\nSeconda riga\u202e\x00").status_code == 303
     body = mailbox.messages[0].get_body().get_content()
-    assert not [line for line in body.splitlines() if line.startswith("QRFacile:")]
+    assert not [line for line in body.splitlines() if line.startswith("Seconda riga")]
     assert "\u202e" not in body and "\x00" not in body
     assert "Nota scritta dal cliente" in body
 
@@ -206,7 +206,7 @@ def test_daily_limit_is_shared_by_the_two_routes(area, mailbox):
     assert send(area).status_code == 303
 
 
-def test_parallel_requests_cannot_pass_the_limit(area, mailbox):
+def test_limit_holds_with_parallel_requests(area, mailbox):
     for number in range(18):
         assert send(area, to_email=f"t{number}@example.it").status_code == 303
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -224,7 +224,7 @@ def test_mail_server_down_does_not_use_up_the_limit(area, mailbox, monkeypatch):
     assert send(area).status_code == 303
 
 
-def test_refused_recipients_count_so_addresses_cannot_be_probed(area, mailbox):
+def test_refused_recipient_counts_as_a_send(area, mailbox):
     mailbox.error = transactional_email.smtplib.SMTPRecipientsRefused({})
     assert [send(area).status_code for _ in range(21)] == [404] * 20 + [429]
 
@@ -328,7 +328,7 @@ def test_repeated_or_too_long_lots_do_not_waste_units(area):
 
 @pytest.fixture
 def broken_clone(area):
-    """Un clone creato prima della correzione: il QR non e' collegato ad alcun vino."""
+    """Etichetta il cui QR non e' collegato ad alcun vino."""
     area.db.execute("""
         INSERT INTO qr_items(id,owner_user_id,winery_id,qr_type,status,slug,public_path)
             VALUES (900,1,11,'cantina','bozza','rotto','/e/rotto');

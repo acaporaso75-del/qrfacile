@@ -1,5 +1,6 @@
 import io
 import re
+import unicodedata
 from email.message import EmailMessage
 
 from fastapi import APIRouter, Request, Form, HTTPException
@@ -13,6 +14,11 @@ from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.ui_shell import esc
 from qrfacile_app.db import pg
 from qrfacile_app.services.transactional_email import send_email_message
+from qrfacile_app.audit import audit_log
+from qrfacile_app.export_qr_ui import (
+    EMAIL_LIMIT_MESSAGE, STUDIO_EMAIL_MESSAGE, _require_export_access, _valid_email,
+    release_email_send, reserve_email_send,
+)
 from qrfacile_app import ui
 
 import qrcode
@@ -23,6 +29,8 @@ except Exception:
     segno = None
 
 router = APIRouter()
+
+NOTE_MAX_LENGTH = 500
 
 
 def _sanitize(s: str) -> str:
@@ -79,9 +87,28 @@ def _send_mail(to_email: str, subject: str, body: str, filename: str, data: byte
     return send_email_message(msg)
 
 
+def _clean_note(note: str) -> str:
+    """Normalize the optional note to one line of plain text."""
+    if len(note or "") > NOTE_MAX_LENGTH:
+        raise HTTPException(422, f"La nota può avere al massimo {NOTE_MAX_LENGTH} caratteri")
+    text = "".join(" " if ch.isspace() else ch for ch in note or "" if ch.isspace() or unicodedata.category(ch)[0] != "C")
+    text = " ".join(text.split())
+    if re.search(r"https?:|www\.", text, re.I):
+        raise HTTPException(422, "La nota non può contenere link")
+    return text
+
+
+def _require_email_access(request: Request, wine_id: int) -> None:
+    """Same rules as POST /app/wine/{id}/export/send."""
+    user = _require_export_access(request, wine_id)
+    if (user.get("role") or "").lower().strip() == "studio":
+        raise HTTPException(403, STUDIO_EMAIL_MESSAGE)
+
+
 def _check_access(cur, user: dict, slug: str) -> dict:
     cur.execute("""
-      SELECT wl.id AS label_id, wl.label_type, wl.language,
+      SELECT wl.id AS label_id, wl.wine_id, wl.label_type, wl.language,
+             qw.qr_item_id=qi.id AS qr_opens,
              COALESCE(wl.lot_override,'') AS lot_override,
              qw.wine_name, qw.vintage,
              w.name AS winery_name,
@@ -98,6 +125,9 @@ def _check_access(cur, user: dict, slug: str) -> dict:
         raise HTTPException(404, "Etichetta non trovata")
 
     require_label_permission(user, int(r["label_id"]), "export")
+    if not r["qr_opens"]:
+        # /e/{slug} finds the wine through qr_wines.qr_item_id: this code would be a 404.
+        raise HTTPException(409, "Questo QR non apre nessuna pagina: non stamparlo. Usa il QR del vino.")
     return r
 
 
@@ -106,7 +136,8 @@ def send_form(request: Request, slug: str = "", back: str = "/app/dashboard"):
     user = require_any_role(request, ["winery", "studio", "admin"])
     if slug:
         with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
-            _check_access(cur, user, slug)
+            info = _check_access(cur, user, slug)
+        _require_email_access(request, int(info["wine_id"]))
     back = safe_local_path(back)
 
     header = ui.header(
@@ -141,7 +172,7 @@ def send_form(request: Request, slug: str = "", back: str = "/app/dashboard"):
     </div>
 
     <label>Note (opzionale)</label>
-    <input aria-label="Note (opzionale)" name="note" placeholder="es. stampa 10k pezzi, back IT lotto L24-001">
+    <input aria-label="Note (opzionale)" name="note" maxlength="{NOTE_MAX_LENGTH}" placeholder="es. stampa 10k pezzi, back IT lotto L24-001">
 
     <div style="margin-top:14px">
       <button class="btn" type="submit">Invia</button>
@@ -163,34 +194,39 @@ def send_post(
 ):
     require_csrf_or_same_origin(request)
     user = require_any_role(request, ["winery", "studio", "admin"])
-    with pg() as conn:
-        fmt = (fmt or "png").lower().strip()
-        if fmt not in ("png", "jpg", "svg"):
-            raise HTTPException(400, "Formato non valido")
+    fmt = (fmt or "png").lower().strip()
+    if fmt not in ("png", "jpg", "svg"):
+        raise HTTPException(400, "Formato non valido")
 
-        with conn.cursor(row_factory=dict_row) as cur:
-            info = _check_access(cur, user, slug)
+    with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+        info = _check_access(cur, user, slug)
+    _require_email_access(request, int(info["wine_id"]))
 
-        url = _qr_url(request, slug)
+    to_email = (to_email or "").strip().lower()
+    if len(to_email) > 254 or not _valid_email(to_email):
+        raise HTTPException(422, "Inserisci un solo indirizzo email valido")
+    note = _clean_note(note)
 
-        if fmt == "png":
-            data = _qr_png(url); mime = "image/png"
-        elif fmt == "jpg":
-            data = _qr_jpg(url); mime = "image/jpeg"
-        else:
-            data = _qr_svg(url); mime = "image/svg+xml"
+    url = _qr_url(request, slug)
 
-        winery = _sanitize(info["winery_name"])
-        wine = _sanitize(info["wine_name"])
-        vintage = _sanitize(info.get("vintage", "") or "")
-        lot = _sanitize(info.get("lot_override", "") or "")
-        lt = _sanitize(info.get("label_type", "label"))
-        lang = _sanitize(info.get("language", "it"))
+    if fmt == "png":
+        data = _qr_png(url); mime = "image/png"
+    elif fmt == "jpg":
+        data = _qr_jpg(url); mime = "image/jpeg"
+    else:
+        data = _qr_svg(url); mime = "image/svg+xml"
 
-        filename = _sanitize(f"{winery}_{wine}_{vintage}_{lot}_{lt}_{lang}_{slug}.{fmt}")
+    winery = _sanitize(info["winery_name"])
+    wine = _sanitize(info["wine_name"])
+    vintage = _sanitize(info.get("vintage", "") or "")
+    lot = _sanitize(info.get("lot_override", "") or "")
+    lt = _sanitize(info.get("label_type", "label"))
+    lang = _sanitize(info.get("language", "it"))
 
-        subject = f"QRFACILE — QR per stampa ({wine})"
-        body = f"""In allegato il QR richiesto.
+    filename = _sanitize(f"{winery}_{wine}_{vintage}_{lot}_{lt}_{lang}_{slug}.{fmt}")
+
+    subject = f"QRFACILE — QR per stampa ({wine})"
+    body = f"""In allegato il QR richiesto.
 
 Cantina: {info['winery_name']}
 Vino: {info['wine_name']}
@@ -200,12 +236,20 @@ Tipo: {info.get('label_type','')}
 Lingua: {info.get('language','')}
 Slug: {slug}
 
-Note: {note}
+Nota scritta dal cliente: {note or '-'}
 """
 
-        sent, send_error = _send_mail(to_email, subject, body, filename, data, mime)
-        if not sent:
-            if send_error == "smtp_recipient_refused":
-                raise HTTPException(404, "Destinatario non trovato")
-            raise HTTPException(503, "Invio non riuscito. Riprova.")
-        return RedirectResponse(safe_local_path(back), status_code=303)
+    reservation = reserve_email_send(int(user["id"]))
+    if reservation is None:
+        raise HTTPException(429, EMAIL_LIMIT_MESSAGE)
+    sent, send_error = _send_mail(to_email, subject, body, filename, data, mime)
+    if not sent:
+        release_email_send(reservation, send_error)
+        if send_error == "smtp_recipient_refused":
+            raise HTTPException(404, "Destinatario non trovato")
+        raise HTTPException(503, "Invio non riuscito. Riprova.")
+    audit_log(user, "print_send_email", "label", int(info["label_id"]),
+              request.client.host if request.client else "",
+              request.headers.get("user-agent", ""),
+              {"to": to_email, "fmt": fmt})
+    return RedirectResponse(safe_local_path(back), status_code=303)

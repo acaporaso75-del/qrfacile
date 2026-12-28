@@ -1,5 +1,7 @@
+import hashlib
 import io
 import re
+import time
 import zipfile
 from email.utils import parseaddr
 from email.message import EmailMessage
@@ -7,7 +9,7 @@ from threading import Lock
 from time import monotonic
 
 from fastapi import APIRouter, Request, Query, HTTPException, Body
-from fastapi.responses import HTMLResponse, Response, JSONResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response, JSONResponse
 from pydantic import BaseModel, ConfigDict
 from psycopg.rows import dict_row
 
@@ -26,6 +28,7 @@ except Exception:
     segno = None
 
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.auth_routes import _lock_login_rate_limit
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
 from qrfacile_app.services.transactional_email import send_email_message
@@ -46,11 +49,47 @@ _send_guard = Lock()
 _recent_sends: dict[tuple[int, int, str], float] = {}
 _DUPLICATE_WINDOW_SECONDS = 30.0
 
+EMAIL_SENDS_PER_DAY = 20
+EMAIL_SEND_WINDOW_SECONDS = 24 * 60 * 60
+EMAIL_LIMIT_MESSAGE = "Hai raggiunto il numero massimo di invii per oggi. Riprova domani oppure scarica il file."
+STUDIO_EMAIL_MESSAGE = "L’invio per email è riservato alla cantina. Scarica il file e consegnalo tu."
+
 
 def _valid_email(value: str) -> bool:
     email = (value or "").strip().lower()
     parsed = parseaddr(email)[1]
     return bool(parsed == email and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email))
+
+
+def reserve_email_send(user_id: int) -> int | None:
+    """Reserve one of the user's daily emails to printers, or return None.
+
+    Shares table and lock with the login limiter (rows expire after 24 hours). The
+    prefixed key keeps these rows separate from logins. Call it before every send.
+    """
+    key = hashlib.sha256(f"print-email:{int(user_id)}".encode("utf-8")).hexdigest()
+    now = int(time.time())
+    with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+        _lock_login_rate_limit(cur, key, "")
+        cur.execute(
+            "SELECT COUNT(*) AS n FROM login_failures WHERE identity_hash=%s AND created_at > %s",
+            (key, now - EMAIL_SEND_WINDOW_SECONDS),
+        )
+        if int(cur.fetchone()["n"]) >= EMAIL_SENDS_PER_DAY:
+            return None
+        cur.execute(
+            "INSERT INTO login_failures (identity_hash, client_ip, created_at) VALUES (%s,'',%s) RETURNING id",
+            (key, now),
+        )
+        return int(cur.fetchone()["id"])
+
+
+def release_email_send(reservation: int, error: str) -> None:
+    """Give the unit back when the mail server was not available."""
+    if error not in ("smtp_not_configured", "smtp_delivery_failed"):
+        return
+    with pg() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM login_failures WHERE id=%s", (reservation,))
 
 
 def _send_error(message: str, status_code: int) -> JSONResponse:
@@ -163,9 +202,9 @@ def _require_export_access(request: Request, wine_id: int) -> dict:
             if role == "admin":
                 active_wid = _admin_active_winery_id(cur, int(u["id"]))
                 if not active_wid:
-                    raise HTTPException(403, "Admin senza contesto cantina attivo")
+                    raise HTTPException(403, "Scegli prima la cantina su cui lavorare")
                 if int(active_wid) != winery_id:
-                    raise HTTPException(403, "Contesto cantina non corrisponde al lotto")
+                    raise HTTPException(403, "Questo lotto è di un’altra cantina: cambia la cantina attiva")
                 return u
 
             # WINERY owner
@@ -185,14 +224,14 @@ def _require_export_access(request: Request, wine_id: int) -> dict:
                 )
                 row = cur.fetchone()
                 if not row or not bool(row.get("can_view")):
-                    raise HTTPException(403, "Forbidden")
+                    raise HTTPException(403, "Non hai il permesso di scaricare questo QR")
 
                 if not _studio_can_export_wine(cur, int(u["id"]), int(wine_id)):
-                    raise HTTPException(403, "Forbidden")
+                    raise HTTPException(403, "Non hai il permesso di scaricare questo QR")
 
                 return u
 
-    raise HTTPException(403, "Forbidden")
+    raise HTTPException(403, "Non hai il permesso di scaricare questo QR")
 
 
 # -------------------------
@@ -322,13 +361,19 @@ def _build_zip_bundle(url: str, base_name: str) -> bytes:
     return mem.getvalue()
 
 
-def _smtp_send_zip(to_email: str, subject: str, body: str, zip_bytes: bytes, zip_name: str):
+def _smtp_send_zip(user_id: int, to_email: str, subject: str, body: str, zip_bytes: bytes, zip_name: str):
     msg = EmailMessage()
     msg["To"] = to_email
     msg["Subject"] = subject
     msg.set_content(body)
     msg.add_attachment(zip_bytes, maintype="application", subtype="zip", filename=zip_name)
-    return send_email_message(msg)
+    reservation = reserve_email_send(user_id)
+    if reservation is None:
+        return False, "daily_limit"
+    sent, error = send_email_message(msg)
+    if not sent:
+        release_email_send(reservation, error)
+    return sent, error
 
 
 # -------------------------
@@ -382,11 +427,37 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         for k, v in PRESETS.items()
     ])
 
+    # Sending by email is for the winery: the studio downloads the file.
+    email_link = email_panel = ""
+    if role != "studio":
+        email_link = '<a class="btn" href="#invio-tipografia">Invialo per email alla tipografia</a>'
+        email_panel = f"""
+      <div class="card exportPanel" id="invio-tipografia" style="margin-top:18px">
+        <div class="exportPanelHead">
+          <div>
+            <div class="exportSmallLabel">Invio tipografia</div>
+            <div class="h2">Invia i file del QR per email</div>
+          </div>
+          <span class="exportIcon">✉️</span>
+        </div>
+
+        <form action="/app/wine/{int(wine_id)}/export/send?name={esc(base_name)}" class="exportSendForm" data-package-send-form>
+          <div>
+            <label>Email destinatario</label>
+            <input aria-label="Email destinatario" class="input" name="to_email" type="email" required autocomplete="email" placeholder="tipografia@example.com">
+          </div>
+
+          <button class="btn btn-primary" type="submit" data-package-send-button>Invia alla tipografia</button>
+        </form>
+        <div class="exportHint" data-package-send-message role="status" aria-live="polite"></div>
+      </div>
+        """
+
     body = f"""
     <section class="exportWrap">
       <div class="exportHero">
         <div>
-          <div class="exportEyebrow">Export tipografico</div>
+          <div class="exportEyebrow">QR per la tipografia</div>
           <div class="h1">QR pronto per stampa</div>
           <div class="p">
             Scarica il QR da stampare sull’etichetta del vino. Il QR non cambia mai:
@@ -412,14 +483,14 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         <div class="exportHeroPreview">
           <div class="exportHeroPreviewHead">
             <div>
-              <div class="exportSmallLabel">Preview</div>
+              <div class="exportSmallLabel">Anteprima</div>
               <b>{esc(PRESETS[preset]["label"])}</b>
             </div>
           </div>
 
           <div class="exportQrFrame">
             <img src="/app/wine/{int(wine_id)}/export/preview.png?preset={esc(preset)}"
-                 alt="Preview QR">
+                 alt="Anteprima del QR">
           </div>
         </div>
       </div>
@@ -436,8 +507,8 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         <div class="exportStep active">
           <span>2</span>
           <div>
-            <b>Export</b>
-            <small>Scarica il PDF</small>
+            <b>Scarica il QR</b>
+            <small>Il PDF è già pronto</small>
           </div>
         </div>
 
@@ -445,7 +516,7 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
           <span>3</span>
           <div>
             <b>Tipografia</b>
-            <small>Invia ZIP o scarica file</small>
+            <small>Consegna il file per la stampa</small>
           </div>
         </div>
       </div>
@@ -456,7 +527,7 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         tipografia o al grafico: va bene così, non serve scegliere altro.</p>
         <div class="exportSimpleActions">
           <a class="btn btn-primary exportSimpleMain" href="/app/wine/{int(wine_id)}/export/file?preset=a4_pdf&name={esc(base_name)}">Scarica PDF per la tipografia</a>
-          <a class="btn" href="#invio-tipografia">Invialo per email alla tipografia</a>
+          {email_link}
         </div>
       </div>
 
@@ -466,7 +537,7 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         <div class="card exportPanel">
           <div class="exportPanelHead">
             <div>
-              <div class="exportSmallLabel">Preset</div>
+              <div class="exportSmallLabel">Formato</div>
               <div class="h2">Formato di stampa</div>
             </div>
             <span class="exportIcon">🖨️</span>
@@ -474,8 +545,8 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
 
           <form method="get" action="/app/wine/{int(wine_id)}/export" class="exportForm">
             <div>
-              <label>Preset tipografico</label>
-              <select aria-label="Preset tipografico" name="preset" required>{preset_options}</select>
+              <label>Formato per la tipografia</label>
+              <select aria-label="Formato per la tipografia" name="preset" required>{preset_options}</select>
             </div>
 
             <div>
@@ -483,18 +554,18 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
               <input aria-label="Nome file" class="input" name="name" value="{esc(base_name)}">
             </div>
 
-            <button class="btn btn-primary" type="submit">Aggiorna preview</button>
+            <button class="btn btn-primary" type="submit">Aggiorna l’anteprima</button>
           </form>
 
           <div class="exportHint">
-            Scegli il preset in base all’uso: retro etichetta, cartone, fiera o PDF A4.
+            Scegli il formato in base all’uso: retro etichetta, cartone, fiera o PDF A4.
           </div>
         </div>
 
         <div class="card exportPanel">
           <div class="exportPanelHead">
             <div>
-              <div class="exportSmallLabel">Download</div>
+              <div class="exportSmallLabel">Scarica</div>
               <div class="h2">File pronti</div>
             </div>
             <span class="exportIcon">⬇️</span>
@@ -502,46 +573,24 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
 
           <div class="exportDownloadGrid">
             <a class="exportDownloadCard" href="/app/wine/{int(wine_id)}/export/file?preset={esc(preset)}&name={esc(base_name)}">
-              <b>Scarica preset</b>
+              <b>Scarica questo formato</b>
               <span>File singolo nel formato scelto</span>
             </a>
 
             <a class="exportDownloadCard primary" href="/app/wine/{int(wine_id)}/export/zip?name={esc(base_name)}">
-              <b>ZIP completo</b>
-              <span>PNG, SVG, PDF e A4 in un pacchetto</span>
+              <b>Scarica tutti i formati (ZIP)</b>
+              <span>PNG, SVG, PDF e A4 in un solo file</span>
             </a>
           </div>
 
           <div class="exportHint">
-            Lo ZIP completo è il formato consigliato per studi grafici e tipografie.
+            Il file ZIP con tutti i formati è comodo per studi grafici e tipografie.
           </div>
         </div>
       </div>
       </details>
 
-      <div class="card exportPanel" id="invio-tipografia" style="margin-top:18px">
-        <div class="exportPanelHead">
-          <div>
-            <div class="exportSmallLabel">Invio tipografia</div>
-            <div class="h2">Invia i file del QR per email</div>
-          </div>
-          <span class="exportIcon">✉️</span>
-        </div>
-
-        <form action="/app/wine/{int(wine_id)}/export/send?name={esc(base_name)}" class="exportSendForm" data-package-send-form>
-          <div>
-            <label>Email destinatario</label>
-            <input aria-label="Email destinatario" class="input" name="to_email" type="email" required autocomplete="email" placeholder="tipografia@example.com">
-          </div>
-
-          <button class="btn btn-primary" type="submit" data-package-send-button>Invia alla tipografia</button>
-        </form>
-        <div class="exportHint" data-package-send-message role="status" aria-live="polite"></div>
-
-        <div class="exportHint">
-          Funzione riservata a cantina/admin. Gli studi possono esportare, ma non inviare email direttamente.
-        </div>
-      </div>
+      {email_panel}
 
       <style>
         .exportSimple {{ margin-top:18px; border:2px solid #14b8a6; }}
@@ -872,9 +921,8 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
             show('Pacchetti inviati correttamente');
             form.reset();
           }} catch (error) {{
-            const safe = error.message === 'Destinatario non trovato' ? error.message :
-              (error.message === 'Invio già effettuato. Attendi prima di riprovare.' ? error.message : 'Invio non riuscito. Riprova.');
-            show(safe, true);
+            const known = ['Destinatario non trovato', 'Invio già effettuato. Attendi prima di riprovare.', '{EMAIL_LIMIT_MESSAGE}'];
+            show(known.includes(error.message) ? error.message : 'Invio non riuscito. Riprova.', true);
           }} finally {{
             sending = false;
             button.disabled = false;
@@ -889,8 +937,8 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
     from .ai_design import resume_link
     body = resume_link("wine") + body
     return HTMLResponse(page(
-        title="QRFACILE · Export",
-        subtitle="Export lotto",
+        title="QRFacile · Scarica il QR",
+        subtitle="File per la tipografia",
         body_html=body,
         actions_html=actions,
         msg=msg,
@@ -920,7 +968,7 @@ def export_preview_png(request: Request, wine_id: int, preset: str = Query("labe
 def export_file(request: Request, wine_id: int, preset: str = Query("label_pro"), name: str = Query("qrfacile")):
     u = _require_export_access(request, wine_id)
     if preset not in PRESETS:
-        raise HTTPException(400, "Preset non valido")
+        raise HTTPException(400, "Formato non valido")
 
     cfg = PRESETS[preset]
     fmt = cfg["fmt"]
@@ -1004,7 +1052,7 @@ def export_send(
     # studio può esportare, ma invio email è “sensibile”: lo teniamo consentito SOLO a winery/admin
     role = (u.get("role") or "").lower().strip()
     if role == "studio":
-        return _send_error("Non sei autorizzato a inviare questi pacchetti", 403)
+        return _send_error(STUDIO_EMAIL_MESSAGE, 403)
 
     to_email = ((payload.to_email if payload else "") or "").strip().lower()
     if not to_email:
@@ -1034,20 +1082,22 @@ def export_send(
     zip_bytes = _build_zip_bundle(url, name)
     zip_name = f"{name}_bundle.zip"
 
-    subject = f"QRFACILE · QR stampa · {w['winery_name']} · {w['wine_name']}"
+    subject = f"QRFacile · QR per la stampa · {w['winery_name']} · {w['wine_name']}"
     body = f"""Ciao,
 in allegato trovi i file QR pronti per la stampa.
 
 Lotto: {w.get('lot') or '-'}
-Slug: {w.get('slug')}
+Codice pagina: {w.get('slug')}
 
 Grazie.
 """
 
-    sent, send_error = _smtp_send_zip(to_email, subject, body, zip_bytes, zip_name)
+    sent, send_error = _smtp_send_zip(int(u["id"]), to_email, subject, body, zip_bytes, zip_name)
     if not sent:
         with _send_guard:
             _recent_sends.pop(duplicate_key, None)
+        if send_error == "daily_limit":
+            return _send_error(EMAIL_LIMIT_MESSAGE, 429)
         if send_error == "smtp_recipient_refused":
             return _send_error("Destinatario non trovato", 404)
         return _send_error("Invio non riuscito. Riprova.", 503)
