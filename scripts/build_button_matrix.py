@@ -1,10 +1,15 @@
 """Genera dal codice la matrice di certificazione di rotte, link, pulsanti e moduli.
 
-Uso: python scripts/build_button_matrix.py USCITA
+Uso: python scripts/build_button_matrix.py USCITA [--radice REPO]
+       [--esiti CARTELLA_O_RESULTS.json ... --giro URL_DEL_GIRO]
 
 USCITA e' un percorso senza estensione, oppure con .md o .json: vengono scritti
 USCITA.json e USCITA.md. Lo script legge soltanto: non apre il database, non usa
 la rete e non dichiara mai provata una voce (l'esito nasce sempre "da provare").
+
+Con --esiti legge i risultati delle prove nel browser e li conserva per ID in
+ESITI.json, accanto alla matrice: rigenerare non li perde. Vale solo una voce che
+la prova ha premuto e controllato; cio' che e' ambiguo finisce fra i "non abbinati".
 
 Come funziona: le rotte arrivano dall'app FastAPI importata con APP_ENV=test; i
 frammenti HTML dalle stringhe Python lette con l'AST, dai template e da static/.
@@ -1253,7 +1258,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         elementi.append({
             "id": impronta("E-", usati, v["file"], v["tipo"], funzione.nome if funzione else "", v["testo"], v["destinazione"]),
             "tipo": v["tipo"], "file": v["file"], "riga": v["riga"], "funzione": funzione.nome if funzione else "",
-            "pagine": dove[:12], "numero_pagine": len(dove), "testo": pulito(v["testo"]), "metodo": v["metodo"],
+            "_pagine": dove, "pagine": dove[:12], "numero_pagine": len(dove), "testo": pulito(v["testo"]), "metodo": v["metodo"],
             "destinazione": None if v["destinazione"] is None else mostra(v["destinazione"]),
             "dinamica": bool(v["destinazione"] and DIN.search(v["destinazione"])),
             "stato_destinazione": stato, "rotta": f"{rotta['metodo']} {rotta['percorso']}" if rotta else "",
@@ -1262,6 +1267,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             "csrf_nel_modulo": v["csrf"], "csrf_server": rotta["csrf_server"] if rotta else "",
             "in_uso": vivo, "nota": v["nota"], "esito": ESITO, "sha_provato": "", "prova": "",
             "test_esistente": sorted(provate.get((rotta["metodo"], rotta["percorso"]), ())) if rotta else [],
+            "esiti_per_ruolo": {}, "esito_altro_sha": "",
         })
 
     citazioni = altre_citazioni(progetto, instradatore)
@@ -1304,7 +1310,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
     conteggi = {
         "rotte": len(fuori), "rotte_nascoste_da_openapi": sum(not r["in_openapi"] and r["metodo"] != "MOUNT" for r in fuori),
         "rotte_solo_con_opzione": sum(bool(r["condizione"]) for r in fuori), "elementi": len(elementi),
-        "elementi_non_in_uso": len(elementi) - len(usate), "frammenti_non_letti": len(irrisolti),
+        "elementi_in_uso": len(usate), "elementi_non_in_uso": len(elementi) - len(usate), "frammenti_non_letti": len(irrisolti),
         **{f"elementi_{k}": n for k, n in sorted(Counter(e["tipo"] for e in elementi).items())},
         **{k: len(v) for k, v in controlli.items()},
     }
@@ -1331,6 +1337,241 @@ def altre_citazioni(progetto, instradatore):
                     if rotta and stato == "trovata":
                         esito[rotta["id"]].add(f"{m.file}:{nodo.lineno}")
     return esito
+
+
+# --------------------------------------------------------------------------- esiti
+
+
+class Prove:
+    """Legge, senza eseguirlo, il codice delle prove: che cosa e' stato premuto e controllato."""
+
+    def __init__(self, sorgenti: dict[str, str]):
+        self.funzioni = defaultdict(list)
+        for testo in sorgenti.values():
+            for nodo in ast.walk(ast.parse(testo)):
+                if isinstance(nodo, ast.FunctionDef):
+                    self.funzioni[nodo.name].append(nodo)
+
+    @staticmethod
+    def corrisponde(nodo, testo):
+        if isinstance(nodo, ast.Constant):
+            return nodo.value == testo
+        if isinstance(nodo, ast.JoinedStr):
+            regola = "".join(re.escape(v.value) if isinstance(v, ast.Constant) else ".+" for v in nodo.values)
+            return re.fullmatch(regola, testo, re.S) is not None
+        return False
+
+    def blocco(self, riga):
+        """Il with nav.controllo(pagina, elemento, atteso) da cui nasce la riga."""
+        nomi = [n for n in self.funzioni if n.startswith("prova_") and re.match(re.escape(n) + r"(?![A-Za-z0-9_])", riga["prova"])]
+        trovati = [w for n in nomi for f in self.funzioni[n] for w in ast.walk(f) if isinstance(w, ast.With) for i in w.items
+                   if isinstance(i.context_expr, ast.Call) and getattr(i.context_expr.func, "attr", "") == "controllo"
+                   and len(i.context_expr.args) >= 3
+                   and all(map(self.corrisponde, i.context_expr.args, (riga["pagina"], riga["elemento"], riga["atteso"])))]
+        return trovati[0] if len(trovati) == 1 else None
+
+    @staticmethod
+    def bersaglio(nodo):
+        """(ruolo ARIA, nome, scelto con .first) di get_by_role(...), anche con .first in coda."""
+        primo = False
+        while isinstance(nodo, (ast.Attribute, ast.Call)):
+            if isinstance(nodo, ast.Attribute):
+                primo = primo or nodo.attr in ("first", "last", "nth")
+                nodo = nodo.value
+                continue
+            if getattr(nodo.func, "attr", "") == "get_by_role" and nodo.args and isinstance(nodo.args[0], ast.Constant):
+                nome = next((k.value for k in nodo.keywords if k.arg == "name"), None)
+                if isinstance(nome, ast.Constant) and isinstance(nome.value, str):
+                    return nodo.args[0].value, nome.value, primo
+                return None
+            nodo = nodo.func
+        return None
+
+    def premuti(self, corpo, giri=0):
+        """[(bersaglio, riga del comando)] premuti nel corpo, anche tramite funzioni di aiuto."""
+        esito = []
+        for x in (n for istruzione in corpo for n in ast.walk(istruzione)):
+            if not isinstance(x, ast.Call):
+                continue
+            nome = getattr(x.func, "attr", "") or getattr(x.func, "id", "")
+            if nome == "click" and isinstance(x.func, ast.Attribute):
+                esito.append((self.bersaglio(x.func.value), x.lineno))
+                continue
+            metodo = isinstance(x.func, ast.Attribute)  # nav.entra(...) e entra(...) sono funzioni diverse
+            candidate = [f for f in self.funzioni.get(nome, []) if metodo == ([a.arg for a in f.args.args][:1] == ["self"])]
+            if giri < 3 and len(candidate) == 1:
+                f = candidate[0]
+                esito += [(b, x.lineno) for b, _ in self.premuti(f.body, giri + 1)]
+                nomi = [a.arg for a in f.args.args]
+                nomi = nomi[1:] if nomi[:1] == ["self"] else nomi
+                cliccati = {c.func.value.id for c in ast.walk(f) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+                            and c.func.attr == "click" and isinstance(c.func.value, ast.Name)}
+                esito += [(self.bersaglio(a), x.lineno) for n, a in zip(nomi, x.args) if n in cliccati]
+        return sorted(((b, n) for b, n in esito if b), key=lambda x: x[1])
+
+    @staticmethod
+    def controlla(corpo, dopo):
+        """Dopo aver premuto c'e' un controllo diverso dal solo codice 200?"""
+        for x in (n for istruzione in corpo for n in ast.walk(istruzione)):
+            if getattr(x, "lineno", 0) < dopo:
+                continue
+            if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "expect":
+                return True
+            if isinstance(x, ast.Assert) and not re.fullmatch(r"\(?.*\.(status|ok)( == 200)?\)?", ast.unparse(x.test)):
+                return True
+        return False
+
+
+ARIA = {"button": ("pulsante", "pulsante di invio"), "link": ("link",)}
+INTERROTTA = re.compile(r"(Locator|Page|Frame)\.\w+:|Timeout|net::", re.I)
+
+
+def stessa_pagina(segnata, percorso):
+    """Nei risultati un tratto variabile e' scritto "…"."""
+    a, b = segnata.split("/"), percorso.split("/")
+    return len(a) == len(b) and all((x == "…" and "{" in y) or x == y for x, y in zip(a, b))
+
+
+def abbina(dati, risultati, prove, richieste, giro):
+    """(esiti per ID, non abbinati). Ogni dubbio lascia la voce "da provare"."""
+    sha, elementi = risultati["commit"], [e for e in dati["elementi"] if e["in_uso"] == "si"]
+    percorsi = [(r["metodo"], r["percorso"], compila(r["schema"], None)) for r in dati["rotte"] if r["metodo"] != "MOUNT" and not r["coperta_da"]]
+    chieste = {next(((m, p) for m, p, regola in percorsi if m == metodo and regola.match(via)), None) for metodo, via in richieste}
+    esiti, scarti = {}, []
+    for riga in risultati["controlli"]:
+        try:
+            voce = _voce_premuta(riga, elementi, prove, chieste)
+        except LookupError as motivo:
+            scarti.append({k: riga[k] for k in ("pagina", "elemento", "ruolo", "vista", "prova", "atteso", "esito")} | {"motivo": str(motivo), "sha": sha})
+            continue
+        r = esiti.setdefault(voce["id"], {"pagina": riga["pagina"], "elemento": voce["testo"], "file": voce["file"],
+                                          "destinazione": f"{voce['metodo']} {voce['destinazione']}", "ruoli": {}})
+        r = r["ruoli"].setdefault(riga["ruolo"], {}).setdefault(sha, {"esito": "provato", "sha": sha, "giro": giro, "controlli": []})
+        if riga["esito"] != "riuscita":
+            r["esito"] = "fallito"
+        r["controlli"].append({"prova": riga["prova"], "vista": riga["vista"], "atteso": riga["atteso"], "esito": riga["esito"],
+                               "ottenuto": " ".join(riga["ottenuto"].split())[:300]})
+    return esiti, scarti
+
+
+def _voce_premuta(riga, elementi, prove, chieste):
+    if riga["esito"] not in ("riuscita", "fallita"):
+        raise LookupError("esito non riconosciuto")
+    if riga["esito"] == "fallita" and (not riga["ottenuto"] or INTERROTTA.match(riga["ottenuto"])):
+        raise LookupError("la prova si e' interrotta prima del controllo")
+    blocco = prove.blocco(riga)
+    if blocco is None:
+        raise LookupError("controllo non ritrovato nel codice della prova")
+    premuti = [(b, n) for b, n in prove.premuti(blocco.body) if b[1] == riga["elemento"]]
+    if not premuti:
+        raise LookupError("la prova non preme un elemento con questo nome")
+    if not prove.controlla(blocco.body, premuti[-1][1]):
+        raise LookupError("premuto ma senza un controllo dell'effetto")
+    aria, nome, primo = premuti[-1][0]
+    tipi = ARIA.get(aria, ())
+    in_pagina = [e for e in elementi if e["tipo"] in tipi and any(stessa_pagina(riga["pagina"], p) for p in e["_pagine"])]
+    uguali = [e for e in in_pagina if e["testo"] == nome]
+    if riga.get("destinazione"):
+        uguali = [e for e in uguali if e["destinazione"] == riga["destinazione"]]
+    if not uguali:
+        raise LookupError("nessuna voce in uso con questa pagina e questo testo")
+    if len(uguali) > 1:
+        raise LookupError(f"ambiguo: {len(uguali)} voci con la stessa pagina e lo stesso testo")
+    if primo and len([e for e in in_pagina if nome.lower() in e["testo"].lower()]) > 1:
+        raise LookupError("ambiguo: la prova preme il primo di piu' elementi con testo simile")
+    voce = uguali[0]
+    if voce["ruoli"] == SCONOSCIUTO:
+        raise LookupError("ruoli della voce da determinare")
+    if riga["ruolo"] not in voce["ruoli"]:
+        raise LookupError("ruolo non previsto per la voce")
+    if not voce["rotta"]:
+        raise LookupError("destinazione della voce non risolta")
+    if tuple(voce["rotta"].split(" ", 1)) not in chieste:
+        raise LookupError("destinazione mai chiesta nel registro dell'app")
+    return voce
+
+
+def richieste_da_log(testo):
+    return {(m[1], unquote(m[2].split("?")[0])) for m in re.finditer(r'"([A-Z]+) (/\S*) HTTP/[\d.]+"', testo)}
+
+
+def prove_da_git(radice, sha):
+    """Il codice delle prove allo SHA provato, letto da git."""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise SystemExit(f"commit non valido nei risultati: {sha!r}")
+
+    def git(*argomenti):
+        return subprocess.run(["git", "-C", str(radice), *argomenti], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+
+    file = [f for f in git("ls-tree", "-r", "--name-only", sha, "tests/browser").splitlines() if f.endswith(".py")]
+    return Prove({f: git("show", f"{sha}:{f}") for f in file})
+
+
+def leggi_archivio(file):
+    vuoto = {"voci": {}, "non_abbinati": {}}
+    return {**vuoto, **json.loads(file.read_text(encoding="utf-8"))} if file.is_file() else vuoto
+
+
+def unisci_archivio(archivio, esiti, scarti, giro):
+    """Aggiunge un giro; sostituisce solo la stessa voce, per lo stesso ruolo e lo stesso SHA."""
+    for i, voce in esiti.items():
+        vecchia = archivio["voci"].setdefault(i, {**voce, "ruoli": {}})
+        for ruolo, per_sha in voce["ruoli"].items():
+            vecchia["ruoli"].setdefault(ruolo, {}).update(per_sha)
+    archivio["non_abbinati"][giro] = scarti
+
+
+def numero_giro(record):
+    return int(re.search(r"/runs/(\d+)", record["giro"])[1])
+
+
+def applica_esiti(dati, archivio):
+    """Porta gli esiti nelle voci: "provato" e "fallito" valgono solo per lo SHA della matrice."""
+    per_id = {e["id"]: e for e in dati["elementi"]}
+    for i, voce in archivio["voci"].items():
+        e = per_id.get(i)
+        if e is None:
+            continue
+        scelti = {ruolo: per_sha.get(dati["sha_codice"]) or max(per_sha.values(), key=numero_giro) for ruolo, per_sha in voce["ruoli"].items()}
+        e["esiti_per_ruolo"] = {ruolo: {**{k: r[k] for k in ("esito", "sha", "giro", "controlli")}, "attuale": r["sha"] == dati["sha_codice"]}
+                                for ruolo, r in scelti.items()}
+        attuali = [r for r in scelti.values() if r["sha"] == dati["sha_codice"]]
+        altri = [r for r in scelti.values() if r["sha"] != dati["sha_codice"]]
+
+        def riassunto(gruppo):
+            return "" if not gruppo else "fallito" if any(r["esito"] == "fallito" for r in gruppo) else "provato"
+
+        e["esito"], e["esito_altro_sha"] = riassunto(attuali) or ESITO, riassunto(altri)
+        e["sha_provato"] = ", ".join(sorted({r["sha"] for r in scelti.values()}))
+        e["prova"] = ", ".join(sorted({r["giro"] for r in scelti.values()}))
+    usate = [e for e in dati["elementi"] if e["in_uso"] == "si"]
+    dati["non_abbinati"] = [{**x, "giro": g} for g, righe in archivio["non_abbinati"].items() for x in righe]
+    dati["esiti_senza_voce"] = [{"id": i, **{k: v[k] for k in ("pagina", "elemento", "destinazione")}} for i, v in archivio["voci"].items() if i not in per_id]
+    dati["conteggi_esiti"] = {
+        "elementi in uso": len(usate),
+        "provati sul codice attuale": sum(e["esito"] == "provato" for e in usate),
+        "falliti sul codice attuale": sum(e["esito"] == "fallito" for e in usate),
+        "da provare sul codice attuale": sum(e["esito"] == ESITO for e in usate),
+        "di questi, provati solo su un altro SHA": sum(e["esito"] == ESITO and e["esito_altro_sha"] == "provato" for e in usate),
+        "di questi, falliti su un altro SHA": sum(e["esito"] == ESITO and e["esito_altro_sha"] == "fallito" for e in usate),
+        "provati per tutti i ruoli previsti": sum(
+            e["esito"] == "provato" and set(e["ruoli"]) == {r for r, x in e["esiti_per_ruolo"].items() if x["attuale"]} for e in usate),
+        "elementi non in uso, fuori dal totale": len(dati["elementi"]) - len(usate),
+        "rotte, tutte da provare": len(dati["rotte"]),
+        "righe dei risultati non abbinate": len(dati["non_abbinati"]),
+    }
+
+
+def esito_md(voce):
+    ruoli = voce.get("esiti_per_ruolo")
+    if not ruoli:
+        return voce["esito"]
+    pezzi_ = [f"{r['esito']} ({ruolo})" + ("" if r["attuale"] else " su altro SHA") for ruolo, r in ruoli.items()]
+    mancano = [r for r in voce["ruoli"] if r not in ruoli]
+    testo = "; ".join(pezzi_)
+    if voce["esito"] == ESITO:
+        testo = f"{ESITO} sul codice attuale; {testo}"
+    return testo + (f"; {ESITO} per {', '.join(mancano)}" if mancano and voce["esito"] != ESITO else "")
 
 
 # --------------------------------------------------------------------------- uscite
@@ -1401,14 +1642,23 @@ def in_markdown(dati):
                        elenco(r["ruoli"]), atteso_rotta(r), r["esito"], r["sha_provato"], r["prova"], test_breve(r["test_esistente"])) for i, r in rotte.items()}
     e_md = {i: riga_md(pagina_di(e), f"{i} · {e['tipo']} «{e['testo'] or 'senza testo'}» · {e['file']}:{e['riga']}",
                        elenco(e["ruoli"]), atteso_elemento(e) + ("" if e["in_uso"] == "si" else f" · NON IN USO ({e['in_uso'][4:]})"),
-                       e["esito"], e["sha_provato"], e["prova"], test_breve(e["test_esistente"])) for i, e in elementi.items()}
+                       esito_md(e), e["sha_provato"], e["prova"], test_breve(e["test_esistente"])) for i, e in elementi.items()}
     fuori = ["# Matrice di certificazione: rotte, link, pulsanti e moduli", "",
              f"Generata da `scripts/build_button_matrix.py` sul codice `{dati['sha_codice'] or 'non versionato'}`. Non modificare a mano i numeri.", "",
-             "Nessuna voce e' dichiarata provata: ogni esito nasce \"da provare\". \"test esistente\" dice solo che un test nomina la rotta.",
+             "Ogni esito nasce \"da provare\" e cambia solo se una prova nel browser ha premuto l'elemento e controllato l'effetto, ruolo per ruolo.",
+             "Un esito ottenuto su un altro SHA resta indicato come tale e non vale per il codice attuale. \"test esistente\" dice solo che un test nomina la rotta.",
              "Il ruolo di un elemento e' l'unione dei ruoli delle pagine che lo contengono: una condizione nel codice puo' restringerlo.",
              "Un link dato per rotto e' un sospetto da verificare, non un difetto accertato.", "",
              "## Conteggi", "", "| voce | numero |", "|---|---|"]
     fuori += [f"| {k.replace('_', ' ')} | {n} |" for k, n in dati["conteggi"].items()]
+    if "conteggi_esiti" in dati:
+        fuori += ["", "## Esiti", "", "| voce | numero |", "|---|---|"]
+        fuori += [f"| {k} | {n} |" for k, n in dati["conteggi_esiti"].items()]
+        fuori += ["", f"### Risultati non abbinati ({len(dati['non_abbinati'])})", ""]
+        gruppi = Counter((x["pagina"], x["elemento"], x["ruolo"], x["motivo"], x["esito"], x["giro"]) for x in dati["non_abbinati"])
+        fuori += [f"- {cella(p)} · «{cella(e)}» · {r} · {esito}, {n} righe · {cella(m)} · {g}" for (p, e, r, m, esito, g), n in gruppi.items()]
+        fuori += ["", f"### Esiti conservati di voci non piu' presenti ({len(dati['esiti_senza_voce'])})", ""]
+        fuori += [f"- {x['id']} · {cella(x['pagina'])} · «{cella(x['elemento'])}» · {cella(x['destinazione'])}" for x in dati["esiti_senza_voce"]]
     fuori += ["", "## Controlli incrociati", ""]
     for nome, ids in dati["controlli"].items():
         fuori += [f"### {nome.replace('_', ' ')} ({len(ids)})", ""]
@@ -1436,12 +1686,15 @@ def in_markdown(dati):
         fuori += [f"### frammenti non letti ({len(dati['frammenti_non_letti'])})", ""]
         fuori += [f"- {f['file']}:{f['riga']} · {f['motivo']}" for f in dati["frammenti_non_letti"]] + [""]
     fuori += [f"- Avviso: {a}" for a in dati["avvisi"]]
-    fuori += [f"## Rotte ({len(r_md)})", "", TESTATA, *r_md.values(), "", f"## Elementi ({len(e_md)})", ""]
-    per_file = defaultdict(list)
-    for i, e in elementi.items():
-        per_file[e["file"]].append(i)
-    for file, ids in per_file.items():
-        fuori += [f"### {file} ({len(ids)})", "", TESTATA, *(e_md[i] for i in ids), ""]
+    fuori += [f"## Rotte ({len(r_md)})", "", TESTATA, *r_md.values(), ""]
+    for titolo, scelti in (("Elementi in uso", [e for e in dati["elementi"] if e["in_uso"] == "si"]),
+                           ("Elementi non in uso", [e for e in dati["elementi"] if e["in_uso"] != "si"])):
+        fuori += [f"## {titolo} ({len(scelti)})", ""]
+        per_file = defaultdict(list)
+        for e in scelti:
+            per_file[e["file"]].append(e["id"])
+        for file, ids in per_file.items():
+            fuori += [f"### {file} ({len(ids)})", "", TESTATA, *(e_md[i] for i in ids), ""]
     return "\n".join(fuori).rstrip() + "\n"
 
 
@@ -1449,6 +1702,7 @@ def scrivi(dati, uscita: Path):
     base = uscita.with_suffix("") if uscita.suffix.lower() in (".md", ".json") else uscita
     base.parent.mkdir(parents=True, exist_ok=True)
     json_, md = base.with_name(base.name + ".json"), base.with_name(base.name + ".md")
+    dati = {**dati, "elementi": [{k: v for k, v in e.items() if k != "_pagine"} for e in dati["elementi"]]}
     json_.write_text(json.dumps(dati, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     md.write_text(in_markdown(dati), encoding="utf-8", newline="\n")
     return json_, md
@@ -1466,14 +1720,35 @@ def main(argomenti=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("uscita", type=Path, help="percorso di uscita: vengono scritti .json e .md")
     parser.add_argument("--radice", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--esiti", type=Path, nargs="+", default=[], help="results.json, o cartelle che li contengono, con app.log accanto")
+    parser.add_argument("--giro", help="indirizzo del giro di GitHub Actions da cui arrivano gli esiti")
     a = parser.parse_args(argomenti)
+    if a.esiti and not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/actions/runs/\d+", a.giro or ""):
+        parser.error("con --esiti serve --giro https://github.com/PROPRIETARIO/REPO/actions/runs/NUMERO")
     radice, uscita = a.radice.resolve(), a.uscita.resolve()
     progetto = Progetto.da_cartella(radice, "qrfacile_app")
     rotte, avvisi = carica_rotte(radice, progetto)
     dati = costruisci(radice, progetto, rotte, avvisi, sha_codice(radice))
+    archivio_file = uscita.parent / "ESITI.json"
+    archivio, scarti = leggi_archivio(archivio_file), []
+    risultati = [f for p in a.esiti for f in (sorted(p.rglob("results.json")) if p.is_dir() else [p])]
+    if a.esiti and not risultati:
+        parser.error("nessun results.json trovato")
+    for file in risultati:
+        letti = json.loads(file.read_text(encoding="utf-8"))
+        log = file.with_name("app.log")
+        richieste = richieste_da_log(log.read_text(encoding="utf-8", errors="replace")) if log.is_file() else set()
+        esiti, persi = abbina(dati, letti, prove_da_git(radice, letti["commit"]), richieste, a.giro)
+        scarti += persi
+        unisci_archivio(archivio, esiti, scarti, a.giro)
+    if risultati:
+        archivio_file.write_text(json.dumps(archivio, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+    applica_esiti(dati, archivio)
     for file in scrivi(dati, uscita):
         print(file)
     for nome, numero in dati["conteggi"].items():
+        print(f"{nome}: {numero}")
+    for nome, numero in dati["conteggi_esiti"].items():
         print(f"{nome}: {numero}")
 
 
