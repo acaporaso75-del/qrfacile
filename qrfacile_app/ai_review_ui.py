@@ -40,12 +40,12 @@ def ai_review_queue(request: Request):
             else '<button name="decision" value="approved" type="submit">Approva</button>'
         )
         rows.append(f"""
-        <tr>
-          <td>{record_id}</td><td>{esc(str(item.get('created_at') or ''))}</td><td>{esc(str(item.get('use_case') or ''))}</td>
-          <td>{esc(str(item.get('provider') or ''))} / {esc(str(item.get('model') or ''))}</td><td>{esc(risk)}</td>
-          <td>{personal}</td>
-          <td>
-            <form method="post" action="/admin/compliance/ai-review/{record_id}" style="display:flex;gap:8px">
+        <tr role="row">
+          <td role="cell" data-label="ID">{record_id}</td><td role="cell" data-label="Data">{esc(str(item.get('created_at') or ''))}</td><td role="cell" data-label="Caso d’uso">{esc(str(item.get('use_case') or ''))}</td>
+          <td role="cell" data-label="Modello">{esc(str(item.get('provider') or ''))} / {esc(str(item.get('model') or ''))}</td><td role="cell" data-label="Rischio">{esc(risk)}</td>
+          <td role="cell" data-label="Dati personali">{personal}</td>
+          <td role="cell" data-label="Azione">
+            <form method="post" action="/admin/compliance/ai-review/{record_id}" style="display:flex;flex-wrap:wrap;gap:8px">
               {csrf_input(request)}
               {approve_control}
               <button name="decision" value="rejected" type="submit">Rifiuta</button>
@@ -55,12 +55,18 @@ def ai_review_queue(request: Request):
         """)
 
     table_rows = "".join(rows) or '<tr><td colspan="7">Nessun output AI in attesa.</td></tr>'
+    # I ruoli espliciti servono ai lettori di schermo quando sul telefono la tabella diventa un elenco di schede.
+    headers = "".join(f'<th role="columnheader">{name}</th>' for name in (
+        "ID", "Data", "Caso d’uso", "Modello", "Rischio", "Dati personali", "Azione"))
     html = f"""<!doctype html><html lang="it"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>Revisione AI</title>
-    <style>body{{font-family:Arial;padding:28px;background:#f5f7fa}}table{{width:100%;border-collapse:collapse;background:white}}th,td{{padding:12px;border:1px solid #ddd;text-align:left}}button{{padding:8px 12px}}</style>
+    <style>body{{font-family:Arial;padding:28px;background:#f5f7fa}}table{{width:100%;border-collapse:collapse;background:white}}th,td{{padding:12px;border:1px solid #ddd;text-align:left}}button{{padding:8px 12px}}
+    /* Sul telefono ogni riga diventa una scheda: tutto resta dentro lo schermo. */
+    @media(max-width:800px){{body{{padding:16px}}table,tbody,tr,td{{display:block}}thead{{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+    tr{{margin-bottom:14px;border:1px solid #ddd}}td{{border:0;padding:8px 12px;overflow-wrap:anywhere}}td[data-label]::before{{content:attr(data-label);display:block;font-size:13px;font-weight:700;color:#475569}}button{{min-height:44px;padding:10px 18px}}}}</style>
     </head><body><h1>Revisione umana output AI</h1><p>La pubblicazione resta vietata finché lo stato non è approvato.</p>
-    <table><thead><tr><th>ID</th><th>Data</th><th>Caso d’uso</th><th>Modello</th><th>Rischio</th><th>Dati personali</th><th>Azione</th></tr></thead>
-    <tbody>{table_rows}</tbody></table></body></html>"""
+    <table role="table"><thead role="rowgroup"><tr role="row">{headers}</tr></thead>
+    <tbody role="rowgroup">{table_rows}</tbody></table></body></html>"""
     return HTMLResponse(html)
 
 

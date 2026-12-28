@@ -2,7 +2,7 @@
 
 La colonna iniziale descrive la base `65b989e`. Una riga per metodo e percorso FastAPI, comprese le opzioni AI, piani, GS1 e retro. Sono inclusi tutti i POST, i GET parametrizzati e HEAD per i file. Le registrazioni duplicate contano una volta. La [matrice](../../tests/tenant_permissions.tsv) identifica la regola e i profili ammessi nella prova sul ramo della PR.
 
-**269 rotte × 7 profili**. A possiede la cantina 11, B la 22. S è lo studio con lettura e creazione su 11. C è il collaboratore con lettura e modifica su 11. D è admin, U è business, – indica sessione anonima. Nelle 229 rotte protette ogni profilo omesso deve essere respinto o non produrre effetti secondo il [verbale](P0_TENANT_FIX.md). Per le 40 pubbliche tutti ricevono l’esito HTTP indicato con i dati sintetici della prova. Un 404 pubblico verifica che il contenuto richiesto sia indisponibile. Il test confronta le combinazioni con OpenAPI e controlla la rotta effettivamente selezionata.
+**270 rotte × 7 profili**. A possiede la cantina 11, B la 22. S è lo studio con lettura e creazione su 11. C è il collaboratore con lettura e modifica su 11. D è admin, U è business, – indica sessione anonima. Nelle 229 rotte protette ogni profilo omesso deve essere respinto o non produrre effetti secondo il [verbale](P0_TENANT_FIX.md). Per le 41 pubbliche tutti ricevono l’esito HTTP indicato con i dati sintetici della prova. Un 404 pubblico verifica che il contenuto richiesto sia indisponibile. Il test confronta le combinazioni con OpenAPI e controlla la rotta effettivamente selezionata.
 
 Le regole `assigned-view` e `assigned-edit` aggiungono alla delega sulla cantina l’assegnazione di un’etichetta del vino. Per un vino ancora senza etichette vale la delega di creazione. Il rollback dello storico era un GET nella base ed è ora un POST con CSRF. I casi dello studio collegato ma non assegnato sono in [test_label_assignment_acl.py](../../tests/test_label_assignment_acl.py).
 
@@ -271,6 +271,7 @@ POST | `/studio/request-payout` | `request_payout` | Contesto studio e collegame
 GET | `/studio/settings` | `studio_settings_profile` | Contesto studio e collegamento cliente | S C D · role
 GET | `/studio/winery/{winery_id}` | `studio_winery` | Contesto studio e collegamento cliente | S C D · client
 POST | `/studio/winery/{winery_id}/recommended-pack` | `studio_winery_recommended_pack` | Contesto studio e collegamento cliente | S C · recommend
+GET | `/support` | `support` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 200
 GET | `/uploads/{path}` | `uploads_get` | Accesso statico senza ACL anche alle bozze. Verifica SEC-001 su wine_assets e labels | A S C D · upload
 HEAD | `/uploads/{path}` | `uploads_head` | Accesso statico senza ACL anche alle bozze. Verifica SEC-001 su wine_assets e labels | A S C D · upload
 GET | `/verify-email-required` | `verification_required_page_verify_email_required_get` | Flusso account o token monouso | A B S C D U · session

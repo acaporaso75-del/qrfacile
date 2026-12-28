@@ -149,6 +149,19 @@ def prova_altro_invito_dalle_impostazioni(nav, db, posta, cantina, nuovo_studio)
         expect(ospite.get_by_role("button", name="Accetta invito")).to_be_visible()
 
 
+def prova_invito_con_email_non_partita(nav, db, cantina):
+    page, email = nav.page, f"rifiutato-{cantina['codice']}@example.test"
+    entra(nav, cantina)
+    page.goto("/app/winery/settings")
+    with nav.controllo("/app/winery/settings", "Invita studio", "l'email non parte: errore chiaro, invito conservato da reinviare"):
+        page.get_by_label("Email studio", exact=True).fill(email)
+        page.get_by_role("button", name="Invita studio", exact=True).click()
+        expect(page.get_by_role("alert")).to_contain_text("l'email non è partita")
+        expect(page.locator(".note-ok")).to_have_count(0)
+        expect(page.get_by_role("button", name="Reinvia", exact=True)).to_have_count(1)
+        assert db.execute("SELECT status FROM invites WHERE invitee_email=%s", (email,)).fetchone()["status"] == "pending"
+
+
 def prova_vai_al_modulo_di_invito(nav, cantina):
     page = nav.page
     entra(nav, cantina)

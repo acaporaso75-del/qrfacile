@@ -17,7 +17,7 @@ from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc
 from qrfacile_app.media import in_image_thread
 from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
-from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE, require_studio_wine_assignment, studio_exportable_wines
 from qrfacile_app.services.storage import get_uploads_dir, verify_saved_asset, versioned_upload_url
 
 router = APIRouter()
@@ -343,6 +343,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
         with conn.cursor(row_factory=dict_row) as cur:
             front = _asset(cur, int(wine_id), "front")
             back = _asset(cur, int(wine_id), "back")
+            can_export = role != "studio" or int(wine_id) in studio_exportable_wines(cur, uid)
 
     actions = (
         pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green") + " " +
@@ -360,6 +361,17 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
 
     vintage_html = f"<span>Annata <b>{vintage}</b></span>" if vintage else ""
     lot_html = f"<span>Lotto <b>{lot}</b></span>" if lot else ""
+
+    export_tab = export_step = ""
+    export_note = f'<div class="note" style="margin-top:14px">{EXPORT_NOTE}</div>'
+    if can_export:
+        export_href, export_note = f"/app/wine/{int(wine_id)}/export", ""
+        export_tab = f'<a class="imagesTab" href="{export_href}">Scarica il QR</a>'
+        export_step = f"""<a href="{export_href}">
+          <span>3</span>
+          <b>Scarica il QR</b>
+          <small>File pronti per la stampa</small>
+        </a>"""
 
     body = f"""
     <section class="imagesWrap">
@@ -399,7 +411,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
         <a class="imagesTab" href="/app/wine/{int(wine_id)}">Riepilogo</a>
         <a class="imagesTab active" href="/app/wine/{int(wine_id)}/images">Immagini</a>
         <a class="imagesTab" href="/app/wine/{int(wine_id)}/compliance">Dati obbligatori</a>
-        <a class="imagesTab" href="/app/wine/{int(wine_id)}/export">Scarica il QR</a>
+        {export_tab}
       </div>
 
       <div class="imagesFlow">
@@ -415,12 +427,9 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
           <small>Compila dati obbligatori</small>
         </a>
 
-        <a href="/app/wine/{int(wine_id)}/export">
-          <span>3</span>
-          <b>Scarica il QR</b>
-          <small>File pronti per la stampa</small>
-        </a>
+        {export_step}
       </div>
+      {export_note}
 
       <div class="imagesGrid">
         {_image_card(int(wine_id), "front", front, str(w.get("wine_name") or ""))}

@@ -92,7 +92,7 @@ def admin_payouts(request: Request, status: str = "requested", msg: str = "", er
         + " "
         + pill(f"generic: {balances.get('generic',0)}")
         + " "
-        + top_actions(("/app/start", "Menu"), ("/app/dashboard", "Dashboard"), ("/logout", "Logout"))
+        + top_actions(("/admin", "Admin"), ("/app/dashboard", "Dashboard"), ("/logout", "Logout"))
     )
 
     filters = f"""
@@ -190,6 +190,9 @@ def admin_payouts(request: Request, status: str = "requested", msg: str = "", er
         actions_html=actions,
         msg=msg,
         err=err,
+        user_email=user.get("email", ""),
+        role="admin",
+        credits=balances,
     ))
 
 

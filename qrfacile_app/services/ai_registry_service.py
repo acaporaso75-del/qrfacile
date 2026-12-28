@@ -5,6 +5,7 @@ from typing import Any, Mapping
 
 from fastapi import HTTPException
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from qrfacile_app.db import pg
 
@@ -186,8 +187,8 @@ def upsert_ai_system(*, payload: Mapping[str, Any], actor_user_id: int | None) -
                     "intended_purpose": str(payload["intended_purpose"]).strip(),
                     "prohibited_uses": str(payload.get("prohibited_uses") or "").strip(),
                     "affected_users": str(payload.get("affected_users") or "").strip(),
-                    "input_data_categories": payload.get("input_data_categories") or [],
-                    "output_categories": payload.get("output_categories") or [],
+                    "input_data_categories": Jsonb(payload.get("input_data_categories") or []),
+                    "output_categories": Jsonb(payload.get("output_categories") or []),
                     "contains_personal_data": bool(payload.get("contains_personal_data", False)),
                     "special_category_data_allowed": bool(payload.get("special_category_data_allowed", False)),
                     "risk_classification": str(payload.get("risk_classification") or "limited"),
@@ -201,7 +202,7 @@ def upsert_ai_system(*, payload: Mapping[str, Any], actor_user_id: int | None) -
                     "transfer_mechanism": payload.get("transfer_mechanism"),
                     "status": str(payload.get("status") or "draft"),
                     "owner_user_id": actor_user_id,
-                    "metadata": payload.get("metadata") or {},
+                    "metadata": Jsonb(payload.get("metadata") or {}),
                 },
             )
             row = cur.fetchone()

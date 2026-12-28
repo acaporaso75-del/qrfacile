@@ -259,6 +259,7 @@ POST	/studio/request-payout	role	SC
 GET	/studio/settings	role	SCD
 GET	/studio/winery/{winery_id}	client	SCD
 POST	/studio/winery/{winery_id}/recommended-pack	recommend	SC
+GET	/support	public	ABSCDU-
 GET	/uploads/{path}	upload	ASCD
 HEAD	/uploads/{path}	upload	ASCD
 GET	/verify-email-required	session	ABSCDU

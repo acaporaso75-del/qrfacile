@@ -7,7 +7,6 @@ import re
 import time
 import uuid
 
-import ambiente
 import pytest
 from ambiente import SITO_FINTO, VINO, crea_account
 from area_admin_shield import CARTELLA_OTP, COLLEGAMENTO_MARTA
@@ -18,16 +17,6 @@ from strumenti import vino
 
 pytestmark = pytest.mark.area("admin_shield")
 PAGINA = "/admin/shield"
-
-
-@pytest.fixture(autouse=True)
-def destinazione_del_modulo(monkeypatch):
-    """Il modulo ha un campo di nome "action", che nella spia dei clic copre l'indirizzo del modulo.
-
-    Solo in quel caso si scrive nel registro l'indirizzo vero del modulo; l'invio non cambia.
-    """
-    originale = ambiente.percorso
-    monkeypatch.setattr(ambiente, "percorso", lambda url: originale("/admin/shield/action" if isinstance(url, dict) else url))
 
 
 @pytest.fixture
@@ -136,6 +125,8 @@ def prova_chiudere_un_incidente(nav, db, admin, incidente):
         esegui(page, numero, "close", codice)
         expect(incidenti(page).locator("p", has_text=numero)).to_contain_text("chiuso")
         assert chiuso() == (True, admin["id"])
+        # Il modulo ha un campo di nome "action": la spia dei clic deve annotare comunque l'indirizzo vero.
+        assert nav.clic[-1]["destinazione"] == "POST /admin/shield/action"
         assert db.execute("SELECT 1 FROM shield_events WHERE reason='ADMIN_CLOSE' AND actor=%s", (admin["id"],)).fetchone()
     with nav.controllo(PAGINA, "Esegui", "lo stesso codice non vale due volte", "admin"):
         altro = incidente()

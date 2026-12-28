@@ -7,12 +7,13 @@ import secrets
 import pytest
 from ambiente import BASE, crea_account
 from playwright.sync_api import expect
-from sito import CORNICE, assoluto, collegamenti, controlla_contenuto, nomi, premi, siti_esterni
+from sito import CORNICE, assoluto, collegamenti, controlla_contenuto, nomi, posta_ammessa, premi, siti_esterni
 
 pytestmark = pytest.mark.area("sito_legali")
 
 TESTATA = {**CORNICE, "Home": "/", "Prezzi": "/pricing", "Affidabilità": "/trust", "Supporto": "/support", "Accedi": "/login"}
 ENOLAB = {"Enolab S.r.l.": "https://www.enolab.it/"}
+POSTA = "mailto:info@enolab.it?subject=QRFacile%20-%20"
 ACCOUNT = {"Registrati come Cantina": "/register-winery", "Registrati come Studio Grafico": "/register-studio"}
 MODULO = {**CORNICE, "Home": "/", "Login": "/login", "informativa privacy": "/privacy", "Ho già un account": "/login"}
 
@@ -22,7 +23,7 @@ VOCI = {
     "/cookies": TESTATA,
     "/terms": TESTATA,
     "/trust": {**TESTATA, "Supporto e assistenza": "/support"},
-    "/support": {**TESTATA, **ENOLAB, "Affidabilità e continuità": "/trust"},
+    "/support": {**TESTATA, **ENOLAB, "Affidabilità e continuità": "/trust", "info@enolab.it": f"{POSTA}Assistenza"},
     "/login": {**CORNICE, **ACCOUNT, "Home": "/", "Prezzi": "/pricing", "Password dimenticata?": "/forgot-password",
                "Torna alla home": "/"},
     "/forgot-password": {**CORNICE, "Home": "/", "Login": "/login", "Supporto": "/support", "Torna al login": "/login"},
@@ -35,6 +36,7 @@ VOCI = {
 def prova_collegamenti(nav, pagina):
     page, voci = nav.page, VOCI[pagina]
     siti_esterni(nav)
+    posta_ammessa(nav)
     page.goto(pagina)
     trovati = nomi(page)
     assert set(trovati) == set(voci), f"collegamenti diversi: {set(trovati) ^ set(voci)}"
@@ -42,11 +44,29 @@ def prova_collegamenti(nav, pagina):
         arrivo = voci[nome]
         with nav.controllo(pagina, nome, f"apre {arrivo}", "visitatore"):
             page.goto(pagina)
+            if arrivo.startswith("mailto:"):
+                expect(collegamenti(page).nth(indice)).to_have_attribute("href", arrivo)
+                arrivo = pagina  # si apre il programma di posta, la pagina resta quella
             aperta = premi(page, collegamenti(page).nth(indice))
             expect(aperta).to_have_url(assoluto(pagina, arrivo))
             controlla_contenuto(aperta, arrivo)
             if aperta is not page:
                 aperta.close()
+
+
+@pytest.mark.parametrize("richiesta, riconosciuta", [("Preventivo retroetichetta", True), ("Paga qui", False)])
+def prova_supporto_con_la_richiesta(nav, richiesta, riconosciuta):
+    """Chi arriva da «Richiedi un preventivo» trova la richiesta già scritta; un testo qualsiasi non viene mostrato."""
+    page, codificata = nav.page, richiesta.replace(" ", "%20")
+    posta_ammessa(nav)
+    page.goto(f"/support?subject={codificata}")
+    controlla_contenuto(page, "/support")
+    expect(page.get_by_text(richiesta)).to_have_count(int(riconosciuta))
+    with nav.controllo("/support", "info@enolab.it", "apre un'email con la richiesta giusta", "visitatore"):
+        contatto = page.get_by_role("link", name="info@enolab.it", exact=True)
+        expect(contatto).to_have_attribute("href", POSTA + (codificata if riconosciuta else "Assistenza"))
+        contatto.click()
+        controlla_contenuto(page, "/support")
 
 
 CAMPI = {

@@ -71,9 +71,6 @@ BARRA = {
                  "QRFACILE": ("/app/link", "I miei QR"), "Menu": ("/app/link", "I miei QR")},
 }
 
-# Fuori dalla suite finche' la pagina non e' corretta: /admin/payouts si apre senza il menu laterale dell'amministratore.
-DA_CORREGGERE = {"🛠️ Payout Approve & paid"}
-
 
 @pytest.mark.parametrize("ruolo", BARRA)
 def prova_menu_laterale(nav, persona, ruolo):
@@ -84,7 +81,7 @@ def prova_menu_laterale(nav, persona, ruolo):
     trovati = nomi(page, ".sidebar")
     assert set(trovati) == {*voci, "Logout"}, f"menu diverso: {set(trovati) ^ {*voci, 'Logout'}}"
     for indice, nome in enumerate(trovati):
-        if nome == "Logout" or nome in DA_CORREGGERE:
+        if nome == "Logout":
             continue
         arrivo, testo = voci[nome]
         with nav.controllo(partenza, nome, f"apre {arrivo}", ruolo, destinazione=arrivo):
