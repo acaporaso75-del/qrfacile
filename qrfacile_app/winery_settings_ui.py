@@ -557,12 +557,12 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
       .wineryControlGrid {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-top:14px; }}
       .wineryInviteBox, .winerySectionHead, .wineryPendingList {{ margin-top:14px; }}
       .wineryFiscalForm {{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }}
-      .wineryFiscalForm label {{ display:grid; gap:6px; color:#334155; font-size:13px; font-weight:900; }}
+      .wineryFiscalForm label {{ display:grid; gap:6px; margin:0; color:#334155; font-size:13px; font-weight:900; }}
       .wineryFiscalForm .wide {{ grid-column:1/-1; }}
       .wineryFiscalForm label[for] {{ margin:0 0 6px; }}
       .wineryFieldNote, .wineryFieldError {{ display:block; margin-top:6px; font-size:13px; line-height:1.4; font-weight:700; color:var(--muted); }}
       .wineryFieldError {{ color:#9f1239; }}
-      .wineryFiscalForm [aria-invalid="true"] {{ border-color:#9f1239; }}
+      .wineryFiscalForm [aria-invalid] {{ border-color:#9f1239; }}
       .wineryJump {{ display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }}
       #profilo-fiscale {{ scroll-margin-top:160px; }}
       .wineryInviteForm {{ display:grid; grid-template-columns:minmax(220px,1fr) 260px auto; gap:10px; align-items:end; margin-top:14px; }}

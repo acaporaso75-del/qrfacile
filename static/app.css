@@ -709,6 +709,11 @@ th{
     display:inline-flex;
   }
 
+  /* The menu itself has this entry: two "Menu" buttons side by side confuse. */
+  .app-topbar .topbar-actions a[href="/app/start"]{
+    display:none;
+  }
+
   .app-topbar .topbar-titleblock{
     flex:1;
     min-width:0;

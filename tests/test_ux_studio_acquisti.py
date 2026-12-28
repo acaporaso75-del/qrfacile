@@ -64,7 +64,7 @@ def test_totals_match_the_labels_the_person_can_open(studio_home, uid, role, exp
     login(uid, role)
     page = client.get("/studio").text
     assert metrics(page) == expected
-    assert f"{expected['Etichette']} etichette" in words(page)
+    assert re.search(rf"Etichette(?: assegnate)?: {expected['Etichette']}\b", words(page))
 
 
 def test_studio_without_view_permission_sees_no_label(studio_home):

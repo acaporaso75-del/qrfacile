@@ -334,7 +334,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
           <div class="studioKicker">Clienti</div>
           <div class="h2">Cantine collegate</div>
         </div>
-        <div class="studioTotal">{len(wineries)} cantine · {total_labels} etichette{"" if role == "admin" else " assegnate"}</div>
+        <div class="studioTotal">Cantine: {len(wineries)} · {"Etichette" if role == "admin" else "Etichette assegnate"}: {total_labels}</div>
       </div>
 
       <div class="studioClientGrid">

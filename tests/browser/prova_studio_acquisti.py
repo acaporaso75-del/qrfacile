@@ -55,6 +55,7 @@ def prova_menu_dal_telefono(nav, cantina):
         return
     with nav.controllo("/app/billing", "Menu", "un tocco in alto porta al menu, con le impostazioni della cantina"):
         expect(salto).to_be_in_viewport()
+        assert page.locator(".app-topbar a:visible", has_text=re.compile("^Menu$")).count() == 1
         expect(menu).not_to_be_in_viewport()
         salto.click()
         expect(menu).to_be_in_viewport()
