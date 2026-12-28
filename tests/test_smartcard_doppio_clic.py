@@ -7,7 +7,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from qrfacile_app import business_card_ui, paypal_ui, smartcard_sales
+from qrfacile_app import auth_core, business_card_ui, paypal_ui, smartcard_sales
 from tests.test_billing_paypal_checkout import _ProviderResponse
 from tests.test_doppio_invio import CARDS, SQL, existing, site  # noqa: F401 - fixture condivisa
 from tests.test_link_app_area import area  # noqa: F401 - fixture condivisa
@@ -100,9 +100,15 @@ def shop(site, area, monkeypatch):  # noqa: F811
         return _ProviderResponse(payload={"id": f"PP-{len(sent)}", "links": [{"rel": "approve", "href": APPROVE}]})
 
     monkeypatch.setattr(smartcard_sales, "preview", lambda: True)
+    def signed_in(request, *_):
+        # L'elenco dei biglietti legge l'utente anche dallo stato della richiesta, come dopo un accesso vero.
+        request.state._auth_user = dict(site.user)
+        return dict(site.user)
+
+    monkeypatch.setattr(auth_core, "require_any_role", signed_in)
     monkeypatch.setattr(paypal_ui, "PAYPAL_MODE", "sandbox")
     monkeypatch.setattr(paypal_ui, "is_enabled", lambda key: False)
-    monkeypatch.setattr(paypal_ui, "require_any_role", lambda *a, **k: dict(site.user))
+    monkeypatch.setattr(paypal_ui, "require_any_role", signed_in)
     monkeypatch.setattr(paypal_ui, "_paypal_token", lambda: "finto")
     monkeypatch.setattr(paypal_ui.requests, "post", post)
     monkeypatch.setattr(paypal_ui, "pg", lambda: psycopg.connect(
