@@ -335,13 +335,19 @@ def test_direct_asset_access(tenants, tmp_path, monkeypatch, mounted):
     monkeypatch.setattr(storage, "get_uploads_dir", lambda: tmp_path)
     monkeypatch.setattr(collaboration_access, "pg", lambda: nullcontext(db))
     monkeypatch.setattr(uploads_routes, "pg", lambda: nullcontext(db), raising=False)
+    db.execute("""
+        CREATE TEMP TABLE label_collaborators(wine_label_id int, collaborator_user_id int,
+            can_view bool, can_edit bool, can_media bool, can_export bool, active bool);
+        INSERT INTO label_collaborators VALUES (91,3,true,false,false,false,true),
+                                              (91,4,true,true,true,false,true);
+    """)
     label = tmp_path / "labels/11/91/thumb.webp"
     label.parent.mkdir(parents=True)
     label.write_bytes(b"synthetic")
     db.execute("UPDATE wine_assets SET img_thumb='wine_assets/71/front/thumb.webp'")
     before = snapshot()
     with TestClient(app, follow_redirects=False) as http:
-        for actor, expected in (("B", 403), ("A", 200), ("admin", 200)):
+        for actor, expected in (("B", 403), ("A", 200), ("admin", 200), ("S", 200), ("C", 200)):
             uid, role = ACTORS[actor]
             monkeypatch.setattr(auth_core, "get_current_user", lambda request: dict(id=uid, role=role))
             for path in ("wine_assets/71/front/thumb.webp", "wine_assets/71/front/original.png",
@@ -352,6 +358,9 @@ def test_direct_asset_access(tenants, tmp_path, monkeypatch, mounted):
                     if expected == 200:
                         assert "no-store" in res.headers["cache-control"]
         assert snapshot() == before
+        db.execute("UPDATE studio_clients SET can_view=false WHERE studio_user_id=4")
+        assert http.get("/uploads/wine_assets/71/front/thumb.webp").status_code == 403
+        assert http.get("/uploads/labels/11/91/thumb.webp").status_code == 403
         db.execute("UPDATE qr_items SET status='attiva' WHERE id=61")
         monkeypatch.setattr(auth_core, "get_current_user", lambda request: dict(id=2, role="winery"))
         assert http.get("/uploads/wine_assets/71/front/thumb.webp").status_code == 200

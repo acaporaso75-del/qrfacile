@@ -266,8 +266,8 @@ POST | `/studio/request-payout` | `request_payout` | Contesto studio e collegame
 GET | `/studio/settings` | `studio_settings_profile` | Contesto studio e collegamento cliente | —
 GET | `/studio/winery/{winery_id}` | `studio_winery` | Contesto studio e collegamento cliente | B
 POST | `/studio/winery/{winery_id}/recommended-pack` | `studio_winery_recommended_pack` | Contesto studio e collegamento cliente | B
-GET | `/uploads/{path}` | `uploads_get` | Pubblica o catalogo, nessun vincolo di proprietà cantina | —
-HEAD | `/uploads/{path}` | `uploads_head` | Pubblica o catalogo, nessun vincolo di proprietà cantina | —
+GET | `/uploads/{path}` | `uploads_get` | Accesso statico senza ACL anche alle bozze. Verifica SEC-001 su wine_assets e labels | 5 ruoli
+HEAD | `/uploads/{path}` | `uploads_head` | Accesso statico senza ACL anche alle bozze. Verifica SEC-001 su wine_assets e labels | 5 ruoli
 GET | `/verify-email-required` | `verification_required_page_verify_email_required_get` | Flusso account o token monouso | —
 GET | `/verify-email/{token}` | `verify_email_page_verify_email__token__get` | Flusso account o token monouso | —
 GET | `/{legacy_slug}` | `legacy_page__legacy_slug__get` | Pubblica o catalogo, nessun vincolo di proprietà cantina | —
