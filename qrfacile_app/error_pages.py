@@ -44,6 +44,10 @@ _UNCLEAR_DETAIL = re.compile(
     re.IGNORECASE,
 )
 
+# Of the 503 details only a plain sentence that ends asking to try again is meant for people:
+# no digits, symbols or technical words. Everything else goes to the log only.
+_RETRY_SENTENCE = re.compile(r"[A-ZÀ-Ý][^\W\d_]*(?:[ ,.:’'][ ]?[^\W\d_]+){0,30}[.] Riprova(?: tra poco| più tardi)?[.]")
+
 
 def wants_json(request: Request) -> bool:
     path = request.scope["path"]
@@ -54,10 +58,12 @@ def wants_json(request: Request) -> bool:
 
 
 def _explain(code: int, detail: object) -> tuple[str, str]:
+    text = detail.strip() if isinstance(detail, str) else ""
     if code >= 500:
+        if code == 503 and _RETRY_SENTENCE.fullmatch(text) and not _UNCLEAR_DETAIL.search(text):
+            return _FAILURE[0], text
         return _FAILURE
     title, message = _MESSAGES.get(code, _OTHER)
-    text = detail.strip() if isinstance(detail, str) else ""
     if code == 403 and _EXPIRED_DETAIL.search(text):
         return _EXPIRED
     default = HTTPStatus(code).phrase if code in HTTPStatus._value2member_map_ else ""
