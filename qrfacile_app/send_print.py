@@ -1,6 +1,7 @@
 import io
 import re
 from email.message import EmailMessage
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import RedirectResponse, HTMLResponse
@@ -10,7 +11,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.services.collaboration_access import require_label_permission
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.navigation_security import safe_local_path
-from qrfacile_app.ui_shell import esc
+from qrfacile_app.ui_shell import esc, page, top_actions
 from qrfacile_app.db import pg
 from qrfacile_app.services.transactional_email import send_email_message
 from qrfacile_app.audit import audit_log
@@ -18,7 +19,6 @@ from qrfacile_app.export_qr_ui import (
     EMAIL_LIMIT_MESSAGE, STUDIO_EMAIL_MESSAGE, _normalize_email, _require_export_access,
     plain_text_line, release_email_send, reserve_email_send,
 )
-from qrfacile_app import ui
 
 import qrcode
 from PIL import Image
@@ -126,7 +126,7 @@ def _check_access(cur, user: dict, slug: str) -> dict:
 
 
 @router.get("/app/print/send", response_class=HTMLResponse)
-def send_form(request: Request, slug: str = "", back: str = "/app/dashboard"):
+def send_form(request: Request, slug: str = "", back: str = "/app/dashboard", sent: str = ""):
     user = require_any_role(request, ["winery", "studio", "admin"])
     if slug:
         with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -134,47 +134,70 @@ def send_form(request: Request, slug: str = "", back: str = "/app/dashboard"):
         _require_email_access(request, int(info["wine_id"]))
     back = safe_local_path(back)
 
-    header = ui.header(
-        "Invio tipografia",
-        "Invia il QR alla tipografia come file allegato (non l’etichetta).",
-        ui.nav_buttons([(back, "Indietro", "ghost"), ("/app/dashboard", "Dashboard", "ghost")])
-    )
-
+    msg = ""
     if not slug:
-        return ui.layout("Invio tipografia", header + ui.card("", "<div class='muted'>Apri questa pagina dalla ricerca etichette (tasto “Stampa”).</div>"))
-
-    body = header + f"""
+        body = """
 <div class="card">
+  <h1 class="h1">Invio alla tipografia</h1>
+  <div class="p">Scegli prima l’etichetta di cui inviare il QR.</div>
+  <a class="btn btn-primary" href="/app/labels/search">Cerca un’etichetta</a>
+</div>
+"""
+    elif sent == "1":
+        msg = "Email inviata alla tipografia con il QR allegato."
+        again = urlencode({"slug": slug, "back": back})
+        body = f"""
+<div class="card">
+  <h1 class="h1">Invio alla tipografia</h1>
+  <div class="row" style="margin-top:14px">
+    <a class="btn btn-primary" href="{esc(back)}">Torna indietro</a>
+    <a class="btn" href="/app/print/send?{esc(again)}">Invia di nuovo</a>
+  </div>
+</div>
+"""
+    else:
+        body = f"""
+<div class="card">
+  <h1 class="h1">Invio alla tipografia</h1>
+  <div class="p">La tipografia riceve per email il file del QR, non l’etichetta.</div>
   <form method="post" action="/app/print/send">
     <input type="hidden" name="back" value="{esc(back)}">
-    <label>Slug</label>
-    <input aria-label="Slug" name="slug" value="{esc(slug)}" readonly>
+    <label for="print-slug">Codice pagina</label>
+    <input class="input" id="print-slug" name="slug" value="{esc(slug)}" readonly>
 
     <div class="grid2">
       <div>
-        <label>Formato</label>
-        <select aria-label="Formato" name="fmt">
+        <label for="print-fmt">Formato</label>
+        <select id="print-fmt" name="fmt">
           <option value="png">PNG</option>
           <option value="jpg">JPG</option>
           <option value="svg">SVG (vettoriale)</option>
         </select>
       </div>
       <div>
-        <label>Email tipografia</label>
-        <input aria-label="Email tipografia" name="to_email" type="email" required placeholder="tipografia@...">
+        <label for="print-email">Email tipografia</label>
+        <input class="input" id="print-email" name="to_email" type="email" required placeholder="tipografia@...">
       </div>
     </div>
 
-    <label>Note (opzionale)</label>
-    <input aria-label="Note (opzionale)" name="note" maxlength="{NOTE_MAX_LENGTH}" placeholder="es. stampa 10k pezzi, back IT lotto L24-001">
+    <label for="print-note">Note (opzionale)</label>
+    <input class="input" id="print-note" name="note" maxlength="{NOTE_MAX_LENGTH}" placeholder="es. stampa 10k pezzi, back IT lotto L24-001">
 
     <div style="margin-top:14px">
-      <button class="btn" type="submit">Invia</button>
+      <button class="btn btn-primary" type="submit">Invia</button>
     </div>
   </form>
 </div>
 """
-    return ui.layout("Invio tipografia", body)
+    return HTMLResponse(page(
+        title="QRFACILE · Invio tipografia",
+        subtitle="Invio alla tipografia",
+        body_html=body,
+        actions_html=top_actions((back, "Indietro"), ("/app/dashboard", "Dashboard")),
+        msg=msg,
+        user_email=user.get("email", ""),
+        role=(user.get("role") or "").lower().strip(),
+    ))
 
 
 @router.post("/app/print/send")
@@ -250,4 +273,5 @@ Slug: {slug}
               request.client.host if request.client else "",
               request.headers.get("user-agent", ""),
               {"to": to_email, "fmt": fmt})
-    return RedirectResponse(safe_local_path(back), status_code=303)
+    done = urlencode({"slug": slug, "back": safe_local_path(back), "sent": "1"})
+    return RedirectResponse(f"/app/print/send?{done}", status_code=303)

@@ -24,6 +24,6 @@ def test_user_controlled_navigation_uses_shared_guard_and_html_escaping():
     printing = (root / "send_print.py").read_text(encoding="utf-8")
     assert context.count("safe_local_path(next_url)") == 2
     assert "url = safe_local_path(url)" in collaboration
-    assert "RedirectResponse(safe_local_path(back)" in printing
+    assert printing.count("safe_local_path(back)") == 2  # apertura del modulo e rinvio dopo l'invio
     assert 'value="{esc(back)}"' in printing
     assert 'value="{esc(slug)}"' in printing

@@ -190,6 +190,17 @@ def test_print_form_opens_and_confirms_the_send(area, mailbox):  # noqa: F811
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("back", ["https://example.org/x", "//example.org/x", "javascript:alert(1)"])
+def test_print_pages_only_go_back_inside_the_site(area, mailbox, back):  # noqa: F811
+    pages = (area.client.get("/app/print/send", params={"slug": "originale", "back": back}),
+             area.client.get(send(area, back=back).headers["location"]),
+             area.client.get("/app/print/send", params={"slug": "originale", "back": back, "sent": "1"}))
+    for page in pages:
+        assert page.status_code == 200
+        assert "example.org" not in page.text and "javascript:" not in page.text
+
+
+@pytest.mark.integration
 def test_print_form_without_a_label_explains_where_to_start(area):  # noqa: F811
     page = area.client.get("/app/print/send")
     assert page.status_code == 200 and 'href="/app/labels/search"' in page.text
