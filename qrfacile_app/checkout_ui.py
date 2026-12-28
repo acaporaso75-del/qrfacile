@@ -6,7 +6,7 @@ from fastapi import Request
 
 from qrfacile_app.auth_core import COOKIE
 from qrfacile_app.csrf_core import csrf_input
-from qrfacile_app.ui_shell import esc
+from qrfacile_app.ui_shell import LINK_OFF, esc
 from qrfacile_app.pricing_config import get_purchase_pack, euro, italian_price_breakdown
 
 
@@ -24,7 +24,12 @@ def paypal_checkout_form(
     disabled: bool = False,
     disabled_label: str = "Non acquistabile online",
     style: str = "",
+    link_on: bool = True,
 ) -> str:
+    live = os.getenv("PAYPAL_MODE", "").strip().lower() == "live"
+    if pack == "generic_10" and live and not link_on:
+        # In vendita reale il pagamento sarebbe rifiutato e le condizioni di Link non si possono aprire.
+        return f'<p class="note" style="margin-top:auto">{LINK_OFF}: per ora il pacchetto non si può acquistare.</p>'
     winery_input = (
         f'<input type="hidden" name="billing_winery_id" value="{int(billing_winery_id)}">'
         if billing_winery_id else ""
@@ -45,7 +50,7 @@ def paypal_checkout_form(
         i QR creati restano attivi per la durata scelta.
         Lo stesso QR è utilizzabile sulle bottiglie della medesima referenza; vino, annata o lotto differenti richiedono un nuovo QR.
         Per estero o regimi speciali: <a href="/support" style="text-decoration:underline !important;text-underline-offset:.15em">richiedi preventivo</a>.</label>'''
-    if pack == "generic_10" and os.getenv("PAYPAL_MODE", "").strip().lower() == "live":
+    if pack == "generic_10" and live:
         quote = italian_price_breakdown(product["amount_cents"])
         fiscal_html = f'''<p>QR Link 10 · 10 crediti Link per imprese italiane.
         Totale {euro(quote["gross_cents"])} IVA inclusa, di cui IVA {euro(quote["vat_cents"])}.

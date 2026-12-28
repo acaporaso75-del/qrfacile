@@ -10,7 +10,7 @@ from qrfacile_app.business_card_ui import available as cards_available
 from qrfacile_app.marketing_ui import enabled as marketing_enabled
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
-from qrfacile_app.ui_shell import page, top_actions, esc
+from qrfacile_app.ui_shell import LINK_OFF, page, top_actions, esc
 from qrfacile_app.ui_layout import pill
 from qrfacile_app.modules import switches
 from qrfacile_app.modules.account import modules_for, remember_module
@@ -40,9 +40,6 @@ VERTICALS = (
     ("warehouse", "Magazzino", "Ritrova gli articoli e le ubicazioni con QR privati.", "📦"),
     ("events", "Eventi", "Pubblica il programma e aggiorna orari e sale.", "📅"),
 )
-
-
-LINK_OFF = "QRFacile Link non è attivo in questo momento"
 
 
 def _balances(cur, user_id: int) -> dict:
@@ -518,6 +515,10 @@ def select_mode(request: Request, mode: str = Form(...)):
     u = require_any_role(request, ("winery", "studio", "admin", "business"))
     role = (u.get("role") or "").strip().lower()
     mode = (mode or "").strip().lower()
+
+    if mode == "link" and role != "admin" and not switches.is_enabled("link"):
+        # Pagina aperta prima dello spegnimento: vale come il QR Link semplice e non si ricorda il modulo.
+        mode = "qr_link"
 
     if mode == "link":
         remember_module(int(u["id"]), "link")

@@ -8,6 +8,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
+from qrfacile_app.modules import switches
 from qrfacile_app.ui_shell import business_home, page, top_actions, pill, esc, quote_request_link
 from qrfacile_app.pricing_config import LINK_PACK_KEY, get_purchase_pack, list_billing_packs
 
@@ -319,6 +320,7 @@ def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: st
         button_class="btn btn-primary billingPackBtn" if not disabled else "btn billingPackBtn",
         disabled=disabled,
         style="margin-top:auto",
+        link_on=switches.is_enabled("link"),
     )
 
     return f"""

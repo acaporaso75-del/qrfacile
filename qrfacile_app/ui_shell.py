@@ -245,6 +245,9 @@ def _link_home() -> str:
     return "/app/link" if switches.is_enabled("link") else "/app/new-external"
 
 
+LINK_OFF = "QRFacile Link non è attivo in questo momento"
+
+
 def business_home() -> str:
     """Pagina di partenza di un'azienda: con QRFacile Link spento la sua area non esiste."""
     from qrfacile_app.modules import switches

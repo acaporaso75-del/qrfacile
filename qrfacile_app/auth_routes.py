@@ -20,10 +20,11 @@ from qrfacile_app.db import pg
 from qrfacile_app.auth_core import COOKIE, SESSION_COOKIE_MAX_AGE_SECONDS
 from qrfacile_app.client_address import client_address
 from qrfacile_app.csrf_core import _secret as csrf_secret, require_csrf_or_same_origin
+from qrfacile_app.modules import switches
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
 from qrfacile_app.services.transactional_email import send_text_email
-from qrfacile_app.ui_shell import business_home, esc, logout_form, page, page_public, top_actions
+from qrfacile_app.ui_shell import esc, logout_form, page, page_public, top_actions
 
 router = APIRouter()
 logger = logging.getLogger("qrfacile.auth_routes")
@@ -503,9 +504,9 @@ def default_landing(role: str, last_module: str | None = None) -> str:
 
 
 def reachable_landing(role: str, path: str) -> str:
-    """Un'azienda che usava QRFacile Link non arriva su una pagina che ora è spenta."""
-    if path == MODULE_HOMES["link"] and (role or "").lower().strip() == "business":
-        return business_home()
+    """Chi usava QRFacile Link non arriva su una pagina che ora è spenta; l'admin la vede sempre."""
+    if path == MODULE_HOMES["link"] and (role or "").lower().strip() != "admin" and not switches.is_enabled("link"):
+        return default_landing(role)
     return path
 
 
