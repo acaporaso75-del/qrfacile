@@ -605,6 +605,7 @@ _NUTRITION_ESTIMATOR_TEMPLATE = """
 <style>
   .nutritionEstimator{margin:0 0 16px;padding:14px 16px;border:2px solid #14b8a6;border-radius:16px;background:#f0fdfa}
   .nutritionEstimator>summary{cursor:pointer;font-weight:800;color:#0f766e}
+  .nutritionEstimator [hidden]{display:none}
   .nutritionEstimatorGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:10px 0}
   .nutritionEstimatorGrid label{display:grid;gap:6px;font-weight:700}
   .nutritionEstimatorResult{margin:10px 0;font-size:15px}
@@ -974,13 +975,15 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
       <script>
       (() => {{
         const form=document.getElementById('saveForm'); if(!form) return;
+        // Only editable fields of this form: the hidden fields of the other buttons say which
+        // entry to move or remove and must always come from the server.
         // Only what the user changed is kept, next to the server value it was based on.
         const storageKey='qrfacile:wine:{int(wine_id)}:draft-v2';
         const failed={json.dumps(bool(err))};
         const status=document.createElement('div'); status.style.marginTop='10px'; status.setAttribute('role','status');
         form.insertAdjacentElement('afterbegin',status);
         const say=(text,warn)=>{{status.textContent=text; status.className=warn?'note note-warn':'note'}};
-        const fields=Array.from(form.elements).filter(node=>node.name&&node.name!=='csrf_token'&&node.matches('input,select,textarea'));
+        const fields=Array.from(form.elements).filter(node=>node.name&&node.matches('input:not([type=hidden]),select,textarea'));
         const serverValue=node=>node.matches('select')
           ? (Array.from(node.options).find(option=>option.defaultSelected)||node.options[0]).value : node.defaultValue;
         let leaving=false;
