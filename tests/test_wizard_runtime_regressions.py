@@ -52,5 +52,5 @@ def test_final_review_and_completion_routes_exist():
     source = Path("qrfacile_app/wine_flow_ui.py").read_text(encoding="utf-8")
     assert '"/app/wine/{wine_id}/review"' in source
     assert '"/app/wine/{wine_id}/complete"' in source
-    for text in ("Pubblica etichetta", "Apri pagina pubblica", "Apri anteprima", "Visualizza QR", "Scarica QR", "Esporta PDF", "Torna alla dashboard"):
+    for text in ("Pubblica etichetta", "Apri pagina pubblica", "Apri anteprima", "Visualizza QR", "Scarica QR", "Scarica PDF per la tipografia", "Torna alla scheda del vino"):
         assert text in source
