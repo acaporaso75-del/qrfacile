@@ -187,9 +187,10 @@ def prova_senza_permesso_di_creare(nav, db, cantina, incarico, collaboratore):  
     negato = page.get_by_role("heading", name="Accesso non consentito")
     page.goto(MASTER)
     with nav.controllo(MASTER, "Crea etichetta", "senza permesso di creare: rifiutato con la spiegazione", RUOLO):
-        page.get_by_label("Nome etichetta/prodotto", exact=True).fill("Vino non permesso")
-        page.get_by_role("button", name="Crea etichetta", exact=True).click()
-        expect(negato).to_be_visible()
+        # Il modulo non c'e' e la pagina dice a chi chiedere; il server rifiuta comunque un invio completo.
+        expect(page.get_by_text("chiedi alla cantina il permesso di creare")).to_be_visible()
+        expect(page.get_by_role("button", name="Crea etichetta", exact=True)).to_have_count(0)
+        rifiutata(page, MASTER, {"winery_id": str(cantina["cantina_id"]), "name": "Vino non permesso"})
         assert vini(db, cantina) == [VINO]
     page.goto(f"{LOTTO}?winery_id={cantina['cantina_id']}")
     with nav.controllo(LOTTO, CREA, "senza permesso di creare: nessun lotto e nessun QR usato", RUOLO):

@@ -4,9 +4,9 @@ from __future__ import annotations
 import re
 
 import pytest
-from aiuti_collaboratore import affida, collega_persona, crea_lotto
+from aiuti_collaboratore import affida, altra_cantina, collega_persona, crea_lotto  # noqa: F401 - altra_cantina e' una fixture
 from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture condivisa
-    AREA_STUDIO, CONTROLLO, CRUSCOTTO, SCHEDA, Errori, arrivo, collegamento_a, entra, prepara, testo_pagina,
+    AREA_STUDIO, CONTROLLO, CRUSCOTTO, PRIMO_VINO, SCHEDA, Errori, arrivo, collegamento_a, crea_etichetta, entra, prepara, testo_pagina,
 )
 from passi_comuni2 import INTERNI, da_lavoro, persona
 from playwright.sync_api import expect
@@ -158,3 +158,54 @@ def prova_g5_oltre_duecento_lotti(nav, db, cantina):
         expect(page.locator("article.dashboardWineCard")).to_have_count(1)
         expect(page.get_by_text("Qui vedi i 200 lotti")).to_have_count(0)
     scheda_del_vino(page, nav, vecchio, "cantina")
+
+
+def prova_g5_filtri_senza_guida(nav, db, cantina, prepara):  # noqa: F811
+    """Con un vino online, un filtro vuoto o che trova solo bozze non riporta alla guida del primo vino."""
+    prepara("pubblicato")
+    page, studio, bozza = nav.page, persona(db, "studio"), crea_lotto(db, cantina, "Fiano Affidato", "F1")
+    collega_persona(db, cantina, studio)
+    affida(db, crea_etichetta(db, cantina, bozza), studio)
+    entra(nav, cantina)
+    for lavoro, trovati, atteso in (("assigned", 1, "trova solo la bozza"), ("pending", 0, "non trova nulla")):
+        page.goto(CASA)
+        with nav.controllo(CASA, "Cerca", f"il filtro {atteso}: niente guida e i filtri restano"):
+            page.get_by_label("Chi lavora").select_option(lavoro)
+            page.get_by_role("button", name="Cerca", exact=True).click()
+            expect(page).to_have_url(re.compile(f"work={lavoro}"))
+            expect(page.locator("article.dashboardWineCard")).to_have_count(trovati)
+            expect(page.get_by_text(PRIMO_VINO)).to_have_count(0)
+            expect(page.get_by_label("Chi lavora")).to_have_value(lavoro)
+            nello_schermo(page)
+    with nav.controllo(CASA, "Vedi tutti i vini", "dal filtro a vuoto si torna a tutti i vini"):
+        page.locator(".dashboardNextActions").get_by_role("link", name="Vedi tutti i vini", exact=True).click()
+        expect(page).to_have_url(re.compile("/app/dashboard$"))
+        expect(page.locator("article.dashboardWineCard")).to_have_count(2)
+
+
+@pytest.mark.parametrize("ruolo", ESTERNI)
+def prova_g5_nuova_etichetta_con_piu_cantine(nav, db, cantina, altra_cantina, ruolo):  # noqa: F811
+    """Due cantine collegate, una sola permette di creare."""
+    page, account, nuova = nav.page, persona(db, ruolo), "/app/new-wine-master"
+    collega_persona(db, cantina, account, crea=True)
+    collega_persona(db, altra_cantina, account)
+    entra(nav, account)
+    page.goto(CASA)
+    page.locator(".dashboardHeroActions").get_by_role("link", name="Nuova etichetta", exact=True).click()
+    expect(page).to_have_url(re.compile(f"{nuova}$"))
+    with nav.controllo(nuova, "Crea etichetta", "si sceglie solo la cantina che lo permette e il vino e' suo", ruolo):
+        assert page.get_by_label("Cantina", exact=True).locator("option").all_inner_texts() == [cantina["nome"]]
+        nello_schermo(page)
+        page.get_by_label("Nome etichetta/prodotto", exact=True).fill("Fiano di Prova")
+        page.get_by_role("button", name="Crea etichetta", exact=True).click()
+        expect(page).to_have_url(re.compile(r"/app/new-wine\?winery_id="))
+        creati = db.execute("SELECT winery_id FROM wines_master WHERE winery_id = ANY(%s)",
+                            ([cantina["cantina_id"], altra_cantina["cantina_id"]],)).fetchall()
+        assert [r["winery_id"] for r in creati] == [cantina["cantina_id"]]
+    db.execute("UPDATE studio_clients SET can_create=FALSE WHERE studio_user_id=%s", (account["id"],))
+    page.goto(nuova)
+    with nav.controllo(nuova, "pagina senza permesso", "nessun modulo: dice a chi chiedere il permesso", ruolo):
+        expect(page.get_by_text("chiedi alla cantina il permesso di creare")).to_be_visible()
+        expect(page.locator("main select, main input:not([type=hidden])")).to_have_count(0)
+        expect(page.get_by_role("button", name="Crea etichetta", exact=True)).to_have_count(0)
+        nello_schermo(page)
