@@ -145,7 +145,6 @@ def test_the_sentence_says_what_accepting_really_does(mondo, dove, chi, resta): 
     assert not sbagliati
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="l'avviso si legge in due momenti: chi accetta nel mezzo non viene detto")
 @pytest.mark.parametrize("dove", ["acl/clear", "lotto"])
 def test_who_accepts_while_the_sentence_is_written_is_said(mondo, monkeypatch, dove):  # noqa: F811
     lotto = nuovo_lotto(mondo)
@@ -227,7 +226,6 @@ def test_the_dashboard_of_the_others_never_shows_the_winery_sentences(mondo, ruo
             assert "Invito in attesa" not in pagina.text and lotto.arrivato["email"] not in pagina.text
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="scheda e pagina degli accessi mostrano le frasi note anche a chi non è la cantina")
 @pytest.mark.parametrize("pagina", ["", "/access-center"])
 def test_the_other_pages_do_not_show_them_either(mondo, pagina):  # noqa: F811
     lotto = nuovo_lotto(mondo)
