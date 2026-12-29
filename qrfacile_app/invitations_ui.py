@@ -41,6 +41,20 @@ document.addEventListener('click', function (event) {
 });
 </script>"""
 
+# /logout porta sempre alla pagina di accesso: dopo l'uscita si chiede quella che riporta all'invito.
+# Senza script il pulsante esce lo stesso. L'indirizzo è fisso: niente arriva dalla richiesta.
+SWITCH_SCRIPT = """<script>
+document.getElementById('invite-switch').addEventListener('submit', function (event) {
+  event.preventDefault();
+  const form = event.target;
+  form.querySelector('button').disabled = true;
+  fetch(form.action, {method: 'POST', credentials: 'same-origin'}).then(function (answer) {
+    if (!answer.ok) throw new Error('logout');
+    window.location.assign('/login?next=/app/invite/resume');
+  }).catch(function () { form.submit(); });
+});
+</script>"""
+
 
 def _resume_value(invite_id: int) -> str:
     secret = (
@@ -105,7 +119,11 @@ def _landing(request: Request, invite: dict, token: str | None) -> HTMLResponse:
     if user:
         company = str(user.get("role") or "").lower() == "business"
         mismatch = str(user.get("email") or "").lower() != str(invite["invitee_email"]).lower()
-        actions = "<div class='note note-err'>Questo invito è destinato a un altro indirizzo email.</div>" if mismatch else _company_note("cantina" if invite["invite_type"] == "winery" else "studio o collaboratore", "Questo invito") if company else f"""
+        # Come uscire e tornare qui, senza dire a chi è destinato l'invito.
+        wrong_account = f"""<div class='note note-err'>Questo invito è destinato a un altro indirizzo email.</div>
+          <div class='p' style='flex:1 1 100%'>Esci e accedi con l’indirizzo che ha ricevuto l’invito: tornerai a questa pagina. Se non succede, riapri il link ricevuto.</div>
+          <div id='invite-switch'>{logout_form("Esci da questo account", "btn btn-primary")}</div>{SWITCH_SCRIPT}"""
+        actions = wrong_account if mismatch else _company_note("cantina" if invite["invite_type"] == "winery" else "studio o collaboratore", "Questo invito") if company else f"""
           <form method='post' action='/app/invite/decide'>{csrf_input(request)}<input type='hidden' name='decision' value='accept'><button class='btn btn-primary'>Accetta invito</button></form>
           <form method='post' action='/app/invite/decide'>{csrf_input(request)}<input type='hidden' name='decision' value='reject'><button class='btn'>Rifiuta</button></form>"""
     else:

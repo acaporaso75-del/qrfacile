@@ -7,7 +7,6 @@ import pytest
 from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture
     assegnato,
     collega,
-    collegamento_a,
     entra,
     prepara,
     testo_pagina,
