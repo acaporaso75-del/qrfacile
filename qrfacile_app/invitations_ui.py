@@ -15,7 +15,7 @@ from qrfacile_app.auth_core import get_current_user, require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf
 from qrfacile_app.services.invitations import create_invitation, get_invitation, record_delivery, revoke_invitation_access, revoke_or_resend
 from qrfacile_app.services.transactional_email import send_text_email
-from qrfacile_app.ui_shell import esc, page, page_public, pill
+from qrfacile_app.ui_shell import esc, logout_form, page, page_public, pill
 
 router = APIRouter(tags=["invitations"])
 RESUME_COOKIE = "invite_resume"
@@ -85,6 +85,13 @@ def _status_copy(status: str) -> tuple[str, int]:
     }.get(status, ("Invito non valido", 404))
 
 
+def _company_note(needed: str, opening: str) -> str:
+    """Un account azienda non può rispondere agli inviti: dice quale account serve e come uscire."""
+    return f"""<div class='note note-err'>{opening} richiede un account {needed}. Sei entrato con un account azienda, che non può usarlo.</div>
+      <div class='p' style='flex:1 1 100%'>Se hai già un account {needed}, chiedi a chi ti ha invitato di mandare l’invito a quell’indirizzo email. Altrimenti esci e registrati con un altro indirizzo.</div>
+      {logout_form("Esci da questo account")}"""
+
+
 def _landing(request: Request, invite: dict, token: str | None) -> HTMLResponse:
     status = str(invite["status"])
     if status != "pending":
@@ -96,8 +103,9 @@ def _landing(request: Request, invite: dict, token: str | None) -> HTMLResponse:
     permission_names = [name for key,name in (("can_view","visualizzazione"),("can_edit","modifica"),("can_create","creazione"),("can_manage_labels","gestione etichette")) if perms.get(key)]
     target = {"studio":"collaborazione con la cantina","winery":"collaborazione con la tua cantina","label":"gestione di una singola etichetta","wine":"gestione di un singolo vino/lotto","collaborator":"collaborazione interna"}.get(invite["invite_type"],invite["invite_type"])
     if user:
+        company = str(user.get("role") or "").lower() == "business"
         mismatch = str(user.get("email") or "").lower() != str(invite["invitee_email"]).lower()
-        actions = "<div class='note note-err'>Questo invito è destinato a un altro indirizzo email.</div>" if mismatch else f"""
+        actions = "<div class='note note-err'>Questo invito è destinato a un altro indirizzo email.</div>" if mismatch else _company_note("cantina" if invite["invite_type"] == "winery" else "studio o collaboratore", "Questo invito") if company else f"""
           <form method='post' action='/app/invite/decide'>{csrf_input(request)}<input type='hidden' name='decision' value='accept'><button class='btn btn-primary'>Accetta invito</button></form>
           <form method='post' action='/app/invite/decide'>{csrf_input(request)}<input type='hidden' name='decision' value='reject'><button class='btn'>Rifiuta</button></form>"""
     else:
@@ -249,7 +257,13 @@ def revoke_access(request:Request,invite_id:int,csrf_token:str=Form("")):
 
 @router.get("/app/invitations",response_class=HTMLResponse)
 def invitation_center(request:Request,msg:str=""):
-    user=require_any_role(request,("winery","studio","admin")); uid=int(user["id"])
+    try: user=require_any_role(request,("winery","studio","admin"))
+    except HTTPException as exc:
+        if exc.status_code!=403 or str(get_current_user(request).get("role") or "").lower()!="business": raise
+        # Il rifiuto resta: cambia solo la spiegazione, senza mostrare alcun invito.
+        note=_company_note("studio o collaboratore","Il Centro inviti")
+        return HTMLResponse(page_public(title="QRFACILE · Inviti",subtitle="Inviti",body_html=f"<div class='card'><h1 class='h1'>Inviti</h1>{note}</div>",robots="noindex,nofollow"),status_code=403)
+    uid=int(user["id"])
     from qrfacile_app.db import pg
     from psycopg.rows import dict_row
     with pg() as conn:
