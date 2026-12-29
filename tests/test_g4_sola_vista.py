@@ -107,7 +107,7 @@ def test_label_photo_page_says_who_to_ask(pages):
     pages.db.execute("UPDATE label_collaborators SET can_media=false")
     html = opened(pages, LABEL)
     assert actions(html) == set() and 'type="file"' not in html
-    assert "Per caricare immagini serve il permesso sui media." in html
+    assert "Per caricare immagini serve il permesso sulle immagini." in html
     assert "Chiedilo alla Cantina A." in html
     pages.db.execute("UPDATE label_collaborators SET can_media=true")
     html = opened(pages, LABEL)
