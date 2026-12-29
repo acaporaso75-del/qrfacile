@@ -557,21 +557,25 @@ def _first_wine_checklist(rows: list[dict], master_count: int, role: str, *, ful
     flags = _lot_flags(first) if first else {}
     wine_id = int(first["wine_id"]) if first else 0
     base = f"/app/wine/{wine_id}" if wine_id else ""
+    # The QR exists, and never changes, from the moment the lot is created.
+    qr_ready = bool(first and flags["preview"] and _can_export(first, role))
     steps = [
         ("Dai un nome al tuo vino", master_count > 0 or bool(rows), "/app/new-wine-master"),
         ("Crea il lotto: ottieni il QR", bool(rows), "/app/new-wine"),
         ("Ingredienti e allergeni", bool(flags.get("ingredients") and flags.get("allergens")), f"{base}/compliance#ingredienti"),
         ("Valori nutrizionali", bool(flags.get("nutrition")), f"{base}/compliance#nutrizione"),
         ("Bottiglia, tappo e imballaggi", bool(flags.get("recycle")), f"{base}/compliance#riciclabilita"),
-        ("Foto dell’etichetta", bool(flags.get("images")), f"{base}/images"),
+        # The back photo is optional: only the front one keeps this step open.
+        ("Foto dell’etichetta", bool(first and (first.get("front_thumb") or "").strip()), f"{base}/images"),
         ("Controlla e pubblica", False, f"{base}/review"),
         ("Scarica il QR per la tipografia", False, f"{base}/export"),
     ]
     current = next((i for i, (_label, done, _href) in enumerate(steps) if not done), len(steps) - 1)
     items = []
     for i, (label, done, href) in enumerate(steps):
-        reachable = i <= current and (i < 2 or wine_id)
-        state = "Fatto" if done else ("Da fare adesso" if i == current else "Dopo")
+        early_qr = qr_ready and i == len(steps) - 1
+        reachable = early_qr or (i <= current and (i < 2 or wine_id))
+        state = "Fatto" if done else ("Da fare adesso" if i == current else ("Puoi farlo già ora" if early_qr else "Dopo"))
         cls = "firstWineStep" + (" done" if done else "") + (" current" if i == current else "")
         title = f'<a href="{_h(href)}">{_h(label)}</a>' if reachable and not done else _h(label)
         items.append(f'<li class="{cls}"><span>{"✓" if done else i + 1}</span><div><b>{title}</b><small>{state}</small></div></li>')
