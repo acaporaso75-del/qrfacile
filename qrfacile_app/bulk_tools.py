@@ -1,5 +1,4 @@
 import io
-import json
 import re
 import time
 from html import escape
@@ -9,12 +8,11 @@ from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from psycopg.rows import dict_row
 
-from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
 from qrfacile_app.services.collaboration_access import EXPORT_NOTE
-from qrfacile_app.services.invitations import assign_wine_invitees
-from qrfacile_app.util import now_epoch, new_slug
+from qrfacile_app.ui_shell import page, top_actions
 
 # QR generation (PNG for PDF)
 import qrcode
@@ -212,153 +210,72 @@ def _label_owner_check(cur, user: dict, label_id: int) -> dict:
     return lb
 
 
-def _parse_lots(text: str) -> List[str]:
-    """
-    One lot per line. Trims empties. Max 500.
-    """
-    lots = []
-    for line in (text or "").splitlines():
-        s = line.strip()
-        if s:
-            lots.append(s)
-    return lots[:500]
+# ----------------------------
+# Copia dei lotti: sospesa
+# ----------------------------
+COPY_SUSPENDED = (
+    "La copia dei lotti è sospesa: non è stata creata nessuna etichetta. "
+    "Per aggiungere un lotto apri «Nuovo lotto» dalla dashboard."
+)
 
 
-# ----------------------------
-# Bulk clone (UI)
-# ----------------------------
+def _label_to_copy(request: Request, user: dict, label_id: int) -> dict:
+    """La sospensione non cambia chi può arrivare qui: stessi controlli sull'etichetta e sul permesso di creare."""
+    with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+        if user["role"] == "studio":
+            src = _label_visible_to_studio(cur, label_id, int(user["id"]))
+        else:
+            src = _label_owner_check(cur, user, label_id)
+    require_any_role(request, ["winery", "studio", "admin"], winery_id=int(src["winery_id"]), need="create")
+    return src
+
+
 @router.get("/app/bulk/clone", response_class=HTMLResponse)
 def bulk_clone_form(request: Request, label_id: int = 0):
     user = require_any_role(request, ["winery", "studio", "admin"])
+    new_lot, can_create = "/app/new-wine", True
     if label_id:
-        with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
-            if user["role"] == "studio":
-                src = _label_visible_to_studio(cur, label_id, int(user["id"]))
-            else:
-                src = _label_owner_check(cur, user, label_id)
-        require_any_role(request, ["winery", "studio", "admin"], winery_id=src["winery_id"], need="create")
-    return HTMLResponse(f"""
-<!doctype html>
-<html lang="it">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bulk clone</title>
-<link rel="stylesheet" href="/static/app.css">
-</head>
-<body>
-<div class="container">
-  <div class="h1">Bulk clone etichette</div>
-  <div class="p">Replica una etichetta N volte cambiando lotto (1 per riga). Crea nuovi QR.</div>
+        new_lot += f"?winery_id={int(_label_to_copy(request, user, label_id)['winery_id'])}"
+    elif user["role"] == "studio":
+        uid = int(user["id"])
+        can_create = bool(set(studio_allowed_wineries(uid)) & set(studio_allowed_wineries(uid, need="create")))
 
-  <form class="card" method="post" action="/app/bulk/clone" style="max-width:760px">
-    <label>ID etichetta sorgente</label>
-    <input aria-label="ID etichetta sorgente" class="input" name="label_id" value="{label_id or ''}" required>
+    if can_create:
+        what_to_do = """
+        <p class="p">Per aggiungere un lotto usa <b>Nuovo lotto</b>: scegli il vino e scrivi il codice del lotto.
+        Ottieni subito il QR del nuovo lotto, poi completi i suoi dati. Ogni lotto usa 1 QR vino della cantina
+        (2 se scegli la durata di 25 anni).</p>"""
+        button = f'<a class="btn btn-primary" href="{new_lot}">Nuovo lotto</a>'
+    else:
+        what_to_do = '<p class="p">Per creare un lotto chiedi alla cantina il permesso di creare.</p>'
+        button = ""
 
-    <div style="margin-top:12px">
-      <label>Lista lotti (uno per riga)</label>
-      <textarea aria-label="Lista lotti (uno per riga)" class="input" name="lots" rows="10" style="min-height:220px" placeholder="L24-001&#10;L24-002&#10;L24-003"></textarea>
-    </div>
-
-    <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
-      <button class="btn btn-primary" type="submit">Clona</button>
-      <a class="btn" href="/app/labels/search">Ricerca</a>
-      <a class="btn" href="/app/dashboard">Dashboard</a>
-    </div>
-
-    <div class="note" style="margin-top:12px">
-      Studio: serve permesso <b>create</b> sulla cantina. Cantina: puoi clonare solo le tue etichette.
-    </div>
-  </form>
-</div>
-</body>
-</html>
-""")
+    return HTMLResponse(page(
+        title="QRFACILE · Copia dei lotti",
+        subtitle="Copia dei lotti",
+        body_html=f"""
+      <section class="card" style="max-width:860px">
+        <h1 class="h2">La copia dei lotti è sospesa</h1>
+        <p class="p">Per ora da questa pagina non si possono creare etichette. Quelle che hai già restano come sono.</p>
+        {what_to_do}
+        <div class="row" style="margin-top:18px;gap:10px;flex-wrap:wrap">
+          {button}
+          <a class="btn" href="/app/labels/search">Ricerca etichette</a>
+          <a class="btn" href="/app/dashboard">Torna alla dashboard</a>
+        </div>
+      </section>""",
+        actions_html=top_actions(("/app/start", "Menu"), ("/logout", "Logout")),
+        role=user["role"],
+        user_email=user.get("email", ""),
+    ))
 
 
 @router.post("/app/bulk/clone")
-def bulk_clone_post(request: Request, label_id: int = Form(...), lots: str = Form("")):
+def bulk_clone_post(request: Request, label_id: int = Form(...)):
     require_csrf_or_same_origin(request)
     user = require_any_role(request, ["winery", "studio", "admin"])
-    ts = now_epoch()
-    lot_list = _parse_lots(lots)
-    if not lot_list:
-        raise HTTPException(400, "Inserisci almeno un lotto")
-
-    created = 0
-
-    with pg() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            role = (user.get("role") or "").lower()
-
-            # load source label with permission rules
-            if role == "studio":
-                src = _label_visible_to_studio(cur, int(label_id), int(user["id"]))
-                # ENFORCEMENT: studio must have create on winery_id
-                require_any_role(request, ["studio", "admin"], winery_id=int(src["winery_id"]), need="create")
-            else:
-                src = _label_owner_check(cur, user, int(label_id))
-
-            for lot in lot_list:
-                # create new qr_items
-                slug = new_slug()
-                public_path = f"/e/{slug}"
-                payload = json.dumps(
-                    {"type": "wine_label", "label_type": src["label_type"], "lang": src["language"]},
-                    ensure_ascii=False
-                )
-
-                # owner_user_id: cantina owner_user_id (NOT studio id)
-                cur.execute("SELECT owner_user_id FROM wineries WHERE id=%s", (int(src["winery_id"]),))
-                ow = cur.fetchone()
-                owner_user_id = int(ow["owner_user_id"]) if ow and ow.get("owner_user_id") else None
-                if not owner_user_id:
-                    raise HTTPException(500, "Owner cantina non trovato")
-
-                cur.execute("""
-                  INSERT INTO qr_items(owner_user_id, winery_id, qr_type, status, slug, title, public_path, has_back, payload, created_at, updated_at)
-                  VALUES (%s,%s,'cantina','bozza',%s,%s,%s,1,%s::jsonb,%s,%s)
-                  RETURNING id
-                """, (
-                    owner_user_id,
-                    int(src["winery_id"]),
-                    slug,
-                    f"{src['wine_name']} ({src['label_type']})",
-                    public_path,
-                    payload,
-                    ts,
-                    ts
-                ))
-                qr_item_id = int(cur.fetchone()["id"])
-
-                # clone wine_labels
-                cur.execute("""
-                  INSERT INTO wine_labels(
-                    wine_id, winery_id, qr_item_id,
-                    label_type, language, lot_override, title_override,
-                    active, public_enabled, published_at,
-                    created_at, updated_at,
-                    created_by_user_id
-                  )
-                  VALUES (%s,%s,%s,%s,%s,%s,%s,TRUE,FALSE,NULL,%s,%s,%s)
-                  RETURNING id
-                """, (
-                    int(src["wine_id"]),
-                    int(src["winery_id"]),
-                    qr_item_id,
-                    src["label_type"],
-                    src["language"],
-                    lot,
-                    src.get("title_override"),
-                    ts, ts,
-                    int(user["id"]) if role == "studio" else None
-                ))
-                assign_wine_invitees(cur, wine_id=int(src["wine_id"]), label_id=int(cur.fetchone()["id"]))
-                created += 1
-
-        conn.commit()
-
-    return HTMLResponse(f"<h2>OK</h2><p>Clonate: <b>{created}</b></p><p><a href='/app/labels/search'>Torna alla ricerca</a></p>")
+    _label_to_copy(request, user, label_id)
+    raise HTTPException(409, COPY_SUSPENDED)
 
 
 # ----------------------------

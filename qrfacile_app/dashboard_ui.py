@@ -625,7 +625,12 @@ def _onboarding_html(rows: list[dict], role: str, can_create: bool = True, filte
 
     checks_html = "".join([_onboarding_check(label, done, total) for label, done in checklist.items()])
     next_label, next_text, next_href = _next_step(rows, role, can_create, filtered, more)
-    only_shown = f"I numeri contano solo i {_MAX_LOTS} lotti mostrati." if more else ""
+    only_shown = ""
+    if more:
+        among = f" tra quelli trovati con {filtered}" if filtered else ""
+        only_shown = f"I numeri contano solo i {_MAX_LOTS} lotti mostrati{among}."
+    elif filtered:
+        only_shown = f"I numeri contano solo i lotti trovati con {filtered}."
 
     return f"""
     <section class="dashboardOnboarding card">
@@ -1295,7 +1300,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
 
     counts = _dashboard_counts(rows)
     onboarding_html = _onboarding_html(rows, role, can_create, filtered, more)
-    counted = f" (sui {_MAX_LOTS} mostrati)" if more else ""
+    counted = f" (sui {_MAX_LOTS} mostrati)" if more else (" (solo lotti trovati)" if filtered else "")
     more_notice = ""
     if more:
         others = (
