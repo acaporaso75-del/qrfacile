@@ -21,6 +21,8 @@ LOTTO, ETICHETTA, CASA = "/app/new-wine", "/app/new-label", "/app/dashboard"
 def prova_g7_studio_da_scegliere(nav, db, cantina, nuovo_studio, bozza, ruolo):
     page, studio, account = nav.page, nuovo_studio(), cantina if ruolo == "cantina" else persona(db, ruolo)
     collega(db, cantina, studio)
+    if ruolo == "admin":
+        db.execute("UPDATE users SET admin_active_winery_id=%s WHERE id=%s", (cantina["cantina_id"], account["id"]))
 
     def etichette():
         return [r["id"] for r in db.execute("SELECT id FROM wine_labels WHERE wine_id=%s", (bozza,))]
@@ -49,6 +51,7 @@ def prova_g7_studio_da_scegliere(nav, db, cantina, nuovo_studio, bozza, ruolo):
         scelta.select_option(str(studio["id"]))
         crea.click()
         expect(page).to_have_url(re.compile(r"/app/label/\d+$"))
+        expect(testo_pagina(page)).to_contain_text(studio["nome"])
         nate = etichette()
         assert len(nate) == 1 and assegnato(db, nate[0])[0] == studio["id"]
 
