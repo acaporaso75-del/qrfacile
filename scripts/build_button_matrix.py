@@ -3278,6 +3278,9 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
     togli_pagine_senza_il_cercato(progetto, elementi, gestori)
     for e in elementi:
         del e["_nodo"]
+    righe = righe_irraggiungibili(radice)
+    for e in elementi:
+        e["_dichiarata"] = next((n for n, r in enumerate(righe) if descrive(r, e)), None)
     elementi = unisci_doppioni(elementi)
     citazioni = altre_citazioni(progetto, instradatore)
     fuori = []
@@ -3380,19 +3383,28 @@ IRRAGGIUNGIBILE = "no: irraggiungibile, lo prova un test"
 CHIAVE_VOCE = ("file", "funzione", "tipo", "testo", "metodo", "destinazione")
 
 
+def righe_irraggiungibili(radice):
+    file = radice / "tests" / FILE_IRRAGGIUNGIBILI
+    if not file.is_file():
+        return []
+    with file.open(encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
+
+
+def descrive(riga, e):
+    """La riga del file parla di questa voce, destinazione compresa: una variante con un altro indirizzo vuole la sua riga."""
+    return e["in_uso"] == "si" and all((e[k] or "") == riga[k] or k in ("file", "funzione") and riga[k] == "*" for k in CHIAVE_VOCE)
+
+
 def leggi_irraggiungibili(radice, elementi):
     """Voci che il codice sa scrivere ma nessuna pagina mostra: {id: motivo e test}, piu' gli avvisi sulle righe da correggere.
 
     Ogni riga del file descrive la voce con cio' che si legge nel codice, mai con l'ID, e nomina il test che
     fallisce se la voce diventa visibile. Se la voce non e' una sola, o il test non esiste, la riga non vale.
     """
-    file, esito, avvisi = radice / "tests" / FILE_IRRAGGIUNGIBILI, {}, []
-    if not file.is_file():
-        return esito, avvisi
-    with file.open(encoding="utf-8", newline="") as f:
-        righe = list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
-    for r in righe:
-        voci = [e for e in elementi if e["in_uso"] == "si" and all((e[k] or "") == r[k] or k in ("file", "funzione") and r[k] == "*" for k in CHIAVE_VOCE)]
+    esito, avvisi = {}, []
+    for r in righe_irraggiungibili(radice):
+        voci = [e for e in elementi if descrive(r, e)]
         nome, _, funzione = r["test"].partition("::")
         test = radice / "tests" / nome
         esiste = bool(funzione) and test.is_file() and any(
@@ -3441,7 +3453,8 @@ def unisci_doppioni(elementi):
         # Senza testo o senza pagina nota non si sa se sono la stessa cosa, salvo due varianti dello stesso tag.
         # Un pulsante della testata scritto in un elenco sta in un altro posto della pagina: si prova da solo.
         luogo = ("testata",) if e.get("_elenco") else () if e["testo"] and e["_pagine"] else (e["file"], e["riga"])
-        chiave = (tuple(e["_pagine"]), e["tipo"], e["_testo"], e["_nome"], e["metodo"], e["in_uso"], luogo, e.get("_ramo"))
+        # Una voce dichiarata irraggiungibile non ne assorbe una che non lo e': sparirebbe con lei. Conta la riga che la dichiara.
+        chiave = (tuple(e["_pagine"]), e["tipo"], e["_testo"], e["_nome"], e["metodo"], e["in_uso"], luogo, e.get("_ramo"), e.get("_dichiarata"))
         gemella = next((x for x in per_chiave[chiave] if stessa_richiesta(x, e)), None) if e["in_uso"] == "si" and e["destinazione"] else None
         if gemella:
             gemella["_posti"] = gemella["_posti"] + e["_posti"] if gemella["_posti"] and e["_posti"] else []  # uno ignoto li rende ignoti
