@@ -9,6 +9,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.db import pg
 from qrfacile_app.modules.admin_ui import readable_time
+from qrfacile_app.pricing_config import get_purchase_pack
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
 router = APIRouter()
@@ -31,6 +32,14 @@ ENVIRONMENTS = {"live": "Reale", "sandbox": "Prova", "manual": "Manuale", "unkno
 def _word(words: dict, value) -> str:
     text = str(value or "").strip()
     return words.get(text.lower(), text) or "-"
+
+
+def pack_name(key) -> str:
+    """Nome del pacchetto come nella pagina Crediti; una sigla sconosciuta resta com'è."""
+    key = str(key or "").strip()
+    if key.lower() == "unlimited":
+        return "Illimitato (vecchio piano)"
+    return (get_purchase_pack(key) or {}).get("name") or key or "-"
 
 
 def _yes_no(value) -> str:
@@ -171,7 +180,7 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
             for s in subs_raw:
                 subs.append({
                     "ID": s.get("id"),
-                    "Piano": s.get("plan"),
+                    "Piano": pack_name(s.get("plan")),
                     "Stato": _word(STATUSES, s.get("status")),
                     "Inizio": _fmt_ts(s.get("starts_at")),
                     "Scadenza": _fmt_ts(s.get("expires_at")),
@@ -195,7 +204,7 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
             for o in orders_raw:
                 orders.append({
                     "ID": o.get("id"),
-                    "Pacchetto": o.get("pack"),
+                    "Pacchetto": pack_name(o.get("pack")),
                     "Importo": _money(o.get("amount_cents"), o.get("currency") or "EUR"),
                     "Stato": _word(STATUSES, o.get("status")),
                     "Ambiente": _word(ENVIRONMENTS, o.get("payment_environment") or "unknown"),
@@ -232,7 +241,7 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
                     "Può vedere": _yes_no(st.get("can_view")),
                     "Può modificare": _yes_no(st.get("can_edit")),
                     "Può creare": _yes_no(st.get("can_create")),
-                    "Piano suggerito": st.get("recommended_pack") or "-",
+                    "Piano suggerito": pack_name(st.get("recommended_pack")),
                     "Collegato": _fmt_ts(st.get("created_at")),
                 })
 
@@ -252,7 +261,7 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
             for i in invites_raw:
                 invites.append({
                     "Email invitata": i.get("studio_email") or "-",
-                    "Piano": i.get("recommended_pack") or "-",
+                    "Piano": pack_name(i.get("recommended_pack")),
                     "Creato": _fmt_ts(i.get("created_at")),
                     "Scade": _fmt_ts(i.get("expires_at")),
                     "Usato": _fmt_ts(i.get("used_at")),
@@ -338,7 +347,7 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
                             "ID": u.get("id"),
                             "Numero servizio": u.get("entitlement_id"),
                             "Unità": u.get("units"),
-                            "Attività": u.get("activity_type"),
+                            "Attività": str(u.get("activity_type") or "-").replace("_", " "),
                             "Nota": u.get("note") or "-",
                             "Admin": u.get("admin_email") or "-",
                             "Data": _fmt_ts(u.get("created_at")),

@@ -195,7 +195,7 @@ def prova_link_del_workspace(nav, db, persona, cantina, bozza, etichetta):
     for elemento, arrivo, zona in (
         ("← Studio", "studio", ".topbar-actions"), ("Dashboard", "bacheca-vini", ".topbar-actions"),
         ("Dashboard lotti", "bacheca-vini", ".studioWineryHero"), ("Immagini", immagini, ".studioLabelActions"),
-        ("Export QR", export, ".studioLabelActions"),
+        ("Scarica QR", export, ".studioLabelActions"),
         ("Apri etichetta", (f"/app/label/{etichetta}", re.compile("QRFACILE"), VINO), ".studioLabelActions"),
     ):
         with nav.controllo(pagina, elemento, f"apre la pagina giusta: {nome(arrivo)}", ruolo):

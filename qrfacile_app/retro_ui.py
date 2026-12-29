@@ -4,9 +4,12 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
+from psycopg.rows import dict_row
 
+from qrfacile_app.db import pg
+from qrfacile_app.export_qr_ui import _wine
 from qrfacile_app.gs1_print import render_asset
-from qrfacile_app.gs1_ui import _page, _print_lot
+from qrfacile_app.gs1_ui import _access, _LotNotReady, _page, _print_lot
 from qrfacile_app.guide_pages import NO_FORMATS, is_business
 from qrfacile_app.retro_label import (
     HARDWARE_CHECKED, HARDWARE_UNTIL, PACKAGES, PRINTERS, RATES_FROM, RATES_UNTIL, STYLES,
@@ -15,6 +18,8 @@ from qrfacile_app.retro_label import (
 from qrfacile_app.ui_shell import esc, page_public, top_actions
 
 router = APIRouter()
+FORMATS = "/app/wine-formats"
+ASK_FORMATS = "Chiedi alla cantina di creare il lotto con un formato che ha l’EAN, oppure di darti il permesso di creare lotti."
 SAMPLE_EAN = "9506000134352"
 SAMPLE_URL = f"https://gs1.org/01/0{SAMPLE_EAN}/10/ESEMPIO"
 SAMPLE = {"winery_name": "Cantina dimostrativa", "wine_name": "Vino di esempio",
@@ -144,6 +149,39 @@ def _price_note():
       Fasce di guida datate {RATES_FROM:%d/%m/%Y} e visibili fino al {RATES_UNTIL:%d/%m/%Y}.</p>"""
 
 
+def _formats_button(request, winery_id, style="btn btn-primary"):
+    """Il pulsante per i formati della cantina, oppure niente: decide la stessa regola della pagina dei formati."""
+    try:
+        _access(request, winery_id)
+    except HTTPException as refused:
+        if refused.status_code != 403:
+            raise
+        return ""
+    return f'<a class="{style}" href="{FORMATS}?winery_id={int(winery_id)}">Apri Formati ed EAN</a>'
+
+
+def _not_ready(request, wine_id, missing):
+    """Al lotto manca l'EAN o la pubblicazione: che cosa fare, oppure a chi chiederlo."""
+    text = missing.detail
+    button = f'<a class="btn btn-primary" href="{missing.href}">{missing.label}</a>'
+    if missing.href == FORMATS:
+        with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+            winery_id = _wine(cur, wine_id)["winery_id"]
+        button = _formats_button(request, winery_id)
+        if not button:
+            text = f"Questo lotto non ha un codice a barre (EAN). {ASK_FORMATS}"
+    return _page("Retroetichetta", f"""
+      <section class="card">
+        <h1>Retroetichetta</h1>
+        <p>{esc(text)}</p>
+        <div class="row">
+          {button}
+          <a class="btn" href="/app/wine/{wine_id}">Torna al lotto</a>
+        </div>
+      </section>
+    """, missing.user, status=409)
+
+
 def _configurator(request, style, package, wine_id=None, beverage="vino"):
     template = _style(style)
     title, price, description = _quote(package)
@@ -169,9 +207,12 @@ def _configurator(request, style, package, wine_id=None, beverage="vino"):
     else:
         user, wine, _, ean = _print_lot(request, wine_id)
         root = f"/app/wine/{wine_id}/retro"
-        note = f'Lotto {esc(wine["lot"])} · ' + (f'EAN-13 {esc(ean)}' if ean else 'EAN-13 non disponibile per questo GTIN')
+        note = f'Lotto {esc(wine["lot"])} · ' + (f'EAN-13 {esc(ean)}' if ean else 'il codice di questo formato non è un EAN-13: nella bozza c’è solo il QR')
         download = f'<a class="btn btn-primary" href="{root}/bozza.pdf?stile={style}">Scarica bozza PDF</a>'
         checks = f'<p><a href="/app/wine/{wine_id}/compliance-report">Apri il report del lotto</a></p>'
+        if not ean:
+            button = _formats_button(request, wine["winery_id"], "btn")
+            checks += f'<p>{button or ASK_FORMATS}</p>'
     asset_url = f"{root}/anteprima.svg?{urlencode({'stile': style, 'bevanda': beverage})}"
     bottle_preview = f"""
       <figure class="retro-mockup">
@@ -233,7 +274,10 @@ def guide_preview(request: Request, stile: str = "avorio", percorso: str = "base
 
 @router.get("/app/wine/{wine_id}/retro")
 def lot_preview(request: Request, wine_id: int, stile: str = "avorio", percorso: str = "base"):
-    return _configurator(request, stile, percorso, wine_id)
+    try:
+        return _configurator(request, stile, percorso, wine_id)
+    except _LotNotReady as missing:
+        return _not_ready(request, wine_id, missing)
 
 
 def _asset(wine, url, ean, style, fmt):

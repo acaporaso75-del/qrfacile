@@ -373,13 +373,13 @@ def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = 
     if role == "studio":
         nav.append(("/studio", "🎨", "Area Studio", "Inviti e cantine"))
         nav.append(("/studio/settings", "⚙️", "Profilo Studio", "Dati e impostazioni"))
-        nav.append(("/studio/commissions", "💶", "Bonus", "Maturazione e payout"))
+        nav.append(("/studio/commissions", "💶", "Bonus", "Maturazione e pagamenti"))
 
     if role == "admin":
         nav.append(("/admin", "📊", "Statistiche", "Console admin"))
-        nav.append(("/admin/legacy", "🧾", "Legacy", "QR storici"))
+        nav.append(("/admin/legacy", "🧾", "QR storici", "Vecchie pagine"))
         nav.append(("/admin/override-requests", "🔓", "Sblocchi", "Richieste pubblicazione"))
-        nav.append(("/admin/payouts", "🛠️", "Payout", "Approve & paid"))
+        nav.append(("/admin/payouts", "🛠️", "Pagamenti studi", "Approva o rifiuta"))
 
     nav_html = "\n".join([
         f"""

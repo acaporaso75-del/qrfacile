@@ -158,7 +158,7 @@ def admin_payouts(request: Request, status: str = "requested", msg: str = "", er
     """
 
     body = f"""
-    <div class="h1" style="margin-top:14px">Admin · Payout</div>
+    <div class="h1" style="margin-top:14px">Admin · Pagamenti agli studi</div>
     <div class="p">Richieste di pagamento degli studi: segnale come pagate o rifiutale. Le vede solo l'amministratore.</div>
     {filters}
     {list_html}
@@ -166,8 +166,8 @@ def admin_payouts(request: Request, status: str = "requested", msg: str = "", er
     """
 
     return HTMLResponse(page(
-        title="QRFACILE · Admin Payout",
-        subtitle="Admin · Payout",
+        title="QRFACILE · Pagamenti agli studi",
+        subtitle="Admin · Pagamenti agli studi",
         body_html=body,
         actions_html=actions,
         msg=msg,
@@ -213,7 +213,7 @@ def admin_mark_paid(request: Request, payout_id: int, note: str = Form("")):
 
             conn.commit()
 
-    return RedirectResponse("/admin/payouts?msg=Payout%20segnato%20pagato", status_code=303)
+    return RedirectResponse("/admin/payouts?msg=Richiesta%20segnata%20come%20pagata", status_code=303)
 
 
 @router.post("/admin/payouts/{payout_id}/reject")
@@ -250,4 +250,4 @@ def admin_reject(request: Request, payout_id: int, note: str = Form("")):
 
             conn.commit()
 
-    return RedirectResponse("/admin/payouts?msg=Payout%20rifiutato", status_code=303)
+    return RedirectResponse("/admin/payouts?msg=Richiesta%20rifiutata", status_code=303)
