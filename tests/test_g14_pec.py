@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from test_audit_invitations_database import db, site  # noqa: F401 - fixture condivise
+from test_print_send_and_files import area  # noqa: F401 - area e' una fixture
 from test_ux_accesso import CANTINA, FISCALI, STUDIO, Pagina, _invia, browser, vero  # noqa: F401 - browser e vero sono fixture
 from test_ux_studio_acquisti import FISCAL, inviting  # noqa: F401 - inviting e' una fixture
 
+from qrfacile_app import ui_shell
+from qrfacile_app.modules import billing_ui
 from qrfacile_app.winery_settings_ui import _fiscal_fields
 
 PEC = "section-pec email"
@@ -27,6 +32,11 @@ ATTESI = {
         "name": FATTURA + "organization", "vat": None, "sdi": None, "pec": PEC,
         "billing_address": FATTURA + "address-line1", "city": FATTURA + "address-level2",
         "billing_cap": FATTURA + "postal-code", "province": FATTURA + "address-level1",
+    },
+    "dati fattura": {
+        "name": FATTURA + "organization", "vat_number": None, "fiscal_code": None, "address": FATTURA + "address-line1",
+        "postcode": FATTURA + "postal-code", "city": FATTURA + "address-level2", "province": FATTURA + "address-level1",
+        "sdi": None, "pec": PEC, "invoice_email": "email",
     },
 }
 REGISTRAZIONI = [("/register-winery", {**CANTINA, **FISCALI, "pec": "cantina@pec.example"}), ("/register-studio", STUDIO)]
@@ -115,3 +125,50 @@ def test_la_registrazione_salva_pec_ed_email_distinte(vero, percorso, dati):  # 
     tabella, chiave = ("wineries", "owner_user_id") if percorso == "/register-winery" else ("studios", "user_id")
     riga = vero.db.execute(f"SELECT u.email, t.pec, t.billing_address, t.billing_cap FROM users u JOIN {tabella} t ON t.{chiave}=u.id")
     assert riga.fetchall() == [(dati["email"], dati["pec"], dati["billing_address"], dati["billing_cap"])]
+
+
+class SenzaDatabase:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def cursor(self, **_):
+        return self
+
+    def commit(self):
+        pass
+
+
+def test_dati_per_la_fattura_anche_dopo_un_errore_e_salvataggio(monkeypatch):
+    salvati = []
+    monkeypatch.setattr(billing_ui, "pg", SenzaDatabase)
+    monkeypatch.setattr(billing_ui, "require_any_role", lambda *a, **k: {"id": 9, "email": "bar@example.test", "role": "business"})
+    monkeypatch.setattr(billing_ui, "require_csrf_or_same_origin", lambda *a: None)
+    monkeypatch.setattr(billing_ui, "load_billing_profile", lambda *a: None)
+    monkeypatch.setattr(billing_ui, "save_billing_profile", lambda _cur, _utente, profilo: salvati.append(profilo))
+    monkeypatch.setattr(ui_shell, "_credits_for_email", lambda *a: None)
+    app = FastAPI()
+    app.state.app_base_url = "https://testserver"
+    app.include_router(billing_ui.router)
+    client = TestClient(app, base_url="https://testserver", follow_redirects=False)
+    dati = {"customer_type": "company", "country": "IT", "name": "Bar Prova", "vat_number": "12345678903", "sdi": "",
+            "pec": "bar@pec.example", "invoice_email": "bar@example.test", "address": "Via Prova 1", "postcode": "82100",
+            "city": "Benevento", "province": "BN"}
+
+    controlla(Pagina(client.get(billing_ui.PATH).text).campi, ATTESI["dati fattura"])
+    risposta = client.post(billing_ui.PATH, data={**dati, "vat_number": "12345678900"})
+    assert risposta.status_code == 303 and "err=" in risposta.headers["location"] and not salvati
+    campi = Pagina(client.get(risposta.headers["location"]).text).campi
+    controlla(campi, ATTESI["dati fattura"])
+    assert (campi["pec"]["value"], campi["invoice_email"]["value"]) == ("bar@pec.example", "bar@example.test")
+    assert "msg=" in client.post(billing_ui.PATH, data=dati).headers["location"]
+    profilo, = salvati
+    assert (profilo["pec"], profilo["invoice_email"], profilo["address"]) == ("bar@pec.example", "bar@example.test", "Via Prova 1")
+
+
+@pytest.mark.integration
+def test_il_browser_non_propone_la_propria_email_per_la_tipografia(area):  # noqa: F811
+    campo = Pagina(area.client.get("/app/wine/71/export").text).campi["to_email"]
+    assert (campo["type"], campo["autocomplete"]) == ("email", "off") and "required" in campo

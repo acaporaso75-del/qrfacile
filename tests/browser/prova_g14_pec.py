@@ -1,4 +1,4 @@
-"""Giro 14, PEC: gruppi di compilazione automatica letti nel browser; registrazione e impostazioni salvano PEC ed email distinte.
+"""Giro 14, PEC: gruppi di compilazione automatica letti nel browser; registrazione, impostazioni e dati fattura salvano PEC ed email distinte.
 
 La compilazione automatica vera, con un profilo salvato nel browser, qui non è provata.
 """
@@ -96,3 +96,47 @@ def prova_g14_impostazioni_cantina(nav, db, cantina):
         expect(page.get_by_text("Profilo fiscale aggiornato")).to_be_visible()
         assert db.execute("SELECT w.pec, u.email FROM wineries w JOIN users u ON u.id=w.owner_user_id WHERE w.id=%s",
                           (cantina["cantina_id"],)).fetchone() == {"pec": pec, "email": cantina["email"]}
+
+
+def prova_g14_dati_per_la_fattura(nav, db, cantina):
+    page, pagina, pec = nav.page, "/app/billing-profile", f"fattura-{cantina['codice']}@pec.example.test"
+    entra(nav, cantina)
+    page.goto(pagina)
+    modulo = page.locator(f'form[action="{pagina}"]')
+    attesi = {"name": "organization", "address": "address-line1", "postcode": "postal-code", "city": "address-level2", "province": "address-level1"}
+
+    def controlla():
+        for nome, valore in attesi.items():
+            expect(modulo.locator(f"input[name={nome}]")).to_have_attribute("autocomplete", FATTURA + valore)
+        expect(modulo.locator("input[name=pec]")).to_have_attribute("autocomplete", "section-pec email")
+        expect(modulo.locator("input[name=invoice_email]")).to_have_attribute("autocomplete", "email")
+        nello_schermo(page)
+
+    controlla()
+    salva = modulo.get_by_role("button", name="Salva dati fattura", exact=True)
+    scrivi(modulo, {"name": cantina["nome"], "vat_number": "12345678900", "pec": pec, "invoice_email": cantina["email"],
+                    "address": "Via Vigna 1", "postcode": "82100", "city": "Benevento", "province": "BN"})
+    with nav.controllo(pagina, "Salva dati fattura", "partita IVA sbagliata: PEC, email e gruppi restano al loro posto"):
+        salva.click()
+        expect(page.get_by_role("alert").filter(has_text="Partita IVA non valida")).to_be_visible()
+        expect(modulo.locator("input[name=pec]")).to_have_value(pec)
+        controlla()
+    with nav.controllo(pagina, "Salva dati fattura", "PEC ed email per la copia salvate distinte"):
+        scrivi(modulo, {"vat_number": "12345678903"})
+        salva.click()
+        expect(page.get_by_text("Dati fattura salvati")).to_be_visible()
+        assert db.execute("SELECT pec, invoice_email, address FROM billing_profiles WHERE user_id=%s",
+                          (cantina["id"],)).fetchone() == {"pec": pec, "invoice_email": cantina["email"], "address": "Via Vigna 1"}
+
+
+def prova_g14_email_della_tipografia(nav, posta, cantina, vino_completo):
+    page, email = nav.page, f"tipografia-{cantina['codice']}@example.test"
+    entra(nav, cantina)
+    page.goto(f"/app/wine/{vino_completo}/export")
+    campo = page.get_by_label("Email destinatario")
+    expect(campo).to_have_attribute("autocomplete", "off")
+    with nav.controllo("/app/wine/…/export", "Invia alla tipografia", "campo senza suggerimenti: parte un solo messaggio all'indirizzo scritto"):
+        campo.fill(email)
+        page.get_by_role("button", name="Invia alla tipografia").click()
+        expect(page.locator("[data-package-send-message]")).to_have_text("Pacchetti inviati correttamente")
+        assert len(posta.attendi(email)) == 1 and posta.per(cantina["email"]) == []
