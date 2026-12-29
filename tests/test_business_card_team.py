@@ -52,7 +52,8 @@ def test_companies_open_cards_once_customers_are_admitted(customers, allowed):
         assert ("/app/business-cards" in _sidebar("business", "", {"generic": 0})) is allowed
 
 
-def test_public_pages_send_companies_to_their_own_registration():
+def test_public_pages_send_companies_to_their_own_registration(monkeypatch):
+    monkeypatch.setattr("qrfacile_app.modules.switches.is_enabled", lambda key: True)
     assert gallery("vcard", "").split('id="sample-vcard"')[1].split("</article>")[0].count("/register-business") == 1
     assert "/register-business" in hero()
 

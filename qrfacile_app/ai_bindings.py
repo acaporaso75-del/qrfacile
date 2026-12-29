@@ -9,8 +9,11 @@ from urllib.parse import parse_qsl, urlencode
 from fastapi import HTTPException, Request, Form
 from fastapi.responses import RedirectResponse, HTMLResponse
 from .ai_design import SAMPLES, enabled, palette
+from .auth_core import get_current_user
 from .db import pg
 from .module_plans import allocate, production, preview
+from .modules import switches
+from .ui_shell import LINK_OFF
 
 
 def available():
@@ -156,6 +159,13 @@ def refresh_url(request, key):
     return f"/app/ai/{key}/prova?{urlencode([*kept, ('aggiorna', secrets.token_hex(6))])}#grafica"
 
 
+def link_closed(request, key):
+    """With QRFacile Link off its pages exist only for admins."""
+    if key != "link" or switches.is_enabled("link"):
+        return False
+    return not request or get_current_user(request).get("role") != "admin"
+
+
 def steps(request, conn, key, uid):
     from .module_plan_ui import action
     create = {
@@ -181,6 +191,8 @@ def steps(request, conn, key, uid):
                           + action(request, "trial", "Avvia 90 giorni gratis e continua", key))
             else:
                 result = '<p>La prova è terminata. <a href="/app/piani">Consulta i piani</a></p>'
+    if link_closed(request, key):
+        return result, f"<p>{LINK_OFF}: per ora non si possono creare nuove mini pagine.</p>"
     # The first item hides «Applica grafica»: only a missing or expired plan belongs there.
     first = '<a class="btn" href="/app/new-wine-master">Crea la prima etichetta</a> ' if key == "wine" else ""
     return result, f"""<p>{tip}</p>{first}<a class="btn primary" href="{path}">{label} →</a>
@@ -218,7 +230,7 @@ def controls(request, conn, key, uid, head, design):
         if r["design_id"] == design["id"]:
             result += "<strong>Grafica applicata · QR invariato</strong>"
             url = qr_path(conn, key, uid, r["slug"])
-            if url:
+            if url and not link_closed(request, key):
                 label = "Apri esportazione QR Wine" if key == "wine" else "Scarica QR " + ("interno " if key == "warehouse" else "") + "PNG"
                 result += f'<a class="btn primary" href="{escape(url)}">{label}</a>'
         elif not plan:

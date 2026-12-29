@@ -9,12 +9,15 @@ from html import escape
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from psycopg.rows import dict_row
 
 from .auth_core import require_any_role
 from .checkout_ui import paypal_checkout_script
 from .csrf_core import csrf_input, require_csrf
 from .db import pg
 from .module_plans import BUNDLES, CATALOG, ROME, TRIAL, enabled, grant
+from .modules import switches
+from .services.billing_profile import billing_profile_from_winery, load_billing_profile, normalize_billing_profile
 
 router = APIRouter()
 ROOT = "/app/piani"
@@ -46,6 +49,44 @@ def box(request, sku):
 def action(request, sku, text, module=""):
     back = f'<input type="hidden" name="ai_module" value="{escape(module)}">' if module else ""
     return f'<form method="post" action="{ROOT}">{csrf_input(request)}<input type="hidden" name="sku" value="{sku}"><input type="hidden" name="token" value="{secrets.token_hex(16)}">{back}<button>{text}</button></form>'
+
+
+def refusal(conn, uid, sku):
+    """Why /paypal/start would refuse this plan, empty when it would not. Missing invoice data are asked there."""
+    from .paypal_ui import _live_checkout_gate
+
+    with conn.cursor(row_factory=dict_row) as cur:
+        if os.getenv("PAYPAL_MODE") == "live":
+            try:
+                _live_checkout_gate(cur, f"pass_{sku}", uid)
+            except HTTPException as exc:
+                reason = f"{escape(str(exc.detail))}."
+                if sku == "link" and switches.is_enabled("link") and switches.is_enabled("link_sales_it"):
+                    reason += ' <a href="/app/link">Apri QRFacile Link →</a>'
+                return reason
+        profile = load_billing_profile(cur, uid)
+        if not profile:
+            # Same source as the checkout: a winery may have only its own fiscal data.
+            cur.execute(
+                """SELECT to_jsonb(w) AS profile FROM wineries w JOIN users u ON u.id=w.owner_user_id
+                   WHERE w.owner_user_id=%s AND u.role='winery' LIMIT 1""",
+                (uid,),
+            )
+            profile = billing_profile_from_winery((cur.fetchone() or {}).get("profile") or {})
+    try:
+        customer = normalize_billing_profile(profile or {})
+    except HTTPException:
+        return ""
+    if customer["country"] == "IT" and customer["customer_type"] == "company":
+        return ""
+    return (
+        "I piani si acquistano online solo da imprese con sede in Italia. "
+        f'<a href="{billing_link(sku)}">Controlla i dati di fatturazione</a> o <a href="/support">scrivi all’assistenza</a>.'
+    )
+
+
+def billing_link(sku):
+    return f"/app/billing-profile?next=%2Fapp%2Fpiani%3Fsku%3D{sku}"
 
 
 @router.get(ROOT)
@@ -80,11 +121,17 @@ def catalog(request: Request, sku: str = "", ordine: int = 0, msg: str = "", err
             raise HTTPException(404)
         item = CATALOG[sku]
         choice = "Acquisti temporaneamente non disponibili."
-        if checkout_enabled(os.getenv("PAYPAL_MODE")):
+        selling = checkout_enabled(os.getenv("PAYPAL_MODE"))
+        if selling:
+            with pg() as conn:
+                refused = refusal(conn, uid, sku)
+        if selling and refused:
+            choice = f"<p>{refused}</p>"
+        elif selling:
             choice = f"""<form method="post" action="/paypal/start" data-paypal-checkout>{csrf_input(request)}
             <input type="hidden" name="pack" value="pass_{sku}">
             <input type="hidden" name="request_key" value="{secrets.token_hex(16)}">
-            <p><a href="/app/billing-profile?next=%2Fapp%2Fpiani%3Fsku%3D{sku}">Controlla i dati di fatturazione</a></p>
+            <p><a href="{billing_link(sku)}">Controlla i dati di fatturazione</a></p>
             <label><input required type="checkbox" name="fiscal_confirmation" value="IT_ORDINARY">
             Confermo di acquistare per un’impresa italiana in regime ordinario.</label>
             <p><button data-paypal-submit>Paga {price(item.cents)} con PayPal {"Sandbox" if sandbox else ""}</button></p>

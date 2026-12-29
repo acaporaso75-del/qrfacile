@@ -75,6 +75,17 @@ def panel(request, uid):
 
 
 def hero():
+    from .modules import switches
+
+    link = 'style="color:inherit;font-weight:700;text-decoration:underline !important;text-underline-offset:.15em"'
+    # The company registration exists only while QRFacile Link is on.
+    signup = (
+        f"""Per aziende, professionisti, cantine e studi. Non hai un account?
+    <a href="/register-business" {link}>Registrati gratis</a>."""
+        if switches.is_enabled("link")
+        else f"""Hai una cantina o uno studio grafico e non hai un account? Registrati come
+    <a href="/register-winery" {link}>cantina</a> o <a href="/register-studio" {link}>studio</a>."""
+    )
     return (
         """<section class="sc-launch" aria-labelledby="sc-title">
     <div><small>QRFacile · SmartCard Social</small>
@@ -82,8 +93,9 @@ def hero():
     <p>Un QR discreto nella tua foto per LinkedIn, WhatsApp, Instagram e Facebook.
     Chi lo scansiona apre il tuo biglietto e può salvarti in rubrica.</p>
     <a class="sc-action" href="/app/business-cards#smartcard">Prova gratis per 90 giorni →</a>
-    <p>Per aziende, professionisti, cantine e studi. Non hai un account?
-    <a href="/register-business" style="color:inherit;font-weight:700;text-decoration:underline !important;text-underline-offset:.15em">Registrati gratis</a>.</p>
+    <p>"""
+        + signup
+        + """</p>
     <p><b>Nessun rinnovo automatico.</b> La prova parte quando la attivi nel tuo account.</p>
     <details><summary>Prezzi e funzionamento</summary>"""
         + PRICES

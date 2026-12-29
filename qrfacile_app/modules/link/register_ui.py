@@ -8,7 +8,7 @@ from __future__ import annotations
 import time
 from urllib.parse import quote_plus
 
-from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from passlib.hash import pbkdf2_sha256
 from psycopg.rows import dict_row
@@ -19,14 +19,31 @@ from qrfacile_app.legal_core import record_registration_acceptances
 from qrfacile_app.modules.switches import is_enabled
 from qrfacile_app.password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, new_password_error
 from qrfacile_app.services.email_verification import create_verification
-from qrfacile_app.ui_shell import esc, page, top_actions
+from qrfacile_app.ui_shell import LINK_OFF, esc, page, page_public, top_actions
 
 router = APIRouter()
 
 
-def _require_link() -> None:
-    if not is_enabled("link"):
-        raise HTTPException(404, "Pagina non trovata")
+def _closed_page() -> HTMLResponse:
+    """With the module off, old links to this page still find an answer and the registrations that are open."""
+    body = f"""
+    <section class="card" style="max-width:640px">
+      <h1 class="h2">Registrazione aziende non disponibile</h1>
+      <p class="p">{LINK_OFF}, quindi per ora non si possono creare account aziendali.</p>
+      <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:12px">
+        <a class="btn" href="/register-winery">Registrati come cantina</a>
+        <a class="btn" href="/register-studio">Registrati come studio grafico</a>
+        <a class="btn" href="/support">Scrivi all’assistenza</a>
+      </div>
+    </section>
+    """
+    return HTMLResponse(page_public(
+        title="QRFACILE · Registrazione aziende",
+        subtitle="Account per aziende e professionisti",
+        body_html=body,
+        actions_html=top_actions(("/login", "Accedi")),
+        robots="noindex,follow",
+    ))
 
 
 def _back(message: str) -> RedirectResponse:
@@ -45,7 +62,8 @@ def _input(name: str, label: str, type_: str, autocomplete: str, hint: str = "")
 
 @router.get("/register-business", response_class=HTMLResponse)
 def register_business_get(request: Request, err: str = "", msg: str = ""):
-    _require_link()
+    if not is_enabled("link"):
+        return _closed_page()
     body = f"""
     <section class="card" style="max-width:640px">
       <h2 class="h2">Crea il tuo account aziendale</h2>
@@ -93,7 +111,8 @@ def register_business_post(
     terms_accepted: str = Form(""),
     privacy_acknowledged: str = Form(""),
 ):
-    _require_link()
+    if not is_enabled("link"):
+        return RedirectResponse("/register-business", status_code=303)
     email = (email or "").strip().lower()
     name = " ".join((business_name or "").split())[:120]
     if "@" not in email or len(email) > 254:

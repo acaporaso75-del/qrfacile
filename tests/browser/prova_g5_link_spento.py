@@ -12,7 +12,7 @@ import pytest
 from ambiente import BASE
 from grafica_comuni2 import scegli_grafica, tabelle_della_grafica
 from passi_admin_studio import entra, scade_la_sessione
-from passi_comuni2 import persona, rientra
+from passi_comuni2 import persona, rientra, tabella_commissioni
 from playwright.sync_api import expect
 from sito import controlla_contenuto
 
@@ -26,6 +26,7 @@ PAGA = re.compile("^Paga 4,90 € con PayPal")
 @pytest.fixture(scope="session", autouse=True)
 def tabelle(dsn):
     tabelle_della_grafica(dsn)
+    tabella_commissioni(dsn)
 
 
 @pytest.fixture
