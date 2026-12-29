@@ -17,7 +17,8 @@ def buttons(html):
 
 
 def main_part(html):
-    return re.search(r"(?s)<main\b.*</main>", html)[0]
+    """La pagina senza il menu laterale. I pulsanti in alto usano gli apici semplici: qui diventano come gli altri."""
+    return re.search(r"(?s)<main\b.*</main>", html)[0].replace("'", '"')
 
 
 @ROLES
@@ -32,8 +33,9 @@ def test_only_who_can_create_finds_the_links_to_create(mondo, role, edit):  # no
     mondo.etichetta(wine, creator, modifica=edit)
     for person in (creator, mondo.mia["titolare"]):
         html = main_part(whole(mondo, person, "/app/dashboard?view=full"))
-        assert {"/app/new-wine-master"} <= {href for href, text in buttons(html) if text == "Nuova etichetta"}
-        assert html.count('href="/app/new-wine-master"') >= 2
+        # In alto e nel riquadro di apertura; «Nuovo lotto» in alto (senza vini il resto resta spento).
+        assert buttons(html).count(("/app/new-wine-master", "Nuova etichetta")) == 2
+        assert ("/app/new-wine", "Nuovo lotto") in buttons(html)
 
 
 SHARE = "La cantina deve ancora condividere un vino con te"
