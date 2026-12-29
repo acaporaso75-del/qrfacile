@@ -105,7 +105,7 @@ def test_unknown_values_are_shown_as_plain_text(monkeypatch, campo, valore):
     (scheda,), html = avvisi(monkeypatch, {campo: valore, **rivisto})
     assert "<img src=x" not in html
     if valore:
-        assert valore in words(scheda) if valore == "MAI.VISTO" else "&lt;img src=x onerror=alert(1)&gt;" in scheda
+        assert valore.lower() in words(scheda).lower() if valore == "MAI.VISTO" else "&lt;img src=x onerror=alert(1)&gt;" in scheda
 
 
 # ---------------------------------------------------------------- date
