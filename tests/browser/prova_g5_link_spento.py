@@ -21,6 +21,9 @@ SPENTO = "QRFacile Link non è attivo in questo momento"
 AZIENDE, GRAFICA, PIANO = "/register-business", "/app/ai/link/prova", "/app/piani?sku=link"
 ESEMPIO = "/static/scopri/vcard.html"
 PAGA = re.compile("^Paga 4,90 € con PayPal")
+CREDITI, APRI = "/app/billing", "Apri QRFacile Link →"
+PACCHETTO = 'form:has(input[name=pack][value=generic_10])'
+INVITO = "Scopri come registrarti"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -72,7 +75,7 @@ def prova_spento_collegamenti_pubblici(nav, interruttore):
         assert rotti(nav.page, *PUBBLICHE) == []
 
 
-@pytest.mark.parametrize("ruolo", ["business", "cantina", "studio"])
+@pytest.mark.parametrize("ruolo", ["business", "cantina", "studio", "collaboratore", "admin"])
 def prova_spento_collegamenti_riservati(nav, db, cantina, interruttore, ruolo):
     interruttore(False)
     account = account_di(db, ruolo, cantina)
@@ -97,7 +100,7 @@ def prova_spento_invito_smartcard(nav, interruttore, nome, arrivo):
 
 def prova_spento_registrazione_aziende(nav, interruttore):
     interruttore(False)
-    page, nome = nav.page, "Registrati come azienda o professionista"
+    page, nome = nav.page, INVITO
     page.goto(ESEMPIO)
     with nav.controllo(ESEMPIO, nome, "QR Link spento: la pagina dice perché e non chiede dati", "visitatore", AZIENDE):
         page.get_by_role("link", name=nome, exact=True).click()
@@ -158,7 +161,7 @@ def prova_acceso_collegamenti(nav, db, cantina, interruttore):
 
 
 @pytest.mark.parametrize("pagina, nome", [
-    ("/", "Registrati gratis"), (ESEMPIO, "Registrati come azienda o professionista"),
+    ("/", "Registrati gratis"), (ESEMPIO, INVITO),
     ("/login", "Registrati come Azienda o Professionista")])
 def prova_acceso_registrazione(nav, interruttore, pagina, nome):
     interruttore(True)
@@ -178,6 +181,12 @@ def prova_acceso_rientro_grafica_e_piano(nav, db, interruttore):
         page.goto("/app/link")
         rientra(page, account)
         expect(page).to_have_url(f"{BASE}/app/link")
+    page.goto(CREDITI)
+    expect(page.locator(PACCHETTO)).to_have_count(0)
+    with nav.controllo(CREDITI, APRI, "si aprono le condizioni da accettare prima dell'acquisto", "business", "/app/link"):
+        page.locator("main").get_by_role("link", name=APRI, exact=True).click()
+        expect(page).to_have_url(f"{BASE}/app/link")
+        expect(page.locator("#link-accept")).to_be_visible()
     page.goto(PIANO)
     expect(page.get_by_role("button", name=PAGA)).to_have_count(0)
     with nav.controllo(PIANO, "Apri QRFacile Link →", "si aprono le condizioni da accettare prima dell'acquisto", "business", "/app/link"):
@@ -188,6 +197,8 @@ def prova_acceso_rientro_grafica_e_piano(nav, db, interruttore):
         expect(page.get_by_text("Condizioni accettate")).to_be_visible()
     page.goto(PIANO)
     expect(page.get_by_role("button", name=PAGA)).to_be_visible()
+    page.goto(CREDITI)
+    expect(page.locator(PACCHETTO).get_by_role("button")).to_be_visible()
     with nav.controllo(GRAFICA, "Crea una mini pagina →", "QR Link acceso: si apre il nuovo QR con la mini pagina scelta", "business"):
         page.goto(GRAFICA)
         page.get_by_role("link", name="Crea una mini pagina →", exact=True).click()
@@ -204,3 +215,15 @@ def prova_vendite_spente(nav, db, interruttore):
         expect(page.locator("#riepilogo")).to_contain_text("Vendite Link non attive")
         expect(page.get_by_role("button", name=PAGA)).to_have_count(0)
         expect(page.locator('#riepilogo a[href="/app/link"]')).to_have_count(0)
+
+
+@pytest.mark.parametrize("ruolo", ["business", "cantina", "studio", "admin"])
+def prova_vendite_spente_nei_crediti(nav, db, cantina, interruttore, ruolo):
+    interruttore(True, vendite=False)
+    page, account = nav.page, account_di(db, ruolo, cantina)
+    entra(nav, account)
+    with nav.controllo(CREDITI, "Ordine con obbligo di pagare · 29€", "vendite Link spente: c'è il motivo, il vino si acquista ancora", ruolo):
+        page.goto(CREDITI)
+        expect(page.locator("main .billingPack").filter(has_text="Vendite Link non attive")).to_have_count(1)
+        expect(page.locator(PACCHETTO)).to_have_count(0)
+        expect(page.locator("main form[data-paypal-checkout]")).to_have_count({"business": 0, "cantina": 6}.get(ruolo, 3))

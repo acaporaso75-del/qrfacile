@@ -12,11 +12,10 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
 from .auth_core import require_any_role
-from .checkout_ui import paypal_checkout_script
+from .checkout_ui import NOT_NOW, live_refusal, logger, paypal_checkout_script
 from .csrf_core import csrf_input, require_csrf
 from .db import pg
 from .module_plans import BUNDLES, CATALOG, ROME, TRIAL, enabled, grant
-from .modules import switches
 from .services.billing_profile import billing_profile_from_winery, load_billing_profile, normalize_billing_profile
 
 router = APIRouter()
@@ -53,16 +52,10 @@ def action(request, sku, text, module=""):
 
 def refusal(conn, uid, sku):
     """Why /paypal/start would refuse this plan, empty when it would not. Missing invoice data are asked there."""
-    from .paypal_ui import _live_checkout_gate
-
     with conn.cursor(row_factory=dict_row) as cur:
         if os.getenv("PAYPAL_MODE") == "live":
-            try:
-                _live_checkout_gate(cur, f"pass_{sku}", uid)
-            except HTTPException as exc:
-                reason = f"{escape(str(exc.detail))}."
-                if sku == "link" and switches.is_enabled("link") and switches.is_enabled("link_sales_it"):
-                    reason += ' <a href="/app/link">Apri QRFacile Link →</a>'
+            reason = live_refusal(cur, f"pass_{sku}", uid)
+            if reason:
                 return reason
         profile = load_billing_profile(cur, uid)
         if not profile:
@@ -120,11 +113,15 @@ def catalog(request: Request, sku: str = "", ordine: int = 0, msg: str = "", err
         if sku not in CATALOG:
             raise HTTPException(404)
         item = CATALOG[sku]
-        choice = "Acquisti temporaneamente non disponibili."
+        choice = NOT_NOW
         selling = checkout_enabled(os.getenv("PAYPAL_MODE"))
         if selling:
-            with pg() as conn:
-                refused = refusal(conn, uid, sku)
+            try:
+                with pg() as conn:
+                    refused = refusal(conn, uid, sku)
+            except Exception as exc:  # the plans stay readable; only the kind of error is logged, never its data
+                logger.error("Controllo dell'acquisto di un piano non riuscito: %s", type(exc).__name__)
+                refused = NOT_NOW
         if selling and refused:
             choice = f"<p>{refused}</p>"
         elif selling:

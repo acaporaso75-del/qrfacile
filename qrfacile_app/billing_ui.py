@@ -1,3 +1,4 @@
+import os
 import time
 
 from fastapi import APIRouter, Request, Form, HTTPException
@@ -6,7 +7,7 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
-from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
+from qrfacile_app.checkout_ui import live_refusal, paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
 from qrfacile_app.modules import switches
 from qrfacile_app.ui_shell import business_home, page, top_actions, pill, esc, quote_request_link
@@ -289,7 +290,16 @@ def _order_status(status: str) -> str:
     return labels.get((status or "").strip().lower(), "In verifica")
 
 
-def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: str = "") -> str:
+def _link_refusal(cur, user_id: int, role: str) -> str:
+    """Why /paypal/start would refuse the Link pack to this user; empty when it would not."""
+    if os.getenv("PAYPAL_MODE", "").strip().lower() == "live":
+        return live_refusal(cur, LINK_PACK_KEY, user_id)
+    if role == "business" and not switches.is_enabled("link_sales_it"):
+        return "Vendite Link non attive."
+    return ""
+
+
+def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: str = "", refusal: str = "") -> str:
     recommended_pack = (recommended_pack or "").strip().lower()
     is_recommended = bool(recommended_pack and pack_key == recommended_pack)
     featured = " featured" if (is_recommended or pack.get("highlight")) else ""
@@ -321,6 +331,7 @@ def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: st
         disabled=disabled,
         style="margin-top:auto",
         link_on=switches.is_enabled("link"),
+        refusal=refusal,
     )
 
     return f"""
@@ -351,6 +362,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
             subscription = _active_subscription(cur, uid)
             recommended_pack = _recommended_pack_from_invite(cur, user)
             annual_allowances_html = _annual_allowances(cur, uid)
+            link_refusal = _link_refusal(cur, uid, role)
 
     if role == "business":
         home = business_home()
@@ -396,7 +408,10 @@ def billing(request: Request, msg: str = "", err: str = ""):
         and (v.get("kind") != "qr_pack" or user.get("role") == "winery")
     ]
 
-    pack_cards = "".join(_pack_card(request, k, v, recommended_pack) for k, v in visible_packs)
+    pack_cards = "".join(
+        _pack_card(request, k, v, recommended_pack, link_refusal if k == LINK_PACK_KEY else "")
+        for k, v in visible_packs
+    )
 
     ledger_rows = ""
     for r in ledger:

@@ -54,7 +54,7 @@ def voci(nome):
     vicine = [ORDINE[(posto + n) % len(ORDINE)] for n in range(1, 5)]
     testo, arrivo = PRINCIPALE.get(nome, ("Chiedi informazioni →", "/support"))
     if nome == "vcard":
-        comuni["Registrati come azienda o professionista"] = "/register-business"
+        comuni["Scopri come registrarti"] = "/register-business"
     return comuni | {testo: arrivo} | {SCHEDE[k]: f"{RADICE}{k}.html" for k in vicine}
 
 

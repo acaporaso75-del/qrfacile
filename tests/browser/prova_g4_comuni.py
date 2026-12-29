@@ -13,9 +13,15 @@ from prova_link_pagine import nuovo
 from prova_ruoli import invito_diretto
 from sito import controlla_contenuto
 from strumenti import scarica
-from strumenti_moduli import attendi, compila, navigazioni_chieste, siti_finti
+from strumenti_moduli import accendi, attendi, compila, navigazioni_chieste, siti_finti
 
 pytestmark = pytest.mark.area("g4_comuni")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def vendite_link(dsn):
+    """Con le vendite spente il pacchetto Link non viene proposto: vedi prova_g5_link_spento."""
+    accendi(dsn, "link_sales_it")
 
 
 def entra(nav, account):

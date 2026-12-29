@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 
-from qrfacile_app import auth_core, auth_routes, billing_ui, db as app_db, invitations_ui, start_ui, studio_area, ui_shell
+from qrfacile_app import auth_core, auth_routes, billing_ui, db as app_db, invitations_ui, paypal_ui, start_ui, studio_area, ui_shell
 from qrfacile_app.modules import switches
 from tests.test_doppio_invio import CARDS, site  # noqa: F401 - fixture condivisa
 from tests.test_link_app_area import area  # noqa: F401 - fixture condivisa
@@ -215,7 +215,10 @@ def credits_page(monkeypatch, role, *, link):
     for name, value in {"_cleanup_old_pending_orders": None, "_ledger": [], "_orders": [], "_active_subscription": None,
                         "_recommended_pack_from_invite": None, "_annual_allowances": "", "_balances": {"generic": 1}}.items():
         monkeypatch.setattr(billing_ui, name, lambda *a, _v=value, **k: _v)
-    monkeypatch.setattr(switches, "is_enabled", lambda key: link and key == "link")
+    # Vendite Link accese e, con Link acceso, controllo del pagamento superato: i rifiuti sono in test_g5_link_spento.
+    monkeypatch.setattr(switches, "is_enabled", lambda key: key == "link_sales_it" or (link and key == "link"))
+    if link:
+        monkeypatch.setattr(paypal_ui, "_live_checkout_gate", lambda *a: None)
     app = FastAPI()
     app.include_router(billing_ui.router)
     return TestClient(app, cookies={auth_core.COOKIE: "prova"}).get("/app/billing").text

@@ -120,7 +120,8 @@ def test_business_sidebar_has_no_wine_entries():
     assert ui_shell._role_label("business") == "Azienda"
 
 
-def test_business_billing_page_offers_only_link_pack(monkeypatch):
+@pytest.mark.parametrize("sales", [True, False])
+def test_business_billing_page_offers_only_link_pack(monkeypatch, sales):
     from contextlib import nullcontext
 
     from qrfacile_app import billing_ui
@@ -139,6 +140,7 @@ def test_business_billing_page_offers_only_link_pack(monkeypatch):
         def commit(self):
             pass
 
+    monkeypatch.setattr(billing_ui.switches, "is_enabled", lambda key: sales or key != "link_sales_it")
     monkeypatch.setattr(billing_ui, "pg", lambda: Conn())
     monkeypatch.setattr(billing_ui, "require_any_role",
                         lambda request, roles, **kw: {"id": 9, "email": "b@example.test", "role": "business"} if "business" in roles else pytest.fail("business not allowed"))
@@ -155,7 +157,8 @@ def test_business_billing_page_offers_only_link_pack(monkeypatch):
     html = billing_ui.billing(request).body.decode()
     assert 'class="billingTableWrap" role="region" aria-label="Movimenti dei crediti" tabindex="0"' in html
     assert ".billingTableWrap:focus-visible" in html
-    assert 'value="generic_10"' in html
+    assert ('value="generic_10"' in html) is sales
+    assert ("Vendite Link non attive" in html) is not sales
     for wine_pack in ("annual_start", "annual_pro", "start", "pro"):
         assert f'value="{wine_pack}"' not in html
     assert "QR vino disponibili" not in html and 'href="/app/dashboard"' not in html
