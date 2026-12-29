@@ -77,7 +77,7 @@ def apri(monkeypatch, modulo, righe, pagina, *altro):
 def test_every_page_shows_the_italian_time(monkeypatch, fuso_del_server, istante, letto):
     sblocco = {"id": 3, "wine_id": 7, "winery_id": 4, "status": "pending", "wine_name": "Falanghina", "created_at": int(istante.timestamp())}
     assert f"Data richiesta {letto}" in apri(monkeypatch, admin_override_requests_ui, [sblocco], admin_override_requests_ui.override_requests_page)
-    pagamento = {"id": 5, "status": "paid", "studio_email": "s@example.test", "requested_at": istante, "paid_at": None}
+    pagamento = {"id": 5, "studio_user_id": 9, "status": "paid", "studio_email": "s@example.test", "requested_at": istante, "paid_at": None}
     testo = apri(monkeypatch, admin_payouts_ui, [pagamento], admin_payouts_ui.admin_payouts, "all")
     assert f"Richiesta il {letto}" in testo and "Pagata il -" in testo
     segnalazione = {"id": 6, "reason": "other", "created_at": istante}

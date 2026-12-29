@@ -1,6 +1,3 @@
-import time
-from datetime import datetime
-
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from psycopg.rows import dict_row
@@ -49,14 +46,9 @@ def _yes_no(value) -> str:
 
 
 def _fmt_ts(ts) -> str:
-    if not ts:
-        return "-"
-    if isinstance(ts, datetime):
-        return readable_time(ts)
-    try:
-        return time.strftime("%d/%m/%Y %H:%M", time.localtime(int(ts)))
-    except Exception:
-        return str(ts)[:19]
+    text = readable_time(ts)
+    # Un valore che non è una data si vede com'è.
+    return str(ts or "").strip()[:19] or "-" if text == "-" else text
 
 
 def _winery_value(key: str, value):

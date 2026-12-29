@@ -1,7 +1,8 @@
 """Admin page to switch vertical modules and their sales on or off."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -14,6 +15,7 @@ from qrfacile_app.modules.switches import set_enabled
 from qrfacile_app.ui_shell import esc, page, pill, top_actions
 
 router = APIRouter()
+ROME = ZoneInfo("Europe/Rome")
 
 SWITCH_LABELS = {
     "menu": ("Menù", "Carte aggiornabili con QR e anteprima."),
@@ -28,10 +30,18 @@ SWITCH_LABELS = {
 
 
 def readable_time(value) -> str:
-    """Data e ora del server, come nelle altre pagine: 29/12/2026 06:35."""
-    if not isinstance(value, datetime):
+    """Data e ora italiane: 29/12/2026 06:35. Accetta anche i secondi epoch; senza fuso una data è in UTC, come la salviamo."""
+    try:
+        if not isinstance(value, datetime):
+            seconds = int(value or 0)
+            if not seconds:
+                return "-"
+            value = datetime.fromtimestamp(seconds, timezone.utc)
+        elif value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(ROME).strftime("%d/%m/%Y %H:%M")
+    except (TypeError, ValueError, OverflowError, OSError):
         return "-"
-    return value.astimezone().strftime("%d/%m/%Y %H:%M")
 
 
 def _load_switches() -> list[dict]:

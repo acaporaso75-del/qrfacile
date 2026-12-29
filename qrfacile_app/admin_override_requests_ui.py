@@ -8,6 +8,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin, csrf_input
 from qrfacile_app.db import pg
+from qrfacile_app.modules.admin_ui import readable_time
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
 router = APIRouter()
@@ -153,14 +154,7 @@ def override_requests_page(request: Request, status: str = "pending"):
             requested_by = r.get("requested_by_email") or "-"
             missing_fields = r.get("missing_fields") or "-"
             reason = r.get("reason") or ""
-            created_at = int(r.get("created_at") or 0)
-
-            created_txt = "-"
-            if created_at:
-                try:
-                    created_txt = time.strftime("%d/%m/%Y %H:%M", time.localtime(created_at))
-                except Exception:
-                    created_txt = "-"
+            created_txt = readable_time(r.get("created_at"))
 
             manage_forms = ""
 

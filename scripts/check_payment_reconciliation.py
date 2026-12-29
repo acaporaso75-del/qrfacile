@@ -117,7 +117,7 @@ def query_reconciliation(database_url: str, *, connect_timeout: float) -> dict:
                 """
                 SELECT COUNT(*)::int AS refund_review_open
                 FROM paypal_webhook_events
-                WHERE event_type='PAYMENT.CAPTURE.REFUNDED'
+                WHERE event_type IN ('PAYMENT.CAPTURE.REFUNDED','PAYMENT.CAPTURE.REVERSED')
                   AND verification_status IN ('manual_review','failed')
                   AND reviewed_at IS NULL
                 """
