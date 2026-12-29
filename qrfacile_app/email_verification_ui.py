@@ -11,7 +11,7 @@ from qrfacile_app.auth_routes import page_after_login, signed_in_user
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.services.email_verification import create_verification, verify_email
-from qrfacile_app.ui_shell import esc, logout_form, page_public
+from qrfacile_app.ui_shell import esc, logout_form, page_public, top_actions
 
 router = APIRouter(tags=["email-verification"])
 
@@ -39,11 +39,13 @@ def _verification_page(request: Request, user: dict, *, next: str, outcome: str 
         <input type='hidden' name='next' value='{esc(next)}'>
         <button class='btn btn-primary' type='submit'>Invia di nuovo l'email</button>
       </form>
-      <div class='row' style='margin-top:12px'><a class='btn' href='/support'>Assistenza</a> {logout_form("Esci")}</div>
+      <div class='row' style='margin-top:12px'>{logout_form("Esci")}</div>
     </div>
     """
     return HTMLResponse(
-        page_public(title="QRFACILE · Verifica email richiesta", subtitle="Verifica email", body_html=body, msg=msg, err=err),
+        page_public(title="QRFACILE · Verifica email richiesta", subtitle="Verifica email", body_html=body, msg=msg, err=err,
+                    # Qui si è già entrati: accedere o registrarsi riporterebbe a questa pagina.
+                    actions_html=top_actions(("/", "Home"), ("/support", "Assistenza"))),
         status_code=status_code,
     )
 
@@ -88,7 +90,12 @@ def verify_email_page(request: Request, token: str):
           <div class='row' style='margin-top:14px'><a class='btn btn-primary' href='/verify-email-required'>Accedi e chiedi una nuova email</a></div>
         </div>
         """
-        return HTMLResponse(page_public(title="QRFACILE · Verifica email", subtitle="Verifica email", body_html=body), status_code=exc.status_code)
+        user = signed_in_user(request)
+        headers = {"Vary": "Cookie", **({"Cache-Control": "private, no-store"} if user else {})}
+        return HTMLResponse(
+            page_public(title="QRFACILE · Verifica email", subtitle="Verifica email", body_html=body, area=page_after_login(user) if user else ""),
+            status_code=exc.status_code, headers=headers,
+        )
 
 
 @router.post("/api/me/email-verification/resend")

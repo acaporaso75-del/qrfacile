@@ -103,7 +103,7 @@ def prova_g8_dal_link_di_verifica_il_visitatore(nav, nome, arrivo):
     with nav.controllo(VERIFICA, nome, "chi non è entrato può accedere o registrarsi", "visitatore", destinazione=arrivo):
         in_alto(page).get_by_role("link", name=nome, exact=True).click()
         expect(page).to_have_url(BASE + arrivo)
-        expect(page.get_by_label("Email", exact=True)).to_be_editable()
+        expect(page.locator("form input[name=email]")).to_be_editable()
 
 
 @pytest.mark.parametrize("ruolo", list(RUOLI))
