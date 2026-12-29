@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import secrets
 
 import psycopg
 import pytest
@@ -200,8 +201,11 @@ def test_invitations_are_read_once_and_never_for_a_studio(mondo, monkeypatch, ru
 
     prima = misura()
     for _ in range(30):
-        nuova = mondo.etichetta(lotto.vino, lotto.prima)
-        invita(lotto, "label", etichetta=nuova)
+        # Scritti nel database: l'app limita quanti inviti si mandano di seguito.
+        mondo.db.execute("""INSERT INTO invites (token_hash,invite_type,inviter_user_id,inviter_role,invitee_email,target_role,
+                              winery_id,label_id,expires_at) VALUES (%s,'label',%s,'winery',%s,'studio',%s,%s,now()+interval '1 day')""",
+                         (secrets.token_hex(32), lotto.titolare["id"], lotto.arrivato["email"], mondo.mia["id"],
+                          mondo.etichetta(lotto.vino, lotto.prima)))
     assert misura() == prima
 
 

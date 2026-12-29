@@ -33,11 +33,21 @@ def lotto(dsn, db, cantina, nuovo_studio, prepara):  # noqa: F811
     return {**dati, "invito": invito["id"], "studio": primo}
 
 
+def apri_gestione(page):
+    """Nella scheda del lotto il riquadro sta sotto «Altre opzioni»."""
+    if not page.locator("#gestione-grafica").is_visible():
+        page.locator("#altre-opzioni > summary").click()
+    expect(page.locator("#gestione-grafica")).to_be_visible()
+
+
 def stati(page, lotto):
     """Apre le quattro pagine e restituisce, una per volta, il riquadro che dice chi lavora."""
     for indirizzo, riquadro in ((f"{CASA}?view=full", f"#wine-{lotto['w']} .dashboardManagementText"), (CERCA, ".labelManagement"),
                                 (f"/app/wine/{lotto['w']}", "#gestione-grafica .wineHubCardHead"), (f"/app/label/{lotto['l']}", "main")):
         page.goto(indirizzo)
+        if riquadro.startswith("#gestione-grafica"):
+            apri_gestione(page)
+        expect(page.locator(riquadro)).to_be_visible()
         yield page.locator(riquadro)
         nello_schermo(page)
 
@@ -57,6 +67,7 @@ def prova_g12_la_cantina_legge_lo_stesso(nav, cantina, lotto):
         expect(page.locator(".labelManagement")).to_contain_text(NOTA)
     page.goto(f"/app/wine/{lotto['w']}")
     with nav.controllo("/app/wine/…", "Salva", "«Gestisco io» toglie lo studio: resta l'invito, uguale nelle quattro pagine"):
+        apri_gestione(page)
         page.locator("#gestione-grafica select").select_option("self")
         page.locator("#gestione-grafica").get_by_role("button", name="Salva", exact=True).click()
         expect(page.locator("#gestione-grafica")).to_contain_text("Invito in attesa")
