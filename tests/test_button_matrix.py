@@ -2535,7 +2535,7 @@ def test_le_voci_nuove_dell_app_vera(vera):
     in_uso = [e for e in vera["elementi"] if e["in_uso"] == "si"]
     alto = {(e["testo"], e["destinazione"]) for e in in_uso if (e["file"], e["riga"]) == ("qrfacile_app/dashboard_ui.py", next(
         e["riga"] for e in in_uso if e["file"].endswith("dashboard_ui.py") and e["testo"] == "Nuovo lotto" and e["id"].endswith("-3")))}
-    assert alto == {("Nuova etichetta", "/app/new-wine-master"), ("Nuovo lotto", "/app/new-wine")}
+    assert alto == {("Nuovo vino", "/app/new-wine-master"), ("Nuovo lotto", "/app/new-wine")}
     for file, testo in (("auth_routes.py", "La tua area"), ("email_verification_ui.py", "Vai alla tua area")):
         (link,) = [e for e in in_uso if e["file"].endswith(file) and (e["testo"], e["destinazione"]) == (testo, "/app/link")]
         assert link["ruoli"] == TUTTI_DENTRO

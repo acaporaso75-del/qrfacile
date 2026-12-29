@@ -74,8 +74,8 @@ def prova_g5_chi_guarda(nav, db, cantina, prepara, ruolo):  # noqa: F811
     affida(db, dati["l"], account, modifica=False)
     entra(nav, account)
     page.goto(CASA)
-    with nav.controllo(CASA, "Nuova etichetta", "chi non può creare non trova né «Nuova etichetta» né il link «Nuovo lotto»", ruolo):
-        for nome in ("Nuova etichetta", "Nuovo lotto"):
+    with nav.controllo(CASA, "Nuovo vino", "chi non può creare non trova né «Nuovo vino» né il link «Nuovo lotto»", ruolo):
+        for nome in ("Nuovo vino", "Nuova etichetta", "Nuovo lotto"):
             expect(page.locator("main").get_by_role("link", name=nome, exact=True)).to_have_count(0)
         nello_schermo(page)
     with nav.controllo(CASA, "Guarda le foto", "dalla scheda del vino si aprono le foto in sola vista", ruolo):
@@ -191,7 +191,7 @@ def prova_g5_nuova_etichetta_con_piu_cantine(nav, db, cantina, altra_cantina, ru
     collega_persona(db, altra_cantina, account)
     entra(nav, account)
     page.goto(CASA)
-    page.locator(".dashboardHeroActions").get_by_role("link", name="Nuova etichetta", exact=True).click()
+    page.locator(".dashboardHeroActions").get_by_role("link", name="Nuovo vino", exact=True).click()
     expect(page).to_have_url(re.compile(f"{nuova}$"))
     with nav.controllo(nuova, "Crea etichetta", "si sceglie solo la cantina che lo permette e il vino e' suo", ruolo):
         assert page.get_by_label("Cantina", exact=True).locator("option").all_inner_texts() == [cantina["nome"]]

@@ -1,6 +1,8 @@
 """Aiuti delle prove prova_cantina_*: stati di partenza del primo vino, uscita, sessione scaduta."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from aiuti_etichette import crea_vino, foto, prepara  # noqa: F401 - prepara e' una fixture condivisa
 from playwright.sync_api import expect
@@ -41,9 +43,10 @@ def contenuto(page):
 
 
 def pulsante_di_uscita(page):
-    """«Logout» della pagina, che sia un collegamento o il pulsante di un modulo."""
+    """«Logout» o «Esci» della pagina, che sia un collegamento o il pulsante di un modulo."""
     dove = contenuto(page)
-    return dove.get_by_role("link", name="Logout", exact=True).or_(dove.get_by_role("button", name="Logout", exact=True)).first
+    nome = re.compile("^(Logout|Esci)$")
+    return dove.get_by_role("link", name=nome).or_(dove.get_by_role("button", name=nome)).first
 
 
 def sessioni(db, account: dict) -> int:

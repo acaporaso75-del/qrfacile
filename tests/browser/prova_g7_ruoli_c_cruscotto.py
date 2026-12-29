@@ -1,4 +1,4 @@
-"""Cruscotto: «Nuovo lotto» dell'amministratore e i consigli del riquadro «Step consigliato» che mancavano, ruolo per ruolo."""
+"""Cruscotto: «Nuovo lotto» dell'amministratore e i consigli del riquadro «Passo consigliato» che mancavano, ruolo per ruolo."""
 from __future__ import annotations
 
 import re
@@ -46,8 +46,8 @@ def prova_g7c_nuovo_lotto_dell_amministratore(nav, al_cruscotto, zona):
 CONSIGLI = [
     *((r, "foto", CASA, "Anteprima", "/app/wine/{w}/review", CONTROLLO) for r in ESTERNI),
     *((r, "pubblicato", CASA, "Crea un nuovo lotto", "/app/new-wine", NUOVO_LOTTO) for r in ESTERNI),
-    *((r, "vuoto", CASA, "Nuova etichetta", "/app/new-wine-master", NUOVO_VINO) for r in (*ESTERNI, "admin")),
-    ("cantina", "vuoto", f"{CASA}?view=full", "Nuova etichetta", "/app/new-wine-master", NUOVO_VINO),
+    *((r, "vuoto", CASA, "Nuovo vino", "/app/new-wine-master", NUOVO_VINO) for r in (*ESTERNI, "admin")),
+    ("cantina", "vuoto", f"{CASA}?view=full", "Nuovo vino", "/app/new-wine-master", NUOVO_VINO),
     ("admin", "bozza", f"{CASA}?q=inesistente", "Vedi tutti i vini", CASA, CRUSCOTTO),
 ]
 

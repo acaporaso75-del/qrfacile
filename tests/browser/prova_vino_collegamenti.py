@@ -22,13 +22,13 @@ CASI = {
         ("Continua: Dai un nome al tuo vino", "/app/new-wine-master", NUOVO_VINO, ""),
     ]),
     "cruscotto-senza-risultati": ("vuoto", "/app/dashboard?q=inesistente", "/app/dashboard", [
-        ("Crea nuova etichetta", "/app/new-wine-master", NUOVO_VINO, ""),
+        ("Crea nuovo vino", "/app/new-wine-master", NUOVO_VINO, ""),
         ("Azzera ricerca", "/app/dashboard", PRIMO_VINO, ""),
     ]),
     "cruscotto-guidato": ("bozza", "/app/dashboard", "/app/dashboard", [
         ("Ingredienti e allergeni", S + "/compliance#ingredienti", DATI, ""),
         ("Continua: Ingredienti e allergeni", S + "/compliance#ingredienti", DATI, ""),
-        ("Vedi la dashboard completa", "/app/dashboard?view=full", CRUSCOTTO, ""),
+        ("Vedi la pagina completa", "/app/dashboard?view=full", CRUSCOTTO, ""),
     ]),
     "cruscotto-intero": ("bozza", "/app/dashboard?view=full", "/app/dashboard", [
         ("Completa i dati obbligatori", S + "/compliance", DATI, ""),
@@ -37,7 +37,7 @@ CASI = {
         ("Dati obbligatori", S + "/compliance", DATI, ""),
         ("Esportazione QR", S + "?tab=export", EXPORT, S + "/export"),
         ("Pubblicazione e QR", S, SCHEDA, ""),
-        ("Nuova etichetta", "/app/new-wine-master", NUOVO_VINO, ""),
+        ("Nuovo vino", "/app/new-wine-master", NUOVO_VINO, ""),
         ("Nuovo lotto", "/app/new-wine", NUOVO_LOTTO, ""),
         ("QR Link", "/app/new-external", NUOVO_LINK, ""),
         ("Crediti", "/app/billing", CREDITI, ""),
@@ -162,10 +162,10 @@ def prova_uscita_da_ogni_pagina(nav, db, cantina, prepara):  # noqa: F811
     dati, page = prepara("bozza"), nav.page
     with Errori() as errori:
         for pagina, partenza, elemento in (
-            ("/app/dashboard", "/app/dashboard", "Esci"), ("/app/dashboard", "/app/dashboard?view=full", "Logout"),
+            ("/app/dashboard", "/app/dashboard", "Esci"), ("/app/dashboard", "/app/dashboard?view=full", "Esci"),
             ("/app/new-label", "/app/new-label", "Logout"), ("/app/new-wine", "/app/new-wine", "Logout"),
             ("/app/new-wine-master", "/app/new-wine-master", "Logout"), ("/app/start", "/app/start", "Logout"),
-            ("/app/wine/…", S, "Logout"), ("/app/wine/…/compliance", S + "/compliance", "Logout"),
+            ("/app/wine/…", S, "Esci"), ("/app/wine/…/compliance", S + "/compliance", "Logout"),
             ("/app/wine/…/images", S + "/images", "Logout"),
         ):
             with errori.voce(f"{elemento} su {partenza}"), nav.controllo(pagina, elemento, "sessione chiusa: la pagina torna a chiedere l'accesso"):

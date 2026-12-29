@@ -82,9 +82,10 @@ def scade(db, persona: dict) -> None:
 
 
 def comando_logout(page, zona: str = "main"):
-    """«Logout» nella zona scelta, sia che la pagina usi un link sia che usi un modulo."""
+    """«Logout» o «Esci» nella zona scelta, sia che la pagina usi un link sia che usi un modulo."""
     dove = page.locator(zona)
-    return dove.get_by_role("link", name="Logout", exact=True).or_(dove.get_by_role("button", name="Logout", exact=True)).first
+    nome = re.compile("^(Logout|Esci)$")
+    return dove.get_by_role("link", name=nome).or_(dove.get_by_role("button", name=nome)).first
 
 
 def aperta(risposta) -> None:
