@@ -32,12 +32,12 @@ CASI = {
         ("Completa i dati obbligatori", S + "/compliance", DATI, ""), ("Immagini", S + "?tab=images", FOTO, S + "/images"),
         ("Anteprima della pagina", "/preview/{slug}", ANTEPRIMA, ""), ("Dati obbligatori", S + "/compliance", DATI, ""),
         ("Esportazione QR", S + "?tab=export", EXPORT, S + "/export"), ("Pubblicazione e QR", S, SCHEDA, ""),
-        ("Nuova etichetta", "/app/new-wine-master", NUOVO_VINO, ""), ("Nuovo lotto", "/app/new-wine", NUOVO_LOTTO, ""),
+        ("Nuovo vino", "/app/new-wine-master", NUOVO_VINO, ""), ("Nuovo lotto", "/app/new-wine", NUOVO_LOTTO, ""),
         ("QR Link", "/app/new-external", NUOVO_LINK, ""), ("Crediti", "/app/billing", CREDITI, ""), ("Menu", "/app/start", MENU, ""),
         ("Ricerca avanzata", "/app/labels/search", RICERCA, ""), ("Azzera", "/app/dashboard", CRUSCOTTO, ""),
     ]),
     "cruscotto-senza-risultati": ("bozza", "/app/dashboard?q=inesistente", "/app/dashboard", [
-        ("Crea nuova etichetta", "/app/new-wine-master", NUOVO_VINO, ""), ("Azzera ricerca", "/app/dashboard", CRUSCOTTO, ""),
+        ("Crea nuovo vino", "/app/new-wine-master", NUOVO_VINO, ""), ("Azzera ricerca", "/app/dashboard", CRUSCOTTO, ""),
     ]),
     "cruscotto-senza-foto": ("completo", "/app/dashboard", "/app/dashboard", [("Carica la foto dell’etichetta", S + "/images", FOTO, "")]),
     "cruscotto-pronto": ("foto", "/app/dashboard", "/app/dashboard", [("Controllo finale", S + "/review", CONTROLLO, "")]),
@@ -115,7 +115,7 @@ CASI = {
     ]),
 }
 
-# «Nuova etichetta» e «Nuovo lotto» ci sono solo per chi ha il permesso di creare; senza, vedi prova_g5_cruscotto.
+# «Nuovo vino» e «Nuovo lotto» ci sono solo per chi ha il permesso di creare; senza, vedi prova_g5_cruscotto.
 CON_CREAZIONE = ("cruscotto", "cruscotto-senza-risultati", "nuovo-lotto", "nuovo-vino")
 
 

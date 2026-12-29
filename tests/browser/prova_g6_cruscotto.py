@@ -1,4 +1,4 @@
-"""Cruscotto con un filtro attivo, «Nuova etichetta» e la scheda che apre il vino, per chi lavora nell'area vino."""
+"""Cruscotto con un filtro attivo, «Nuovo vino» e la scheda che apre il vino, per chi lavora nell'area vino."""
 from __future__ import annotations
 
 import re
@@ -113,8 +113,8 @@ def prova_g6_chi_non_ha_il_filtro(nav, scena, ruolo):
 @pytest.mark.parametrize("ruolo", RUOLI)
 def prova_g6_nuova_etichetta_e_scheda(nav, scena, ruolo):
     page, dati = nav.page, scena(ruolo)
-    with nav.controllo(CASA, "Nuova etichetta", "si apre il modulo per un nuovo vino, pronto da compilare", ruolo):
-        page.locator(".dashboardHeroActions").get_by_role("link", name="Nuova etichetta", exact=True).click()
+    with nav.controllo(CASA, "Nuovo vino", "si apre il modulo per un nuovo vino, pronto da compilare", ruolo):
+        page.locator(".dashboardHeroActions").get_by_role("link", name="Nuovo vino", exact=True).click()
         expect(page).to_have_url(re.compile("/app/new-wine-master$"))
         expect(testo_pagina(page)).to_contain_text(NUOVO_VINO)
         expect(page.get_by_label("Nome etichetta/prodotto", exact=True)).to_be_editable()

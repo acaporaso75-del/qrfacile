@@ -169,7 +169,7 @@ def whole(mondo, person, path="/app/dashboard"):  # noqa: F811
 
 
 def suggested(html):
-    """(indirizzo, testo) del pulsante nel riquadro «Step consigliato»."""
+    """(indirizzo, testo) del pulsante nel riquadro «Passo consigliato»."""
     return re.search(r'(?s)class="dashboardNextActions">\s*<a [^>]*href="([^"]+)">([^<]+)<', html).groups()
 
 

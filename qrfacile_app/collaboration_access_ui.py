@@ -4,13 +4,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from qrfacile_app.auth_core import require_any_role
-from qrfacile_app.g6_parole import ADD_LABEL_HINT, LABEL_ASSIGNED, MANAGED_BY_WINERY, NOT_ASSIGNED, label_type_name, language_words, permission_words
+from qrfacile_app.g6_parole import ADD_LABEL_HINT, LABEL_ASSIGNED, NOT_ASSIGNED, label_type_name, language_words, permission_words
 from qrfacile_app.services.collaboration_access import list_wine_access
 from qrfacile_app.ui_shell import esc, page
+from qrfacile_app.wine_hub_ui import _SELF_MANAGED
 
 router = APIRouter(tags=["collaboration-access"])
 # Solo le conferme inviate da collaboration_management_ui: un altro testo nell'indirizzo non si mostra.
-_NOTICES = frozenset({LABEL_ASSIGNED, MANAGED_BY_WINERY})
+_NOTICES = frozenset({LABEL_ASSIGNED, *_SELF_MANAGED.values()})
 
 
 def _studio_options(studios: list[dict], current_id: int = 0) -> str:
