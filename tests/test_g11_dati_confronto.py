@@ -122,10 +122,10 @@ def attesi(lingua, ingredienti, allergeni, valori, imballi, mancano):
     vuoto = f"<span class='empty'>{p['vuoto']}</span>"
     kj, kcal, grassi, saturi, carbo, zuccheri, proteine, sale = (
         LETTI_VALORI[v] if lingua == "it" else LETTI_VALORI[v].replace(",", ".") for v in valori or [None] * 8)
-    # «In completamento» solo se manca del tutto un dato: valori negativi e ingredienti di soli spazi danno soltanto l'avviso.
-    # Un valore assente che non sia l'energia ferma la pubblicazione, ma i visitatori lo leggono solo come «—».
-    completo = bool(ingredienti and allergeni and valori and None not in valori[:2] and imballi)
-    avviso = not completo or any(v is not None and v < 0 for v in valori) or any(m != "Valori nutrizionali" for m in mancano)
+    # «In completamento» se manca un dato, anche un solo valore nutrizionale o ingredienti di soli spazi (dal giro 13): lo stato
+    # e l'avviso vanno insieme. I valori negativi e i codici sbagliati danno soltanto l'avviso, come prima.
+    completo = bool(ingredienti.strip("\t ,") and allergeni and valori and None not in valori and imballi)
+    avviso = not completo or any(v < 0 for v in valori) or bool(mancano)
     sat, zuc = ("Saturi", "Zuccheri") if lingua == "it" else ("Saturates", "Sugars")
     return [
         f'active">\n        {p["attiva"]}' if completo else f'warning">\n        {p["manca"]}',

@@ -96,8 +96,8 @@ PUBBLICO = {
     "senza ingredienti": (("nessuno", *BUONO[1:]), True, False),
     "senza valori": ((*BUONO[:2], "assente", BUONO[3]), True, False),
     "senza kcal": ((*BUONO[:2], "senza kcal", BUONO[3]), True, False),
-    # Una bottiglia gia' stampata resta senza avviso; una nuova pubblicazione invece e' rifiutata.
-    "senza sale": ((*BUONO[:2], "senza sale", BUONO[3]), False, False),
+    # Una bottiglia gia' stampata resta visibile, con l'avviso come per l'energia (dal giro 13); una nuova pubblicazione e' rifiutata.
+    "senza sale": ((*BUONO[:2], "senza sale", BUONO[3]), True, False),
     "valori negativi": ((*BUONO[:2], "grassi negativi", BUONO[3]), True, False),
     "senza imballaggi": ((*BUONO[:3], "nessuno"), True, False),
 }
