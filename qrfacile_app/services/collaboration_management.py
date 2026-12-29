@@ -45,7 +45,7 @@ def _load_label_for_owner(cur, label_id: int, actor: Mapping[str, Any], *, lock:
 
 
 def _lock_label_and_studios(cur, label_id: int, actor: Mapping[str, Any], studio_user_id: int = 0) -> tuple[dict, list[int]]:
-    """Ferma i collegamenti di chi ha l'etichetta e dello studio scelto, poi l'etichetta: ordine unico in invitations.py.
+    """Ferma il vino, i collegamenti di chi ha l'etichetta e dello studio scelto, poi l'etichetta: ordine unico in invitations.py.
 
     Restituisce l'etichetta e i collegamenti fermati. Così un cambio di profilo, che prende il
     collegamento e poi tutti i suoi affidamenti, viene interamente prima o interamente dopo.
@@ -53,6 +53,8 @@ def _lock_label_and_studios(cur, label_id: int, actor: Mapping[str, Any], studio
     # Prima il permesso: chi non può gestire l'etichetta non ferma nessuno. Questa lettura apre anche la transazione,
     # senza la quale il blocco qui sotto non sarebbe un punto di ripristino e lascerebbe subito tutte le righe.
     label = _load_label_for_owner(cur, label_id, actor)
+    # In fila con l'affidamento di tutto il lotto, che tiene le etichette solo FOR KEY SHARE: da solo non basta.
+    cur.execute("SELECT id FROM qr_wines WHERE id=%s FOR NO KEY UPDATE", (label["wine_id"],))
     holders = "SELECT lc.collaborator_user_id FROM label_collaborators lc WHERE lc.wine_label_id=%s AND lc.active"
     while True:
         with cur.connection.transaction():

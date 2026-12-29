@@ -92,7 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gruppo: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        gruppo: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     services:
       postgres:
         image: postgres:16
@@ -121,15 +121,27 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
           python -m pip install -q -r requirements.txt pytest 'httpx2>=2.12.0'
+      - name: Starting code and probe (expected red, only shown)
+        if: matrix.gruppo == 1
+        run: |
+          pytest -q tests/g10_stallo_sonda.py 2>&1 | grep -E "^E |passed|failed" || true
+          git fetch -q --depth 1 origin 8e953ce380265c6c0d1b43cf686e00eb888547e0
+          git checkout -q FETCH_HEAD -- qrfacile_app
+          pytest -q tests/test_g10_stallo.py 2>&1 | grep -E "^FAILED|passed|failed" || true
+          git checkout -q HEAD -- qrfacile_app
+          git status --short
       - name: Repeat the two load tests
         run: |
+          # Solo per capire: se restano righe fuori posto, mostra tutte le colonne invece del solo numero.
+          sed -i 's/SELECT lc.id FROM label_collaborators lc JOIN wine_labels wl/SELECT lc.*, sc.id AS legame, sc.can_view AS legame_vede, sc.can_edit AS legame_modifica, sc.created_at AS legame_nato, wl.created_at AS etichetta_nata FROM label_collaborators lc JOIN wine_labels wl/' tests/test_g9_verifica_stalli.py
+          git diff --stat
           for prova in test_g9_verifica_affidamento.py::test_many_people_on_one_lot test_g9_verifica_stalli.py::test_the_other_operations_together; do
             verdi=0; rosse=0
-            for giro in 1 2 3 4 5 6 7 8; do
-              if pytest -q "tests/$prova" > "giro.log" 2>&1; then
+            for giro in 1 2 3 4 5 6 7 8 9 10 11 12; do
+              if pytest -q -vv "tests/$prova" > "giro.log" 2>&1; then
                 verdi=$((verdi+1))
               else
-                rosse=$((rosse+1)); grep -E "^E +.*ERRORE|^FAILED|^ERROR|Error" giro.log | sort -u | head -20
+                rosse=$((rosse+1)); grep -E "^E " giro.log | head -150
               fi
               grep -E "passed|failed" giro.log | tail -1
             done

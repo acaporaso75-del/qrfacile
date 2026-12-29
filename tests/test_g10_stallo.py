@@ -141,3 +141,25 @@ def test_an_acceptance_and_the_single_label_stay_in_line(mondo, altra, terza, sa
     altra.commit()
     assert ritira.fine()["new_studio"] is None
     assert affidati(lotto) == [(0, lotto.prima["id"])]
+
+
+def test_a_link_born_meanwhile_is_held_until_the_end(mondo, altra, terza):  # noqa: F811
+    """Il collegamento nasce mentre lo studio accetta, poi la cantina ne riduce il profilo: vince il limite più basso."""
+    lotto = Lotto(mondo)
+    invito = invitations.create_invitation(
+        invite_type="label", inviter=lotto.titolare, recipient_email=lotto.arrivato["email"], winery_id=mondo.mia["id"],
+        label_id=lotto.etichette[1], permissions={"can_view": True, "can_edit": True})
+    legame = altra.execute("""INSERT INTO studio_clients (studio_user_id,winery_id,can_view,can_edit,can_create,created_at)
+                              VALUES (%s,%s,TRUE,TRUE,FALSE,1) RETURNING id""", (lotto.arrivato["id"], mondo.mia["id"])).fetchone()[0]
+    terza.execute("LOCK TABLE audit_log IN SHARE MODE")
+    accetta = Richiesta(lambda: invitations.decide_invitation(raw=invito["raw_token"], user=lotto.arrivato, decision="accept"))
+    attende(mondo, accetta, altra)
+    altra.commit()
+    attende(mondo, accetta, terza)
+    profilo = Richiesta(lambda: servizio.update_studio_connection_profile(
+        actor=lotto.titolare, studio_client_id=legame, profile="view"))
+    ferme(mondo, 2, profilo)
+    terza.commit()
+    assert accetta.fine()["status"] == "accepted" and profilo.fine()
+    assert mondo.db.execute("SELECT can_view,can_edit,can_media FROM label_collaborators WHERE collaborator_user_id=%s AND active",
+                            (lotto.arrivato["id"],)).fetchall() == [{"can_view": True, "can_edit": False, "can_media": False}]

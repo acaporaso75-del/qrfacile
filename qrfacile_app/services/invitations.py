@@ -36,6 +36,9 @@ logger = logging.getLogger("qrfacile.invitations")
 # - Gli inviti si prendono FOR UPDATE: FOR NO KEY UPDATE lascerebbe registrare nuove concessioni su un invito
 #   che si sta revocando. Chi accetta un invito reinviato tiene prima, FOR KEY SHARE, quello sostituito.
 # - Chi revoca un invito dello studio non accettato non ne conosce la cantina: se compare mentre aspetta, ricomincia.
+# - FOR KEY SHARE, anche quello delle chiavi esterne, non basta a mettere in fila due operazioni: PostgreSQL può
+#   perderlo se nello stesso istante un salvataggio sposta la riga. Perciò il lotto e la singola etichetta si
+#   mettono in fila sul vino, e chi accetta un'etichetta la tiene FOR SHARE.
 # - Se aspettando un blocco serve una riga che viene prima, si lasciano i blocchi e si ricomincia.
 
 
@@ -297,6 +300,12 @@ def _link_for_labels(cur, *, invite: Mapping[str, Any], winery_id: int, user_id:
     created = cur.fetchone()
     if created:
         _remember_link(cur, invite_id=invite["id"], link_id=created["id"])
+        return
+    # Il collegamento è nato mentre aspettavamo e non è nostro: va tenuto come gli altri, così un cambio di
+    # profilo vede questo affidamento. I suoi permessi non cambiano.
+    cur.execute("SELECT 1 FROM studio_clients WHERE studio_user_id=%s AND winery_id=%s FOR UPDATE", (user_id, winery_id))
+    if not cur.fetchone():
+        raise HTTPException(409, "La cantina sta cambiando questo accesso: riprova tra poco")
 
 
 def _wine_invitations(cur, wine_id: int) -> set[int]:
@@ -483,6 +492,8 @@ def _grant(cur, invite: dict, user_id: int) -> tuple[str, int]:
             raise HTTPException(409, OUTDATED_INVITE)
         _link_for_labels(cur, invite=invite, winery_id=place["winery_id"], user_id=user_id, perms=perms)
     if scope_type == "label":
+        # In fila con chi affida o ritira la stessa etichetta: vedi l'ordine dei blocchi in cima.
+        cur.execute("SELECT 1 FROM wine_labels WHERE id=%s FOR SHARE", (scope_id,))
         _assign_label(cur, invite_id=invite["id"], label_id=scope_id, user_id=user_id, perms=perms)
         return scope_type, scope_id
     if scope_type == "wine":
