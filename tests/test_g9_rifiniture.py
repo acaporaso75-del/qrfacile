@@ -106,6 +106,7 @@ def shield(monkeypatch):
     monkeypatch.setattr(shield_admin, "admin", lambda _r: 9)
     monkeypatch.setattr(shield_admin, "require_csrf", lambda *_a: None)
     monkeypatch.setattr(shield_admin.admin_otp, "accept", lambda *_a: False)
+    monkeypatch.setattr(shield_admin.admin_otp, "ready", lambda *_a: True)
     monkeypatch.setattr(shield_admin, "pg", lambda: pytest.fail("con un codice sbagliato non si apre il database"))
     monkeypatch.setattr("qrfacile_app.shield.wine.enabled", lambda: True)
 

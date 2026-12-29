@@ -190,9 +190,9 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
         order_revenue_html = f"""
           <div class="p"><b>{kpi['revenue_live_eur']:.2f}€</b></div>
           <div class="muted" style="font-size:12px;margin-top:6px">
-            Sandbox: {kpi['revenue_sandbox_eur']:.2f}€ ·
-            Manuale: {kpi['revenue_manual_eur']:.2f}€ ·
-            Storico non classificato: {kpi['revenue_unknown_eur']:.2f}€
+            Pagamenti di prova, non sono soldi veri: {kpi['revenue_sandbox_eur']:.2f}€ ·
+            Registrati a mano: {kpi['revenue_manual_eur']:.2f}€ ·
+            Vecchi ordini, non si sa se reali o di prova: {kpi['revenue_unknown_eur']:.2f}€
           </div>
         """
     else:
@@ -200,7 +200,7 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
           <div class="note note-warn"><b>Non disponibile</b>: migrazione ambiente pagamenti non applicata.</div>
         """
     legacy_revenue_html = (
-        f"<div class='muted' style='font-size:12px;margin-top:6px'>Vecchi ordini di crediti: {kpi['revenue_legacy_eur']:.2f}€</div>"
+        f"<div class='muted' style='font-size:12px;margin-top:6px'>Vecchi ordini di crediti: {kpi['revenue_legacy_eur']:.2f}€ (non si sa se reali o di prova)</div>"
         if kpi["legacy_revenue_available"]
         else "<div class='muted' style='font-size:12px;margin-top:6px'>Vecchi ordini di crediti: non disponibile</div>"
     )
@@ -230,7 +230,7 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
           <div class="p"><b>{kpi['external_qr']}</b> creati</div>
         </div>
         <div class="card">
-          <div class="h2">Incassi Live verificati</div>
+          <div class="h2">Incassi reali verificati</div>
           {order_revenue_html}
           {legacy_revenue_html}
         </div>

@@ -18,6 +18,11 @@ from .urls import normalize, recheck, restore
 router = APIRouter()
 PRIVATE = {"Cache-Control": "no-store"}
 WRONG_CODE = "Codice sbagliato, scaduto o già usato. Torna indietro e scrivi quello che vedi ora nell’app dei codici."
+NOT_READY = (
+    "Il secondo fattore non è configurato per il tuo account, oppure il server non riesce a leggerlo. "
+    "Per ora nessun codice può funzionare e non è stato modificato nulla. "
+    "Chiedi a chi gestisce il server di configurarlo."
+)
 
 
 def admin(request):
@@ -25,6 +30,12 @@ def admin(request):
     if mode() == "DISABLED":
         raise HTTPException(404)
     return int(user["id"])
+
+
+def require_code(actor, otp):
+    """Always 403 without a good code; the reason is told only here, to an admin already recognised."""
+    if not admin_otp.accept(actor, otp):
+        raise HTTPException(403, WRONG_CODE if admin_otp.ready(actor) else NOT_READY)
 
 
 @router.get("/admin/shield")
@@ -164,8 +175,7 @@ def action(
 ):
     actor = admin(request)
     require_csrf(request, csrf_token)
-    if not admin_otp.accept(actor, otp):
-        raise HTTPException(403, WRONG_CODE)
+    require_code(actor, otp)
     with pg() as db:
         cur = db.cursor()
         e = db.execute(
@@ -244,8 +254,8 @@ def wine_review(
     require_csrf(request, csrf_token)
     if not wine.enabled():
         raise HTTPException(404)
-    if fingerprint and not admin_otp.accept(actor, otp):
-        raise HTTPException(403, WRONG_CODE)
+    if fingerprint:
+        require_code(actor, otp)
     with pg() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         if fingerprint:
