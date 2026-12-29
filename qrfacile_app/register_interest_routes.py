@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+from qrfacile_app.auth_routes import public_page_response
+
 router = APIRouter()
 
 def esc(s: str) -> str:
@@ -42,4 +44,4 @@ body{{margin:0;background:#f4f6f8;font-family:Arial}}
 </div>
 </body></html>
 """
-    return HTMLResponse(html)
+    return public_page_response(request, html)

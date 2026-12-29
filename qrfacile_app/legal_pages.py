@@ -5,6 +5,7 @@ from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, QR_PACKS,
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+from qrfacile_app.auth_routes import public_page_response
 from qrfacile_app.legal_core import registration_version_label
 from qrfacile_app.ui_shell import page_public
 
@@ -330,7 +331,7 @@ def legal(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Note legali",
         subtitle="Note legali",
         body_html=body,
@@ -475,7 +476,7 @@ def privacy(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Privacy Policy",
         subtitle="Privacy",
         body_html=body,
@@ -564,7 +565,7 @@ def cookies(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Cookie Policy",
         subtitle="Cookie",
         body_html=body,
@@ -772,7 +773,7 @@ def terms(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Termini di servizio",
         subtitle="Termini",
         body_html=body,
@@ -881,7 +882,7 @@ def trust(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Affidabilità e continuità del servizio",
         subtitle="Affidabilità",
         body_html=body,
@@ -891,22 +892,42 @@ def trust(request: Request):
     ))
 
 
-# Richieste con cui le altre pagine aprono il supporto (parametro subject): ogni altro testo viene ignorato.
-SUPPORT_REQUESTS = frozenset({
-    "Pacchetto Studio multi-cantina",
-    "Preventivo retroetichetta",
-    "Preventivo retroetichetta - Mercato generale",
-    "Preventivo retroetichetta - Preparazione GDO",
-    "Preventivo retroetichetta - Progetto su misura",
-    "Retroetichetta - Liquori e distillati",
-    "Retroetichetta - Birra",
-    "Retroetichetta - Bevande analcoliche",
-})
+# Oggetti con cui le altre pagine aprono il supporto (parametro subject): ogni altro valore viene ignorato.
+# Un pacchetto o un piano arriva con il suo codice; i nomi sono scritti qui e una prova segnala quelli che mancano.
+SUPPORT_REQUESTS = {
+    **{text: text for text in (
+        "Pacchetto Studio multi-cantina",
+        "Preventivo retroetichetta",
+        "Preventivo retroetichetta - Mercato generale",
+        "Preventivo retroetichetta - Preparazione GDO",
+        "Preventivo retroetichetta - Progetto su misura",
+        "Retroetichetta - Liquori e distillati",
+        "Retroetichetta - Birra",
+        "Retroetichetta - Bevande analcoliche",
+    )},
+    "start": "Pacchetto QR vino Start",
+    "pro": "Pacchetto QR vino Cantina",
+    "plus": "Pacchetto QR vino Business",
+    "generic_10": "Pacchetto QR Link",
+    "assistenza_start": "Avvio assistito base",
+    "assistenza_completa": "Avvio assistito cantina",
+    "assistenza_continuativa": "Assistenza QRFACILE Continuativa",
+    "pass_link": "Piano Link dinamico",
+    "pass_marketing": "Piano Marketing",
+    "pass_vcard": "Piano Biglietti",
+    "pass_menu": "Piano Menù",
+    "pass_events": "Piano Eventi",
+    "pass_quiz": "Piano Quiz",
+    "pass_warehouse": "Piano Magazzino",
+    "pass_ai": "Grafica AI",
+    "pass_business": "Piano Business",
+    "pass_professional": "Piano Professional",
+}
 
 
 @router.get("/support", response_class=HTMLResponse)
 def support(request: Request, subject: str = ""):
-    known = subject if subject in SUPPORT_REQUESTS else ""
+    known = SUPPORT_REQUESTS.get(subject, "")
     request_html = f"<p><b>Richiesta: {escape(known)}</b><br>Premi l’indirizzo email qui sotto: l’oggetto è già scritto.</p>" if known else ""
     email_href = f"mailto:info@enolab.it?subject=QRFacile%20-%20{quote(known or 'Assistenza')}"
     body = """
@@ -1005,7 +1026,7 @@ def support(request: Request, subject: str = ""):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Supporto e assistenza",
         subtitle="Supporto",
         body_html=body,
