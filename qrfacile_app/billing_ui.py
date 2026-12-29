@@ -299,7 +299,21 @@ def _link_refusal(cur, user_id: int, role: str) -> str:
     return ""
 
 
-def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: str = "", refusal: str = "") -> str:
+ASK_SUPPORT = """<p class="note" style="margin-top:auto">Per ora questo servizio non si acquista online.
+      Scrivici: ti diciamo come richiederlo.</p>
+      <a class="btn btn-primary billingPackBtn" href="/support">Chiedi all’assistenza</a>"""
+
+
+def _services_to_ask(cur, user_id: int) -> set[str]:
+    """Assisted services that the real checkout would refuse, asked to its own check. Empty in sandbox."""
+    if os.getenv("PAYPAL_MODE", "").strip().lower() != "live":
+        return set()
+    return {key for key, pack in list_billing_packs()
+            if pack.get("kind") == "assisted_service" and live_refusal(cur, key, user_id)}
+
+
+def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: str = "", refusal: str = "",
+               ask_support: bool = False) -> str:
     recommended_pack = (recommended_pack or "").strip().lower()
     is_recommended = bool(recommended_pack and pack_key == recommended_pack)
     featured = " featured" if (is_recommended or pack.get("highlight")) else ""
@@ -324,7 +338,7 @@ def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: st
         credits_line = "Pacchetto operativo"
 
     disabled = bool(pack.get("disabled")) or int(pack.get("amount_cents") or 0) <= 0
-    checkout = paypal_checkout_form(
+    checkout = ASK_SUPPORT if ask_support else paypal_checkout_form(
         request,
         pack=pack_key,
         button_class="btn btn-primary billingPackBtn" if not disabled else "btn billingPackBtn",
@@ -363,6 +377,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
             recommended_pack = _recommended_pack_from_invite(cur, user)
             annual_allowances_html = _annual_allowances(cur, uid)
             link_refusal = _link_refusal(cur, uid, role)
+            services_to_ask = _services_to_ask(cur, uid)
 
     if role == "business":
         home = business_home()
@@ -409,7 +424,8 @@ def billing(request: Request, msg: str = "", err: str = ""):
     ]
 
     pack_cards = "".join(
-        _pack_card(request, k, v, recommended_pack, link_refusal if k == LINK_PACK_KEY else "")
+        _pack_card(request, k, v, recommended_pack, link_refusal if k == LINK_PACK_KEY else "",
+                   ask_support=k in services_to_ask)
         for k, v in visible_packs
     )
 

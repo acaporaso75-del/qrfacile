@@ -226,4 +226,6 @@ def prova_vendite_spente_nei_crediti(nav, db, cantina, interruttore, ruolo):
         page.goto(CREDITI)
         expect(page.locator("main .billingPack").filter(has_text="Vendite Link non attive")).to_have_count(1)
         expect(page.locator(PACCHETTO)).to_have_count(0)
-        expect(page.locator("main form[data-paypal-checkout]")).to_have_count({"business": 0, "cantina": 6}.get(ruolo, 3))
+        expect(page.locator("main form[data-paypal-checkout]")).to_have_count({"cantina": 3}.get(ruolo, 0))
+        # I servizi di assistenza, che qui il server rifiuterebbe, portano all'assistenza.
+        expect(page.locator("main .billingPack").get_by_role("link", name="Chiedi all’assistenza")).to_have_count(0 if ruolo == "business" else 3)
