@@ -28,9 +28,9 @@ def intestazione(html):
 def test_la_matrice_riconosce_accedi(vera, pagina):  # noqa: F811
     """Due voci uguali nella stessa pagina non si distinguono: nessuna prova del browser varrebbe per l'una o per l'altra."""
     voci = [e for e in vera["elementi"] if e["in_uso"] == "si" and e["testo"] == "Accedi" and pagina in e["pagine"]
-            and e["file"] in ("qrfacile_app/landing_routes.py", "qrfacile_app/pricing_ui.py", "qrfacile_app/auth_routes.py")]
-    # nei prezzi il pulsante e' quello della testata comune, in ui_shell.py; in /wine c'e' «Apri QRFacile Wine»
-    assert len(voci) == (pagina not in ("/wine", "/pricing")), [(e["id"], e["file"], e["riga"]) for e in voci]
+            and e["file"] in ("qrfacile_app/landing_routes.py", "qrfacile_app/pricing_ui.py", "qrfacile_app/auth_routes.py", "qrfacile_app/ui_shell.py")]
+    # i prezzi hanno i loro pulsanti e non quelli della testata comune, in ui_shell.py; in /wine c'e' «Apri QRFacile Wine»
+    assert len(voci) == (pagina != "/wine"), [(e["id"], e["file"], e["riga"]) for e in voci]
 
 
 @pytest.mark.parametrize("accesi", [set(), {"link", "link_sales_it"}, {"menu", "quiz", "warehouse", "events", "link"}], ids=["spenti", "link", "tutti"])
@@ -62,8 +62,8 @@ def test_nella_testata_dei_prezzi_resta_solo_la_tua_area(stato, monkeypatch, ruo
     dentro = browser("buona").get("/pricing")
     assert intestazione(fuori.text).count(PULSANTE) == 1 and "href='/login'" not in fuori.text
     # Chi è già entrato non deve più registrarsi: al posto dei tre pulsanti trova solo la sua area.
-    pulsanti = (PULSANTE + " <a class='btn' href='/register-winery'>Registrati come Cantina</a>"
-                " <a class='btn btn-primary' href='/register-studio'>Registrati come Studio Grafico</a>")
+    pulsanti = (PULSANTE + " <a class='btn btn-primary' href='/register-winery'>Registrati come Cantina</a>"
+                " <a class='btn' href='/register-studio'>Registrati come Studio Grafico</a>")
     assert intestazione(fuori.text).count(pulsanti) == 1
     assert intestazione(dentro.text) == intestazione(fuori.text).replace(pulsanti, f'<a class="btn" href="{area}">{AREA}</a>')
     assert fuori.headers["vary"] == dentro.headers["vary"] == "Cookie"

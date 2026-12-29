@@ -101,10 +101,10 @@ def label_image_page(request: Request, label_id: int, msg: str = "", err: str = 
 
     if permission.can_media:
         upload_form = f"""
-        <form class="card" method="post" action="/app/label/{int(label_id)}/image" enctype="multipart/form-data" style="max-width:860px">
-          <div class="section-title">Carica immagine etichetta</div>
+        <form class="card" method="post" action="/app/label/{int(label_id)}/image" enctype="multipart/form-data" style="max-width:860px;margin-top:14px">
+          <div class="h2">Carica immagine etichetta</div>
           <div class="p">Carica un file JPG, PNG o WEBP. Prepariamo noi una versione più leggera e una miniatura.</div>
-          <input type="file" name="image" aria-label="Immagine dell'etichetta" accept="image/jpeg,image/png,image/webp" required>
+          <input type="file" name="image" style="margin-top:12px" aria-label="Immagine dell'etichetta" accept="image/jpeg,image/png,image/webp" required>
           <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
             <button class="btn btn-primary" type="submit">Carica</button>
             <a class="btn" href="/app/label/{int(label_id)}">Torna etichetta</a>
@@ -152,8 +152,8 @@ def label_image_page(request: Request, label_id: int, msg: str = "", err: str = 
   {upload_form}
 
   <div class="section" style="margin-top:16px">
-    <div class="section-title">Anteprime</div>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px">
+    <div class="h2">Anteprime</div>
+    <div style="margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px">
       {img_block(thumb, "Miniatura")}
       {img_block(opt, "Ottimizzata")}
     </div>

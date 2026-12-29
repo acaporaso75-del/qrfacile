@@ -146,7 +146,7 @@ def prova_filtri_e_link_degli_sblocchi(nav, db, admin, cantina, bozza):
             for quale, motivo in motivi.items():
                 expect(page.locator(".overrideCard", has_text=motivo)).to_have_count(int(quale in visti))
     for elemento, arrivo in (("Apri lotto", (f"/app/wine/{bozza}", "QRFACILE · Lotto vino", VINO)),
-                             ("Compliance", (f"/app/wine/{bozza}/compliance", "QRFACILE · Dati obbligatori", VINO))):
+                             ("Dati obbligatori", (f"/app/wine/{bozza}/compliance", "QRFACILE · Dati obbligatori", VINO))):
         db.execute("UPDATE users SET admin_active_winery_id=NULL WHERE id=%s", (admin["id"],))
         page.goto(pagina)
         with nav.controllo(pagina, elemento, "apre il vino della richiesta e lavora sulla sua cantina", "admin"):
