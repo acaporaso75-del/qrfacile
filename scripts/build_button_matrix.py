@@ -1043,8 +1043,14 @@ class Progetto:
         nome = funzione.nome.rsplit(".", 1)[-1]
         return any(isinstance(x, ast.Constant) and x.value == nome for m in self.moduli.values() for x in m.nodi)
 
-    def con_parametro_vuoto(self, funzione, nome, visti=()):
-        """Le funzioni da cui si arriva a "funzione" con quel parametro forse vuoto; None se non si puo' dire."""
+    def vuoto_per_il_visitatore(self, nodo):
+        """Come puo_essere_vuoto(), ma senza i rami che valgono solo per chi e' entrato: "" if utente else "<a ...>" per il visitatore e' pieno."""
+        if isinstance(nodo, ast.IfExp):
+            return any(self.vuoto_per_il_visitatore(ramo) for ramo, vero in ((nodo.body, True), (nodo.orelse, False)) if implica(self, nodo.test, vero) != "dentro")
+        return self.puo_essere_vuoto(nodo)
+
+    def con_parametro_vuoto(self, funzione, nome, visti=(), visitatore=False):
+        """Le funzioni da cui si arriva a "funzione" con quel parametro forse vuoto; None se non si puo' dire. Con "visitatore" conta solo chi non e' entrato."""
         if (funzione, nome) in visti:
             return set()
         chiamate = self.chiamate.get(funzione, [])
@@ -1056,11 +1062,11 @@ class Progetto:
             if chi is None:
                 return None
             if isinstance(valore, ast.Name) and valore.id in chi.parametri and valore.id not in chi.assegnati:
-                sotto = self.con_parametro_vuoto(chi, valore.id, (*visti, (funzione, nome)))
+                sotto = self.con_parametro_vuoto(chi, valore.id, (*visti, (funzione, nome)), visitatore)
                 if sotto is None:
                     return None
                 esito |= sotto
-            elif self.puo_essere_vuoto(valore):
+            elif self.vuoto_per_il_visitatore(valore) if visitatore else self.puo_essere_vuoto(valore):
                 esito.add(chi)
         return esito
 
@@ -2226,6 +2232,10 @@ TOLTE_A = {
     ("qrfacile_app/error_pages.py", "/app/billing"): ("visitatore",),
     # l'azienda che riceve un invito legge quale account serve; il link di un invito lo riceve solo chi puo' mandarlo
     ("qrfacile_app/invitations_ui.py", "/app/invite/decide"): ("business",),
+    # l'invito non piu' ricordato: il Centro inviti rifiuta l'azienda, quindi la pagina non glielo propone; «Riapri l'invito» compare
+    # solo dopo una risposta inviata, e /app/invite/decide respinge prima il visitatore e l'azienda (test_g11_voci.py)
+    ("qrfacile_app/invitations_ui.py", "/app/invitations", "_not_remembered_page"): ("business",),
+    ("qrfacile_app/invitations_ui.py", "{invite.link}", "_not_remembered_page"): ("visitatore", "business"),
     ("qrfacile_app/invitations_ui.py", "", "link_page"): ("admin",),
     ("qrfacile_app/invitations_ui.py", "{back[0]}", "link_page"): ("admin",),
     # QR Link 10 non e' fra i pacchetti di /pricing e in vendita reale l'admin legge un avviso al suo posto
@@ -2478,6 +2488,34 @@ def togli_pagine_senza_il_cercato(progetto, elementi, gestori):
                         e["in_uso"], e["prova_non_uso"] = "no: sostituisce un testo che nessuna pagina scrive a chi e' entrato", f"{e['file']}:{e['riga']}"
 
 
+def togli_pagine_dei_soli_entrati(elementi, pagine):
+    """Un pulsante per il solo visitatore non sta nelle pagine che lasciano vuoto quel parametro soltanto a chi e' entrato.
+
+    I Prezzi passano actions_html="" if user else "<a ...>": i pulsanti predefiniti della testata li' si scrivono solo per chi e' entrato,
+    che trova «La tua area». Il visitatore vede quelli della pagina, anche se testo, indirizzo e posto sono gli stessi.
+    "pagine" sono quelle da cui il visitatore arriva a ogni funzione: pagine_per_funzione(..., visitatore=True).
+    """
+    for e in elementi:
+        if e["in_uso"] != "si" or e["ruoli"] != ["visitatore"] or e["_funzione"] is None or e["_possibili"]:
+            continue
+        restano = [p for p in e["_pagine"] if p in pagine.get(e["_funzione"], ())]
+        if restano:  # senza pagine la voce potrebbe stare ovunque: nel dubbio non si tocca
+            e["_pagine"], e["pagine"], e["numero_pagine"] = restano, restano[:12], len(restano)
+
+
+def risposta_di_errore(progetto, nodo):
+    """True se il pezzo di HTML e' scritto dentro HTMLResponse(..., status_code=404), False se quella risposta e' sempre 200, None se non si legge."""
+    _, funzione, catena = progetto.ambito(nodo) if nodo is not None else (None, None, ())
+    risposte = [x for x in catena if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "HTMLResponse"]
+    if funzione is None or len(risposte) != 1 or len(risposte[0].args) > 1 or any(k.arg is None for k in risposte[0].keywords) \
+            or any(isinstance(x, ast.Attribute) and x.attr == "status_code" and isinstance(x.ctx, ast.Store) for x in funzione.nodi):
+        return None
+    stato = next((k.value for k in risposte[0].keywords if k.arg == "status_code"), None)
+    if stato is None:
+        return False
+    return stato.value >= 400 if isinstance(stato, ast.Constant) and type(stato.value) is int else None
+
+
 def testo_cercato(nodo):
     """Vero per il testo scritto dentro html.replace("...", altro): serve a trovarlo, non a mostrarlo."""
     chiamata = getattr(nodo, "genitore", None)
@@ -2714,9 +2752,9 @@ def costante_di(modulo, nodo):
     return None
 
 
-def pagine_per_funzione(progetto, gestori):
-    """{funzione: percorsi GET/POST che la raggiungono}."""
-    esito, mai = defaultdict(set), senza_il_guscio(progetto, gestori, progetto.raggiunte)
+def pagine_per_funzione(progetto, gestori, visitatore=False):
+    """{funzione: percorsi GET/POST che la raggiungono}; con "visitatore", solo quelli da cui ci arriva chi non e' entrato."""
+    esito, mai = defaultdict(set), senza_il_guscio(progetto, gestori, progetto.raggiunte, visitatore)
     for f, percorsi in gestori.items():
         for g in progetto.raggiunte(f):
             if (f, g) not in mai:
@@ -2859,7 +2897,7 @@ def pagine_dei_filtri(progetto, rotte):
     return esito
 
 
-def senza_il_guscio(progetto, gestori, raggiunte):
+def senza_il_guscio(progetto, gestori, raggiunte, visitatore=False):
     """{(gestore, funzione)}: funzioni che il gestore non raggiunge mai perche' una scelta su un parametro le esclude.
 
     La scelta e' scritta cosi': "if not parametro: return g()", poi il resto. Chi passa sempre quel parametro pieno non
@@ -2879,7 +2917,7 @@ def senza_il_guscio(progetto, gestori, raggiunte):
             if not esce and any(isinstance(y, (ast.Return, ast.Raise)) for z in x.body for y in cammina(z)):
                 continue
             vuoto, resto = [{id(d) for y in ramo for d in cammina(y)} for ramo in (x.body, h.nodo.body[n + 1:])]
-            for ramo, chi in ((vuoto, progetto.con_parametro_vuoto(h, nome)), (resto, progetto.con_parametro_pieno(h, nome) if esce else None)):
+            for ramo, chi in ((vuoto, progetto.con_parametro_vuoto(h, nome, visitatore=visitatore)), (resto, progetto.con_parametro_pieno(h, nome) if esce else None)):
                 if chi is None:
                     continue
                 # solo le funzioni che h nomina in questo ramo e da nessun'altra parte
@@ -3455,12 +3493,12 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         tag = v["gruppo"][0] if isinstance(v.get("gruppo"), tuple) else v.get("gruppo")
         elementi.append({
             "id": impronta("E-", usati, v["file"], v["tipo"], funzione.nome if funzione else "", v["testo"], v["destinazione"]),
-            "tipo": v["tipo"], "file": v["file"], "riga": v["riga"], "funzione": funzione.nome if funzione else "", "_nodo": v.get("nodo"),
+            "tipo": v["tipo"], "file": v["file"], "riga": v["riga"], "funzione": funzione.nome if funzione else "", "_nodo": v.get("nodo"), "_funzione": funzione,
             "_testo": v["testo"], "_nome": v.get("nome_accessibile", ""), "_valori": v.get("valori", {}),
             "_muto": v.get("solo_titolo", False), "_destinazione": v["destinazione"], "_tag": tag,
 "_elenco": v.get("coppia") is not None, "_posti": [posto_scritto(p) for p in v.get("posti") or []], "_modulo": v.get("modulo_tag"), "_nome_ignoto": v.get("nome_ignoto", False) and not v.get("nomi"),
             "_nomi": v.get("nomi", []),
-            "_possibili": possibili, "_solo_possibili": solo_li, "_ramo": v.get("ramo"), "_errore": pagina_di_errore(funzione), "_indirizzi": v.get("indirizzi", []), "_da_parametro": bool(v.get("da_parametro")),
+            "_possibili": possibili, "_solo_possibili": solo_li, "_ramo": v.get("ramo"), "_errore": pagina_di_errore(funzione), "_risposta_di_errore": risposta_di_errore(progetto, v.get("nodo")) if funzione else None, "_indirizzi": v.get("indirizzi", []), "_da_parametro": bool(v.get("da_parametro")),
             "etichette_certe": not incerto,
             "_scritte": progetto.scritte(funzione, visibile) if funzione and not re.search(r"[^\W\d_]", DIN.sub("", visibile)) else None,
             "testo_dinamico": bool(DIN.search(v.get("nome_accessibile") or v["testo"])), "doppioni": [],
@@ -3477,8 +3515,9 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         })
 
     togli_pagine_senza_il_cercato(progetto, elementi, gestori)
+    togli_pagine_dei_soli_entrati(elementi, pagine_per_funzione(progetto, gestori, visitatore=True))
     for e in elementi:
-        del e["_nodo"]
+        del e["_nodo"], e["_funzione"]
     righe = righe_irraggiungibili(radice)
     for e in elementi:
         e["_dichiarata"] = next((n for n, r in enumerate(righe) if descrive(r, e)), None)
@@ -4704,6 +4743,8 @@ def _voce_certa(riga, clic, sito, viste):
     if len(candidate) > 1:
         candidate = _per_risposta(candidate, riga, clic)
     if len(candidate) > 1:
+        candidate = _per_codice_della_risposta(candidate, riga, clic)
+    if len(candidate) > 1:
         candidate = _per_tipo_salvato(candidate, riga, clic, sito)
     if len(candidate) > 1:
         raise LookupError(f"ambiguo: {len(candidate)} voci con la stessa pagina e lo stesso testo")
@@ -4725,6 +4766,18 @@ def _per_esito_della_pagina(candidate, riga, clic):
     if not aperte:
         raise LookupError("ambiguo: la pagina dell'azione riuscita e quella dell'errore hanno lo stesso pulsante")
     return [c for c in candidate if c[0]["_errore"] is (aperte[-1] >= 400)]
+
+
+def _per_codice_della_risposta(candidate, riga, clic):
+    """Lo stesso indirizzo mostra l'invito (200) o la spiegazione che il browser non lo ricorda (404): sceglie il codice visto dal browser.
+
+    Serve che di ogni voce si legga con quale codice e' scritta, e che nello stesso controllo, prima del clic, la pagina si sia aperta.
+    """
+    if {c[0].get("_risposta_di_errore") for c in candidate} != {True, False}:
+        return candidate
+    prima = itertools.takewhile(lambda r: r["richiesta"] != clic["destinazione"], riga.get("risposte", ()))
+    aperte = [r["stato"] for r in prima if r["richiesta"].partition(" ")[2] == clic["pagina"] and not 300 <= r["stato"] < 400]
+    return [c for c in candidate if c[0]["_risposta_di_errore"] is (aperte[-1] >= 400)] if aperte else candidate
 
 
 def _per_risposta(candidate, riga, clic):
