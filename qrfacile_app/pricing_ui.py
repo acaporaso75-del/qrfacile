@@ -295,10 +295,6 @@ def pricing_page(request: Request):
             <b>Copie del server</b>
           </div>
           <div>
-            <span>☁️</span>
-            <b>Copie cloud</b>
-          </div>
-          <div>
             <span>🖨️</span>
             <b>QR pronti per tipografia</b>
           </div>
@@ -664,7 +660,7 @@ def pricing_page(request: Request):
       .securityGrid {{
         margin-top:28px;
         display:grid;
-        grid-template-columns:repeat(4,1fr);
+        grid-template-columns:repeat(3,1fr);
         gap:18px;
       }}
 
