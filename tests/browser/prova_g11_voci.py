@@ -18,12 +18,6 @@ pytestmark = pytest.mark.area("g11_voci")
 DECIDI, REGISTRA = "/app/invite/decide", "/register-studio"
 
 
-def alla_home(page):
-    in_testata(page, "Home").click()
-    expect(page).to_have_url(f"{BASE}/")
-    controlla_contenuto(page, "/")
-
-
 @pytest.mark.parametrize("ruolo", ["visitatore", *RUOLI])
 def prova_g11_home_dall_invito_non_ricordato(nav, db, ruolo):
     page = nav.page
@@ -36,7 +30,9 @@ def prova_g11_home_dall_invito_non_ricordato(nav, db, ruolo):
         expect(page.get_by_role("heading", level=1)).to_have_text("Riapri il link dell’invito")
         expect(page.get_by_role("link", name="Riapri l’invito", exact=True)).to_have_count(0)  # solo dopo una risposta inviata
         nello_schermo(page)
-        alla_home(page)
+        in_testata(page, "Home").click()
+        expect(page).to_have_url(f"{BASE}/")
+        controlla_contenuto(page, "/")
 
 
 @pytest.mark.parametrize("ruolo", [r for r in RUOLI if r != "business"])  # l'azienda e il visitatore non possono rispondere
@@ -55,7 +51,9 @@ def prova_g11_home_dopo_una_risposta_arrivata_tardi(nav, dsn, db, cantina, nuovo
     expect(page.get_by_role("heading", level=1)).to_have_text("Riapri l’invito")
     nello_schermo(page)
     with nav.controllo(DECIDI, "Home", "dalla testata si apre la pagina iniziale", ruolo, "/"):
-        alla_home(page)
+        in_testata(page, "Home").click()
+        expect(page).to_have_url(f"{BASE}/")
+        controlla_contenuto(page, "/")
     assert stato_invito(db, numero) == "pending"
 
 
