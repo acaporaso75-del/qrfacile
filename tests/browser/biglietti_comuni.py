@@ -1,13 +1,15 @@
 """Dati e passi comuni alle prove di biglietti e SmartCard: persone, immagini e siti tutti inventati."""
 from __future__ import annotations
 
+import http.client
+import html
 import io
 import json
 import re
 import secrets
 import time
 
-from ambiente import BASE, USCITA
+from ambiente import BASE, MOTORE, PORTA, USCITA
 from PIL import Image, ImageDraw
 from playwright.sync_api import expect
 
@@ -71,7 +73,12 @@ def doppio_invio(page, pulsante, percorso):
 
     Le risposte sono in ritardo, quindi la pagina non e' ancora cambiata. Con due clic a distanza fissa, invece,
     il secondo poteva annullare il primo prima che arrivasse. Il registro dell'app conferma i due arrivi.
+    Il ritardo della rete e' un comando del solo Chromium: per gli altri motori vedi ``_doppio_invio_trattenuto``.
     """
+    if MOTORE != "chromium":
+        _doppio_invio_trattenuto(page, pulsante, percorso)
+        return
+
     def arrivati():
         return (USCITA / "app.log").read_text(encoding="utf-8", errors="replace").count(f'"POST {percorso} ')
 
@@ -97,6 +104,62 @@ def doppio_invio(page, pulsante, percorso):
             assert arrivati() - prima == numero, f"invio {numero} del doppio clic non arrivato all'app"
     finally:
         ritardo(0)  # le risposte in attesa passano subito
+
+
+def _doppio_invio_trattenuto(page, pulsante, percorso):
+    """Lo stesso controllo per Firefox e WebKit: due clic veri, due arrivi nel registro dell'app, risposte in ritardo.
+
+    La richiesta del browser passa all'app cosi' com'e', ma fuori dal browser: ne' la prima risposta ne' i suoi cookie
+    gli arrivano prima del secondo clic. Alla fine riceve la seconda risposta. Un rimando diventa una pagina che porta
+    allo stesso indirizzo, perche' WebKit non accetta rimandi da una rotta di Playwright.
+    """
+    def arrivati():
+        return (USCITA / "app.log").read_text(encoding="utf-8", errors="replace").count(f'"POST {percorso} ')
+
+    prima, trattenute = arrivati(), []
+    # WebKit non mostra i cookie nella richiesta fermata: sono quelli che ha adesso, uguali per i due clic.
+    biscotti = "; ".join(f"{c['name']}={c['value']}" for c in page.context.cookies(BASE + percorso))
+
+    def trattieni(rotta):
+        if rotta.request.method != "POST":
+            rotta.continue_()
+            return
+        intestazioni = {k: v for k, v in rotta.request.all_headers().items()
+                        if not k.startswith(":") and k.lower() not in ("content-length", "cookie")}
+        app = http.client.HTTPConnection("127.0.0.1", PORTA, timeout=20)
+        app.request("POST", percorso, body=rotta.request.post_data_buffer, headers=intestazioni | {"cookie": biscotti})
+        risposta = app.getresponse()
+        trattenute.append((rotta, risposta, risposta.read()))
+        app.close()
+
+    page.route(BASE + percorso, trattieni)
+    pulsante.hover()
+    # Firefox puo' dare la posizione di prima dello scorrimento: si aspetta che il pulsante sia davvero sullo schermo.
+    for _ in range(50):
+        riquadro = pulsante.bounding_box()
+        if 0 <= riquadro["y"] and riquadro["y"] + riquadro["height"] <= page.evaluate("innerHeight"):
+            break
+        page.wait_for_timeout(100)
+    else:
+        raise AssertionError(f"il pulsante non arriva sullo schermo: {riquadro}")
+    punto = riquadro["x"] + riquadro["width"] / 2, riquadro["y"] + riquadro["height"] / 2
+    for numero in (1, 2):
+        page.mouse.click(*punto)
+        for _ in range(100):
+            if len(trattenute) >= numero:
+                break
+            page.wait_for_timeout(100)
+        assert len(trattenute) == arrivati() - prima == numero, f"invio {numero} del doppio clic non arrivato all'app"
+    rotta, risposta, corpo = trattenute[-1]
+    intestazioni = {"content-type": risposta.headers.get("content-type", "text/html; charset=utf-8")}
+    if risposta.headers.get_all("set-cookie"):
+        intestazioni["set-cookie"] = "\n".join(risposta.headers.get_all("set-cookie"))
+    stato = risposta.status
+    if 300 <= stato < 400:
+        verso = html.escape(risposta.headers["location"], quote=True)
+        stato, corpo = 200, f'<!doctype html><meta http-equiv="refresh" content="0;url={verso}">'.encode()
+    rotta.fulfill(status=stato, body=corpo, headers=intestazioni)
+    page.unroute(BASE + percorso, trattieni)
 
 
 def siti_finti(page):

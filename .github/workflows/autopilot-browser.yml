@@ -161,6 +161,12 @@ jobs:
           - biglietti_pubblici
           - g6_voci_salto # menu dal telefono a 390 px
           - g8_motori
+        # In WebKit su Linux, dopo un clic del mouse su un pulsante, Maiusc+Tab resta fermo su quel pulsante: succede
+        # anche in una pagina senza codice nostro. Per WebKit g8_motori ripete le altre prove di g6_voci_salto e
+        # rifa' quella con la sezione scelta da tastiera. Chromium e Firefox le eseguono tutte come sono.
+        exclude:
+          - motore: webkit
+            area: g6_voci_salto
     services: *servizi
     env: *variabili
     steps:
