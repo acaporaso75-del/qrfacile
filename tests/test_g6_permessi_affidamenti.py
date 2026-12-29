@@ -34,6 +34,7 @@ def mondo(db, persona):  # noqa: F811
     """Due cantine. Nella prima la persona ha quattro etichette su tre vini; un altro studio ne condivide una."""
     migrate(db)
     db.execute("""
+        CREATE TABLE studios(user_id bigint, company_name text);
         INSERT INTO users VALUES (4,'interno@example.invalid','collaborator',1),(5,'altra@example.invalid','winery',1);
         INSERT INTO wineries VALUES (200,5,'Altra cantina');
         INSERT INTO qr_wines VALUES (80,200);
