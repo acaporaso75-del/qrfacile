@@ -13,10 +13,8 @@ from test_g9_testi import quiet_menu  # noqa: F401 - il menu senza database
 from qrfacile_app import guide_pages, guided_flow, studio_payout_ui, ui_shell, wine_compliance_engine_ui
 
 APP = Path(__file__).resolve().parents[1] / "qrfacile_app"
-# Pagine cambiate in questo giro: le altre le aggiornano i loro rami.
-USCITA = """admin_customer_ui admin_legacy_ui admin_payouts_ui admin_stats_ui billing_ui bulk_tools export_qr_ui labels_search
-label_acl_ui label_compliance_ui label_hub_ui label_media_ui premium_ui start_ui studio_area studio_payout_ui studio_settings_ui ui_layout
-ui_shell wine_compliance_ui wine_images_ui wine_master_ui winery_logo_ui winery_settings_ui""".split()
+# legal_pages.py resta fuori: i testi legali li cambia solo il proprietario.
+PAGINE = sorted(p.relative_to(APP).as_posix() for p in APP.rglob("*.py") if p.name != "legal_pages.py")
 
 
 def parole(html):
@@ -27,9 +25,14 @@ def fonte(nome):
     return (APP / f"{nome}.py").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("nome", USCITA)
-def test_per_uscire_c_e_una_parola_sola(nome):
-    assert "Logout" not in fonte(nome) and "Esci" in fonte(nome)
+def test_una_parola_sola_in_tutte_le_pagine():
+    """Uscita, vino e commissioni: nessuna pagina usa ancora il nome vecchio."""
+    assert len(PAGINE) > 100
+    trovate = [(nome, parola) for nome in PAGINE for parola in ("Logout", "etichetta/prodotto", "Bonus", ">Upload<")
+               if parola in (APP / nome).read_text(encoding="utf-8")]
+    assert trovate == []
+    chi_esce = [nome for nome in PAGINE if '("/logout", "' in (APP / nome).read_text(encoding="utf-8")]
+    assert len(chi_esce) > 15 and all('("/logout", "Esci")' in (APP / nome).read_text(encoding="utf-8") for nome in chi_esce)
 
 
 @pytest.mark.parametrize("ruolo", ["winery", "studio", "admin"])

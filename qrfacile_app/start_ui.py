@@ -352,8 +352,8 @@ def start(request: Request, msg: str = "", err: str = ""):
 
         profile_tiles.append(_tile(
             "studio_comm",
-            "Bonus e commissioni",
-            "Bonus che stai maturando, cantine collegate e richieste di pagamento.",
+            "Commissioni",
+            "Commissioni che stai maturando, cantine collegate e richieste di pagamento.",
             "💶",
             "studio",
         ))

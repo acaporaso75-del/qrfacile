@@ -256,7 +256,7 @@ def test_viewer_searching_reads_only_about_the_wines_shown(mondo):  # noqa: F811
 
 def test_the_opening_text_and_the_empty_list_fit_the_person(mondo):  # noqa: F811
     wine = mondo.vino(mondo.mia)
-    viewer, start = helper(mondo, "studio", False, False, wine), "Crea prima l’etichetta/prodotto"
+    viewer, start = helper(mondo, "studio", False, False, wine), "Aggiungi prima il vino"
     assert start not in whole(mondo, viewer)
     creator = mondo.persona("studio")
     mondo.collega(creator, mondo.altra)

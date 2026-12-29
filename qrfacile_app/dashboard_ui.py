@@ -519,7 +519,7 @@ def _next_step(rows: list[dict], role: str, can_create: bool = True, filtered: s
         return ("Vai ad Area Studio", _NOTHING_SHARED, "/studio")
 
     if not rows:
-        return ("Nuovo vino", "Crea la prima etichetta/prodotto; poi potrai aggiungere i lotti collegati.", "/app/new-wine-master")
+        return ("Nuovo vino", "Aggiungi il primo vino; poi potrai creare i suoi lotti.", "/app/new-wine-master")
 
     ready, to_look_at = [], None
     for r in rows:
@@ -1262,7 +1262,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
         toolbar_new_lot_btn = '<span class="btn btn-primary" aria-disabled="true" style="opacity:.58;cursor:not-allowed">Nuovo lotto</span>'
         no_master_notice = """
         <div class="note" style="margin-top:12px">
-          Crea prima una <b>etichetta/prodotto</b>: i lotti si collegano sempre a una etichetta esistente.
+          Aggiungi prima un <b>vino</b>: ogni lotto si collega a un vino già presente.
         </div>
         """
         if not can_create:
@@ -1364,7 +1364,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
     # the step-by-step checklist (and its draft), not three overlapping
     # panels with the same buttons. ?view=full shows everything.
     opening = (
-        "Crea prima l’etichetta/prodotto, poi aggiungi i lotti collegati, verifica i dati obbligatori e pubblica solo quando tutto è pronto."
+        "Aggiungi prima il vino, poi crea i suoi lotti, verifica i dati obbligatori e pubblica solo quando tutto è pronto."
         if can_create else
         "Qui trovi i vini che le cantine hanno condiviso con te, con i dati già presenti e quelli che mancano."
     )
