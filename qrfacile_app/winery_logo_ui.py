@@ -1,4 +1,8 @@
 # /opt/qrfacile/qrfacile_app/winery_logo_ui.py
+import errno
+import logging
+from urllib.parse import urlencode
+
 from fastapi import APIRouter, Request, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -6,10 +10,11 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
-from qrfacile_app.media import process_logo
+from qrfacile_app.media import LogoInputError, process_logo
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _balances(cur, user_id: int) -> dict:
@@ -441,11 +446,16 @@ def winery_logo_upload(request: Request, logo: UploadFile = File(...)):
     try:
         paths = process_logo(logo, winery_id)
         logo_path = paths.get("logo_path") or ""
-    except Exception:
-        return RedirectResponse(
-            "/app/winery/logo?err=Logo%20non%20valido%20o%20errore%20upload",
-            status_code=303,
-        )
+    except Exception as exc:
+        if isinstance(exc, LogoInputError):
+            message = str(exc)
+        else:
+            logger.exception("Salvataggio del logo non riuscito")
+            if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+                message = "Spazio insufficiente per salvare il logo. Riprova più tardi o chiedi aiuto dalla pagina Assistenza."
+            else:
+                message = "Non è stato possibile salvare il logo. Riprova tra poco o chiedi aiuto dalla pagina Assistenza."
+        return RedirectResponse("/app/winery/logo?" + urlencode({"err": message}), status_code=303)
 
     if not logo_path:
         return RedirectResponse(
