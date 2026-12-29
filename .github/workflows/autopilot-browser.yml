@@ -68,6 +68,8 @@ jobs:
       fail-fast: false
       matrix:
         area: ${{ fromJSON(needs.elenco.outputs.aree) }}
+    # Il database usa e getta sta in memoria: su disco ogni salvataggio dell'app aspettava le altre scritture del computer
+    # della CI (fino a 1,3 s l'uno, misurati), anche quelle dell'installazione appena finita.
     services: &servizi
       postgres:
         image: postgres:16
@@ -82,6 +84,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+          --tmpfs /var/lib/postgresql/data
     env: &variabili
       APP_ENV: test
       PROVE_DATABASE_URL: postgresql://postgres:qrfacile_test_only@127.0.0.1:5432/qrfacile_test_browser # pragma: allowlist secret
