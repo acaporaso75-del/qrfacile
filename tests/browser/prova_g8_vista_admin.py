@@ -81,7 +81,7 @@ def prova_g8_scheda_cliente(nav, db, cantina, bozza):
         expect(testo).not_to_contain_text(DATA_GREZZA)
         expect(testo).to_contain_text("Partita IVA")
         expect(testo).to_contain_text(studio["email"])
-        intero(page.get_by_role("cell").filter(has_text=studio["email"]))
+        intero(page.locator("td", has_text=studio["email"]))
 
 
 def prova_g8_moduli_e_segnalazioni(nav, db, segnalazione):  # noqa: F811
