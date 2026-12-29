@@ -12,7 +12,7 @@ import os
 import re
 import secrets
 from html import escape
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -36,6 +36,11 @@ from qrfacile_app.media import in_image_thread
 
 router = APIRouter()
 PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"}
+# La regola di sicurezza dell'anteprima ammette solo immagini data: senza un'icona dichiarata
+# il browser chiede /favicon.ico e la regola lo blocca.
+PREVIEW_ICON = '<link rel="icon" href="data:image/svg+xml,' + quote(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#0f766e"/>'
+    '<path fill="#fff" d="M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM10 10h3v3h-3z"/></svg>') + '">'
 
 
 def enabled():
@@ -573,7 +578,8 @@ def preview(request: Request, slug: str, lang: str = "it"):
         "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'",
     }
     return HTMLResponse(
-        render_profile(row["draft"], path + ".vcf", lang=lang, page_url=path),
+        render_profile(row["draft"], path + ".vcf", lang=lang, page_url=path)
+        .replace("</head>", PREVIEW_ICON + "</head>", 1),
         headers=headers,
     )
 

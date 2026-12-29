@@ -4,10 +4,11 @@ from __future__ import annotations
 import re
 
 import pytest
-from ambiente import BASE
+from ambiente import BASE, MOTORE
 from biglietti_comuni import ELENCO, SITI, accedi, crea_biglietto, siti_finti
 from playwright.sync_api import expect
 from strumenti import scarica
+from strumenti_moduli import attendi
 
 pytestmark = pytest.mark.area("biglietti_pubblici")
 # Testo italiano, testo inglese, destinazione esatta.
@@ -48,6 +49,7 @@ def prova_ogni_contatto(nav, scheda, lingua):
         with nav.controllo(pagina, nome, f"{lingua}: apre {destinazione}", ruolo):
             elemento = page.get_by_role("link", name=nome, exact=True)
             expect(elemento).to_have_count(1)
+            expect(elemento).to_have_attribute("href", destinazione)
             if destinazione.startswith("https:"):
                 elemento.click()
                 expect(page).to_have_url(destinazione)
@@ -57,9 +59,23 @@ def prova_ogni_contatto(nav, scheda, lingua):
             else:
                 # Il browser delle prove non ha telefono e posta: segnala l'indirizzo esatto che ha provato ad aprire.
                 nav.ammetti(f"richiesta esterna non riuscita: {destinazione}")
-                with page.expect_event("requestfailed", lambda r, attesa=destinazione: r.url == attesa):
+                if MOTORE == "firefox":
+                    # Firefox non segnala quella richiesta: resta il clic vero, con l'indirizzo annotato dalla pagina.
+                    prima = len(nav.clic)
                     elemento.click()
+                    attendi(page, lambda da=prima: nav.clic[da:], f"clic su {nome} non arrivato alla pagina")
+                    assert [(c["pulsante"], c["schema"], c["destinazione"]) for c in nav.clic[prima:]] == [
+                        (nome, destinazione.split(":")[0], f"GET {destinazione.split(':')[1]}")]
+                else:
+                    with page.expect_event("requestfailed", lambda r, attesa=destinazione: r.url == attesa):
+                        elemento.click()
                 expect(page).to_have_url(partenza)
+                # Si riparte da una scheda nuova: in Firefox, dopo un indirizzo di posta, quella vecchia non riceve
+                # piu' i clic nemmeno riaprendo la pagina.
+                vecchia, page = page, nav.contesto.new_page()
+                siti_finti(page)
+                page.goto(partenza)
+                vecchia.close()
 
 
 @pytest.mark.parametrize("lingua", ["it", "en"])

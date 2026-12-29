@@ -132,6 +132,7 @@ def prova_immagini(nav, db, cantina):
         expect(page.get_by_label("Rimuovi logo aziendale")).to_have_count(0)
         bozza = biglietto(db, slug)["draft"]
         assert bozza["photo"] and "logo" not in bozza
+        page.locator("iframe.device").scroll_into_view_if_needed()  # il riquadro si carica quando ci si arriva
         foto = page.frame_locator("iframe.device").locator("img.portrait")
         foto.scroll_into_view_if_needed()
         assert foto.evaluate("e => e.complete && e.naturalWidth > 0")
