@@ -149,14 +149,14 @@ def _input(name: str, type_: str, placeholder: str, value: str = "", required: b
         "password": "new-password",  # pragma: allowlist secret
         "password_confirm": "new-password",  # pragma: allowlist secret
         "name": "organization",
-        "pec": "email",
+        "pec": "section-pec email",
         "phone": "tel",
         "contact_name": "name",
         "contact_phone": "tel",
-        "city": "address-level2",
-        "province": "address-level1",
-        "billing_address": "street-address",
-        "billing_cap": "postal-code",
+        "city": "section-billing billing address-level2",
+        "province": "section-billing billing address-level1",
+        "billing_address": "section-billing billing address-line1",
+        "billing_cap": "section-billing billing postal-code",
     }
     autocomplete = autocompletes.get(name, "off")
 

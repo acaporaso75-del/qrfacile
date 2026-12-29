@@ -152,13 +152,13 @@ def _input(name: str, type_: str, placeholder: str, value: str = "", required: b
         "password": "new-password",  # pragma: allowlist secret
         "password_confirm": "new-password",  # pragma: allowlist secret
         "company_name": "organization",
-        "pec": "email",
+        "pec": "section-pec email",
         "contact_name": "name",
         "contact_phone": "tel",
-        "billing_address": "street-address",
-        "billing_city": "address-level2",
-        "billing_cap": "postal-code",
-        "billing_province": "address-level1",
+        "billing_address": "section-billing billing address-line1",
+        "billing_city": "section-billing billing address-level2",
+        "billing_cap": "section-billing billing postal-code",
+        "billing_province": "section-billing billing address-level1",
     }
     autocomplete = autocompletes.get(name, "off")
 

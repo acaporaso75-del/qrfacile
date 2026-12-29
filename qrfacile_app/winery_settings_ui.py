@@ -68,14 +68,14 @@ def _fiscal_errors(values: dict, detail: str) -> dict[str, str]:
 
 def _fiscal_fields(values: dict, errors: dict[str, str]) -> str:
     fields = (
-        ("name", "Ragione sociale", 'name="name" autocomplete="organization" required', ""),
+        ("name", "Ragione sociale", 'name="name" autocomplete="section-billing billing organization" required', ""),
         ("vat", "Partita IVA", 'name="vat" inputmode="numeric" required', ""),
         ("sdi", "Codice SDI", 'name="sdi" maxlength="7"', ""),
-        ("pec", "PEC", 'name="pec" type="email" autocomplete="email"', ""),
-        ("billing_address", "Indirizzo di fatturazione", 'name="billing_address" autocomplete="street-address" required', "wide"),
-        ("city", "Città", 'name="city" autocomplete="address-level2" required', ""),
-        ("billing_cap", "CAP", 'name="billing_cap" inputmode="numeric" autocomplete="postal-code" maxlength="5" required', ""),
-        ("province", "Provincia", 'name="province" autocomplete="address-level1" maxlength="2" required', ""),
+        ("pec", "PEC", 'name="pec" type="email" autocomplete="section-pec email"', ""),
+        ("billing_address", "Indirizzo di fatturazione", 'name="billing_address" autocomplete="section-billing billing address-line1" required', "wide"),
+        ("city", "Città", 'name="city" autocomplete="section-billing billing address-level2" required', ""),
+        ("billing_cap", "CAP", 'name="billing_cap" inputmode="numeric" autocomplete="section-billing billing postal-code" maxlength="5" required', ""),
+        ("province", "Provincia", 'name="province" autocomplete="section-billing billing address-level1" maxlength="2" required', ""),
     )
     notes = {"name": "Questo nome compare anche sulle etichette digitali."}
     html = ""
