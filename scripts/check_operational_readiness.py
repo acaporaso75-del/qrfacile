@@ -19,7 +19,7 @@ class Check:
 
 
 def build_checks(args: argparse.Namespace) -> tuple[Check, ...]:
-    return (
+    checks = (
         Check("transactional_email", (str(SCRIPTS_DIR / "check_transactional_email.py"),)),
         Check(
             "paypal_webhook_queue",
@@ -47,6 +47,19 @@ def build_checks(args: argparse.Namespace) -> tuple[Check, ...]:
                 str(SCRIPTS_DIR / "check_payment_reconciliation.py"),
                 "--max-unknown-environment-paid",
                 str(args.max_unknown_environment_paid),
+            ),
+        ),
+    )
+    if getattr(args, "backup_space_path", None) is None:
+        return checks
+    return (
+        *checks,
+        Check(
+            "backup_free_space",
+            (
+                str(SCRIPTS_DIR / "check_backup_free_space.py"),
+                str(args.backup_space_path),
+                str(args.backup_space_floor_bytes),
             ),
         ),
     )
@@ -80,6 +93,14 @@ def add_check_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--incident-assessment-hours", type=int, default=24)
     parser.add_argument("--max-unknown-environment-paid", type=int, default=0)
     parser.add_argument("--timeout-per-check", type=float, default=30.0)
+    parser.add_argument(
+        "--backup-space-path", type=Path, help="Facoltativo: cartella esistente sul disco dei backup"
+    )
+    parser.add_argument(
+        "--backup-space-floor-bytes",
+        type=int,
+        help="Avvisa se i byte disponibili sono pari o inferiori; richiede --backup-space-path",
+    )
 
 
 def validate_check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
@@ -87,6 +108,12 @@ def validate_check_arguments(parser: argparse.ArgumentParser, args: argparse.Nam
         parser.error("--timeout-per-check deve essere maggiore di 0 e non superiore a 120")
     if args.max_unknown_environment_paid < 0:
         parser.error("--max-unknown-environment-paid non può essere negativo")
+    if (args.backup_space_path is None) != (args.backup_space_floor_bytes is None):
+        parser.error("--backup-space-path e --backup-space-floor-bytes vanno indicati insieme")
+    if args.backup_space_path is not None and (
+        not args.backup_space_path.is_absolute() or args.backup_space_floor_bytes < 0
+    ):
+        parser.error("Per lo spazio dei backup servono un percorso assoluto e una soglia non negativa")
 
 
 def result_code(results: dict[str, str]) -> int:
