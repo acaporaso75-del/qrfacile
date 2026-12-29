@@ -52,6 +52,7 @@ def pages(area):  # noqa: F811
         CREATE TABLE wine_assets(id bigserial PRIMARY KEY, wine_id bigint, kind text, img_original text,
             img_optimized text, img_thumb text, updated_at bigint);
     """)
+    area.db.execute((SQL / "2026_payout_commission_link.sql").read_text(encoding="utf-8"))
     return area
 
 

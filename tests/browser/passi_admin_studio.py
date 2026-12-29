@@ -11,7 +11,8 @@ from strumenti import menu_dal_telefono, pulsante_uscita
 # Le colonne sono ricavate dalle query di studio_payout_ui.py e admin_payouts_ui.py.
 COMMISSIONI = """CREATE TABLE IF NOT EXISTS commission_ledger (
     id BIGSERIAL PRIMARY KEY, studio_user_id BIGINT NOT NULL REFERENCES users(id),
-    amount_eur NUMERIC NOT NULL, status TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())"""
+    amount_eur NUMERIC NOT NULL, status TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    payout_request_id BIGINT REFERENCES payout_requests(id))"""
 
 # nome: (percorso di arrivo, titolo della pagina, testo proprio della pagina)
 ARRIVI = {

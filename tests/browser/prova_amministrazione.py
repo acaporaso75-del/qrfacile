@@ -257,9 +257,10 @@ def prova_consegna_incerta(nav, db, posta, admin, ordine, pulsante, errore):
 @pytest.fixture
 def richiesta_studio(db):
     studio = crea_account(db, "studio")
-    db.execute("INSERT INTO commission_ledger (studio_user_id, amount_eur, status) VALUES (%s,250,'requested')", (studio["id"],))
     numero = db.execute("INSERT INTO payout_requests (studio_user_id, amount_eur, iban, beneficiary) VALUES (%s,250,'IBAN-DI-PROVA','Studio Prova') RETURNING id",
                         (studio["id"],)).fetchone()["id"]
+    db.execute("INSERT INTO commission_ledger (studio_user_id, amount_eur, status, payout_request_id) VALUES (%s,250,'requested',%s)",
+               (studio["id"], numero))
 
     def stato():
         riga = db.execute("SELECT * FROM payout_requests WHERE id=%s", (numero,)).fetchone()

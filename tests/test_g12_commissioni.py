@@ -71,7 +71,8 @@ def test_requests_sent_together_never_share_a_commission(pages, local_test_datab
     matura(pages, 250)
     schema = pages.db.execute("SELECT current_schema()").fetchone()[0]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        # La terza connessione tiene ferma la prima richiesta mentre maturano altre commissioni e parte la seconda.
+        # La terza connessione tiene ferme le due richieste mentre maturano altre commissioni: la prima che riparte
+        # le prende tutte, l'altra non trova piu' nulla.
         with psycopg.connect(local_test_database_url) as gate:
             gate.execute(sql.SQL("LOCK TABLE {}.payout_requests IN SHARE ROW EXCLUSIVE MODE").format(sql.Identifier(schema)))
             prima = pool.submit(chiedi, pages)
@@ -79,6 +80,6 @@ def test_requests_sent_together_never_share_a_commission(pages, local_test_datab
             matura(pages, 300)
             seconda = pool.submit(chiedi, pages)
             ferme(pages, 2)
-        assert [prima.result(timeout=30), seconda.result(timeout=30)] == [INVIATA, INVIATA]
-    assert sorted(richieste(pages)) == [(250.0, "requested"), (300.0, "requested")]
+        assert sorted([prima.result(timeout=30), seconda.result(timeout=30)], key=str) == [SOTTO, INVIATA]
+    assert richieste(pages) == [(550.0, "requested")]
     assert pages.db.execute("SELECT sum(amount_eur), count(*) FROM commission_ledger WHERE status='requested'").fetchone() == (550, 2)
