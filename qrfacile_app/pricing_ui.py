@@ -1,9 +1,13 @@
 # /opt/qrfacile/qrfacile_app/pricing_ui.py
 
+import os
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
+from qrfacile_app.auth_routes import signed_in_user
+from qrfacile_app.checkout_ui import business_refused, live_refusal, paypal_checkout_form, paypal_checkout_script
+from qrfacile_app.landing_routes import _LOGIN_BUTTON, _public_response
 from qrfacile_app.ui_shell import page_public, esc, quote_request_link
 from qrfacile_app.pricing_config import (
     FREE_WINE_CREDITS_ON_REGISTER,
@@ -90,7 +94,29 @@ def _extra_features(pack: dict) -> str:
     return html
 
 
-def _qr_pack_card(request: Request, key: str, pack: dict) -> str:
+def _instead_of_buying(key: str, role: str) -> str:
+    """What /paypal/start would do with this wine pack instead of selling it (HTML), in its own order; empty when it sells.
+
+    A visitor has no role.
+    """
+    from qrfacile_app.modules import switches
+
+    text, label, subject = "", "Chiedi all’assistenza", key
+    if business_refused(role, key, switches.is_enabled):
+        text = "Questo pacchetto vino non si può ancora acquistare con un account azienda. Per informazioni scrivici."
+    elif role and role != "winery":
+        # The same address where /paypal/start sends these accounts.
+        text = "Con il tuo account questo pacchetto si richiede all’assistenza, non si acquista online."
+        label, subject = "Chiedi un preventivo all’assistenza", "Pacchetto%20Studio%20multi-cantina"
+    elif os.getenv("PAYPAL_MODE", "").strip().lower() == "live" and live_refusal(None, key, 0):  # wine packs: no query, no user
+        text = "Per ora questo pacchetto non si acquista online. Scrivici: ti diciamo come richiederlo."
+    if not text:
+        return ""
+    return (f'{text}<a class="priceBtn" style="display:block;margin-top:12px;text-align:center;text-decoration:none" '
+            f'href="/support?subject={subject}">{label}</a>')
+
+
+def _qr_pack_card(request: Request, key: str, pack: dict, role: str) -> str:
     label = esc(pack.get("label") or key)
     subtitle = esc(pack.get("subtitle") or "")
     amount_cents = int(pack.get("amount_cents") or 0)
@@ -123,6 +149,7 @@ def _qr_pack_card(request: Request, key: str, pack: dict) -> str:
           pack=key,
           button_label="Acquista",
           button_class=f"priceBtn {'primary' if highlight else ''}",
+          refusal=_instead_of_buying(key, role),
       )}
     </article>
     """
@@ -170,8 +197,10 @@ def _link_pricing_section() -> str:
 def pricing_page(request: Request):
     from qrfacile_app.modules import switches
 
+    user = signed_in_user(request)
+    role = str((user or {}).get("role") or "").lower().strip()
     qr_cards = "".join([
-        _qr_pack_card(request, key, pack)
+        _qr_pack_card(request, key, pack, role)
         for key, pack in list_qr_packs()
     ])
 
@@ -708,7 +737,7 @@ def pricing_page(request: Request):
     </style>
     """
 
-    return HTMLResponse(page_public(
+    html = page_public(
         title=("Prezzi QRFacile Wine e Link | Crediti per QR dinamici"
                if switches.is_enabled("link") else "Prezzi QRFacile Wine | Etichette digitali per il vino"),
         subtitle="Prezzi",
@@ -734,4 +763,6 @@ def pricing_page(request: Request):
                 for _, pack in list_qr_packs()
             ],
         },
-    ))
+    )
+    # The default header writes this button with single quotes: same button, in the form _public_response looks for.
+    return _public_response(request, html.replace("<a class='btn' href='/login'>Accedi</a>", _LOGIN_BUTTON))

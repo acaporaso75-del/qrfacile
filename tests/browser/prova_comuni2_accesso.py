@@ -1,4 +1,4 @@
-"""Registrazione con email gia' usata, etichetta non pubblicata e condizioni nei prezzi, per ogni ruolo."""
+"""Registrazione con email gia' usata, etichetta non pubblicata, condizioni e preventivo nei prezzi, per ogni ruolo."""
 from __future__ import annotations
 
 import re
@@ -80,11 +80,22 @@ def prova_etichetta_di_altri(nav, db, bozza):
         expect(page.get_by_text(VINO)).to_have_count(0)
 
 
-@pytest.mark.parametrize("ruolo", INTERNI)
+CONDIZIONI = {"condizioni di acquisto": "/terms", "richiedi preventivo": "/support"}
+
+
+@pytest.mark.parametrize("ruolo", ["cantina", *INTERNI])
 def prova_condizioni_nei_prezzi(nav, db, ruolo):
+    """Le condizioni stanno accanto al pagamento: chi non paga qui trova al loro posto la richiesta di preventivo."""
     page, account = nav.page, persona(db, ruolo)
     entra(nav, account)
-    for nome, arrivo in (("condizioni di acquisto", "/terms"), ("richiedi preventivo", "/support")):
+    page.goto("/pricing")
+    if ruolo == "cantina":
+        voci = CONDIZIONI
+    else:
+        voci = {"Chiedi un preventivo all’assistenza": "/support?subject=Pacchetto%20Studio%20multi-cantina", "richiedi un preventivo": "/support"}
+        for nome in CONDIZIONI:
+            expect(page.get_by_role("link", name=nome, exact=True)).to_have_count(0)
+    for nome, arrivo in voci.items():
         with nav.controllo("/pricing", nome, f"apre {arrivo}, senza ordini", ruolo, arrivo):
             page.goto("/pricing")
             page.get_by_role("link", name=nome, exact=True).first.click()
