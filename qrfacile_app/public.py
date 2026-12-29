@@ -791,6 +791,9 @@ def _render_label_page(
         "meta": {"extra_ingredients": extra_ing},
     }
     compliance_report = run_explainable_wine_compliance(compliance_payload)
+    if preview and not allergens and "allergeni" not in gate_missing:
+        # The gate counts the rows: an old allergen without a text passes, but visitors read none.
+        gate_missing.append("allergeni")
     # ``public_missing`` decides the public page; the preview lists what stops the publication, as the other pages do.
     preview_missing = _preview_missing(locale, publication_problems(compliance_report, gate_missing)) if preview else []
     is_incomplete = bool(preview_missing if preview else public_missing)

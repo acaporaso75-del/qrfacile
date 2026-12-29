@@ -165,7 +165,7 @@ def prova_g8_storico_senza_promesse(nav, db, vino_pronto):
         page.get_by_role("link", name="Apri dettaglio").click()
         expect(page.locator(".ceMetric").nth(0)).to_have_text(re.compile(r"Pubblicabile\s*—"))
         expect(page.locator(".ceMetric").nth(1)).to_have_text(re.compile(r"Dati da completare\s*—"))
-        expect(page.get_by_text("Lo storico non conserva il controllo fatto al momento di pubblicare")).to_be_visible()
+        expect(page.get_by_text("Qui non mostriamo il controllo fatto al momento di pubblicare")).to_be_visible()
     with Errori() as errori:
         scatta(nav, errori, RUOLO, "storico-dettaglio")
 

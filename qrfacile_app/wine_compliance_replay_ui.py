@@ -96,7 +96,7 @@ def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "", wine_
     rows = []
     for item in items:
         valid = "Integra" if item.get("integrity_valid") is True else "Non integra"
-        # The check of the publication is not in the archive: an engine error is enough to say no, never to say yes.
+        # This list does not read the check of the publication, which older copies do not hold: an engine error is enough to say no, never to say yes.
         publishable = "—" if item.get("publishable") else "No"
         completeness = "—" if item.get("score") is None else f"{item['score']}/100"
         replay_id = str(item.get("replay_id") or "")
