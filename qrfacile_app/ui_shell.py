@@ -272,19 +272,35 @@ def _studio_can_create(user_email: str, conn=None) -> bool:
         return True
 
 
-def _studio_menu(user_email: str, credits: dict | None) -> tuple[dict | None, bool]:
-    """Saldi (se la pagina non li ha già) e permesso di creare, letti con una sola connessione."""
-    can_create = True
+def _is_collaborator_account(user_email: str, conn) -> bool:
+    """Le pagine ricevono «studio» anche per un collaboratore: qui si legge il ruolo vero, solo per scriverlo nel menu."""
+    try:
+        with _menu_reading(conn) as db:
+            with db.cursor() as cur:
+                cur.execute(
+                    "SELECT to_jsonb(u)->>'role' AS role FROM users u WHERE lower(u.email) = lower(%s) LIMIT 1",
+                    (user_email.strip(),),
+                )
+                row = cur.fetchone()
+        return bool(row) and str(row["role"] or "").strip().lower() == "collaborator"
+    except Exception:
+        return False
+
+
+def _studio_menu(user_email: str, credits: dict | None) -> tuple[dict | None, bool, bool]:
+    """Saldi (se la pagina non li ha già), permesso di creare e se è un collaboratore, con una sola connessione."""
+    can_create, collaborator = True, False
     if not (user_email or "").strip():
-        return credits, can_create
+        return credits, can_create, collaborator
     try:
         with _menu_reading() as conn:
             if not credits:
                 credits = _credits_for_email(user_email, conn)
             can_create = _studio_can_create(user_email, conn)
+            collaborator = _is_collaborator_account(user_email, conn)
     except Exception:
         pass
-    return credits, can_create
+    return credits, can_create, collaborator
 
 
 def _credit_value(credits: dict | None, key: str) -> str:
@@ -320,9 +336,9 @@ def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = 
     role = (role or "").lower().strip()
     # Several pages pass None or {} instead of the balance: showing 0 made
     # customers think their QR credits were gone. Load the real value instead.
-    can_create = True
+    can_create, collaborator = True, False
     if role == "studio":
-        credits, can_create = _studio_menu(user_email, credits)
+        credits, can_create, collaborator = _studio_menu(user_email, credits)
     elif not credits:
         credits = _credits_for_email(user_email)
 
@@ -402,7 +418,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = 
 
       <div class="sidebarUser">
         <div class="sidebarUserEmail">{esc(user_email or "-")}</div>
-        <div class="sidebarUserRole">{esc(_role_label(role))}</div>
+        <div class="sidebarUserRole">{esc("Collaboratore" if collaborator else _role_label(role))}</div>
       </div>
 
       <div class="sidebarButtons">
@@ -538,6 +554,20 @@ def page_app(
 </html>"""
 
 
+def _public_actions(area: str) -> str:
+    """Pulsanti predefiniti in testata: chi è già collegato trova solo la sua area, non «Accedi» e «Registrati».
+
+    La sessione la legge la pagina, che risponde con «Vary: Cookie» e, a chi è collegato, con «no-store».
+    """
+    if area:
+        return f'<a class="btn" href="{esc(area)}">La tua area</a>'
+    return (
+        '<a class="btn" href="/login">Accedi</a> '
+        "<a class='btn' href='/register-winery'>Registrati come Cantina</a> "
+        "<a class='btn btn-primary' href='/register-studio'>Registrati come Studio Grafico</a>"
+    )
+
+
 def page_public(
     title: str,
     subtitle: str,
@@ -551,13 +581,10 @@ def page_public(
     structured_data: dict | list[dict] | None = None,
     *,
     wide_layout: bool = False,
+    area: str = "",
 ) -> str:
     if not actions_html:
-        actions_html = (
-            '<a class="btn" href="/login">Accedi</a> '
-            "<a class='btn' href='/register-winery'>Registrati come Cantina</a> "
-            "<a class='btn btn-primary' href='/register-studio'>Registrati come Studio Grafico</a>"
-        )
+        actions_html = _public_actions(area)
 
     header = _public_topbar(actions_html=actions_html)
     wrap_class = "publicWrap publicWrapWide" if wide_layout else "publicWrap"

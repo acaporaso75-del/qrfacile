@@ -2,14 +2,12 @@
 import re
 
 import pytest
-from starlette.requests import Request
 from test_accessibility_fixes import _ratio
 from test_g4_accesso_vino_nuovo import mondo  # noqa: F401 - fixture condivisa
 from test_g4_sola_vista import ROLES, fill, helper, suggested, whole
-from tests.test_g6_sito_accesso import AREA, AREE, browser, stato, utente  # noqa: F401 - fixture compresa
+from tests.test_g6_sito_accesso import AREA, browser, stato, utente  # noqa: F401 - fixture compresa
 
 from qrfacile_app import dashboard_ui, ui_shell
-from qrfacile_app.auth_core import COOKIE
 from qrfacile_app.services.invitations import create_invitation
 
 COMPLETE = {
@@ -149,46 +147,29 @@ def test_every_value_of_a_recent_invitation_has_its_name(mondo):  # noqa: F811
 
 # ---------------------------------------------------------------- testata delle pagine pubbliche
 
-REGISTER = re.compile(r"/login|/register-|Accedi|Registrati")
-
-
-def request(session=""):
-    headers = [(b"cookie", f"{COOKIE}={session}".encode())] if session else []
-    return Request({"type": "http", "method": "GET", "path": "/", "query_string": b"", "headers": headers, "state": {}})
-
 
 def header(**options):
     html = ui_shell.page_public(title="T", subtitle="S", body_html="<p>corpo</p>", **options)
     return html.split('class="row topbar-actions"', 1)[1].split("<main", 1)[0]
 
 
-@pytest.mark.parametrize("role, area", AREE.items())
-def test_who_is_signed_in_finds_only_their_area(stato, role, area):  # noqa: F811
-    stato.utente = utente(role)
-    top = header(request=request("buona"))
+@pytest.mark.parametrize("area", ["/app/dashboard", "/verify-email-required?next=/app/start"])
+def test_who_is_signed_in_finds_only_their_area(area):
+    top = header(area=area)
     assert re.findall(r'<a class="btn" href="([^"]*)">([^<]*)</a>', top) == [(area, AREA)]
-    assert not REGISTER.search(top) and "ada@example.test" not in top
+    assert not re.search(r"/login|/register-|Accedi|Registrati", top)
 
 
-@pytest.mark.parametrize("session, exists", [("", True), ("scaduta", True), ("buona", False)], ids=["visitatore", "scaduta", "senza-utente"])
-def test_a_visitor_finds_the_same_buttons_as_before(stato, session, exists):  # noqa: F811
-    stato.utente = utente() if exists else None
-    top = header(request=request(session))
-    assert top == header()
+@pytest.mark.parametrize("options", [{}, {"area": ""}], ids=["senza area", "area vuota"])
+def test_a_visitor_finds_the_same_buttons_as_before(options):
+    top = header(**options)
     assert re.findall(r">([^<>]+)</a>", top) == ["Accedi", "Registrati come Cantina", "Registrati come Studio Grafico"]
+    assert AREA not in top
 
 
-def test_without_the_request_nobody_is_looked_up(stato, monkeypatch):  # noqa: F811
-    from qrfacile_app import auth_core
-
-    stato.utente = utente()
-    monkeypatch.setattr(auth_core, "_session_user_id", lambda _token: pytest.fail("nessuna richiesta: non si cerca"))
-    assert "Accedi" in header() and AREA not in header()
-
-
-def test_the_buttons_chosen_by_the_page_stay(stato):  # noqa: F811
-    stato.utente = utente()
-    top = header(request=request("buona"), actions_html='<a class="btn" href="/">Home</a>')
+def test_the_area_is_written_as_text_and_the_buttons_chosen_by_the_page_stay():
+    assert "<b>" not in header(area='/app"><b>')
+    top = header(area="/app/start", actions_html='<a class="btn" href="/">Home</a>')
     assert 'href="/">Home</a>' in top and AREA not in top
 
 

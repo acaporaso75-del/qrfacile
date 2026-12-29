@@ -82,5 +82,7 @@ def prova_g8_inviti_recenti(nav, db, ruolo):
             pulsante.scroll_into_view_if_needed()
             expect(pulsante).to_be_in_viewport(ratio=1)
         with errori.voce("reinvia"), nav.controllo("/studio", "Reinvia", "si ottiene un nuovo link", ruolo):
+            # Si può reinviare un minuto dopo l'ultima email.
+            db.execute("UPDATE invites SET last_sent_at=now()-interval '2 minutes' WHERE inviter_user_id=%s", (account["id"],))
             page.get_by_role("row").filter(has_text=email).get_by_role("button", name="Reinvia", exact=True).click()
             expect(testo_pagina(page)).to_contain_text("Nuovo link di invito")
