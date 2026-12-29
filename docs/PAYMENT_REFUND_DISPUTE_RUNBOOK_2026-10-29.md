@@ -4,7 +4,7 @@ Questa procedura definisce il percorso tecnico-operativo fail-closed. Non autori
 
 ## Principi
 
-- Gli eventi `PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.PENDING`, `CHECKOUT.PAYMENT-APPROVAL.REVERSED` e `CUSTOMER.DISPUTE.CREATED` non erogano crediti.
+- Gli eventi `PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.CAPTURE.REVERSED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.PENDING`, `CHECKOUT.PAYMENT-APPROVAL.REVERSED` e `CUSTOMER.DISPUTE.CREATED` non erogano crediti.
 - Un evento di rimborso, reversal o disputa non revoca automaticamente crediti già utilizzati e non modifica retroattivamente ordini, fatture o accettazioni.
 - Il webhook conserva identificatori minimi e hash del payload, non il payload completo.
 - L'azione finanziaria avviene soltanto sul provider, da parte di un operatore autorizzato. QRFacile registra la riconciliazione, non esegue automaticamente il rimborso.
