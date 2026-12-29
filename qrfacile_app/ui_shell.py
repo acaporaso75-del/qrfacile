@@ -1,6 +1,7 @@
 # /opt/qrfacile/qrfacile_app/ui_shell.py
 import html
 import json
+import re
 from contextlib import contextmanager
 
 
@@ -67,7 +68,7 @@ def top_actions(*links: tuple[str, str]) -> str:
 
 def winery_word(name) -> str:
     """«cantina » davanti al nome, o niente se il nome comincia già così: «alla Cantina Rossi», «alla cantina Podere Rossi»."""
-    return "" if str(name or "").strip().casefold().split(" ")[0] == "cantina" else "cantina "
+    return "" if re.match(r"\s*cantina\b", str(name or ""), re.IGNORECASE) else "cantina "
 
 
 def quote_request_link() -> str:

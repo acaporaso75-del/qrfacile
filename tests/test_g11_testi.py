@@ -11,6 +11,7 @@ from test_g6_scelta_lotto import whole
 from test_g9_testi import quiet_menu  # noqa: F401 - il menu senza database
 
 from qrfacile_app import guide_pages, guided_flow, studio_payout_ui, ui_shell, wine_compliance_engine_ui
+from qrfacile_app.recycling_validation_ui import COMPONENTS
 
 APP = Path(__file__).resolve().parents[1] / "qrfacile_app"
 # legal_pages.py resta fuori: i testi legali li cambia solo il proprietario.
@@ -57,7 +58,8 @@ def test_importi_delle_commissioni_in_italiano(importo, scritto):
 @pytest.mark.parametrize("nome, scritto", [
     ("Cantina Rossi", "alla Cantina Rossi"), ("CANTINA ROSSI", "alla CANTINA ROSSI"), ("Cantina", "alla Cantina"),
     ("Podere Rossi", "alla cantina Podere Rossi"), ("Cantine Rossi", "alla cantina Cantine Rossi"),
-    ("Cantinetta", "alla cantina Cantinetta"), ("", "alla cantina "), (None, "alla cantina ")])
+    ("Cantinetta", "alla cantina Cantinetta"), ("Cantina-Rossi", "alla Cantina-Rossi"),
+    ("Cantina\u00a0Rossi", "alla Cantina\u00a0Rossi"), ("Cantina\u2009Rossi", "alla Cantina\u2009Rossi"), ("", "alla cantina "), (None, "alla cantina ")])
 def test_cantina_si_dice_una_volta(nome, scritto):
     assert f"alla {ui_shell.winery_word(nome)}{nome or ''}" == scritto
 
@@ -70,19 +72,25 @@ def test_il_dato_che_manca_ha_lo_stesso_nome_ovunque():
 
 def test_dettagli_tecnici_in_italiano():
     prove = {
-        "wine_name": "Falanghina <b>", "extra_present": False, "energy_kj": None, "missing_codes": [], "all_known_and_consistent": True,
+        "wine_name": "Falanghina <b>", "extra_present": False, "energy_kj": None, "energy_kcal": "0", "component_count": 0, "missing_codes": [], "all_known_and_consistent": True,
         "missing_fields": ["fat", "salt"], "known_codes": ["GL 71"], "campo_nuovo": 3,
-        "mismatches": [{"component": "closure", "code": "GL 71", "expected_components": "bottle, other"}],
+        "mismatches": [{"component": "closure", "code": "GL 71", "expected_components": "bottle, box, other"}],
         "custom_codes": [{"component": "other", "code": "X 9", "material": "bottle"}],
     }
     html = wine_compliance_engine_ui._evidence_html(prove)
     righe = dict(re.findall(r"<dt>(.*?)</dt><dd>(.*?)</dd>", html))
     assert righe == {
-        "Nome del vino": "Falanghina &lt;b&gt;", "Ingredienti a testo libero": "No", "Energia (kJ)": "Nessuno", "Senza codice": "Nessuno",
+        "Nome del vino": "Falanghina &lt;b&gt;", "Ingredienti a testo libero": "No", "Energia (kJ)": "Manca", "Energia (kcal)": "0", "Componenti": "0", "Senza codice": "Nessuno",
         "Tutti riconosciuti e coerenti": "Sì", "Valori mancanti": "grassi, sale", "Codici riconosciuti": "GL 71", "Campo nuovo": "3",
-        "Incongruenze": "Componente: tappo, Codice: GL 71, Componenti previsti: bottiglia, altro",
+        "Incongruenze": "Componente: tappo, Codice: GL 71, Componenti previsti: bottiglia, scatola, altro",
         "Codici personalizzati": "Componente: altro, Codice: X 9, Materiale: bottle",  # il materiale l'ha scritto la cantina
     }
+
+
+def test_ogni_parte_dell_imballaggio_ha_un_nome_italiano():
+    """Una parte nuova aggiunta al motore non deve comparire in inglese nei dettagli tecnici."""
+    for parte in COMPONENTS:
+        assert wine_compliance_engine_ui._proof_text("missing_codes", [parte]) not in (parte, ""), parte
 
 
 def test_guida_e_profilo_senza_gergo():

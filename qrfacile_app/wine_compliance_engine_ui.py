@@ -123,7 +123,8 @@ _PROOF_NAMES = {
 }
 _PROOF_WORDS = {
     "fat": "grassi", "saturates": "acidi grassi saturi", "carbs": "carboidrati", "sugars": "zuccheri", "protein": "proteine",
-    "salt": "sale", "bottle": "bottiglia", "closure": "tappo", "capsule": "capsula", "label": "etichetta", "other": "altro",
+    "salt": "sale", "bottle": "bottiglia", "closure": "tappo", "capsule": "capsula", "label": "etichetta",
+    "box": "scatola", "other": "altro",
 }
 # Only these hold the engine's own words: what the winery wrote is never translated.
 _PROOF_LISTS = ("invalid_fields", "missing_fields", "missing_codes", "component", "expected_components")
@@ -134,7 +135,9 @@ def _proof_name(key) -> str:
 
 
 def _proof_text(key, value) -> str:
-    if value is None or value == "" or value == [] or value == {}:
+    if value is None or value == "":
+        return "Manca"
+    if value == [] or value == {}:
         return "Nessuno"
     if isinstance(value, bool):
         return "Sì" if value else "No"
