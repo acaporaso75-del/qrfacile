@@ -514,7 +514,7 @@ def _lock_replaced_invite(cur, *, invite: Mapping[str, Any] | None) -> None:
     Accettando, la riga dell'invito cambia due volte e PostgreSQL ferma da sé anche quella sostituita:
     in quel momento sarebbe fuori ordine.
     """
-    if invite and invite["supersedes_invite_id"]:
+    if invite and invite.get("supersedes_invite_id"):
         cur.execute("SELECT id FROM invites WHERE id=%s FOR KEY SHARE", (invite["supersedes_invite_id"],))
 
 
@@ -540,9 +540,9 @@ def _decide(*, user: Mapping[str, Any], decision: str,
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             if invite_id is None:
-                cur.execute("SELECT id,invite_type,winery_id,supersedes_invite_id FROM invites WHERE token_hash=%s", (token_digest,))
+                cur.execute("SELECT * FROM invites WHERE token_hash=%s", (token_digest,))
             else:
-                cur.execute("SELECT id,invite_type,winery_id,supersedes_invite_id FROM invites WHERE id=%s", (invite_id,))
+                cur.execute("SELECT * FROM invites WHERE id=%s", (invite_id,))
             found = cur.fetchone()
             if decision == "accept":
                 _lock_own_winery(cur, invite=found, user_id=actor_id)
