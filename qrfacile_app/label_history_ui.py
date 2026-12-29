@@ -146,7 +146,7 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <a class="pill" href="/app/label/{int(label_id)}">← Etichetta</a>
       <a class="pill" href="/app/labels/search">Ricerca avanzata</a>
-      {logout_form("Logout", "pill")}
+      {logout_form("Esci", "pill")}
     </div>
   </div>
 

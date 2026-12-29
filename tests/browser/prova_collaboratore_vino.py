@@ -24,7 +24,7 @@ S, L = "/app/wine/{w}", "/app/label/{l}"
 MIO = "Il tuo accesso"
 # Chi può solo guardare: titoli delle due pagine e spiegazione.
 DATI_VISTA, FOTO_VISTA = "Qui trovi ingredienti, allergeni", "Qui trovi le immagini dell’etichetta"
-SOLO_GUARDARE = "Qui puoi solo guardare: se vuoi modificare, chiedi alla cantina {nome} il permesso di modifica."
+SOLO_GUARDARE = "Qui puoi solo guardare: se vuoi modificare, chiedi alla {nome} il permesso di modifica."
 
 # caso: (stato, indirizzo, pagina nel registro, [(testo del link, destinazione, testo atteso, arrivo se diverso)])
 CASI = {
@@ -32,12 +32,12 @@ CASI = {
         ("Completa i dati obbligatori", S + "/compliance", DATI, ""), ("Immagini", S + "?tab=images", FOTO, S + "/images"),
         ("Anteprima della pagina", "/preview/{slug}", ANTEPRIMA, ""), ("Dati obbligatori", S + "/compliance", DATI, ""),
         ("Esportazione QR", S + "?tab=export", EXPORT, S + "/export"), ("Pubblicazione e QR", S, SCHEDA, ""),
-        ("Nuova etichetta", "/app/new-wine-master", NUOVO_VINO, ""), ("Nuovo lotto", "/app/new-wine", NUOVO_LOTTO, ""),
+        ("Nuovo vino", "/app/new-wine-master", NUOVO_VINO, ""), ("Nuovo lotto", "/app/new-wine", NUOVO_LOTTO, ""),
         ("QR Link", "/app/new-external", NUOVO_LINK, ""), ("Crediti", "/app/billing", CREDITI, ""), ("Menu", "/app/start", MENU, ""),
         ("Ricerca avanzata", "/app/labels/search", RICERCA, ""), ("Azzera", "/app/dashboard", CRUSCOTTO, ""),
     ]),
     "cruscotto-senza-risultati": ("bozza", "/app/dashboard?q=inesistente", "/app/dashboard", [
-        ("Crea nuova etichetta", "/app/new-wine-master", NUOVO_VINO, ""), ("Azzera ricerca", "/app/dashboard", CRUSCOTTO, ""),
+        ("Crea nuovo vino", "/app/new-wine-master", NUOVO_VINO, ""), ("Azzera ricerca", "/app/dashboard", CRUSCOTTO, ""),
     ]),
     "cruscotto-senza-foto": ("completo", "/app/dashboard", "/app/dashboard", [("Carica la foto dell’etichetta", S + "/images", FOTO, "")]),
     "cruscotto-pronto": ("foto", "/app/dashboard", "/app/dashboard", [("Controllo finale", S + "/review", CONTROLLO, "")]),
@@ -115,7 +115,7 @@ CASI = {
     ]),
 }
 
-# «Nuova etichetta» e «Nuovo lotto» ci sono solo per chi ha il permesso di creare; senza, vedi prova_g5_cruscotto.
+# «Nuovo vino» e «Nuovo lotto» ci sono solo per chi ha il permesso di creare; senza, vedi prova_g5_cruscotto.
 CON_CREAZIONE = ("cruscotto", "cruscotto-senza-risultati", "nuovo-lotto", "nuovo-vino")
 
 
@@ -465,7 +465,7 @@ def prova_sola_vista(nav, db, cantina, incarico, collaboratore):  # noqa: F811
         assert salvato() == prima
     with nav.controllo("/app/label/…/image", "Carica", "sola vista: nessun modulo, solo la spiegazione", RUOLO):
         page.goto(f"/app/label/{etichetta}/image")
-        expect(page.get_by_text("Per caricare immagini serve il permesso sui media.")).to_be_visible()
+        expect(page.get_by_text("Per caricare immagini serve il permesso sulle immagini.")).to_be_visible()
         expect(page.get_by_role("button", name="Carica", exact=True)).to_have_count(0)
     with nav.controllo("/app/label/…/acl", "Il tuo accesso", "vede solo il suo accesso, senza pulsanti", RUOLO):
         page.goto(f"/app/label/{etichetta}/acl")

@@ -66,8 +66,8 @@ def test_i_punti_comuni_usano_il_modulo_di_uscita():
     azioni = ui_shell.top_actions(("/app/start", "Menu"), ("/logout", "Esci"))
     assert "<a class='btn' href='/app/start'>Menu</a>" in azioni
     assert MODULO.findall(azioni) == ["Esci"]
-    assert MODULO.findall(ui_shell._sidebar("winery", "a@example.test", {"wine": 1, "generic": 1})) == ["Logout"]
-    assert MODULO.findall(ui_layout.error_page(403, "Accesso", "Non disponibile")) == ["Logout"]
+    assert MODULO.findall(ui_shell._sidebar("winery", "a@example.test", {"wine": 1, "generic": 1})) == ["Esci"]
+    assert MODULO.findall(ui_layout.error_page(403, "Accesso", "Non disponibile")) == ["Esci"]
 
 
 def test_nessuna_pagina_collega_l_uscita_con_un_link():
@@ -76,13 +76,13 @@ def test_nessuna_pagina_collega_l_uscita_con_un_link():
               if f.suffix in (".py", ".html", ".js")]
     assert {".py", ".html", ".js"} == {f.suffix for f in pagine}
     assert [f.name for f in pagine if collegamento.search(f.read_text(encoding="utf-8"))] == []
-    assert MODULO.findall((ROOT / "templates/app_dashboard.html").read_text(encoding="utf-8")) == ["Logout"]
+    assert MODULO.findall((ROOT / "templates/app_dashboard.html").read_text(encoding="utf-8")) == ["Esci"]
 
 
 def test_dalle_pagine_private_di_marketing_il_browser_dice_da_dove_parte_l_uscita():
     """Con no-referrer il browser nasconde l'origine anche al sito stesso, e l'uscita verrebbe rifiutata."""
     privata = marketing_ui.admin({"email": "a@example.test", "role": "winery"}, "")
-    assert MODULO.findall(privata.body.decode()) == ["Logout"]
+    assert MODULO.findall(privata.body.decode()) == ["Esci"]
     assert privata.headers["referrer-policy"] == "same-origin"  # agli altri siti non arriva nulla
     assert privata.headers["cache-control"] == "no-store" and privata.headers["x-robots-tag"] == "noindex, nofollow"
 

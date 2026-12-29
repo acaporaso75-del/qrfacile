@@ -30,16 +30,16 @@ def prova_g5_cantina_da_scegliere(nav, db, cantina, altra_cantina, ruolo):  # no
             collega_persona(db, una, account, crea=True)
     entra(nav, account)
     page.goto(MASTER)
-    scelta, crea = page.get_by_label("Cantina", exact=True), page.get_by_role("button", name="Crea etichetta", exact=True)
-    with nav.controllo(MASTER, "Crea etichetta", "senza scegliere la cantina il browser ferma l'invio e niente è salvato", ruolo):
+    scelta, crea = page.get_by_label("Cantina", exact=True), page.get_by_role("button", name="Crea il vino", exact=True)
+    with nav.controllo(MASTER, "Crea il vino", "senza scegliere la cantina il browser ferma l'invio e niente è salvato", ruolo):
         expect(scelta).to_have_value("")
-        page.get_by_label("Nome etichetta/prodotto", exact=True).fill(NOME)
+        page.get_by_label("Nome del vino", exact=True).fill(NOME)
         crea.click()
         assert scelta.evaluate("e => e.validity.valueMissing")
         expect(page).to_have_url(re.compile(f"{MASTER}$"))
         assert NOME not in vini(db, cantina) + vini(db, altra_cantina)
         nello_schermo(page)
-    with nav.controllo(MASTER, "Crea etichetta", "il vino è della cantina scelta, anche nel nuovo lotto", ruolo):
+    with nav.controllo(MASTER, "Crea il vino", "il vino è della cantina scelta, anche nel nuovo lotto", ruolo):
         scelta.select_option(str(altra_cantina["cantina_id"]))
         crea.click()
         expect(page).to_have_url(re.compile(rf"{LOTTO}\?winery_id={altra_cantina['cantina_id']}&"))

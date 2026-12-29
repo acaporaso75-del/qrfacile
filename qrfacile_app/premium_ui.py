@@ -22,7 +22,7 @@ from qrfacile_app.auth_core import (
     require_any_role,
     studio_allowed_wineries,
 )
-from qrfacile_app.ui_shell import page, top_actions, pill, esc
+from qrfacile_app.ui_shell import page, top_actions, pill, esc, winery_word
 from qrfacile_app.guided_flow import render_guided_stepper
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.invitations import (
@@ -593,6 +593,7 @@ def _new_lot_page(
         subtitle = f"Nuovo lotto per {esc(selected_winery.get('name') or '')}"
         winery_hint = "La cantina è già selezionata. Scegli il vino a cui collegare il lotto."
 
+    whose_credits = "tuoi QR vino" if role == "winery" else "QR vino della cantina"
     balance_title = "QR vino disponibili" if role == "winery" else "QR vino della cantina"
     balance_pill = "" if payer_balance is None else pill(f"{balance_title}: {payer_balance}", "green") + " "
     balance_value = "" if payer_balance is None else f'''
@@ -606,7 +607,7 @@ def _new_lot_page(
             ("/app/dashboard", "Dashboard"),
             (new_master_href, "Nuovo vino"),
             ("/app/billing", "Acquisti"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 
@@ -665,7 +666,7 @@ def _new_lot_page(
           <h1 class="h1" style="margin:0">{subtitle}</h1>
           <div class="p">
             Il lotto è la singola produzione del vino (annata e codice lotto).
-            Creandolo ottieni subito il QR definitivo: usa <b>1 dei tuoi QR vino</b>
+            Creandolo ottieni subito il QR definitivo: usa <b>1 dei {whose_credits}</b>
             (2 se scegli la durata di 25 anni).
           </div>
           {msg_html}
@@ -1679,10 +1680,11 @@ def _new_label_page(
 
             # After an error the button stays on: once the winery is chosen the same form can be sent.
             if missing and not values:
-                which = f" <b>{esc(selected_wine.get('winery_name') or '')}</b>" if selected_wine else " su cui lavorare"
+                name = selected_wine.get("winery_name") or "" if selected_wine else ""
+                which = f"{winery_word(name)}<b>{esc(name)}</b>" if selected_wine else "cantina su cui lavorare"
                 choose_winery_html = f"""
         <div class="note" style="margin-top:10px">
-          Prima scegli la cantina{which}. {esc(ADMIN_CHOOSE)} Poi torna qui per creare l’etichetta.
+          Prima scegli la {which}. {esc(ADMIN_CHOOSE)} Poi torna qui per creare l’etichetta.
         </div>
     """
 
@@ -1805,7 +1807,7 @@ def _new_label_page(
             ("/app/start", "Menu"),
             ("/app/dashboard", "Dashboard"),
             ("/app/labels/search", "Ricerca avanzata"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 
@@ -1909,7 +1911,7 @@ def _new_label_page(
 
           <div>
             <label for="f-title_override">Nome interno opzionale</label>
-            <input id="f-title_override" class="input" name="title_override" placeholder="es. Back export UK" value="{esc(values.get("title_override") or "")}">
+            <input id="f-title_override" class="input" name="title_override" placeholder="es. Retro per il Regno Unito" value="{esc(values.get("title_override") or "")}">
           </div>
         </div>
 
@@ -2179,7 +2181,7 @@ def new_label_create(
             needs_winery = _admin_needs_winery(cur, user, wine)
     if needs_winery:
         return form_again(
-            f"Prima scegli la cantina {wine.get('winery_name') or ''}. {ADMIN_CHOOSE} "
+            f"Prima scegli la {winery_word(wine.get('winery_name'))}{wine.get('winery_name') or ''}. {ADMIN_CHOOSE} "
             "Poi torna qui e premi di nuovo «Crea etichetta». L’etichetta non è stata creata.", chosen_id)
     if role != "studio" and work_mode not in ("connected", "invite") and assigned_studio_user_id:
         return form_again(CHOOSE_WHO, chosen_id)

@@ -1,4 +1,4 @@
-"""Pagine dello studio: Menu e Logout della testata nei casi difficili, doppio clic, altra scheda e sessione scaduta."""
+"""Pagine dello studio: Menu ed Esci della testata nei casi difficili, doppio clic, altra scheda e sessione scaduta."""
 from __future__ import annotations
 
 import re
@@ -32,7 +32,7 @@ def prova_uscita_con_due_clic(nav, db, cantina, account, pagina):
     page.goto(via)
     altra = page.context.new_page()
     altra.goto("/studio")
-    with nav.controllo(pagina, "Logout", "due clic: sessione chiusa e nessuna pagina dello studio si riapre", account["ruolo"]):
+    with nav.controllo(pagina, "Esci", "due clic: sessione chiusa e nessuna pagina dello studio si riapre", account["ruolo"]):
         uscita(page, ".topbar-actions").dblclick()
         expect(page).to_have_url(ACCESSO)
         assert sessioni(db, account) == 0

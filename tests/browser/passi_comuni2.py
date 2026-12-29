@@ -56,8 +56,8 @@ def sessioni(db, account):
 
 
 def uscita(page, zona):
-    """«Logout» per come lo legge una persona, che sia un link o un pulsante."""
-    return page.locator(zona).get_by_text("Logout", exact=True)
+    """«Esci» per come lo legge una persona, che sia un link o un pulsante."""
+    return page.locator(zona).get_by_text("Esci", exact=True)
 
 
 def menu_in_alto(page):

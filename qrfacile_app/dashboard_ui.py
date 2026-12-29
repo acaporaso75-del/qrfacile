@@ -11,10 +11,11 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
 from qrfacile_app.g5_persona import is_collaborator
 from qrfacile_app.guided_flow import mandatory_missing, row_problems
-from qrfacile_app.ui_shell import page, top_actions, esc
+from qrfacile_app.ui_shell import banner, page, top_actions, esc
 from qrfacile_app.ui_layout import pill
 from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
 from qrfacile_app.services.storage import versioned_upload_url
+from qrfacile_app.wine_hub_ui import MANAGEMENT_ERRORS, MANAGEMENT_NOTICES
 from qrfacile_app.wine_master_ui import CONNECT_A_WINERY
 
 router = APIRouter()
@@ -215,7 +216,7 @@ def _inline_management_controls(r: dict, role: str, labels_by_wine: dict[int, li
 
     winery_id = int(r.get("winery_id") or 0)
     studios = studios_by_winery.get(winery_id, [])
-    return_to = f"/app/dashboard#wine-{wine_id}"
+    return_to = f"/app/dashboard?wine={wine_id}#wine-{wine_id}"
     return f"""
     <div class="dashboardManagementPickers" onclick="event.stopPropagation()">
       {_management_picker(wine_id, labels, studios, return_to, role == "winery")}
@@ -518,7 +519,7 @@ def _next_step(rows: list[dict], role: str, can_create: bool = True, filtered: s
         return ("Vai ad Area Studio", _NOTHING_SHARED, "/studio")
 
     if not rows:
-        return ("Nuova etichetta", "Crea la prima etichetta/prodotto; poi potrai aggiungere i lotti collegati.", "/app/new-wine-master")
+        return ("Nuovo vino", "Aggiungi il primo vino; poi potrai creare i suoi lotti.", "/app/new-wine-master")
 
     ready, to_look_at = [], None
     for r in rows:
@@ -685,7 +686,7 @@ def _onboarding_html(rows: list[dict], role: str, can_create: bool = True, filte
         </div>
 
         <div class="dashboardNextStep">
-          <span>Step consigliato</span>
+          <span>Passo consigliato</span>
           <b>{_h(next_label)}</b>
           <small>{_h(next_text)}</small>
           <div class="dashboardNextActions">
@@ -697,7 +698,7 @@ def _onboarding_html(rows: list[dict], role: str, can_create: bool = True, filte
     """
 
 
-def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | None = None, studios_by_winery: dict[int, list[dict]] | None = None) -> str:
+def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | None = None, studios_by_winery: dict[int, list[dict]] | None = None, notice: str = "") -> str:
     slug = r.get("slug") or ""
     wine_id = int(r["wine_id"])
 
@@ -731,9 +732,12 @@ def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | 
               Pubblicazione e QR
             </a>"""
     management_controls = _inline_management_controls(r, role, labels_by_wine or {}, studios_by_winery or {})
+    # In cima alla scheda: dopo «Salva» il browser arriva qui, non all'inizio della pagina.
+    notice_html = f'<div style="padding:18px 18px 0" onclick="event.stopPropagation()">{notice}</div>' if notice else ""
 
     return f"""
     <article id="wine-{wine_id}" class="card dashboardWineCard" onclick="window.location='/app/wine/{wine_id}'">
+      {notice_html}
       <div class="dashboardWineMain">
         <div class="dashboardThumbs">
           <div class="dashboardThumbBox">
@@ -861,7 +865,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                         top_actions(
                             ("/admin", "Admin"),
                             ("/app/start", "Menu"),
-                            ("/logout", "Logout"),
+                            ("/logout", "Esci"),
                         )
                     )
 
@@ -944,7 +948,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                             ("/app/start", "Menu"),
                             ("/studio", "Area Studio"),
                             ("/app/billing", "Crediti"),
-                            ("/logout", "Logout"),
+                            ("/logout", "Esci"),
                         )
                     )
 
@@ -1002,7 +1006,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                     pill(f"QR vino disponibili: {balances['wine']}", "green") + " " +
                     top_actions(
                         ("/app/start", "Menu"),
-                        ("/logout", "Logout"),
+                        ("/logout", "Esci"),
                     )
                 )
 
@@ -1094,13 +1098,15 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             pending_select = "0::int AS pending_invite_count"
             pending_join = ""
             pending_exists = "FALSE"
-            if {"label_id", "wine_id", "status"} <= invite_cols:
+            if {"invite_type", "label_id", "wine_id", "status"} <= invite_cols:
+                # Come il messaggio di «Gestisco io»: un invito alla cantina non affida questo vino, anche se ne porta il numero.
                 pending = """
                   FROM invites i
                   WHERE i.winery_id = qw.winery_id
                     AND i.status = 'pending' AND i.expires_at > now()
-                    AND (i.wine_id = qw.id
-                         OR i.label_id IN (SELECT wl_p.id FROM wine_labels wl_p WHERE wl_p.wine_id = qw.id))
+                    AND ((i.invite_type = 'wine' AND i.wine_id = qw.id)
+                         OR (i.invite_type = 'label' AND i.label_id IN (
+                             SELECT wl_p.id FROM wine_labels wl_p WHERE wl_p.wine_id = qw.id)))
                 """
                 pending_select = "COALESCE(pinv.pending_invite_count, 0) AS pending_invite_count"
                 pending_join = "LEFT JOIN LATERAL (SELECT COUNT(*)::int AS pending_invite_count" + pending + ") pinv ON TRUE"
@@ -1236,7 +1242,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 editable = _studio_editable_wines(cur, uid)
                 rows = [{**r, "can_export": int(r["wine_id"]) in exportable, "can_edit": int(r["wine_id"]) in editable} for r in rows]
 
-    create_actions = (("/app/new-wine-master", "Nuova etichetta"), ("/app/new-wine", "Nuovo lotto")) if can_create else ()
+    create_actions = (("/app/new-wine-master", "Nuovo vino"), ("/app/new-wine", "Nuovo lotto")) if can_create else ()
     actions = (
         pill(f"QR vino disponibili: {balances['wine']}", "green") + " " +
         top_actions(
@@ -1244,7 +1250,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             *create_actions,
             ("/app/new-external", "QR Link"),
             ("/app/billing", "Crediti"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 
@@ -1256,7 +1262,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
         toolbar_new_lot_btn = '<span class="btn btn-primary" aria-disabled="true" style="opacity:.58;cursor:not-allowed">Nuovo lotto</span>'
         no_master_notice = """
         <div class="note" style="margin-top:12px">
-          Crea prima una <b>etichetta/prodotto</b>: i lotti si collegano sempre a una etichetta esistente.
+          Aggiungi prima un <b>vino</b>: ogni lotto si collega a un vino già presente.
         </div>
         """
         if not can_create:
@@ -1273,7 +1279,15 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
     """
 
     filtered = "questa ricerca" if q else ("questo filtro" if work != "all" else "")
-    cards_html = "\n".join([_wine_card(r, role, labels_by_wine, studios_by_winery) for r in rows])
+    # Dall'indirizzo si accettano solo le frasi note, e solo per chi può scegliere chi lavora sul lotto.
+    msg, err = request.query_params.get("msg", ""), request.query_params.get("err", "")
+    msg = msg if role != "studio" and msg in MANAGEMENT_NOTICES else ""
+    err = err if role != "studio" and err in MANAGEMENT_ERRORS else ""
+    notice, notice_wine = banner(msg, err), request.query_params.get("wine", "")
+    beside_wine = bool(notice) and notice_wine in {str(r["wine_id"]) for r in rows}
+    cards_html = "\n".join([
+        _wine_card(r, role, labels_by_wine, studios_by_winery, notice if beside_wine and str(r["wine_id"]) == notice_wine else "")
+        for r in rows])
 
     if not cards_html:
         empty_message = "Nessun lotto trovato"
@@ -1283,7 +1297,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             empty_detail = "Nessun lotto corrisponde al filtro scelto."
             empty_reset = f'<a class="btn" href="/app/dashboard">{"Azzera ricerca" if q else "Togli il filtro"}</a>'
         empty_actions = f"""
-              <a class="btn btn-primary" href="/app/new-wine-master">Crea nuova etichetta</a>
+              <a class="btn btn-primary" href="/app/new-wine-master">Crea nuovo vino</a>
               {toolbar_new_lot_btn}
               {empty_reset}"""
 
@@ -1350,7 +1364,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
     # the step-by-step checklist (and its draft), not three overlapping
     # panels with the same buttons. ?view=full shows everything.
     opening = (
-        "Crea prima l’etichetta/prodotto, poi aggiungi i lotti collegati, verifica i dati obbligatori e pubblica solo quando tutto è pronto."
+        "Aggiungi prima il vino, poi crea i suoi lotti, verifica i dati obbligatori e pubblica solo quando tutto è pronto."
         if can_create else
         "Qui trovi i vini che le cantine hanno condiviso con te, con i dati già presenti e quelli che mancano."
     )
@@ -1358,7 +1372,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
     full_dashboard_html = "" if first_wine_mode else f"""
       <div class="dashboardHero">
         <div>
-          <div class="dashboardEyebrow">Dashboard vini</div>
+          <div class="dashboardEyebrow">Elenco dei vini</div>
 
           <div class="dashboardHeroTop">
             <div>
@@ -1367,7 +1381,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 {opening}
               </div>
               <div class="dashboardHeroActions">
-                {'<a class="btn btn-primary" href="/app/new-wine-master">Nuova etichetta</a>' if can_create else ''}
+                {'<a class="btn btn-primary" href="/app/new-wine-master">Nuovo vino</a>' if can_create else ''}
                 {new_lot_btn}
                 <a class="btn" href="/app/labels/search">Ricerca avanzata</a>
               </div>
@@ -1423,7 +1437,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             '<div class="h2" style="margin:8px 0 12px">Il tuo vino in preparazione</div>' + cards_html
             if rows else ""
         )
-        cards_html += '<p class="p" style="margin-top:14px"><a href="/app/dashboard?view=full">Vedi la dashboard completa</a></p>'
+        cards_html += '<p class="p" style="margin-top:14px"><a href="/app/dashboard?view=full">Vedi la pagina completa</a></p>'
         actions = pill(f"QR vino disponibili: {balances['wine']}", "green") + " " + top_actions(("/logout", "Esci"))
 
     body = f"""
@@ -2218,6 +2232,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
         subtitle="Dashboard",
         body_html=design_link("wine") + body,
         actions_html=actions,
+        msg="" if beside_wine else msg,
+        err="" if beside_wine else err,
         role=role,
         user_email=user.get("email", ""),
         credits=balances,

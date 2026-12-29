@@ -124,7 +124,7 @@ def test_se_il_codice_non_si_legge_non_si_sceglie(matrice, testata, vecchio, nuo
     ("invitations_ui.py", "_not_remembered_page", "Riapri l’invito", CON_ACCESSO),
     ("invitations_ui.py", "_not_remembered_page", "Centro inviti", CON_ACCESSO),
     ("invitations_ui.py", "_not_remembered_page", "Home", ["visitatore", *CON_ACCESSO, "business"]),
-    ("studio_register_routes.py", "register_studio_get", "Login", ["visitatore", *CON_ACCESSO, "business"]),
+    ("studio_register_routes.py", "register_studio_get", "Accedi", ["visitatore", *CON_ACCESSO, "business"]),
     ("studio_register_routes.py", "register_studio_get", "Ho già un account", ["visitatore", *CON_ACCESSO, "business"]),
 ])
 def test_i_ruoli_delle_voci_vere(vera, file, funzione, testo, ruoli):  # noqa: F811

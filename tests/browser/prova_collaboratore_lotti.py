@@ -46,17 +46,17 @@ def prova_crea_il_vino(nav, db, cantina, creatore):
     page = nav.page
     entra(nav, creatore)
     page.goto(MASTER)
-    with nav.controllo(MASTER, "Crea etichetta", "senza nome il browser ferma l'invio", RUOLO):
-        page.get_by_role("button", name="Crea etichetta", exact=True).click()
-        assert page.get_by_label("Nome etichetta/prodotto", exact=True).evaluate("e => e.validity.valueMissing") and vini(db, cantina) == []
-    with nav.controllo(MASTER, "Crea etichetta", "soli spazi: chiede il nome e non salva", RUOLO):
-        page.get_by_label("Nome etichetta/prodotto", exact=True).fill("   ")
-        page.get_by_role("button", name="Crea etichetta", exact=True).click()
+    with nav.controllo(MASTER, "Crea il vino", "senza nome il browser ferma l'invio", RUOLO):
+        page.get_by_role("button", name="Crea il vino", exact=True).click()
+        assert page.get_by_label("Nome del vino", exact=True).evaluate("e => e.validity.valueMissing") and vini(db, cantina) == []
+    with nav.controllo(MASTER, "Crea il vino", "soli spazi: chiede il nome e non salva", RUOLO):
+        page.get_by_label("Nome del vino", exact=True).fill("   ")
+        page.get_by_role("button", name="Crea il vino", exact=True).click()
         expect(page.get_by_text("Nome obbligatorio")).to_be_visible()
         assert vini(db, cantina) == []
-    with nav.controllo(MASTER, "Crea etichetta", "vino salvato per la cantina e già scelto nel nuovo lotto", RUOLO):
-        page.get_by_label("Nome etichetta/prodotto", exact=True).fill(VINO)
-        page.get_by_role("button", name="Crea etichetta", exact=True).click()
+    with nav.controllo(MASTER, "Crea il vino", "vino salvato per la cantina e già scelto nel nuovo lotto", RUOLO):
+        page.get_by_label("Nome del vino", exact=True).fill(VINO)
+        page.get_by_role("button", name="Crea il vino", exact=True).click()
         expect(page).to_have_url(re.compile(r"/app/new-wine\?winery_id="))
         assert vini(db, cantina) == [VINO]
         expect(page.locator("#wine-master-id option:checked")).to_have_text(VINO)
@@ -139,13 +139,13 @@ def prova_scelta_della_cantina(nav, db, cantina, altra_cantina, creatore):  # no
         page.get_by_role("link", name="Crea il vino", exact=True).click()
         expect(page).to_have_url(re.compile(rf"{MASTER}\?winery_id={altra_cantina['cantina_id']}$"))
         expect(page.get_by_label("Cantina", exact=True)).to_have_value(str(altra_cantina["cantina_id"]))
-        expect(page.get_by_label("Nome etichetta/prodotto", exact=True)).to_be_visible()
+        expect(page.get_by_label("Nome del vino", exact=True)).to_be_visible()
     db.execute(permesso, (False, altra_cantina["cantina_id"]))
     nav.ammetti("403")
-    with nav.controllo(MASTER, "Crea etichetta", "per la cantina senza permesso di creare: rifiutato, niente salvato", RUOLO):
+    with nav.controllo(MASTER, "Crea il vino", "per la cantina senza permesso di creare: rifiutato, niente salvato", RUOLO):
         page.get_by_label("Cantina", exact=True).select_option(str(altra_cantina["cantina_id"]))
-        page.get_by_label("Nome etichetta/prodotto", exact=True).fill("Vino non permesso")
-        page.get_by_role("button", name="Crea etichetta", exact=True).click()
+        page.get_by_label("Nome del vino", exact=True).fill("Vino non permesso")
+        page.get_by_role("button", name="Crea il vino", exact=True).click()
         expect(page.get_by_role("heading", name="Accesso non consentito")).to_be_visible()
         assert vini(db, altra_cantina) == []
 
@@ -186,10 +186,10 @@ def prova_senza_permesso_di_creare(nav, db, cantina, incarico, collaboratore):  
     entra(nav, collaboratore)
     nav.ammetti("403")
     page.goto(MASTER)
-    with nav.controllo(MASTER, "Crea etichetta", "senza permesso di creare: rifiutato con la spiegazione", RUOLO):
+    with nav.controllo(MASTER, "Crea il vino", "senza permesso di creare: rifiutato con la spiegazione", RUOLO):
         # Il modulo non c'e' e la pagina dice a chi chiedere; il server rifiuta comunque un invio completo.
         expect(page.get_by_text("chiedi alla cantina il permesso di creare")).to_be_visible()
-        expect(page.get_by_role("button", name="Crea etichetta", exact=True)).to_have_count(0)
+        expect(page.get_by_role("button", name="Crea il vino", exact=True)).to_have_count(0)
         rifiutata(page, MASTER, {"winery_id": str(cantina["cantina_id"]), "name": "Vino non permesso"})
         assert vini(db, cantina) == [VINO]
     page.goto(f"{LOTTO}?winery_id={cantina['cantina_id']}")
@@ -209,7 +209,7 @@ def prova_senza_permesso_di_creare(nav, db, cantina, incarico, collaboratore):  
         assert db.execute("SELECT count(*) AS n FROM wine_labels WHERE wine_id=%s", (dati["w"],)).fetchone()["n"] == 1
 
 
-@pytest.mark.parametrize("pagina, elemento", [(MASTER, "Crea etichetta"), (LOTTO, CREA), (ETICHETTA, "Crea etichetta")], ids=["vino", "lotto", "etichetta"])
+@pytest.mark.parametrize("pagina, elemento", [(MASTER, "Crea il vino"), (LOTTO, CREA), (ETICHETTA, "Crea etichetta")], ids=["vino", "lotto", "etichetta"])
 def prova_sessione_scaduta(nav, db, cantina, creatore, pagina, elemento):
     page = nav.page
     crea_vino(db, cantina)
@@ -217,7 +217,7 @@ def prova_sessione_scaduta(nav, db, cantina, creatore, pagina, elemento):
     entra(nav, creatore)
     page.goto(f"{pagina}?winery_id={cantina['cantina_id']}")
     if pagina == MASTER:
-        page.get_by_label("Nome etichetta/prodotto", exact=True).fill("Vino tardivo")
+        page.get_by_label("Nome del vino", exact=True).fill("Vino tardivo")
     scade(db, creatore)
     with nav.controllo(pagina, elemento, "sessione scaduta: si torna all'accesso e niente è creato", RUOLO):
         page.get_by_role("button", name=elemento, exact=True).click()

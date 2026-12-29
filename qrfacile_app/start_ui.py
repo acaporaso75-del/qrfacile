@@ -230,7 +230,7 @@ def start(request: Request, msg: str = "", err: str = ""):
     actions += top_actions(
         ("/app/billing", "Crediti"),
         *((("/app/dashboard", "Dashboard"),) if owned["wine"] else ()),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     tiles = []
@@ -352,8 +352,8 @@ def start(request: Request, msg: str = "", err: str = ""):
 
         profile_tiles.append(_tile(
             "studio_comm",
-            "Bonus e commissioni",
-            "Bonus che stai maturando, cantine collegate e richieste di pagamento.",
+            "Commissioni",
+            "Commissioni che stai maturando, cantine collegate e richieste di pagamento.",
             "💶",
             "studio",
         ))

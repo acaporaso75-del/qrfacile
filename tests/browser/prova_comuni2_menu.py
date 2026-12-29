@@ -11,7 +11,7 @@ from playwright.sync_api import expect
 from sito import controlla_contenuto, premi
 
 pytestmark = pytest.mark.area("comuni2_menu")
-# Pagina con il solo «Logout» del menu laterale: la testata non ne ha un secondo.
+# Pagina con il solo «Esci» del menu laterale: la testata non ne ha un secondo.
 PAGINA = "/app/new-external"
 
 
@@ -50,7 +50,7 @@ def prova_menu_del_collaboratore(nav, db):
     for elemento, testo, arrivo in (
         ("🎨 Area Studio Inviti e cantine", "Area Studio", "studio"),
         ("⚙️ Profilo Studio Dati e impostazioni", "Profilo Studio", "profilo"),
-        ("💶 Bonus Maturazione e pagamenti", "Bonus", ("/studio/commissions", "QRFACILE", "Commissioni")),
+        ("💶 Commissioni Maturazione e pagamenti", "Commissioni", ("/studio/commissions", "QRFACILE", "Commissioni")),
     ):
         with nav.controllo("/app/start", elemento, "apre la pagina giusta", "collaboratore"):
             page.goto("/app/start")
@@ -64,7 +64,7 @@ def prova_uscita_dal_menu_laterale(nav, db, account):
     page.goto(PAGINA)
     altra = page.context.new_page()
     altra.goto("/app/start")
-    with nav.controllo(PAGINA, "Logout", "due clic: sessione chiusa; Indietro e l'indirizzo diretto non riaprono l'area", ruolo):
+    with nav.controllo(PAGINA, "Esci", "due clic: sessione chiusa; Indietro e l'indirizzo diretto non riaprono l'area", ruolo):
         uscita(page, ".sidebar").dblclick()
         expect(page).to_have_url(ACCESSO)
         assert sessioni(db, account) == 0
@@ -83,7 +83,7 @@ def prova_uscita_con_la_sessione_scaduta(nav, db, account):
     entra(nav, account)
     page.goto(PAGINA)
     scade_la_sessione(db, account)
-    with nav.controllo(PAGINA, "Logout", "a sessione già scaduta porta all'accesso senza errori", account["ruolo"]):
+    with nav.controllo(PAGINA, "Esci", "a sessione già scaduta porta all'accesso senza errori", account["ruolo"]):
         uscita(page, ".sidebar").click()
         expect(page).to_have_url(ACCESSO)
         expect(page.get_by_role("button", name="Entra", exact=True)).to_be_visible()

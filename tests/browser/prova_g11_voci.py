@@ -71,11 +71,11 @@ def prova_g11_accedi_dai_prezzi(nav, db):
 
 @pytest.mark.parametrize("ruolo", list(RUOLI))
 def prova_g11_dalla_registrazione_studio_chi_e_entrato_ritrova_l_invito(nav, dsn, db, cantina, entrato, ruolo):  # noqa: F811
-    """Chi e' gia' entrato non deve rifare l'accesso: «Login» e «Ho già un account» lo riportano all'invito aperto."""
+    """Chi e' gia' entrato non deve rifare l'accesso: «Accedi» e «Ho già un account» lo riportano all'invito aperto."""
     page, account = nav.page, entrato(ruolo)
     numero, link = invito_diretto(dsn, cantina, account, {"can_view": True})
     page.goto(link)
-    for nome, zona in (("Login", ".topbar-actions"), ("Ho già un account", f'form[action="{REGISTRA}"]')):
+    for nome, zona in (("Accedi", ".topbar-actions"), ("Ho già un account", f'form[action="{REGISTRA}"]')):
         page.goto(f"{REGISTRA}?next={INVITO}")
         nello_schermo(page)
         with nav.controllo(REGISTRA, nome, "si ritrova l'invito aperto, senza rifare l'accesso", ruolo, f"/login?next={INVITO}"):

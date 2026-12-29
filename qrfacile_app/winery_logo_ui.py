@@ -127,7 +127,7 @@ def winery_logo_page(request: Request, msg: str = "", err: str = ""):
         top_actions(
             ("/app/dashboard", "Dashboard"),
             ("/app/start", "Menu"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 
@@ -165,7 +165,7 @@ def winery_logo_page(request: Request, msg: str = "", err: str = ""):
         <div class="card logoPanel">
           <div class="logoPanelHead">
             <div>
-              <div class="logoSmallLabel">Upload</div>
+              <div class="logoSmallLabel">File</div>
               <div class="h2">Carica logo</div>
             </div>
             <span class="logoIcon">⬆️</span>

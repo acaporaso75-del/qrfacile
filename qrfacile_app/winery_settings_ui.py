@@ -411,7 +411,7 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
         ("/app/new-label", "Nuova etichetta"),
         ("/app/labels/search", "Ricerca"),
         ("/app/start", "Menu"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     msg_text = msg or ""

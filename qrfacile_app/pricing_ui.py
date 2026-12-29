@@ -292,7 +292,7 @@ def pricing_page(request: Request):
           </div>
           <div>
             <span>🖥️</span>
-            <b>Copie VM</b>
+            <b>Copie del server</b>
           </div>
           <div>
             <span>☁️</span>

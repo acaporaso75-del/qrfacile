@@ -1,6 +1,7 @@
 # /opt/qrfacile/qrfacile_app/ui_shell.py
 import html
 import json
+import re
 from contextlib import contextmanager
 
 
@@ -51,7 +52,7 @@ def logout_form(label: str, css_class: str = "btn") -> str:
 def top_actions(*links: tuple[str, str]) -> str:
     """
     Compatibilità: alcuni moduli importano top_actions.
-    Uso: top_actions(('/login','Login'),('/','Home'))
+    Uso: top_actions(('/login','Accedi'),('/','Home'))
     La voce '/logout' diventa il pulsante di uscita.
     """
     out = []
@@ -63,6 +64,11 @@ def top_actions(*links: tuple[str, str]) -> str:
             out.append(f"<a class='btn' href='{esc(href)}'>{esc(label)}</a>")
 
     return " ".join(out)
+
+
+def winery_word(name) -> str:
+    """«cantina » davanti al nome, o niente se il nome comincia già così: «alla Cantina Rossi», «alla cantina Podere Rossi»."""
+    return "" if re.match(r"\s*cantina\b", str(name or ""), re.IGNORECASE) else "cantina "
 
 
 def quote_request_link() -> str:
@@ -345,7 +351,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = 
     nav = [
         ("/app/start", "🏠", "Menu", "Area operativa"),
         ("/app/dashboard", "📋", "Dashboard", "Etichette e lotti"),
-        ("/app/new-wine-master", "🍷", "Nuova etichetta", "Prodotto"),
+        ("/app/new-wine-master", "🍷", "Nuovo vino", "Prodotto"),
         ("/app/new-wine", "🍾", "Nuovo lotto", "Usa 1 QR vino"),
         (_link_home(), "🔗", "QR Link", "3 gratuiti"),
         ("/app/billing", "💳", "Crediti", "Pacchetti"),
@@ -373,7 +379,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = 
     if role == "studio":
         nav.append(("/studio", "🎨", "Area Studio", "Inviti e cantine"))
         nav.append(("/studio/settings", "⚙️", "Profilo Studio", "Dati e impostazioni"))
-        nav.append(("/studio/commissions", "💶", "Bonus", "Maturazione e pagamenti"))
+        nav.append(("/studio/commissions", "💶", "Commissioni", "Maturazione e pagamenti"))
 
     if role == "admin":
         nav.append(("/admin", "📊", "Statistiche", "Console admin"))
@@ -423,7 +429,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = 
 
       <div class="sidebarButtons">
         <a class="btn" href="{home}">Menu</a>
-        {logout_form("Logout", "btn btn-danger-soft")}
+        {logout_form("Esci", "btn btn-danger-soft")}
       </div>
     </div>
     """
@@ -563,8 +569,8 @@ def _public_actions(area: str) -> str:
         return f'<a class="btn" href="{esc(area)}">La tua area</a>'
     return (
         '<a class="btn" href="/login">Accedi</a> '
-        "<a class='btn' href='/register-winery'>Registrati come Cantina</a> "
-        "<a class='btn btn-primary' href='/register-studio'>Registrati come Studio Grafico</a>"
+        "<a class='btn btn-primary' href='/register-winery'>Registrati come Cantina</a> "
+        "<a class='btn' href='/register-studio'>Registrati come Studio Grafico</a>"
     )
 
 

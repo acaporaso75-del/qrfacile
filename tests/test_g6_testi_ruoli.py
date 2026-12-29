@@ -1,5 +1,7 @@
 """Scheda del vino, scheda dell'etichetta e pagina degli accessi: parole semplici, giuste per chi legge."""
 import re
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 
@@ -155,13 +157,15 @@ def test_admin_with_another_winery_reads_what_to_press(wine_site):  # noqa: F811
 def test_label_choice_sends_a_sentence_the_wine_page_knows(monkeypatch, value, said):
     from urllib.parse import parse_qs, urlsplit
 
-    result = {"label": {"wine_id": 7}, "collaboration": {}, "old_studio": None, "new_studio": None, "deactivated": 1}
+    result = {"label": {"wine_id": 7, "winery_id": 10}, "collaboration": {}, "old_studio": None, "new_studio": None, "deactivated": 1}
     ui = collaboration_management_ui
     monkeypatch.setattr(ui, "require_csrf_or_same_origin", lambda *a: None)
     monkeypatch.setattr(ui, "require_any_role", lambda *a: {"id": 1, "role": "winery"})
     monkeypatch.setattr(ui, "write_audit_event", lambda **k: None)
     monkeypatch.setattr(ui, "assign_studio_to_label", lambda **k: result)
     monkeypatch.setattr(ui, "clear_label_collaboration", lambda **k: result)
+    empty = SimpleNamespace(execute=lambda *a: None, fetchone=lambda: {"found": False}, fetchall=lambda: [])
+    monkeypatch.setattr(ui, "pg", lambda: nullcontext(SimpleNamespace(cursor=lambda **k: nullcontext(empty))), raising=False)
     answer = ui.safe_label_management_set(None, 9, management_value=value, return_to="/app/wine/7", csrf_token="")
     sent = parse_qs(urlsplit(answer.headers["location"]).query)["msg"][0]
     assert sent == said == wine_hub_ui._known_text(wine_hub_ui._NOTICES, sent)

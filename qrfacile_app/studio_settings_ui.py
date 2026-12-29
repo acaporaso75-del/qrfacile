@@ -324,7 +324,7 @@ def studio_settings_profile(request: Request, msg: str = "", err: str = ""):
         ("/studio", "Area Studio"),
         ("/app/billing", "Crediti"),
         ("/app/start", "Menu"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     if role == "admin":
@@ -367,7 +367,7 @@ def studio_settings_profile(request: Request, msg: str = "", err: str = ""):
 
             <div class="note" style="margin-top:18px">
               Da questa sezione lo Studio può controllare il proprio profilo operativo.
-              La gestione dei clienti, degli inviti e dei workspace avviene dall’Area Studio.
+              La gestione dei clienti, degli inviti e delle cantine collegate avviene dall’Area Studio.
             </div>
 
             <div class="row" style="margin-top:16px;gap:10px;flex-wrap:wrap">

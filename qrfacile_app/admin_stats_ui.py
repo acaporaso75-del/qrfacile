@@ -41,7 +41,7 @@ def admin_dashboard(request: Request):
 
     actions = top_actions(
         ("/app/start", "Menu"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     body = f"""

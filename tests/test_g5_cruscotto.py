@@ -34,7 +34,7 @@ def test_only_who_can_create_finds_the_links_to_create(mondo, role, edit):  # no
     for person in (creator, mondo.mia["titolare"]):
         html = main_part(whole(mondo, person, "/app/dashboard?view=full"))
         # In alto e nel riquadro di apertura; «Nuovo lotto» in alto (senza vini il resto resta spento).
-        assert buttons(html).count(("/app/new-wine-master", "Nuova etichetta")) == 2
+        assert buttons(html).count(("/app/new-wine-master", "Nuovo vino")) == 2
         assert ("/app/new-wine", "Nuovo lotto") in buttons(html)
 
 
@@ -61,7 +61,7 @@ def test_who_may_create_and_has_no_wines_starts_from_the_first(mondo, role):  # 
     person = mondo.persona(role)
     mondo.collega(person, mondo.mia)
     html = whole(mondo, person)
-    assert SHARE not in html and suggested(html) == ("/app/new-wine-master", "Nuova etichetta")
+    assert SHARE not in html and suggested(html) == ("/app/new-wine-master", "Nuovo vino")
 
 
 @ROLES
@@ -256,7 +256,7 @@ def test_viewer_searching_reads_only_about_the_wines_shown(mondo):  # noqa: F811
 
 def test_the_opening_text_and_the_empty_list_fit_the_person(mondo):  # noqa: F811
     wine = mondo.vino(mondo.mia)
-    viewer, start = helper(mondo, "studio", False, False, wine), "Crea prima l’etichetta/prodotto"
+    viewer, start = helper(mondo, "studio", False, False, wine), "Aggiungi prima il vino"
     assert start not in whole(mondo, viewer)
     creator = mondo.persona("studio")
     mondo.collega(creator, mondo.altra)
@@ -304,7 +304,7 @@ def test_new_label_lists_only_the_wineries_where_one_may_create(mondo, role):  #
         assert mondo.invia(person, NEW, winery_id=winery["id"], name="Vino Nuovo").status_code == code
     assert masters(mondo) == [(mondo.altra["id"], "Vino Nuovo")]
     # Con una sola cantina che permette di creare, il cruscotto offre i pulsanti.
-    assert ("/app/new-wine-master", "Nuova etichetta") in buttons(main_part(whole(mondo, person)))
+    assert ("/app/new-wine-master", "Nuovo vino") in buttons(main_part(whole(mondo, person)))
 
 
 @ROLES
@@ -313,7 +313,7 @@ def test_new_label_explains_when_no_winery_lets_create(mondo, role):  # noqa: F8
     for winery in (mondo.mia, mondo.altra):
         mondo.collega(person, winery, crea=False)
     html = main_part(whole(mondo, person, NEW))
-    assert ASK in html and choices(html) is None and "Crea etichetta" not in html and "Crea subito un lotto" not in html
+    assert ASK in html and choices(html) is None and "Crea il vino" not in html and "Crea subito un lotto" not in html
     assert mondo.invia(person, NEW, winery_id=mondo.mia["id"], name="Vino Nuovo").status_code == 403
     assert masters(mondo) == []
 

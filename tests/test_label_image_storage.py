@@ -236,7 +236,7 @@ def test_studio_media_permission_changes_in_same_session(media_users, local_app,
 
         page = client.get(url, timeout=10)
         assert page.status_code == 200 and 'type="file"' not in page.text
-        assert "permesso sui media" in page.text
+        assert "permesso sulle immagini" in page.text
         assert send_image().status_code == 403
         assert snapshot() == ((None, None, None), {})
 

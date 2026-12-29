@@ -52,11 +52,13 @@ def site(local_test_database_url, monkeypatch):
     with psycopg.connect(local_test_database_url, autocommit=True) as db:
         db.execute("SET search_path TO pg_temp")
         db.execute(DDL + EXTRA)
+        # Nel database vero il tipo è obbligatorio: questi inviti sono tutti per una sola etichetta.
+        db.execute("ALTER TABLE invites ADD invite_type text NOT NULL DEFAULT 'label'")
         for mod in (app_db, auth_core, dashboard_ui, label_acl_ui, label_hub_ui, labels_search):
             monkeypatch.setattr(mod, "pg", lambda: nullcontext(db))
         # Le tabelle temporanee non compaiono nello schema public.
         for mod in (dashboard_ui, label_hub_ui, labels_search):
-            monkeypatch.setattr(mod, "_columns", lambda *a: {"wine_id", "label_id", "status"})
+            monkeypatch.setattr(mod, "_columns", lambda *a: {"invite_type", "wine_id", "label_id", "status"})
             app.include_router(mod.router)
         app.include_router(label_acl_ui.router)
 

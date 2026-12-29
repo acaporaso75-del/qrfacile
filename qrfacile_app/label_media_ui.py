@@ -12,7 +12,7 @@ from qrfacile_app import ui
 from qrfacile_app.g6_parole import label_type_name, language_words
 from qrfacile_app.media_labels import LabelImageInputError, process_label_image
 from qrfacile_app.services.collaboration_access import EffectiveLabelPermission, require_label_permission
-from qrfacile_app.ui_shell import logout_form
+from qrfacile_app.ui_shell import logout_form, winery_word
 
 router = APIRouter()
 
@@ -113,8 +113,8 @@ def label_image_page(request: Request, label_id: int, msg: str = "", err: str = 
         """
     else:
         upload_form = (
-            "<div class='note'>Puoi vedere questa etichetta. Per caricare immagini serve il permesso sui media. "
-            f"Chiedilo alla cantina {ui.esc(winery_name)}.</div>"
+            "<div class='note'>Puoi vedere questa etichetta. Per caricare immagini serve il permesso sulle immagini. "
+            f"Chiedilo alla {winery_word(winery_name)}{ui.esc(winery_name)}.</div>"
         )
 
     html = f"""<!doctype html>
@@ -140,7 +140,7 @@ def label_image_page(request: Request, label_id: int, msg: str = "", err: str = 
       <a class="pill" href="/app/label/{int(label_id)}">← Etichetta</a>
       <a class="pill" href="/app/wine/{int(wine_id)}">Vino</a>
       <a class="pill" href="/app/labels/search">Ricerca avanzata</a>
-      {logout_form("Logout", "pill")}
+      {logout_form("Esci", "pill")}
     </div>
   </div>
 

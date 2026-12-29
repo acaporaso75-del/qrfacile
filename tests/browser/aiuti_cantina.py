@@ -41,9 +41,9 @@ def contenuto(page):
 
 
 def pulsante_di_uscita(page):
-    """«Logout» della pagina, che sia un collegamento o il pulsante di un modulo."""
+    """«Esci» della pagina, che sia un collegamento o il pulsante di un modulo."""
     dove = contenuto(page)
-    return dove.get_by_role("link", name="Logout", exact=True).or_(dove.get_by_role("button", name="Logout", exact=True)).first
+    return dove.get_by_role("link", name="Esci", exact=True).or_(dove.get_by_role("button", name="Esci", exact=True)).first
 
 
 def sessioni(db, account: dict) -> int:

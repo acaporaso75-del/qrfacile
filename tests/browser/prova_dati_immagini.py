@@ -335,16 +335,16 @@ def prova_uscire_dall_account_con_modifiche_non_salvate_avvisa(nav, db, cantina,
     scelta, viste = scegli_nelle_finestre(nav, page)
     campo = page.locator("#f-extra_ingredients")
     campo.press_sequentially("Uva")
-    with nav.controllo("/app/wine/…/compliance", "Logout", "il browser avvisa; chi resta ritrova testo e sessione"):
-        pulsante_uscita(page, "Logout").click()
+    with nav.controllo("/app/wine/…/compliance", "Esci", "il browser avvisa; chi resta ritrova testo e sessione"):
+        pulsante_uscita(page, "Esci").click()
         page.wait_for_timeout(500)  # se l'uscita partisse lo stesso, qui si vedrebbe
         assert viste == ["beforeunload"]
         expect(page).to_have_url(re.compile("/compliance$"))
         expect(campo).to_have_value("Uva")
         assert aperte(db, cantina) == 1
-    with nav.controllo("/app/wine/…/compliance", "Logout", "l'avviso torna ogni volta; chi conferma esce"):
+    with nav.controllo("/app/wine/…/compliance", "Esci", "l'avviso torna ogni volta; chi conferma esce"):
         scelta["resta"] = False
-        pulsante_uscita(page, "Logout").click()
+        pulsante_uscita(page, "Esci").click()
         expect(page).to_have_url(re.compile("/login$"))
         assert viste == ["beforeunload"] * 2
         assert aperte(db, cantina) == 0
@@ -360,8 +360,8 @@ def prova_uscire_dall_account_durante_un_salvataggio_avvisa(nav, db, cantina, bo
     page.locator("#f-extra_ingredients").press_sequentially("Uva")
     salva(page)
     expect(page.get_by_text("Salvataggio in corso…")).to_be_visible()
-    with nav.controllo("/app/wine/…/compliance", "Logout", "il browser avvisa; chi resta completa il salvataggio"):
-        pulsante_uscita(page, "Logout").click()
+    with nav.controllo("/app/wine/…/compliance", "Esci", "il browser avvisa; chi resta completa il salvataggio"):
+        pulsante_uscita(page, "Esci").click()
         page.wait_for_timeout(500)
         assert viste == ["beforeunload"] and aperte(db, cantina) == 1 and len(ferme) == 1
         ferme[0].continue_()
@@ -376,8 +376,8 @@ def prova_uscire_dall_account_dopo_aver_salvato_non_avvisa(nav, db, cantina, boz
     page.locator("#f-extra_ingredients").press_sequentially("Uva")
     salva(page)
     expect(page.get_by_text(SALVATO)).to_be_visible()
-    with nav.controllo("/app/wine/…/compliance", "Logout", "nessun avviso e sessione chiusa"):
-        pulsante_uscita(page, "Logout").click()
+    with nav.controllo("/app/wine/…/compliance", "Esci", "nessun avviso e sessione chiusa"):
+        pulsante_uscita(page, "Esci").click()
         expect(page).to_have_url(re.compile("/login$"))
         assert nav.finestre == [] and aperte(db, cantina) == 0
 
