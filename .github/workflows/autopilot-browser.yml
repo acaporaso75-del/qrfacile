@@ -24,9 +24,22 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # Il ramo integrato e le correzioni urgenti provano sempre tutto. I rami di
+      # lavoro autopilot/g5-* provano le aree cambiate, i percorsi principali e
+      # quelle chieste nel messaggio del commit con "Aree: a, b" oppure "Aree: tutte".
       - id: aree
+        env:
+          RAMO: ${{ github.ref_name }}
         run: |
-          aree=$(ls tests/browser/prova_*.py | sed 's#.*/prova_##; s#\.py$##' | jq -Rnc '[inputs]')
+          tutte=$(ls tests/browser/prova_*.py | sed 's#.*/prova_##; s#\.py$##')
+          chieste=$(git log -1 --format=%B | sed -n 's/^Aree: *//p' | tr ',' ' ' | tr -s ' ' '\n')
+          scelte="$tutte"
+          if [[ "$RAMO" == autopilot/g5-* ]] && ! grep -qx tutte <<< "$chieste"; then
+            cambiate=$(git diff --name-only origin/autopilot/integrazione-golive...HEAD -- tests/browser | sed -n 's#.*/prova_\(.*\)\.py$#\1#p')
+            scelte=$(printf '%s\n' primo_qr ruoli studio collaboratore $cambiate $chieste | sort -u | grep -Fx -f - <(echo "$tutte"))
+          fi
+          aree=$(jq -Rnc '[inputs]' <<< "$scelte")
           echo "$aree"
           test "$aree" != '[]'
           echo "aree=$aree" >> "$GITHUB_OUTPUT"
