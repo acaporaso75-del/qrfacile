@@ -1,10 +1,11 @@
 from html import escape
 from urllib.parse import quote
 
-from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, QR_PACKS, wine_pack_label
+from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, QR_PACKS, get_purchase_pack, wine_pack_label
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+from qrfacile_app.auth_routes import public_page_response
 from qrfacile_app.legal_core import registration_version_label
 from qrfacile_app.ui_shell import page_public
 
@@ -330,7 +331,7 @@ def legal(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Note legali",
         subtitle="Note legali",
         body_html=body,
@@ -475,7 +476,7 @@ def privacy(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Privacy Policy",
         subtitle="Privacy",
         body_html=body,
@@ -564,7 +565,7 @@ def cookies(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Cookie Policy",
         subtitle="Cookie",
         body_html=body,
@@ -772,7 +773,7 @@ def terms(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Termini di servizio",
         subtitle="Termini",
         body_html=body,
@@ -881,7 +882,7 @@ def trust(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Affidabilità e continuità del servizio",
         subtitle="Affidabilità",
         body_html=body,
@@ -902,11 +903,14 @@ SUPPORT_REQUESTS = frozenset({
     "Retroetichetta - Birra",
     "Retroetichetta - Bevande analcoliche",
 })
+# Servizi assistiti dei crediti: subject è il codice del pacchetto, qui diventa il nome che si legge nella scheda.
+SUPPORT_SERVICES = {key: get_purchase_pack(key)["name"]
+                    for key in ("assistenza_start", "assistenza_completa", "assistenza_continuativa")}
 
 
 @router.get("/support", response_class=HTMLResponse)
 def support(request: Request, subject: str = ""):
-    known = subject if subject in SUPPORT_REQUESTS else ""
+    known = subject if subject in SUPPORT_REQUESTS else SUPPORT_SERVICES.get(subject, "")
     request_html = f"<p><b>Richiesta: {escape(known)}</b><br>Premi l’indirizzo email qui sotto: l’oggetto è già scritto.</p>" if known else ""
     email_href = f"mailto:info@enolab.it?subject=QRFacile%20-%20{quote(known or 'Assistenza')}"
     body = """
@@ -1005,7 +1009,7 @@ def support(request: Request, subject: str = ""):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Supporto e assistenza",
         subtitle="Supporto",
         body_html=body,

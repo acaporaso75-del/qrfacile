@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from qrfacile_app.auth_core import get_current_user
+from qrfacile_app.auth_routes import public_page_response
 from qrfacile_app.gs1 import enabled as gs1_enabled
 from qrfacile_app.ui_shell import page_public
 
@@ -292,7 +293,7 @@ def guide(request: Request):
         ean_guide = re.sub(".*/app/wine-formats.*", NO_FORMATS, EAN_GUIDE) if is_business(request) else EAN_GUIDE
         body = body.replace(GUIDE_STYLE, ean_guide + render_guide_section() + GUIDE_STYLE, 1)
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Manuali operativi",
         subtitle="Guide",
         body_html=body,
