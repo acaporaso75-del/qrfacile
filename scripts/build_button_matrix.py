@@ -1750,7 +1750,7 @@ def leggi_permessi(file):
 REGOLE_SULLA_RISORSA = {
     "campaign": "la campagna e' di chi l'ha creata", "card": "il biglietto e' del titolare o di chi lo aggiorna", "draft": "la bozza e' di chi l'ha creata",
     "external": "il QR Link e' di chi l'ha creato", "link": "il QR Link e' di chi l'ha creato",
-    "create": "serve il permesso di creare dato dalla cantina", "export": "serve il permesso di scaricare dato dalla cantina",
+    "clone": "serve il permesso di creare dato dalla cantina", "create": "serve il permesso di creare dato dalla cantina", "export": "serve il permesso di scaricare dato dalla cantina",
     "search": "serve il permesso di scaricare dato dalla cantina", "select": "serve il collegamento con la cantina",
 }
 # Pulsanti che la pagina non mostra a certi ruoli, o che per quei ruoli portano sempre a un rifiuto. Chiave: file, indirizzo
@@ -1771,6 +1771,11 @@ TOLTE_A = {
     ("qrfacile_app/ai_bindings.py", "/app/wine/{row['id']}/export"): ("studio", "collaboratore", "admin", "business"),
     ("qrfacile_app/ai_bindings.py", "/app/new-wine-master"): ("business",),
     ("qrfacile_app/ai_design.py", "/app/ai/wine"): ("business",),
+    # l'area di chi e' entrato: la cantina va sempre ai suoi vini, all'admin non si chiede di verificare l'email
+    ("qrfacile_app/landing_routes.py", "/app/start", "La tua area"): ("cantina",),
+    ("qrfacile_app/email_verification_ui.py", "/app/start", "Vai alla tua area"): ("cantina",),
+    ("qrfacile_app/landing_routes.py", "/verify-email-required", "La tua area"): ("admin",),
+    ("qrfacile_app/invitations_ui.py", "/logout", "_company_note"): ("visitatore", "cantina", "studio", "collaboratore", "admin"),
     ("qrfacile_app/checkout_ui.py", "/paypal/start", "Vecchio pacchetto non acquistabile online"): ("visitatore", "cantina", "admin", "business"),
 }
 AREE_PRIVATE = ("/app", "/admin", "/api", "/studio", "/internal", "/paypal")
@@ -1789,6 +1794,8 @@ def accesso_facoltativo(progetto, funzione):
 
     Vale anche se risponde a una domanda su chi e' entrato, e no per il visitatore: except ...: return False.
     """
+    if risposta_del_visitatore(funzione) is not None:
+        return True
     letture = [x for x in funzione.nodi if isinstance(x, ast.Name) and x.id == "get_current_user"]
     if not letture:
         return False
@@ -1810,6 +1817,138 @@ def solo_una_scelta(nodo):
     if isinstance(sopra, ast.IfExp):
         return sopra.test is nodo
     return isinstance(sopra, ast.If) and sopra.test is nodo and not any(isinstance(x, (ast.Return, ast.Raise)) for x in ast.walk(sopra))
+
+
+def dice_chi_e_entrato(progetto, nodo):
+    """Vero se l'espressione e' l'utente entrato, oppure None per il visitatore."""
+    if isinstance(nodo, ast.Name):
+        f = progetto.ambito(nodo)[1]
+        valori = f.assegnati.get(nodo.id, []) if f and nodo.id not in f.parametri else []
+        return bool(valori) and all(isinstance(v, ast.Call) and dice_chi_e_entrato(progetto, v) for v in valori)
+    f = progetto.funzione(nodo.func) if isinstance(nodo, ast.Call) else None
+    return f is not None and accesso_facoltativo(progetto, f) and not any(
+        isinstance(x, ast.Return) and isinstance(x.value, ast.Constant) and type(x.value.value) is bool for x in f.nodi)
+
+
+def risposta_del_visitatore(f):
+    """True o False se la funzione e' una domanda come nessuno_e_entrato(request) che da' quella risposta al visitatore e sempre l'altra a chi e' entrato; None se no."""
+    corpo = [x for x in f.nodo.body if not isinstance(x, ast.Expr)] if f else []
+    if len(corpo) != 2 or not isinstance(corpo[0], ast.Try) or not isinstance(corpo[1], ast.Return) or corpo[0].orelse or corpo[0].finalbody:
+        return None
+    if len(corpo[0].body) != 1 or codice_di(corpo[0].body[0]) != "get_current_user(request)":
+        return None
+    negato = [h.body[0].value for h in corpo[0].handlers if codice_di(h.type or h) == "HTTPException" and len(h.body) == 1 and isinstance(h.body[0], ast.Return)]
+    valori = [x.value if isinstance(x, ast.Constant) else None for x in (*negato, corpo[1].value)]
+    return valori[0] if len(valori) == 2 and all(type(x) is bool for x in valori) and valori[0] != valori[1] else None
+
+
+def implica(progetto, prova, vero):
+    """"dentro" o "fuori" se, con questo esito della prova, chi guarda e' di sicuro entrato o di sicuro un visitatore; "" nel dubbio."""
+    if isinstance(prova, ast.UnaryOp) and isinstance(prova.op, ast.Not):
+        return implica(progetto, prova.operand, not vero)
+    if isinstance(prova, ast.BoolOp):
+        return next(filter(None, (implica(progetto, x, vero) for x in prova.values)), "") if isinstance(prova.op, ast.And) is vero else ""
+    if isinstance(prova, ast.Compare) and len(prova.ops) == 1 and isinstance(prova.ops[0], (ast.Is, ast.IsNot)):
+        nullo = isinstance(prova.comparators[0], ast.Constant) and prova.comparators[0].value is None
+        if not nullo or not dice_chi_e_entrato(progetto, prova.left):
+            return ""
+        return "fuori" if isinstance(prova.ops[0], ast.Is) is vero else "dentro"
+    if dice_chi_e_entrato(progetto, prova):
+        return "dentro" if vero else "fuori"
+    risposta = risposta_del_visitatore(progetto.funzione(prova.func)) if isinstance(prova, ast.Call) else None
+    return "" if risposta is None else "fuori" if risposta is vero else "dentro"
+
+
+def chi_vede(progetto, nodo):
+    """"dentro", "fuori" o "": se il codice arriva qui solo per chi e' entrato, o solo per il visitatore."""
+    _, funzione, catena = progetto.ambito(nodo)
+    precedente = nodo
+    for x in catena if funzione else ():
+        lato = ""
+        if isinstance(x, ast.IfExp) and precedente is not x.test:
+            lato = implica(progetto, x.test, precedente is x.body)
+        for nome in ("body", "orelse", "finalbody"):
+            blocco = getattr(x, nome, None)
+            if not isinstance(blocco, list) or not any(precedente is y for y in blocco):
+                continue
+            if isinstance(x, ast.If):
+                lato = lato or implica(progetto, x.test, nome == "body")
+            for y in itertools.takewhile(lambda z: z is not precedente, blocco):  # "if ...: return" scritto prima
+                if isinstance(y, ast.If) and not y.orelse and isinstance(y.body[-1], (ast.Return, ast.Raise)):
+                    lato = lato or implica(progetto, y.test, False)
+        if lato or x is funzione.nodo:
+            return lato
+        precedente = x
+    return ""
+
+
+def sostituiti(progetto):
+    """[(costante, funzione, elemento)]: pulsanti che la pagina di chi e' entrato perde, con html.replace(COSTANTE, altro)."""
+    esito = []
+    for m in progetto.moduli.values():
+        for x in m.nodi:
+            if not (isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "replace" and len(x.args) == 2 and isinstance(x.args[0], ast.Name)):
+                continue
+            nome, funzione = x.args[0].id, progetto.ambito(x)[1]
+            valori = m.assegnati.get(nome, [])
+            if funzione is None or nome in funzione.assegnati or nome in funzione.parametri or len(valori) != 1 or not isinstance(valori[0], ast.Constant) or not isinstance(valori[0].value, str):
+                continue
+            elementi = LettoreHTML(valori[0].value).elementi
+            if len(elementi) == 1 and elementi[0]["tipo"] == "link" and chi_vede(progetto, x) == "dentro":
+                esito.append(((m.nome, nome), funzione, elementi[0]))
+    return esito
+
+
+def solo_cercata(progetto, costante):
+    """Vero se la costante serve solo a trovare un testo da sostituire: nessuna pagina la scrive."""
+    m = progetto.moduli[costante[0]]
+    usi = [x for x in m.nodi if isinstance(x, ast.Name) and x.id == costante[1] and isinstance(x.ctx, ast.Load)]
+    altrove = any(costante[1] in altro.importati for altro in progetto.moduli.values())
+    return bool(usi) and not altrove and all(isinstance(x.genitore, ast.Call) and getattr(x.genitore.func, "attr", "") == "replace" and x.genitore.args[0] is x for x in usi)
+
+
+def calcola_soltanto(progetto, chiamata):
+    """Vero se la funzione che riceve l'utente ricava solo un valore, come l'indirizzo della sua area: non respinge, non rimanda, non decide la pagina."""
+    f, sopra, sotto = progetto.funzione(chiamata.func), chiamata, None
+    if f is None:
+        return False
+    while not isinstance(sopra, ast.stmt):
+        sotto, sopra = sopra, sopra.genitore
+    if isinstance(sopra, ast.Return) and sotto is chiamata or isinstance(sopra, (ast.If, ast.While)):
+        return False
+    for g in progetto.raggiunte(f):
+        nomi = [x.id if isinstance(x, ast.Name) else x.attr for x in g.nodi if isinstance(x, (ast.Name, ast.Attribute))]
+        if any(n in ("RedirectResponse", "HTTPException") or AUTENTICAZIONE.search(n) for n in nomi):
+            return False
+    return True
+
+
+def ruolo_sceglie_solo_un_pezzo(f):
+    """Vero se il ruolo serve solo a scegliere un testo: mai in un "if" che chiude la funzione, mai in un return."""
+    derivati = set()
+    for x in f.nodi:
+        if not (isinstance(x, ast.Constant) and x.value == "role"):
+            continue
+        sopra = x
+        while not isinstance(sopra, ast.stmt):
+            sopra = sopra.genitore
+        if not (isinstance(sopra, ast.Assign) and all(isinstance(t, ast.Name) for t in sopra.targets)):
+            return False
+        derivati |= {t.id for t in sopra.targets}
+    for x in f.nodi:
+        chiude = isinstance(x, ast.If) and any(isinstance(y, (ast.Return, ast.Raise)) for y in ast.walk(x))
+        prove = [x.test] if chiude else [y.test for y in ast.walk(x) if isinstance(y, ast.IfExp)] if isinstance(x, ast.Return) else []
+        if any(isinstance(y, ast.Name) and y.id in derivati for p in prove for y in ast.walk(p)):
+            return False
+    return True
+
+
+def due_pagine(progetto, chiamata):
+    """Vero per "if nessuno_e_entrato(request): return HTMLResponse(...)": anche il visitatore ha la sua pagina, non un rifiuto."""
+    sopra = chiamata.genitore
+    return (isinstance(sopra, ast.If) and sopra.test is chiamata and risposta_del_visitatore(progetto.funzione(chiamata.func)) is not None and len(sopra.body) == 1
+            and isinstance(sopra.body[0], ast.Return) and isinstance(sopra.body[0].value, ast.Call) and getattr(sopra.body[0].value.func, "id", "") == "HTMLResponse"
+            and not any(k.arg == "status_code" for k in sopra.body[0].value.keywords))
 
 
 def altro_cookie(progetto, nodo):
@@ -1841,18 +1980,18 @@ def mostra_a_tutti(progetto, funzione):
             return False
         if not usi:
             continue
-        if any(isinstance(x, ast.Raise) or isinstance(x, ast.Constant) and x.value == "role" for x in f.nodi) \
+        if any(isinstance(x, ast.Raise) for x in f.nodi) or not ruolo_sceglie_solo_un_pezzo(f) \
                 or any((x.id if isinstance(x, ast.Name) else x.attr) in ("RedirectResponse", "HTTPException") for x in nomi):
             return False
         chiamate = [x.genitore for x in usi]
         # Chi risponde si' o no nasconde quale controllo ha fatto: deve servire solo a scegliere cosa mostrare.
         domande = [x.genitore for x in usi if any(isinstance(y, ast.Return) and isinstance(y.value, ast.Constant) and y.value.value is False for y in progetto.funzione(x).nodi)]
-        if not all(map(solo_una_scelta, domande)):
+        if not all(solo_una_scelta(x) or due_pagine(progetto, x) for x in domande):
             return False
         utenti = {t.id for c in chiamate if isinstance(getattr(c, "genitore", None), ast.Assign) for t in c.genitore.targets if isinstance(t, ast.Name)}
         for x in f.nodi:
             if isinstance(x, ast.Call) and any(a in chiamate or isinstance(a, ast.Name) and a.id in utenti
-                                               for a in [*x.args, *(k.value for k in x.keywords)]):
+                                               for a in [*x.args, *(k.value for k in x.keywords)]) and not calcola_soltanto(progetto, x):
                 return False
     return True
 
@@ -2264,13 +2403,13 @@ def elementi_python(progetto):
                 continue
             if chiamata == "logout_form":
                 voci.append({**USCITA, "file": m.file, "riga": nodo.lineno, "funzione": funzione,
-                             "testo": progetto.risolvi(nodo.args[0])[0][0], "posti": comuni.uscita(nodo, nodo.args[1:2])})
+                             "punto": nodo, "testo": progetto.risolvi(nodo.args[0])[0][0], "posti": comuni.uscita(nodo, nodo.args[1:2])})
             if chiamata == "top_actions":
                 for a in nodo.args:
                     if isinstance(a, ast.Tuple) and len(a.elts) == 2:
                         for dest, legami in progetto.risolvi(a.elts[0]):
                             come = USCITA if dest == "/logout" else {"tipo": "link", "metodo": "GET", "destinazione": dest, "csrf": None}
-                            voci.append({**come, "file": m.file, "riga": a.lineno, "funzione": funzione,
+                            voci.append({**come, "file": m.file, "riga": a.lineno, "funzione": funzione, "punto": nodo,
                                          "testo": progetto.risolvi(a.elts[1], legami)[0][0],
                                          "posti": comuni.uscita(nodo) if dest == "/logout" else comuni.collegamento(nodo)})
                     else:
@@ -2576,6 +2715,8 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
     interne = guscio["page_app"] - guscio["page_public"] if len(guscio) == 2 else set()
     while fuori := {f for f in interne if f.nome != "page_app" and any(progetto.ambito(c)[1] not in interne for c in progetto.citazioni[f])}:
         interne -= fuori  # logout_form() la usano anche altre pagine
+    cambiati = sostituiti(progetto)
+    cercate = {c for c, *_ in cambiati if solo_cercata(progetto, c)}
     collegate, elementi, vive = defaultdict(int), [], raggiungibili(progetto, gestori)
     larghe, senza_uso = pagine_per_interfaccia(progetto, gestori), {}
     # Lo stesso elemento con una destinazione valida e una no dipende da una condizione.
@@ -2586,7 +2727,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         if stato in ("trovata", "compatibile") and v.get("gruppo"):
             validi.add(v.get("gruppo"))
     for v in voci:
-        funzione = v.pop("funzione")
+        funzione, costante = v.pop("funzione"), v.get("costante")
         if funzione and funzione.nome in COMUNI and v["tipo"] != "modulo":
             continue  # gia' espanso nei punti di chiamata
         dove = sorted(pagine.get(funzione, ())) if funzione else sorted({p for f in usi.get(v.pop("costante", None), ()) for p in pagine.get(f, ())})
@@ -2617,6 +2758,8 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             prova = senza_uso[funzione] = senza_uso.get(funzione) or "; ".join(filter(None, [coperti.get(funzione), perche_non_in_uso(progetto, funzione)]))
         elif funzione and v.get("nodo") and (ritorno := dopo_un_ritorno(progetto, v["nodo"])):
             vivo, prova = "no: codice scritto dopo la fine della funzione", f"{v['file']}:{ritorno} esce sempre prima"
+        if vivo == "si" and funzione is None and costante in cercate:
+            vivo, prova = "no: testo che la pagina cerca e sostituisce", "nessuna pagina lo scrive da questa costante"
         if rotta and vivo == "si":
             collegate[rotta["id"]] += 1
         if v["file"].startswith("static/scopri/") or v["file"].startswith("static/") and dove:
@@ -2630,6 +2773,16 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             if ruoli and funzione in interne:  # page() usa page_app solo se riceve un ruolo
                 ruoli = [r for r in ruoli if r != "visitatore"]
             fonte = "unione dei ruoli delle pagine che lo contengono" if certi and dove else "unione dei ruoli delle pagine che possono contenerlo" if certi else "pagina o ruoli non ricavabili"
+        punto = v.get("nodo") or v.get("punto")
+        lato = chi_vede(progetto, punto) if punto is not None and funzione else ""
+        for _, chi_cambia, e in cambiati:  # chi e' entrato trova un altro pulsante al posto di questo
+            posti = v.get("posti") or []
+            if dove and set(dove) <= pagine.get(chi_cambia, set()) and (v["testo"], v["destinazione"]) == (e["testo"].strip(), e["attributi"].get("href")) and posti and all(
+                    p["intere"] and p["classi"] == e["posto"]["classi"] and (p["id"] or "") == e["posto"]["id"] for p in posti):
+                lato = "fuori"
+        if ruoli and lato:
+            ruoli = [r for r in ruoli if (r == "visitatore") is (lato == "fuori")]
+            fonte += "; solo per chi e' entrato" if lato == "dentro" else "; solo per il visitatore"
         dove_va = (v["file"], mostra(v["destinazione"] or "").split("?")[0])
         nome = funzione.nome if funzione else ""
         tolti = next((TOLTE_A[k] for k in (dove_va, (*dove_va, v["testo"]), (*dove_va, nome), (v["file"], "*", nome)) if k in TOLTE_A), ())
@@ -2786,6 +2939,8 @@ def unisci_doppioni(elementi):
         gemella = next((x for x in per_chiave[chiave] if stessa_richiesta(x, e)), None) if e["in_uso"] == "si" and e["destinazione"] else None
         if gemella:
             gemella["_posti"] = gemella["_posti"] + e["_posti"] if gemella["_posti"] and e["_posti"] else []  # uno ignoto li rende ignoti
+            if SCONOSCIUTO not in (gemella["ruoli"], e["ruoli"]):  # una per il visitatore e una per chi e' entrato: insieme la vedono tutti
+                gemella["ruoli"] = ruoli_ordinati({*gemella["ruoli"], *e["ruoli"]})
             gemella["doppioni"].append({k: e[k] for k in ("id", "file", "riga", "destinazione")})
         else:
             per_chiave[chiave].append(e)

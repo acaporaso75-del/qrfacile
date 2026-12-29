@@ -1391,6 +1391,71 @@ def porta_interna(utente): return ultima_porta(utente)
 def ultima_porta(utente): return _require_admin(utente)
 
 
+def area(request): return casa(utente_o_niente(request), "")
+
+
+def casa(utente, prima):
+    return prima or ("/admin" if utente.get("tipo") == "admin" else "/app")
+
+
+def pagina_del_sito(request):
+    utente = utente_o_niente(request)
+    html = "<p>Ciao</p>"
+    if utente:
+        html = html.replace("Accedi", casa(utente, ""))
+    return html
+
+
+def filtrata(request):
+    utente = utente_o_niente(request)
+    if controllo(utente):
+        return "Vietato"
+    return "ok"
+
+
+def controllo(utente): return utente["stato"]
+
+
+def nessuno_entrato(request):
+    try:
+        get_current_user(request)
+    except HTTPException:
+        return True
+    except Exception:
+        return not request.cookies.get(COOKIE)
+    return False
+
+
+def uscita(request):
+    if nessuno_entrato(request):
+        return HTMLResponse("Accedi")
+    return HTMLResponse("Esci")
+
+
+def uscita_negata(request):
+    if nessuno_entrato(request):
+        return HTMLResponse("Vietato", status_code=403)
+    return HTMLResponse("Esci")
+
+
+def testo_per_ruolo(request):
+    utente = utente_o_niente(request)
+    if utente:
+        azienda = utente.get("role") == "business"
+        testo = "Per le aziende" if azienda else "Benvenuto"
+    else:
+        testo = "Entra"
+    return testo
+
+
+def ruolo_che_chiude(request):
+    utente = utente_o_niente(request)
+    azienda = utente.get("role") == "business"
+    if azienda:
+        return "Vietato"
+    return "ok"
+
+
 def e_azienda(request):
     try:
         return get_current_user(request)["role"] == "business"
@@ -1439,6 +1504,10 @@ def test_accesso_facoltativo_solo_se_nessuno_e_respinto(matrice, ruoli_di):
     # una domanda si' o no su chi e' entrato vale se sceglie solo un pezzo di pagina, come in /guide
     assert ruoli_di("avviso") == ruoli_di("pezzo_di_pagina") == list(matrice.RUOLI)
     assert ruoli_di("solo_aziende") is None and ruoli_di("esce_prima") is None
+    # l'utente serve a calcolare un indirizzo, il ruolo a scegliere un testo, e il visitatore ha una pagina sua, come in /logout
+    assert ruoli_di("pagina_del_sito") == ruoli_di("testo_per_ruolo") == ruoli_di("uscita") == list(matrice.RUOLI)
+    for dubbio in ("area", "filtrata", "ruolo_che_chiude", "uscita_negata"):
+        assert ruoli_di(dubbio) is None, dubbio
     for dubbio in ("legge_la_sessione", "respinge", "rimanda", "guarda_il_ruolo", "controlla_altrove", "obbligatoria", "nessun_controllo"):
         assert ruoli_di(dubbio) is None, dubbio
 
@@ -1671,6 +1740,8 @@ TUTTI_DENTRO = [*CON_ACCESSO, "business"]
 
 @pytest.mark.parametrize("metodo, percorso, ruoli", [
     ("GET", "/guide", ["visitatore", *TUTTI_DENTRO]),
+    *(("GET", p, ["visitatore", *TUTTI_DENTRO]) for p in ("/", "/wine", "/link", "/logout", "/app/invite/resume")),
+    ("GET", "/app/bulk/clone", CON_ACCESSO),
     ("GET", "/app/external/{qr_id}", CON_ACCESSO), ("GET", "/app/link/{qr_id}", TUTTI_DENTRO),
     ("GET", "/app/marketing/{slug}", TUTTI_DENTRO), ("GET", "/app/business-cards/{slug}/social", TUTTI_DENTRO),
     ("GET", "/app/quiz/{draft_id}/preview", TUTTI_DENTRO), ("GET", "/app/wine-formats", CON_ACCESSO),
@@ -1853,6 +1924,68 @@ def test_ruoli_a_cui_la_pagina_non_mostra_un_pulsante(monkeypatch):
     monkeypatch.setattr(ui_shell, "page_app", lambda **_k: "dentro")
     monkeypatch.setattr(ui_shell, "page_public", lambda **_k: "fuori")
     assert ui_shell.page("t", "s", "b") == "fuori" and ui_shell.page("t", "s", "b", role="winery") == "dentro"
+
+
+@pytest.mark.parametrize("file, testo, ruoli", [
+    ("landing_routes.py", "Accedi", ["visitatore"]), ("landing_routes.py", "La tua area", TUTTI_DENTRO),
+    ("landing_routes.py", "Prezzi", ["visitatore", *TUTTI_DENTRO]),
+    ("auth_routes.py logout_page", "Accedi", ["visitatore"]), ("auth_routes.py logout_page", "Resta collegato", TUTTI_DENTRO),
+    ("auth_routes.py logout_page", "Esci dall’account", TUTTI_DENTRO),
+    ("auth_routes.py logout_page", "Home", ["visitatore", *TUTTI_DENTRO]),  # c'e' in entrambe le pagine
+    ("email_verification_ui.py verify_email_page", "Accedi", ["visitatore"]), ("email_verification_ui.py", "Esci e accedi", TUTTI_DENTRO),
+    ("email_verification_ui.py", "Vai alla tua area", TUTTI_DENTRO), ("invitations_ui.py", "Esci da questo account", ["business"]),
+    ("invitations_ui.py _landing", "Accetta invito", TUTTI_DENTRO), ("invitations_ui.py _landing", "Accedi per accettare", ["visitatore"]),
+])
+def test_chi_e_entrato_e_il_visitatore_vedono_pulsanti_diversi(vera, file, testo, ruoli):
+    voci = [e for e in vera["elementi"] if f"{e['file']} {e['funzione']} ".startswith(f"qrfacile_app/{file} ") and e["testo"] == testo and e["in_uso"] == "si"]
+    assert voci and {r for e in voci for r in e["ruoli"]} == set(ruoli)
+
+
+def test_le_pagine_del_sito_cambiano_accedi_per_chi_e_entrato(monkeypatch):
+    """Cio' che la matrice legge nel codice, visto nelle pagine vere."""
+    from fastapi import HTTPException, Request
+
+    from qrfacile_app import auth_routes, landing_routes
+
+    richiesta = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b""})
+    accedi = re.compile(r"<a\b[^>]*href=[\"']/login[\"'][^>]*>\s*Accedi\s*</a>")
+    utente = {"id": 7, "role": "studio", "email": "a@example.invalid", "email_verified": 1}
+    for pagina in (landing_routes.home, landing_routes.wine_home, landing_routes.link_home):
+        for chi, dentro in ((utente, True), (None, False)):
+            monkeypatch.setattr(landing_routes, "signed_in_user", lambda _r, u=chi: u)
+            html = pagina(richiesta).body.decode()
+            assert bool(accedi.search(html)) is not dentro and (">La tua area</a>" in html) is dentro
+
+    def negato(_r):
+        raise HTTPException(303)
+
+    for chi, scritto, assente in ((negato, "Accedi", "Resta collegato"), (lambda _r: utente, "Resta collegato", ">Accedi<")):
+        monkeypatch.setattr(auth_routes, "get_current_user", chi)
+        html = auth_routes.logout_page(richiesta).body.decode()
+        assert scritto in html and assente not in html
+
+
+def test_l_area_di_chi_e_entrato(monkeypatch):
+    """page_after_login senza una pagina chiesta: mai vuota, mai scelta da fuori. tests/g5_voci_irraggiungibili.tsv rimanda qui."""
+    import ast
+
+    from qrfacile_app import auth_routes
+    from qrfacile_app.modules import switches
+    from qrfacile_app.services import email_verification
+
+    for acceso in (True, False):
+        monkeypatch.setattr(switches, "is_enabled", lambda _k, a=acceso: a)
+        for ruolo in ("winery", "studio", "collaborator", "admin", "business"):
+            for modulo in (None, "", "wine", "link", "menu"):
+                utente = {"id": 7, "role": ruolo, "last_module": modulo, "email_verification_required": 1}
+                aperta = auth_routes.page_after_login({**utente, "email_verified": 1})
+                assert aperta in {"/app/start", *auth_routes.MODULE_HOMES.values()} and (ruolo, aperta) != ("winery", "/app/start")
+                assert auth_routes.page_after_login({**utente, "email_verified": 0}).startswith("/verify-email-required") is (ruolo != "admin")
+    # nessuna delle due pagine passa una pagina chiesta, e la conferma salva l'email prima di mostrare il pulsante
+    for nome, chiamata in (("landing_routes.py", "page_after_login(user)"), ("email_verification_ui.py", "page_after_login(user)")):
+        albero = ast.parse((SCRIPT.parents[1] / "qrfacile_app" / nome).read_text(encoding="utf-8-sig"))
+        assert [ast.unparse(x) for x in ast.walk(albero) if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "page_after_login"] == [chiamata]
+    assert "UPDATE users SET email_verified=1" in Path(email_verification.__file__).read_text(encoding="utf-8")
 
 
 # --- voci uguali per il browser: le distinguono solo la pagina di partenza e le risposte registrate --------------
