@@ -205,7 +205,7 @@ def test_menu_opens_link_only_when_it_is_on(monkeypatch, role, link):
     assert ("/app/link" in hrefs(html)) is link
     home = "/app/link" if role == "business" and link else "/app/start"
     assert f'<a class="btn" href="{home}">Menu</a>' in html
-    assert ("I miei QR" in html) is (role == "business")
+    assert ("I miei QR" in html) is (role == "business" and link)
 
 
 def credits_page(monkeypatch, role, *, link):

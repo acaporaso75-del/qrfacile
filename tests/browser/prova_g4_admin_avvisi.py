@@ -77,13 +77,14 @@ def prova_cantina_con_link_spento(nav, cantina):
 
 
 @pytest.mark.parametrize("da, elemento, zona, testo", [
-    ("/app/billing", "🔗 I miei QR Link, PDF, mini-pagine", ".sidebar .nav", "I miei QR"),
+    ("/app/billing", "🧭 I miei moduli Scegli o attiva un modulo", ".sidebar .nav", "I miei moduli"),
     ("/app/billing", "Menu", ".sidebarButtons", "Menu"),
 ])
 def prova_azienda_non_finisce_su_una_pagina_spenta(nav, db, da, elemento, zona, testo):
     page = nav.page
     entra(nav, persona(db, "business"))
     page.goto(da)
+    expect(page.locator(".sidebar .nav").get_by_role("link", name="I miei QR")).to_have_count(0)
     with nav.controllo(da, elemento, "con QR Link spento si apre il Centro moduli, che dice perché", "business"):
         page.locator(zona).get_by_role("link", name=testo).click()
         assert arrivato(page, "menu")
