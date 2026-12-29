@@ -28,7 +28,7 @@ VOCI = {
     "/support": {**TESTATA, **ENOLAB, "Affidabilità e continuità": "/trust", "info@enolab.it": f"{POSTA}Assistenza"},
     "/login": {**CORNICE, **ACCOUNT, "Home": "/", "Prezzi": "/pricing", "Password dimenticata?": "/forgot-password",
                "Torna alla home": "/"},
-    "/forgot-password": {**CORNICE, "Home": "/", "Accedi": "/login", "Supporto": "/support", "Torna al login": "/login"},
+    "/forgot-password": {**CORNICE, "Home": "/", "Accedi": "/login", "Supporto": "/support", "Torna all'accesso": "/login"},
     "/register-winery": {**CORNICE, "Home": "/", "informativa privacy": "/privacy", "Accedi": APRI_WINE, "Ho già un account": APRI_WINE,
                          "Registrati come Studio Grafico": "/register-studio"},
     "/register-studio": {**MODULO, "Registrati come Cantina": "/register-winery"},
@@ -121,7 +121,7 @@ def prova_recupero_password_collegamenti(nav, posta, cantina):
     page.get_by_label("Email", exact=True).fill(cantina["email"])
     page.get_by_role("button", name="Invia link di recupero").click()
     buono = re.search(r"https?://\S+", posta.attendi(cantina["email"])[0].get_content()).group(0).removeprefix(BASE)
-    comuni = {"Home": "/", "Accedi": "/login", "Torna al login": "/login", "Richiedi nuovo link": "/forgot-password"}
+    comuni = {"Home": "/", "Accedi": "/login", "Torna all'accesso": "/login", "Richiedi nuovo link": "/forgot-password"}
     for indirizzo, titolo in ((buono, "Reimposta password"), ("/reset-password?token=inesistente", "Link non valido")):
         page.goto(indirizzo)
         expect(page.get_by_role("heading", level=1)).to_have_text(titolo)

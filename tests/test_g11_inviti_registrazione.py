@@ -77,12 +77,14 @@ def test_the_code_leaves_the_address_and_the_invitation_is_found(visita, tipo, c
 
 @pytest.mark.parametrize("tipo", ["studio", "winery"])
 @pytest.mark.parametrize("chiesta", ["link", "riferimento"])
-def test_a_remembered_invitation_does_not_last_longer(visita, tipo, chiesta):
+def test_a_remembered_invitation_starts_its_thirty_minutes_again(visita, tipo, chiesta):
     v = visita(tipo)
     v.client.get(v.link)
     risposta = v.registra(v.link if chiesta == "link" else RIPRENDI)
     assert risposta.headers["location"] == f"/login?created=1&next={RIPRENDI}"
-    assert ricordo(risposta) == [] and v.ricordato() == v.invito
+    # Gli stessi 30 minuti e le stesse protezioni di chi apre il link, contati da adesso.
+    assert ricordo(risposta) == ricordo(v.client.get(v.link)) and "Max-Age=1800" in ricordo(risposta)[0]
+    assert v.ricordato() == v.invito
 
 
 @pytest.mark.parametrize("tipo", ["studio", "winery"])

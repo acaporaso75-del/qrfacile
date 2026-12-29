@@ -28,7 +28,7 @@ def prova_registrazione_collegamenti(nav):
             expect(nuova.value).to_have_title(titolo)
             nuova.value.close()
     for nome, percorso, titolo in (("Registrati come cantina", "/register-winery", "QRFACILE · Registrazione Cantina"),
-                                   ("Accedi", "/login", "QRFACILE · Login")):
+                                   ("Accedi", "/login", "QRFACILE · Accedi")):
         with nav.controllo("/register-business", nome, f"si apre {percorso}", "visitatore"):
             page.goto("/register-business")
             page.get_by_role("link", name=nome, exact=True).click()
