@@ -10,6 +10,7 @@ from test_g8_vista_vino import ALL, FULL, GLASS, MISSING, REPORT, VINO, pages, w
 from test_ux_controllo_pubblicazione import ALLERGEN, BOTTLE, INGREDIENT, NUTRITION, STATES, site  # noqa: F401
 
 from qrfacile_app import guided_flow, wine_compliance_advisor_ui, wine_compliance_engine_ui, wine_compliance_replay_ui, wine_flow_ui
+from qrfacile_app.modules import switches
 from qrfacile_app.services.wine_compliance_advisor import build_compliance_advice
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 
@@ -90,6 +91,7 @@ def test_the_dashboard_reads_all_the_names_at_once(mondo, monkeypatch):  # noqa:
     monkeypatch.setattr(psycopg.Cursor, "execute", lambda self, *a, **k: done.append(1) or execute(self, *a, **k))
 
     def queries():
+        switches.clear_cache()  # dura 10 secondi: se scade fra i due conteggi, il secondo ha una lettura in piu'
         done.clear()
         html = whole(mondo, mondo.mia["titolare"], "/app/dashboard?view=full")
         return len(done), len(set(re.findall(r'id="wine-(\d+)"', html)))
