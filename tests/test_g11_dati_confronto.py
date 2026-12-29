@@ -32,6 +32,7 @@ SLUG = "PROVA0003"
 PARTI = ("testa e stile", "intestazione", "dati", "piede", "catalogo degli imballaggi")
 CORNICE = {"it": (1197141762, 1906469633, 1317494068, 1452091581, 147633465),
            "en": (3369453030, 383300844, 1891301635, 210471949, 147633465)}
+CODA_NON_PUBBLICATA = 2676388112  # il numero di ciò che segue in quella pagina
 CATALOGO = "\n<style>\n.qrfPublicRecycleMeta{"  # aggiunto in fondo a ogni pagina /e/, anche a quella non pubblicata
 NON_PUBBLICATA = (
     '<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -183,7 +184,7 @@ def test_visitatori_e_pubblicazione_come_prima(mondo):  # noqa: F811
         stato("bozza")
         for coda in ("", "?lang=en"):
             pagina, segno, catalogo = visitatore(coda).partition(CATALOGO)
-            if pagina != NON_PUBBLICATA or numero(segno + catalogo) != CORNICE["it"][-1]:
+            if pagina != NON_PUBBLICATA or numero(segno + catalogo) != CODA_NON_PUBBLICATA:
                 diversi.append((caso, "bozza", coda, pagina))
         stato("attiva")
         for lingua, coda in (("it", ""), ("en", "?lang=en")):

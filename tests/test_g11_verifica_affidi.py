@@ -266,6 +266,7 @@ def test_reads_do_not_grow_with_the_wines(mondo, monkeypatch, memoria):  # noqa:
         numeri = []
         for filtro in ("all", "pending", "self"):
             with monkeypatch.context() as finto:
+                switches.clear_cache()  # così ogni conteggio parte allo stesso modo e comprende la lettura degli interruttori
                 finto.setattr(psycopg.Cursor, "execute", conta)
                 letture.clear()
                 html = mondo.apre(lotto.titolare, f"/app/dashboard?view=full&work={filtro}&wine={lotto.vino['id']}&msg={quote(FATTO)}").text

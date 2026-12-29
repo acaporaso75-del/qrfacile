@@ -38,7 +38,7 @@ def commissioni(dsn):
 
 
 def distanza(sopra, sotto) -> float:
-    a, b = sopra.bounding_box(), sotto.bounding_box()
+    a, b = sopra.page.evaluate(RIQUADRI, [sopra.element_handle(), sotto.element_handle()])
     return b["y"] - a["y"] - a["height"]
 
 
