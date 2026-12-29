@@ -239,7 +239,7 @@ def whole_form(**changes):
 
 REMOVALS = {
     "ingredienti": {"extra_ingredients": ""},
-    "imballaggi": {"rec_bottle_product": "", "rec_bottle_code": ""},
+    "riciclabilità": {"rec_bottle_product": "", "rec_bottle_code": ""},
 }
 WRONG_NUTRITION = {"energy_kj": "300", "energy_kcal": "300"}
 

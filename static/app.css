@@ -457,6 +457,18 @@ img{ max-width:100%; }
   color:#9f1239;
 }
 
+/* A button that cannot be pressed never looks like the main one. The class is doubled to win over
+   .btn.primary:hover; !important because some pages also fade it, which makes the text hard to read. */
+.btn.btn:is(:disabled, [aria-disabled="true"]){
+  background:#e2e8f0;
+  border-color:#cbd5e1;
+  color:#475569;
+  box-shadow:none;
+  transform:none;
+  cursor:not-allowed;
+  opacity:1 !important;
+}
+
 form{ width:100%; }
 
 /* The logout button looks like the links next to it; :where keeps .btn and .pill in charge. */

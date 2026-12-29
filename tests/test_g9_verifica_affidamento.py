@@ -20,6 +20,7 @@ from qrfacile_app.services.collaboration_access import get_label_permission
 
 pytestmark = pytest.mark.integration
 FATTO = "Fatto: ora se ne occupa direttamente la cantina."
+RESTA = "Fatto, ma qualche etichetta è ancora affidata a uno studio o collaboratore"
 
 
 def invito(lotto, persona, tipo="label", etichetta=0, modifica=False):
@@ -76,7 +77,7 @@ def test_the_race_ends_as_the_two_actions_in_a_row(mondo, altra, a_chi, caso):  
 
 
 def test_the_winery_reads_who_is_really_on_the_lot(mondo, altra):  # noqa: F811
-    """Dopo il messaggio «ora se ne occupa la cantina» la stessa pagina nomina chi è appena arrivato."""
+    """Se intanto è arrivato qualcuno il messaggio lo dice, e la stessa pagina lo nomina."""
     lotto = Lotto(mondo)
     fatto = invito(lotto, lotto.arrivato)
     altra.execute("SELECT 1 FROM label_collaborators WHERE wine_label_id=%s FOR UPDATE", (lotto.etichette[0],))
@@ -85,7 +86,7 @@ def test_the_winery_reads_who_is_really_on_the_lot(mondo, altra):  # noqa: F811
     accetta(fatto, lotto.arrivato)
     altra.commit()
     testo = parole(mondo.apre(lotto.titolare, richiesta.fine().headers["location"].split("#")[0]).text)
-    assert FATTO in testo
+    assert RESTA in testo and FATTO not in testo
     assert f"Solo alcune etichette sono affidate a: {lotto.arrivato['email']}" in testo
     # Un secondo «Gestisco io» lo toglie davvero.
     assert lotto.affida("cantina").fine().status_code == 303

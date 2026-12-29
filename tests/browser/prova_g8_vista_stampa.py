@@ -41,5 +41,5 @@ def prova_g8_senza_ean_si_sa_dove_andare(nav, cantina, prepara):  # noqa: F811
         assert page.goto(f"/app/wine/{dati['w']}/stampa").status == 409
         expect(page.locator("main")).to_contain_text("Questo lotto non ha un codice a barre (EAN)")
         page.get_by_role("link", name="Apri Formati ed EAN", exact=True).click()
-        expect(page).to_have_url(re.compile("/app/wine-formats$"))
+        expect(page).to_have_url(re.compile(rf"/app/wine-formats\?winery_id={cantina['cantina_id']}$"))
         expect(page.get_by_role("heading", name="Formati ed EAN")).to_be_visible()

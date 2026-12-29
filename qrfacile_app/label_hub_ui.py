@@ -1,6 +1,7 @@
 # /opt/qrfacile/qrfacile_app/label_hub_ui.py
 
-import time
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import HTMLResponse
 from psycopg.rows import dict_row
@@ -10,6 +11,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.g5_persona import ADMIN_CHOOSE, is_collaborator
 from qrfacile_app.g6_parole import permission_words
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
+from qrfacile_app.wine_compliance_engine_ui import italian_datetime
 
 router = APIRouter()
 
@@ -18,7 +20,7 @@ def _fmt_ts(ts: int | None) -> str:
     if not ts:
         return "-"
     try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
+        return italian_datetime(datetime.fromtimestamp(int(ts), timezone.utc))
     except Exception:
         return "-"
 

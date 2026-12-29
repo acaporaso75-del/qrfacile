@@ -31,7 +31,9 @@ def print_page(monkeypatch, code, path="/app/wine/7/stampa"):
     monkeypatch.setattr(gs1_ui, "pg", lambda: nullcontext(connection))
     monkeypatch.setattr(gs1_ui, "_enabled", lambda request: None)
     monkeypatch.setattr(gs1_ui, "_wine", lambda *a: {"winery_id": 4, "wine_name": "Falanghina", "lot": "L01"})
-    monkeypatch.setattr(gs1_ui, "_require_export_access", lambda *a: {"id": 9, "email": "a@example.test", "role": "winery"})
+    user = {"id": 9, "email": "a@example.test", "role": "winery"}
+    monkeypatch.setattr(gs1_ui, "_require_export_access", lambda *a: user)
+    monkeypatch.setattr(gs1_ui, "require_any_role", lambda *a, **k: user)
     monkeypatch.setattr(gs1_ui, "csrf_input", lambda request: "")
     app = FastAPI()
     app.state.app_base_url = "https://example.test"
@@ -40,7 +42,7 @@ def print_page(monkeypatch, code, path="/app/wine/7/stampa"):
 
 
 @pytest.mark.parametrize("code,said,button", [
-    (None, "non ha un codice a barre (EAN)", '<a class="btn btn-primary" href="/app/wine-formats">Apri Formati ed EAN</a>'),
+    (None, "non ha un codice a barre (EAN)", '<a class="btn btn-primary" href="/app/wine-formats?winery_id=4">Apri Formati ed EAN</a>'),
     ({"gtin": "09506000134352", "lot": "L01", "status": "bozza"}, "Prima pubblica questo lotto",
      '<a class="btn btn-primary" href="/app/wine/7/review">Vai al controllo finale</a>'),
 ], ids=["senza EAN", "non pubblicato"])

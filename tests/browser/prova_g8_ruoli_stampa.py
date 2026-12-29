@@ -48,14 +48,10 @@ def scheda_del_lotto(page, vino):
 def prova_g8_stampa_senza_ean(nav, cantina, non_pronto):
     page, (ruolo, vino, stampa) = nav.page, non_pronto("pubblicato", "Questo lotto non ha un codice a barre (EAN)")
     stampa()
-    with nav.controllo(PAGINA, FORMATI, "senza EAN: si aprono i formati della cantina, o la scelta della cantina", ruolo):
+    with nav.controllo(PAGINA, FORMATI, "senza EAN: si aprono i formati della cantina del lotto", ruolo):
         page.locator("main").get_by_role("link", name=FORMATI, exact=True).click()
-        expect(page).to_have_url(f"{BASE}/app/wine-formats")
-        if ruolo in ("cantina", "admin"):
-            expect(page.get_by_role("heading", name="Formati ed EAN", exact=True)).to_be_visible()
-        else:
-            expect(page.get_by_role("heading", name="Scegli la cantina", exact=True)).to_be_visible()
-            expect(page.get_by_role("link", name=cantina["nome"], exact=True)).to_be_visible()
+        expect(page).to_have_url(f"{BASE}/app/wine-formats?winery_id={cantina['cantina_id']}")
+        expect(page.get_by_role("heading", name="Formati ed EAN", exact=True)).to_be_visible()
     stampa()
     with nav.controllo(PAGINA, LOTTO, "senza EAN: si riapre la scheda del lotto", ruolo):
         page.locator("main").get_by_role("link", name=LOTTO, exact=True).click()
