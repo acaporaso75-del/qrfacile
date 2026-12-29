@@ -1,10 +1,11 @@
 """Guide, note legali e supporto: chi è già entrato trova la sua area; /login spiega con quale account; richieste note all'assistenza."""
 import re
 from html import unescape
+from urllib.parse import quote
 
 import pytest
 
-from qrfacile_app import auth_core
+from qrfacile_app import auth_core, module_plans
 from qrfacile_app.pricing_config import list_billing_packs
 from tests.test_g6_sito_accesso import AREA, AREE, browser, stato, utente  # noqa: F401 - fixture compresa
 
@@ -13,6 +14,13 @@ PAGINE = (*LEGALI, "/guide", "/register-interest", "/register-interest?type=hore
 ACCEDI = re.compile(r"<a\b[^>]*href=[\"']/login[\"'][^>]*>\s*Accedi\s*</a>")
 SERVIZI = {"assistenza_start": "Avvio assistito base", "assistenza_completa": "Avvio assistito cantina",
            "assistenza_continuativa": "Assistenza QRFACILE Continuativa"}
+OGGETTI = {
+    "start": "Pacchetto QR vino Start", "pro": "Pacchetto QR vino Cantina", "plus": "Pacchetto QR vino Business",
+    "generic_10": "Pacchetto QR Link", **SERVIZI,
+    "pass_link": "Piano Link dinamico", "pass_marketing": "Piano Marketing", "pass_vcard": "Piano Biglietti", "pass_menu": "Piano Menù",
+    "pass_events": "Piano Eventi", "pass_quiz": "Piano Quiz", "pass_warehouse": "Piano Magazzino", "pass_ai": "Grafica AI",
+    "pass_business": "Piano Business", "pass_professional": "Piano Professional",
+}
 AVVISO = "Sei già collegato"
 
 
@@ -98,15 +106,26 @@ def test_i_servizi_sono_quelli_in_vendita_nei_crediti():
     assert in_vendita == SERVIZI
 
 
-@pytest.mark.parametrize("codice, nome", SERVIZI.items())
+def test_ogni_pacchetto_e_piano_in_vendita_ha_il_suo_oggetto():
+    """Un pacchetto o un piano nuovo, senza oggetto in /support, fa fallire questa prova."""
+    in_vendita = {chiave for chiave, pacchetto in list_billing_packs() if not pacchetto.get("disabled")}
+    in_vendita |= {f"pass_{sku}" for sku in module_plans.CATALOG}
+    assert in_vendita == set(OGGETTI)
+    client = browser()
+    senza = [codice for codice in sorted(in_vendita) if "Richiesta: " not in client.get("/support", params={"subject": codice}).text]
+    assert senza == []
+
+
+@pytest.mark.parametrize("codice, nome", OGGETTI.items())
 def test_l_assistenza_riconosce_il_servizio(stato, codice, nome):  # noqa: F811
     html = browser().get("/support", params={"subject": codice}).text
-    assert f"<b>Richiesta: {nome}</b>" in html and codice not in html
+    assert f"<b>Richiesta: {nome}</b>" in html and "€" not in nome
+    assert "_" not in codice or codice not in html
     assert [unescape(x) for x in re.findall(r'href="(mailto:[^"]*)"', html)] == [
-        f"mailto:info@enolab.it?subject=QRFacile%20-%20{nome.replace(' ', '%20')}"]
+        f"mailto:info@enolab.it?subject=QRFacile%20-%20{quote(nome)}"]
 
 
-@pytest.mark.parametrize("codice", ["assistenza_premium", "unlimited", "ASSISTENZA_START", "assistenza_start ", "Paga qui", "<b>ciao</b>"])
+@pytest.mark.parametrize("codice", ["assistenza_premium", "unlimited", "annual_start", "pass_", "pass_trial", "pass_inesistente", "menu", "ASSISTENZA_START", "assistenza_start ", "Paga qui", "<b>ciao</b>"])
 def test_l_assistenza_ignora_ogni_altro_valore(stato, codice):  # noqa: F811
     client = browser()
     assert client.get("/support", params={"subject": codice}).text == client.get("/support").text
