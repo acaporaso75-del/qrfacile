@@ -181,9 +181,9 @@ def label_hub(request: Request, label_id: int):
 
             # Uno studio vede solo il proprio accesso, mai nomi ed email di altri studi.
             only_user_id = uid if role == "studio" else None
-            assigned_studios = _connected_studios_for_label(cur, int(label_id), only_user_id)
-            # Degli inviti si parla solo a chi li manda.
+            # Degli inviti si parla solo a chi li manda. Prima gli inviti, poi gli affidati: chi accetta proprio ora non sparisce da tutti e due.
             pending_invites = _pending_invites_for_label(cur, int(label_id)) if role in ("winery", "admin") else {}
+            assigned_studios = _connected_studios_for_label(cur, int(label_id), only_user_id)
 
     wine_name = esc(label.get("wine_name") or "")
     winery_name = esc(label.get("winery_name") or "")
@@ -234,7 +234,7 @@ def label_hub(request: Request, label_id: int):
           {f"<div style='margin-top:12px'><a class='btn' href='/app/label/{int(label_id)}/acl'>Cambia studio o collaboratore</a></div>" if role in ('winery', 'admin') else ""}
         </div>
         """
-    elif pending_invites:
+    elif role in ("winery", "admin") and pending_invites:
         invited_for = " e ".join(words for kind, words in (("label", "per questa etichetta"), ("wine", "per tutto il vino"))
                                  if pending_invites.get(kind))
         studio_box = f"""
