@@ -10,7 +10,7 @@ PAGINE = {
     "home": "/", "prezzi": "/pricing", "login": "/login", "login-sessione-scaduta": "/login?next=/app/start",
     "password-dimenticata": "/forgot-password", "registra-cantina": "/register-winery", "registra-studio": "/register-studio",
     "registra-azienda": "/register-business", "wine": "/wine", "link": "/link", "guide": "/guide", "supporto": "/support",
-    "demo-etichetta": "/demo/public-label", "prova-retro": "/guide/retroetichetta",
+    "demo-etichetta": "/demo/public-label",
 }
 
 

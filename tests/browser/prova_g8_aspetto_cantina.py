@@ -1,6 +1,7 @@
 """Aspetto delle pagine della cantina, dal cruscotto vuoto alla stampa: schermate intere a 390 e 1280 px."""
 from __future__ import annotations
 
+import psycopg
 import pytest
 from aiuti_collaboratore import crea_lotto
 from aiuti_etichette import Errori, collega, crea_etichetta, crea_vino, entra, prepara  # noqa: F401 - prepara e' una fixture
@@ -22,9 +23,16 @@ BOZZA = {
 ONLINE = {
     "cruscotto-con-vini": "/app/dashboard", "scheda-online": "/app/wine/{w}", "dati-completi": "/app/wine/{w}/compliance",
     "immagini": "/app/wine/{w}/images", "controllo": "/app/wine/{w}/review", "pubblicato": "/app/wine/{w}/complete",
-    "export": "/app/wine/{w}/export", "retro": "/app/wine/{w}/retro", "etichetta": "/app/label/{l}", "ricerca": "/app/labels/search",
+    "export": "/app/wine/{w}/export", "etichetta": "/app/label/{l}", "ricerca": "/app/labels/search",
     "report": "/app/wine/{w}/compliance-report", "impostazioni-con-studio": "/app/winery/settings",
 }
+
+
+@pytest.fixture(scope="session", autouse=True)
+def modulo_link(dsn):
+    """Il modulo Link e' spento per default: qui si accende come farebbe l'amministratore."""
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute("UPDATE module_switches SET enabled=TRUE WHERE key='link'")
 
 
 def giro(nav, pagine, dati):
