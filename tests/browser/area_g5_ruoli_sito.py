@@ -13,8 +13,11 @@ from contextlib import contextmanager
 from types import FunctionType
 
 import pytest
+from aiuti_etichette import testo_pagina
 from ambiente import BASE, Navigazione
 from passi_comuni2 import persona
+from playwright.sync_api import expect
+from prova_cantina_moduli import MODULI
 
 RUOLI = ("cantina", "studio", "collaboratore", "business", "admin")
 CHI_GUARDA = "visitatore"
@@ -79,15 +82,47 @@ def nav(nav, db, chi):
     return nav
 
 
+def copia(prova, **sostituti):
+    """La stessa prova con altri valori al posto di alcuni nomi del suo file, per esempio le pagine di arrivo attese."""
+    assert set(sostituti) <= set(prova.__globals__), f"nomi inesistenti: {set(sostituti) - set(prova.__globals__)}"
+    altra = FunctionType(prova.__code__, {**prova.__globals__, **sostituti}, prova.__name__, prova.__defaults__, prova.__closure__)
+    altra.__doc__, altra.__module__ = prova.__doc__, prova.__module__
+    altra.pytestmark = list(getattr(prova, "pytestmark", ()))
+    return altra
+
+
 def solo(prova, **scelti):
     """La stessa prova, limitata ad alcuni dei suoi casi: gli altri sono gia' coperti da un altro file."""
-    copia = FunctionType(prova.__code__, prova.__globals__, prova.__name__, prova.__defaults__, prova.__closure__)
-    copia.__doc__, copia.__module__ = prova.__doc__, prova.__module__
-    copia.pytestmark = []
-    for segno in prova.pytestmark:
+    altra, segni = copia(prova), []
+    for segno in altra.pytestmark:
         nome, valori = segno.args
         volute = scelti.pop(nome, tuple(valori))
         assert set(volute) <= set(valori), f"casi inesistenti: {set(volute) - set(valori)}"
-        copia.pytestmark.append(pytest.mark.parametrize(nome, list(volute), **segno.kwargs).mark)
+        segni.append(pytest.mark.parametrize(nome, list(volute), **segno.kwargs).mark)
     assert not scelti, f"parametri inesistenti: {set(scelti)}"
-    return copia
+    altra.pytestmark = segni
+    return altra
+
+
+# --- collegamenti che al visitatore chiedono di entrare -----------------------------------------
+# Sono scritti verso l'area riservata: chi e' gia' entrato arriva subito li', senza rifare l'accesso.
+ACCESSO = "/login?next="
+AREE = {indirizzo: testo for indirizzo, testo, _ in MODULI.values()} | {
+    "/app/start": "Centro Moduli", "/app/wine-formats": "Salva il GTIN per vino e capacità"}
+SMARTCARD = "Prova gratis per 90 giorni →"  # porta a un punto preciso della pagina dei biglietti
+
+
+def arrivi_da_collegato(voci):
+    diretti = {nome: arrivo.removeprefix(ACCESSO) for nome, arrivo in voci.items()}
+    return diretti | ({SMARTCARD: f"{diretti[SMARTCARD]}#smartcard"} if SMARTCARD in voci else {})
+
+
+def controllo_da_collegato(controlla):
+    """Il controllo del visitatore, piu' le pagine dell'area riservata: il testo proprio di quella pagina, non un rifiuto."""
+    def controlla_arrivo(page, *resto):
+        percorso = resto[-1].partition("#")[0] if isinstance(resto[-1], str) else resto[0].partition("#")[0]
+        if percorso.startswith("/app/"):
+            expect(testo_pagina(page)).to_contain_text(AREE[percorso], use_inner_text=True, ignore_case=True)
+        else:
+            controlla(page, *resto)
+    return controlla_arrivo
