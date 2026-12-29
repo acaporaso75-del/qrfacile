@@ -94,7 +94,7 @@ def cantina(cantina, db, persona):
         db.execute("UPDATE users SET admin_active_winery_id=%s WHERE id=%s", (cantina["cantina_id"], persona["id"]))
     else:
         collega_persona(db, cantina, persona, crea=True)
-    return {**cantina, "email": persona["email"], "parola": persona["parola"], "titolare": cantina["email"]}
+    return {**cantina, "email": persona["email"], "parola": persona["parola"], "titolare": cantina}
 
 
 @pytest.fixture

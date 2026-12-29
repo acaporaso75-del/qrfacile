@@ -22,12 +22,12 @@ from prova_vino_collegamenti import (  # noqa: F401
 
 pytestmark = pytest.mark.area("g5_ruoli_app_admin_link")
 chi = ruoli("admin")
-VISTA_ADMIN = "Vista admin dei collegamenti tra cantine e studi"
+VISTA_ADMIN = "Ogni riquadro mostra chi è collegato"
 # Il primo non e' previsto per l'amministratore, il secondo e' un difetto: tutti e due in prova_g5_ruoli_app_permessi.
-ALTROVE = ("Vedi la dashboard completa", "Invita prima uno studio")
+ALTROVE = ("/app/dashboard?view=full", "/app/winery/settings#invite-studio")
 
 prova_link_della_tipografia = solo(prova_tipografia.prova_link_della_tipografia, "caso", ["ricerca", "export"])
-prova_link_del_collaboratore = solo(prova_collaboratore_vino.prova_link_del_collaboratore, "caso", ["fine"])
+prova_link_del_collaboratore = solo(prova_collaboratore_vino.prova_link_del_collaboratore, "caso", ["fine", "foto"])
 
 
 @pytest.fixture(autouse=True)
@@ -37,4 +37,4 @@ def testi_per_l_amministratore(monkeypatch):
         for caso, (*inizio, voci) in list(prove.CASI.items()):
             monkeypatch.setitem(prove.CASI, caso, (*inizio, [
                 (nome, href, VISTA_ADMIN if testo == STUDI else testo, *resto)
-                for nome, href, testo, *resto in voci if nome not in ALTROVE]))
+                for nome, href, testo, *resto in voci if href not in ALTROVE]))
