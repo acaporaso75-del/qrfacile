@@ -35,7 +35,7 @@ Non copiare credenziali, payload completi, dati carta o dati personali non neces
 
 ## Decisioni consentite nell'admin
 
-### Risolto sul provider
+### Risolto su PayPal
 
 Usare `resolved_external` soltanto dopo che l'azione richiesta è conclusa e verificata sul provider e che la conseguenza contabile è stata registrata o assegnata. La nota obbligatoria deve contenere il riferimento interno non segreto, il tipo di esito e il responsabile, senza dati finanziari sensibili.
 

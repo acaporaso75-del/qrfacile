@@ -10,6 +10,7 @@ from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import business_refused, live_refusal, paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
 from qrfacile_app.modules import switches
+from qrfacile_app.modules.admin_ui import readable_time
 from qrfacile_app.ui_shell import LINK_OFF, business_home, page, top_actions, pill, esc, quote_request_link
 from qrfacile_app.pricing_config import LINK_PACK_KEY, get_purchase_pack, list_billing_packs
 
@@ -80,7 +81,7 @@ def _annual_allowances(cur, user_id: int) -> str:
         remaining = 0 if expired else max(0, int(grant['delta']) - int(grant['annual_used']))
         rows.append(f"<li>{remaining} unità residue su {int(grant['delta'])} · "
                     f"{'Scadute il' if expired else 'Utilizzabili fino al'} "
-                    f"{esc(_fmt_ts(int(grant['expires_at'])))}</li>")
+                    f"{esc(readable_time(grant['expires_at']))}</li>")
     if not rows:
         return ""
     return '<section class="card"><h2>Unità annuali</h2><ul>' + ''.join(rows) + (
@@ -152,15 +153,6 @@ def _plan_label(plan: str) -> str:
     return plan or "-"
 
 
-def _fmt_ts(ts: int | None) -> str:
-    if not ts:
-        return "-"
-    try:
-        return time.strftime("%d/%m/%Y %H:%M", time.localtime(int(ts)))
-    except Exception:
-        return "-"
-
-
 def _subscription_box(sub: dict) -> str:
     ts = now()
     if not sub:
@@ -177,7 +169,7 @@ def _subscription_box(sub: dict) -> str:
     plan = _plan_label(sub.get("plan") or "")
     expires_at = int(sub.get("expires_at") or 0)
     days_left = max(0, int((expires_at - ts) / 86400)) if expires_at else 0
-    expires_txt = _fmt_ts(expires_at)
+    expires_txt = readable_time(expires_at)
 
     cls = "ok"
     alert = ""
@@ -439,7 +431,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
         delta = _delta_html(int(r.get("delta") or 0))
         reason = esc(_reason_label(r.get("reason") or ""))
         ref = esc(_reference_label(r.get("ref_table"), r.get("ref_id")))
-        created = esc(_fmt_ts(int(r.get("created_at") or 0)))
+        created = esc(readable_time(r.get("created_at")))
         ledger_rows += f"""
         <tr>
           <td data-label="Tipo"><span class="billingType">{credit_type}</span></td>
@@ -466,7 +458,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
         pack_label = data.get("name") or pack_key
         amount = esc(_fmt_money(o.get("amount_cents"), o.get("currency") or "EUR"))
         status = esc(_order_status(o.get("status")))
-        created = esc(_fmt_ts(int(o.get("created_at") or 0)))
+        created = esc(readable_time(o.get("created_at")))
         order_cards += f"""
         <div class="billingOrderRow">
           <div>

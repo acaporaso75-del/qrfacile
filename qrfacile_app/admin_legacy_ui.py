@@ -117,7 +117,7 @@ def admin_legacy_pages(request: Request, q: str = ""):
 
         <div class="legacySearchActions">
           <button class="btn btn-primary" type="submit">Cerca</button>
-          <a class="btn" href="/admin/legacy">Reset</a>
+          <a class="btn" href="/admin/legacy">Svuota ricerca</a>
         </div>
       </form>
 
