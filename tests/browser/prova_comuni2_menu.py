@@ -5,7 +5,6 @@ import re
 
 import pytest
 from ambiente import BASE
-from area_g7_testata import avviso_account
 from passi_admin_studio import arrivato, entra, scade_la_sessione
 from passi_comuni2 import ACCESSO, INTERNI, persona, sessioni, tabella_commissioni, uscita
 from playwright.sync_api import expect
@@ -119,7 +118,7 @@ def prova_salti_nella_pagina(nav, account):
 
 CORNICE = {
     ".footer": {"Note legali": "/legal", "Privacy Policy": "/privacy", "Cookie Policy": "/cookies", "Termini di servizio": "/terms"},
-    ".public-topbar": {"QRFACILE": "/", "Accedi": "/login", "Registrati come Cantina": "/register-winery",
+    ".public-topbar": {"QRFACILE": "/", "La tua area": "/app/start", "Registrati come Cantina": "/register-winery",
                        "Registrati come Studio Grafico": "/register-studio"},
 }
 
@@ -133,8 +132,8 @@ def prova_cornice_pubblica(nav, db, account):
             with nav.controllo("/pricing", elemento, f"apre {arrivo}", ruolo, arrivo):
                 page.goto("/pricing")
                 page.locator(zona).get_by_role("link", name=elemento, exact=True).click()
-                if arrivo == "/login":  # chi e' gia' entrato legge quale account e' aperto
-                    avviso_account(page, account["email"])
+                if elemento == "La tua area":
+                    arrivato(page, "menu")
                     continue
                 expect(page).to_have_url(BASE + arrivo)
                 controlla_contenuto(page, arrivo)
