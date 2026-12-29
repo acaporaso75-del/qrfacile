@@ -21,6 +21,7 @@ pytestmark = pytest.mark.area("g6_acquisti")
 NON_ANCORA = "QR Link 10 non è ancora in vendita"
 REGISTRA = "Crea un account QRFacile Link"
 ASSISTENZA = "scrivi all’assistenza"
+PIANO_CHIESTO = "/support?subject=pass_menu"
 VECCHIO = "Vecchio pacchetto non acquistabile online"
 INVIA = """async campi => { const r = await fetch('/paypal/start', {method: 'POST', body: new URLSearchParams(campi)});
                             return [r.status, r.redirected]; }"""
@@ -68,10 +69,11 @@ def prova_g6_piani_per_clienti_esteri(nav, db, cantina, interruttore, ruolo):  #
     expect(riepilogo).to_contain_text("solo da imprese con sede in Italia")
     expect(riepilogo.get_by_role("button")).to_have_count(0)
     assert larghezza_in_piu(nav, page) == 0
-    with nav.controllo("/app/piani", ASSISTENZA, "impresa estera: si apre l'assistenza", ruolo, "/support"):
+    with nav.controllo("/app/piani", ASSISTENZA, "impresa estera: si apre l'assistenza col piano scelto", ruolo, PIANO_CHIESTO):
         riepilogo.get_by_role("link", name=ASSISTENZA, exact=True).click()
-        expect(page).to_have_url(f"{BASE}/support")
-        controlla_contenuto(page, "/support")
+        # Il piano nell'indirizzo distingue questo collegamento da quello, uguale nel testo, di prova_g6_vendite_chiuse.
+        expect(page).to_have_url(BASE + PIANO_CHIESTO)
+        controlla_contenuto(page, PIANO_CHIESTO)
     assert ordini(db, account) == []
 
 
