@@ -94,9 +94,8 @@ def _image_preview(asset: dict, label: str, can_edit: bool = True) -> str:
         return f'<div class="note"><b>{esc(missing)}.</b>{help_text}</div>'
 
 
-def _list(items: list[str], empty: str, bold: bool = False) -> str:
-    before, after = ("<b>", "</b>") if bold else ("", "")
-    return "<ul>" + "".join(f"<li>{before}{esc(item)}{after}</li>" for item in items) + "</ul>" if items else f"<p>{esc(empty)}</p>"
+def _list(items: list[str], empty: str) -> str:
+    return "<ul>" + "".join(f"<li>{esc(item)}</li>" for item in items) + "</ul>" if items else f"<p>{esc(empty)}</p>"
 
 
 # Only these codes are accepted from the URL: a link can never write its own text.

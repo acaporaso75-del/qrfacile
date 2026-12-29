@@ -101,14 +101,14 @@ def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "", wine_
         completeness = "—" if item.get("score") is None else f"{item['score']}/100"
         replay_id = str(item.get("replay_id") or "")
         rows.append(f"""
-        <tr>
-          <td>{esc(italian_datetime(item.get('created_at')))}</td>
-          <td>{esc(completeness)}</td>
-          <td>{esc(publishable)}</td>
-          <td>{esc(str(item.get('catalog_version') or ''))}</td>
-          <td>{esc(valid)}</td>
-          <td><a class='btn' href='/app/compliance-replays/{esc(replay_id)}'>Apri dettaglio</a></td>
-          <td><details><summary>Dettagli tecnici</summary><div><code>{esc(replay_id)}</code></div><div class='rpHash'>{esc(str(item.get('content_hash') or ''))}</div><a href='/api/compliance-replays/{esc(replay_id)}/download'>Esporta JSON</a></details></td>
+        <tr role='row'>
+          <td role='cell' data-title='Data'>{esc(italian_datetime(item.get('created_at')))}</td>
+          <td role='cell' data-title='Completezza'>{esc(completeness)}</td>
+          <td role='cell' data-title='Pubblicabile'>{esc(publishable)}</td>
+          <td role='cell' data-title='Versione regole'>{esc(str(item.get('catalog_version') or ''))}</td>
+          <td role='cell' data-title='Integrità'>{esc(valid)}</td>
+          <td role='cell'><a class='btn' href='/app/compliance-replays/{esc(replay_id)}'>Apri dettaglio</a></td>
+          <td role='cell'><details><summary>Dettagli tecnici</summary><div><code>{esc(replay_id)}</code></div><div class='rpHash'>{esc(str(item.get('content_hash') or ''))}</div><a href='/api/compliance-replays/{esc(replay_id)}/download'>Esporta JSON</a></details></td>
         </tr>
         """)
     empty = "<tr><td colspan='7'>Non sono ancora presenti verifiche storiche.</td></tr>" if not rows else ""
@@ -118,7 +118,13 @@ def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "", wine_
       .rpTable{{width:100%;border-collapse:collapse;background:var(--card)}}
       .rpTable th,.rpTable td{{border:1px solid var(--border);padding:10px;text-align:left;vertical-align:top}}
       .rpHash{{max-width:280px;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--muted)}}
-      @media(max-width:900px){{.rpTable{{display:block;overflow:auto}}}}
+      /* Small screens: one box for each check, so that its button is always in sight. */
+      @media(max-width:900px){{
+        .rpTable,.rpTable tbody,.rpTable tr,.rpTable td{{display:block}}.rpTable thead{{display:none}}
+        .rpTable tr{{border:1px solid rgba(2,8,23,.12);border-radius:14px;padding:6px 12px;margin-top:12px}}
+        .rpTable td{{border:0;padding:7px 0;overflow-wrap:anywhere}}.rpTable td[data-title]{{display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px}}
+        .rpTable td[data-title]::before{{content:attr(data-title);font-size:12px;font-weight:800;color:var(--muted)}}
+      }}
     </style>
     <div class='card'>
       <div class='h1'>Storico verifiche di conformità</div>
@@ -131,7 +137,7 @@ def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "", wine_
     </div>
     <div class='card' style='margin-top:14px'>
       <div class='p'>{ARCHIVE_NOTE}</div>
-      <table class='rpTable'>
+      <table class='rpTable' role='table'>
         <thead><tr><th>Data</th><th>Completezza</th><th>Pubblicabile</th><th>Versione regole</th><th>Integrità</th><th>Dettaglio</th><th>Funzioni avanzate</th></tr></thead>
         <tbody>{''.join(rows)}{empty}</tbody>
       </table>
