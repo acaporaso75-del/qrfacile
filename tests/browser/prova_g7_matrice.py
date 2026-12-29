@@ -59,7 +59,7 @@ def prova_g7_stato_dei_dati_obbligatori(nav, chi, ruolo, stato):
         assert rapporto["publishable"] is (stato == "pubblicato")
         expect(page).to_have_url(f"{BASE}/app/wine/{dati['w']}/compliance")
         expect(testo_pagina(page)).to_contain_text(DATI)
-        riquadro, mancano = page.locator("#qrf-score-widget"), rapporto["counts"].get("ERROR", 0)
+        riquadro, mancano = page.locator("#qrf-score-widget"), len(rapporto["mandatory_missing"])
         assert (mancano > 0) is (stato == "bozza")
         scritto = "✓ Tutti i dati obbligatori sono presenti" if stato == "pubblicato" else f"Mancano {mancano} dat"
         expect(riquadro.locator(".qrfScoreBig")).to_contain_text(scritto)

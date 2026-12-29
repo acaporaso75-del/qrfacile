@@ -145,10 +145,12 @@ def prova_riquadro_con_il_report(nav, pronto, ruolo, stato):
             page.goto(f"/app/wine/{dati['w']}/compliance")
         report, riquadro = risposta.value.json(), page.locator("#qrf-score-widget")
         assert report["publishable"] == (stato == "completo")
-        errori = report["counts"]["ERROR"]
+        mancano = len(report["mandatory_missing"])
+        assert mancano == (0 if stato == "completo" else 4)
+        expect(page.locator(".complianceHero .complianceStatusChip.todo")).to_have_count(mancano)
         expect(riquadro.locator(".qrfScoreBig")).to_have_text(
             "✓ Tutti i dati obbligatori sono presenti" if report["publishable"]
-            else f"Mancano {errori} dat{'o obbligatorio' if errori == 1 else 'i obbligatori'}")
+            else f"Mancano {mancano} dati obbligatori")
         riquadro.get_by_role("link", name=DETTAGLIO, exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/wine/{dati['w']}/compliance-report")
         expect(testo_pagina(page)).to_contain_text(REPORT)

@@ -783,9 +783,13 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
         .imagesUploadForm {{
           margin-top:16px;
           display:grid;
-          grid-template-columns:minmax(0,1fr) auto;
+          grid-template-columns:minmax(0,1fr);
           gap:12px;
-          align-items:end;
+          justify-items:start;
+        }}
+
+        .imagesUploadForm > div {{
+          width:100%;
         }}
 
         .imagesCardActions {{
@@ -841,10 +845,6 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
           .imagesHero,
           .imagesCard {{
             padding:22px;
-          }}
-
-          .imagesUploadForm {{
-            grid-template-columns:1fr;
           }}
 
           .imagesUploadForm .btn,
