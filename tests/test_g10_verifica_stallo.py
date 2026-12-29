@@ -14,6 +14,7 @@ import test_g9_verifica_stalli as carico_operazioni
 from fastapi import HTTPException
 from psycopg.rows import dict_row
 from test_g4_accesso_vino_nuovo import RADICE, mondo  # noqa: F401 - fixture condivisa
+from test_g5_admin_cantina import attiva
 from test_g7_permessi_creazione import (  # noqa: F401 - altra e' una fixture condivisa
     Richiesta,
     altra,
@@ -22,7 +23,7 @@ from test_g9_affidamento import Lotto, parole
 from test_g9_stalli import attende, terza  # noqa: F401 - terza e' una fixture condivisa
 from test_g10_stallo import Salvataggio, affidati, tiene
 
-from qrfacile_app import invitations_ui, publish_routes
+from qrfacile_app import invitations_ui, premium_ui, publish_routes
 from qrfacile_app.services import collaboration_management as servizio
 from qrfacile_app.services import invitations, wine_ingredients
 
@@ -549,3 +550,151 @@ def test_two_invitations_accepted_together_by_a_new_studio(mondo, monkeypatch, c
     with capsys.disabled():
         print(f"\nINSIEME {quando}: collegamento={legami} etichette={righe}")
     assert legami == {0: (True, False, False)} and set(righe) == {(0, 0), (1, 0)}
+
+
+# ---------------------------------------------------------------- nuova etichetta affidata a uno studio
+
+
+LEGAMI = {"assente": None, "vista": (True, False, False), "modifica": (True, True, False), "crea": (True, True, True),
+          "crea-senza-modifica": (True, False, True), "senza-vista": (False, True, True)}
+MODI = ("self", "connected", "nessuno", "invite")
+
+
+def modulo(lato, vino, modo, scelto, **altro):
+    campi = {"wine_id": vino["id"], "studio_work_mode": modo, "label_type": "back", "language": "en", "title_override": "Retro export"}
+    if modo in ("connected", "nessuno"):
+        campi |= {"studio_work_mode": "connected", "assigned_studio_user_id": scelto["id"] if modo == "connected" else 0}
+    if modo == "invite":
+        campi["invite_studio_email"] = scelto["email"]
+    return campi | altro
+
+
+def dopo_i_blocchi(monkeypatch, azione):
+    """`azione` avviene una volta sola, appena «Crea etichetta» ha preso i suoi primi blocchi."""
+    originale, da_fare = premium_ui._lock_label_creation, [azione]
+
+    def con_incontro(*valori):
+        originale(*valori)
+        if da_fare:
+            da_fare.pop()()
+
+    monkeypatch.setattr(premium_ui, "_lock_label_creation", con_incontro)
+
+
+@pytest.mark.parametrize("nato", [False, True], ids=["da-tempo", "appena-nato"])
+@pytest.mark.parametrize("autore", ["winery", "admin", "studio", "collaborator"])
+def test_a_normal_creation_gives_the_same_permissions(mondo, monkeypatch, capsys, autore, nato):  # noqa: F811
+    """Con e senza il nuovo passaggio, senza nessuno che intanto cambi il collegamento: stessa risposta, stessi permessi."""
+    vero, esiti = premium_ui._hold_chosen_studio, Counter()
+    creazione = premium_ui._lock_label_creation
+    for (nome, diritti), modo, invitato in [(x, m, i) for x in LEGAMI.items() for m in MODI for i in (False, True)]:
+        viste = []
+        for passaggio in (lambda *valori: True, vero):
+            lato = Lato(mondo, ORA)
+            mondo.db.execute("UPDATE users SET email_verified=1")
+            scelto = mondo.persona("collaborator" if autore == "collaborator" else "studio")
+            mondo.db.execute("UPDATE users SET email_verified=1")
+            lato.studi[2] = scelto
+            if invitato:  # un altro studio ha già un invito a tutto il vino
+                lato.invita("wine", 0, 0, True, False)
+                lato.rispondi(0, "accept")
+            collega = (lambda lato=lato, diritti=diritti: mondo.collega(
+                lato.studi[2], lato.cantina, *diritti)) if diritti else (lambda: None)
+            monkeypatch.setattr(premium_ui, "_lock_label_creation", creazione)
+            dopo_i_blocchi(monkeypatch, collega) if nato else collega()
+            chi = {"winery": lato.titolare, "admin": mondo.persona("admin")}.get(autore, scelto)
+            if autore == "admin":
+                attiva(mondo, chi, lato.cantina)
+            if autore in PERSONE_CHE_CREANO and diritti and not nato:  # chi crea deve avere già un'etichetta del vino
+                mondo.db.execute("""INSERT INTO label_collaborators (wine_label_id,collaborator_user_id,role,can_view,can_edit)
+                                    VALUES (%s,%s,'studio',TRUE,TRUE)""", (lato.etichette[0], scelto["id"]))
+            monkeypatch.setattr(premium_ui, "_hold_chosen_studio", passaggio)
+            risposta = mondo.invia(chi, "/app/new-label/create", **modulo(lato, lato.vini[0], modo, scelto))
+            nuove = [r["id"] for r in mondo.db.execute(
+                "SELECT id FROM wine_labels WHERE winery_id=%s AND NOT id=ANY(%s) ORDER BY id", (lato.cantina["id"], lato.etichette))]
+            lato.etichette += nuove
+            legami, righe, _ = lato.accessi()
+            for (_, s), (vede, cambia, *_resto, pubblica) in righe.items():
+                assert vede <= legami[s][0] and cambia <= legami[s][1] and not pubblica
+            viste.append((risposta.status_code, len(nuove), legami, righe,
+                          mondo.uno("SELECT count(*) FROM invites WHERE winery_id=%s AND status='pending'", (lato.cantina["id"],)),
+                          premium_ui.CHOOSE_STUDIO in risposta.text))
+        assert viste[0] == viste[1], (nome, modo, invitato, viste)
+        esiti[modo, viste[1][0]] += 1
+        assert (viste[1][0] == 303) == (viste[1][1] == 1)
+    with capsys.disabled():
+        print(f"\nCREAZIONE {autore} nato={nato}: {dict(esiti)}")
+    assert any(stato == 303 for _, stato in esiti) or (autore in PERSONE_CHE_CREANO and nato)
+
+
+PERSONE_CHE_CREANO = ("studio", "collaborator")
+TABELLE = ("wine_labels", "label_collaborators", "qr_items", "qr_wines", "credit_ledger", "invites", "invitation_grants", "audit_log")
+
+
+def test_the_refused_form_keeps_everything_and_saves_nothing(mondo, monkeypatch):  # noqa: F811
+    lato = Lato(mondo, ORA)
+    resta = mondo.collega(lato.studi[0], lato.cantina) and lato.studi[0]
+    mondo.db.execute("INSERT INTO credit_ledger (user_id,credit_type,delta,reason,created_at) VALUES (%s,'wine',3,'prova',1)",
+                     (lato.titolare["id"],))
+
+    def contenuto():
+        return {t: mondo.uno(f"SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]') FROM {t} t") for t in TABELLE}
+
+    prima_di, chiave, scelto = contenuto(), "c" * 32, lato.studi[1]
+    campi = modulo(lato, lato.vini[1], "connected", scelto, creation_key=chiave)
+    risposta = mondo.invia(lato.titolare, "/app/new-label/create", **campi)
+    assert risposta.status_code == 422 and contenuto() == prima_di
+    testo = risposta.text
+    assert premium_ui.CHOOSE_STUDIO in testo and f'value="{chiave}"' in testo and 'value="Retro export"' in testo
+    assert '<option value="back" selected>' in testo and '<option value="en" selected>' in testo
+    assert f"<option value='{lato.vini[1]['id']}' selected>" in testo and resta["email"] in testo
+    # Lo stesso modulo, con lo studio che c'è, crea una sola etichetta anche premendo due volte insieme.
+    campi["assigned_studio_user_id"] = resta["id"]
+    due = [Richiesta(lambda: mondo.invia(lato.titolare, "/app/new-label/create", **campi)) for _ in range(2)]
+    risposte = [uno.fine() for uno in due]
+    assert [r.status_code for r in risposte] == [303, 303] and len({r.headers["location"] for r in risposte}) == 1
+    dopo = contenuto()
+    assert len(dopo["wine_labels"]) == len(prima_di["wine_labels"]) + 1 and len(dopo["label_collaborators"]) == 1
+    assert dopo["credit_ledger"] == prima_di["credit_ledger"] and len(dopo["qr_items"]) == len(prima_di["qr_items"])
+
+
+@pytest.mark.parametrize("seme", range(16))
+def test_a_creation_with_a_link_just_born_and_everyone_else(mondo, monkeypatch, seme):  # noqa: F811
+    """Il collegamento nasce per ultimo, fuori dall'ordine delle persone: tutti finiscono, senza accessi in più."""
+    caso, lato = random.Random(seme), Lato(mondo, ORA)
+    mondo.db.execute("UPDATE users SET email_verified=1")
+    # Chi è invitato al vino viene prima o dopo, per numero, dello studio scelto.
+    invitato, scelto = (0, 2) if seme % 2 else (2, 0)
+    lato.invita("wine", invitato, 0, True, False)
+    lato.rispondi(0, "accept")
+    lato.collega(1, True, True)
+    lato.invita("label", scelto, 2, True, False)  # accettato durante la creazione: crea il collegamento
+    lato.invita("label", scelto, 0, True, False)
+    lato.invita("wine", scelto, 1, True, False)
+    richieste = {}
+
+    def chiama(nome, valori):
+        return Richiesta(lambda: getattr(lato, nome)(*valori))
+
+    def arrivano():
+        lato.rispondi(1, "accept")
+        altre = [("rispondi", (2, "accept")), ("rispondi", (3, "accept")), ("lotto", (0, scelto)), ("lotto", (1, scelto)),
+                 ("affida", (0, scelto, "graphic")), ("affida", (2, 1, "graphic")), ("ritira", (2,)), ("profilo", (scelto, "view")),
+                 ("profilo", (invitato, "view")), ("revoca", (0,)), ("revoca", (1,)), ("scollega", (scelto,)), ("scollega", (1,))]
+        for n, azione in enumerate(caso.sample(altre, 7)):
+            richieste[n, *azione] = chiama(*azione)
+            richieste[n, *azione].join(caso.choice([0, .05]))
+
+    dopo_i_blocchi(monkeypatch, arrivano)
+    crea = Richiesta(lambda: mondo.invia(lato.titolare, "/app/new-label/create", **modulo(lato, lato.vini[0], "connected", lato.studi[scelto])))
+    risposta = crea.fine()
+    assert risposta.status_code in (303, 422)
+    for azione, richiesta in richieste.items():
+        richiesta.join(30)
+        assert not richiesta.is_alive(), azione
+        assert richiesta.errore is None or isinstance(richiesta.errore, HTTPException), (azione, richiesta.errore)
+    assert mondo.uno("SELECT count(*) FROM wine_labels WHERE title_override='Retro export'") == (risposta.status_code == 303)
+    assert mondo.db.execute(
+        """SELECT lc.id FROM label_collaborators lc JOIN wine_labels wl ON wl.id=lc.wine_label_id
+           LEFT JOIN studio_clients sc ON sc.studio_user_id=lc.collaborator_user_id AND sc.winery_id=wl.winery_id
+           WHERE lc.active AND (sc.id IS NULL OR NOT sc.can_view OR (lc.can_edit AND NOT sc.can_edit) OR lc.can_publish)""").fetchall() == []
