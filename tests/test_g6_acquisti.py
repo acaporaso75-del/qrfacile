@@ -64,9 +64,11 @@ def test_admin_is_not_sent_to_conditions_it_never_sees(live):
             assert 'href="/app/link"' in reason and ADMIN not in reason
 
 
-def test_admin_reads_the_general_reason_first(live):
+def test_admin_reads_the_general_reason_first(live, link):  # noqa: F811
+    link(True, sales=False)
     for reason in reasons(Cursor(**{**OPEN, "module_switches": {"n": 1}}), "admin"):
-        assert "Vendite Link non attive" in reason
+        assert "Vendite Link non attive" in reason and "/app/link" not in reason
+    link(True)
     assert reasons(Cursor(**OPEN), "admin") == ("", "")
 
 

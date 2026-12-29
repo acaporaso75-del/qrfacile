@@ -13,6 +13,7 @@ from qrfacile_app.pricing_config import LINK_PACK_KEY, get_purchase_pack, euro, 
 
 logger = logging.getLogger("qrfacile.checkout")
 NOT_NOW = "Acquisti temporaneamente non disponibili."
+ADMIN_NO_LINK = "Con un account amministratore QR Link non si può acquistare online: serve l’account del cliente."
 # The checkout answers in technical words when online sales are not set up: customers read these instead.
 PLAIN_REASONS = {
     "Acquisto Live non disponibile":
@@ -29,7 +30,7 @@ def business_refused(role: str, pack: str, is_enabled) -> bool:
     return role == "business" and (pack != LINK_PACK_KEY or not is_enabled("link_sales_it"))
 
 
-def live_refusal(cur, pack: str, uid: int) -> str:
+def live_refusal(cur, pack: str, uid: int, role: str = "") -> str:
     """Why the real checkout would refuse this Link pack or plan (HTML), asked to its own check; empty when it would not."""
     from qrfacile_app.modules import switches
     from qrfacile_app.paypal_ui import _live_checkout_gate
@@ -41,6 +42,8 @@ def live_refusal(cur, pack: str, uid: int) -> str:
             return PLAIN_REASONS[exc.detail]
         reason = f"{esc(str(exc.detail))}."
         if pack in (LINK_PACK_KEY, "pass_link") and switches.is_enabled("link") and switches.is_enabled("link_sales_it"):
+            if role == "admin":  # Link never shows the conditions to an admin: sending them there would not help
+                return ADMIN_NO_LINK
             reason += ' <a href="/app/link">Apri QRFacile Link →</a>'
         return reason
     except Exception as exc:  # the page stays open; only the kind of error is logged, never its data

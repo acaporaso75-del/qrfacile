@@ -293,7 +293,7 @@ def _order_status(status: str) -> str:
 def _link_refusal(cur, user_id: int, role: str) -> str:
     """Why /paypal/start would refuse the Link pack to this user; empty when it would not."""
     if os.getenv("PAYPAL_MODE", "").strip().lower() == "live":
-        return live_refusal(cur, LINK_PACK_KEY, user_id)
+        return live_refusal(cur, LINK_PACK_KEY, user_id, role)
     if business_refused(role, LINK_PACK_KEY, switches.is_enabled):
         return "Vendite Link non attive."
     return ""

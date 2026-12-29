@@ -151,12 +151,16 @@ def _link_pricing_section() -> str:
 
     if not switches.is_enabled("link"):
         return ""
-    return """
+    not_yet = ""
+    if not switches.is_enabled("link_sales_it"):
+        not_yet = '<p class="note"><b>QR Link 10 non è ancora in vendita.</b> Per ora puoi usare i QR gratuiti.</p>'
+    return f"""
       <section class="card" style="margin-top:24px">
         <div class="pricingEyebrow">QRFacile Link · per tutte le attività</div>
         <h2>QR per link, PDF e mini-pagine</h2>
         <p>I primi 3 QR sono gratuiti. <b>QR Link 10: € 29 IVA inclusa</b> (10 QR in più, senza abbonamento).
         Il contenuto si cambia quando vuoi, il QR stampato resta lo stesso.</p>
+        {not_yet}
         <p><a class="btn btn-primary" href="/register-business">Crea un account QRFacile Link</a></p>
       </section>
     """

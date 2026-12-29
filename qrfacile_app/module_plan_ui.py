@@ -50,11 +50,11 @@ def action(request, sku, text, module=""):
     return f'<form method="post" action="{ROOT}">{csrf_input(request)}<input type="hidden" name="sku" value="{sku}"><input type="hidden" name="token" value="{secrets.token_hex(16)}">{back}<button>{text}</button></form>'
 
 
-def refusal(conn, uid, sku):
+def refusal(conn, uid, sku, role=""):
     """Why /paypal/start would refuse this plan, empty when it would not. Missing invoice data are asked there."""
     with conn.cursor(row_factory=dict_row) as cur:
         if os.getenv("PAYPAL_MODE") == "live":
-            reason = live_refusal(cur, f"pass_{sku}", uid)
+            reason = live_refusal(cur, f"pass_{sku}", uid, role)
             if reason:
                 return reason
         profile = load_billing_profile(cur, uid)
@@ -116,9 +116,10 @@ def catalog(request: Request, sku: str = "", ordine: int = 0, msg: str = "", err
         choice = NOT_NOW
         selling = checkout_enabled(os.getenv("PAYPAL_MODE"))
         if selling:
+            role = (getattr(request.state, "_auth_user", None) or {}).get("role", "")
             try:
                 with pg() as conn:
-                    refused = refusal(conn, uid, sku)
+                    refused = refusal(conn, uid, sku, role)
             except Exception as exc:  # the plans stay readable; only the kind of error is logged, never its data
                 logger.error("Controllo dell'acquisto di un piano non riuscito: %s", type(exc).__name__)
                 refused = NOT_NOW
