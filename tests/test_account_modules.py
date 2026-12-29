@@ -147,3 +147,15 @@ def test_start_page_for_business_shows_activation(monkeypatch):
     html = start_ui.start(REQUEST).body.decode()
     assert 'value="wine_activate"' in html and "Attiva Wine" in html
     assert 'value="link"' in html and "QR vino disponibili" not in html
+
+@pytest.mark.integration
+@pytest.mark.parametrize("role", ("winery", "studio", "admin"))
+def test_wine_entry_opens_original_dashboard_without_activation(db, role):
+    db.user.update(role=role)
+    db.sql("UPDATE users SET role=%s WHERE id=1", (role,))
+    db.sql("INSERT INTO wineries(owner_user_id,name) VALUES (1,'Cantina esistente')")
+    before = db.sql("SELECT * FROM wineries")
+    response = db.account.wine_activate_get(REQUEST)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/app/dashboard"
+    assert db.sql("SELECT * FROM wineries") == before

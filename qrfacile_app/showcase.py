@@ -11,7 +11,7 @@ WINE = ("#763451", "#ffe4ea",
     "Inserisci i dati del vino, crea il lotto e controlla la scheda prima di stampare.")
 
 MODULES = {
-    "wine": ("Wine", "Dalla bottiglia alla scheda del vino", "Chi scansiona l’etichetta legge ingredienti, allergeni e valori nutrizionali.", "Crea un’etichetta", "/register-winery", "3 QR gratuiti · Poi crediti Wine"),
+    "wine": ("Wine", "Dalla bottiglia alla scheda del vino", "Chi scansiona l’etichetta legge ingredienti, allergeni e valori nutrizionali.", "Apri QRFacile Wine", "/app/modules/wine/activate", "3 QR gratuiti · Poi crediti Wine"),
     "link": ("Link", "Il catalogo cambia, il QR resta", "Aggiorna il PDF della tua carta dei vini senza ristampare i segnatavolo.", "Crea un QR Link", "/register-business", "3 QR gratuiti · Poi crediti Link"),
     "marketing": ("Marketing", "Un buono per tornare in cantina", "Mostra un’offerta a chi scansiona la locandina e consulta le aperture della campagna.", "Apri Marketing", "/app/marketing", ""),
     "vcard": ("Biglietti", "Dal biglietto alla rubrica", "Il cliente salva il tuo contatto sul telefono. Se cambi numero, aggiorni la scheda.", "Apri Biglietti", "/app/business-cards", "Per aziende, professionisti, cantine e studi"),
@@ -32,7 +32,9 @@ def gallery(selected, beta_end):
         if key == "marketing" and beta_end:
             note = f"Beta gratuita fino al {escape(beta_end)} (Italia). Nessun rinnovo automatico."
         secondary = '<a href="/pricing">Prezzi e crediti</a>'
-        if key == "vcard":
+        if key == "wine":
+            secondary = '<a href="/register-winery">Registra una cantina</a>' + secondary
+        elif key == "vcard":
             secondary = (
                 '<a href="/register-business">Registrati come azienda o professionista</a>'
                 '<p>Hai una cantina o uno studio grafico? <a href="/register-winery">Registrati come cantina</a>'
@@ -47,23 +49,31 @@ def gallery(selected, beta_end):
         colors = f'style="--tone:{ink};--tint:{paper}"'
         art = f'<svg aria-hidden="true" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">{drawing}</svg>'
         checked = " checked" if key == selected else ""
-        controls.append(f"""<label {colors}><input type="radio" name="qrGallery" value="{key}" aria-controls="sample-{key}"{checked}>
+        if key == "wine":
+            controls.append(f"""<div class="wineEntry" {colors}>
+              <a href="{path}" aria-label="Apri QRFacile Wine"><span>{art}Wine ↗</span></a>
+              <label><input type="radio" name="qrGallery" value="wine" aria-controls="sample-wine"{checked}>
+              <span>Esempio</span></label></div>""")
+        else:
+            controls.append(f"""<label {colors}><input type="radio" name="qrGallery" value="{key}" aria-controls="sample-{key}"{checked}>
           <span>{art}{label}</span></label>""")
         rules.append(f'.q8:has(input[value="{key}"]:checked) #sample-{key} {{display:grid}}')
         lines = "".join(f'<div><span>{escape(a)}</span><b>{escape(b)}</b></div>' for a,b in rows)
+        ai = f'<a href="/ai-demo/{key}">Prova le tre grafiche AI →</a>' if ai_enabled() else ""
+        primary = f'<a href="{path}">{cta} →</a>'
+        actions = primary + secondary + ai if key == "wine" else ai + primary + secondary
         panels.append(f"""<article id="sample-{key}" {colors} aria-label="{label}">
           <div class="q8copy"><small>QRFacile · {label}</small><h2>{heading}</h2><p>{desc}</p></div>
           <div class="q8art"><div class="q8mock">{art}<small>Esempio · {label}</small><h3>{escape(name)}</h3>{lines}</div></div>
           <div class="q8go"><p><b>Per iniziare</b> · {escape(hint)}</p>
-          {('<a href="/ai-demo/' + key + '">Prova le tre grafiche AI →</a>') if ai_enabled() else ''}
-          <a href="{path}">{cta} →</a>{secondary}
+          {actions}
           <small>{note}</small></div></article>""")
     return f"""<section class="q8" id="scegli" aria-labelledby="scegli-title">
     <div id="mktModules"></div><div id="moduli">
     <header><small>QRFacile · 8 moduli</small>
     <h1 id="scegli-title">Cosa vuoi far scoprire <em>con un QR?</em></h1>
-    <p>Tocca un modulo per vedere un esempio. Puoi esplorarli tutti senza registrarti.</p></header>
-    <div class="q8pick" role="radiogroup" aria-label="Scegli un modulo">{''.join(controls)}</div>
+    <p>Tocca Wine per gestire etichette e lotti. Per la scheda dimostrativa tocca Esempio.</p></header>
+    <div class="q8pick" role="group" aria-label="Scegli un modulo">{''.join(controls)}</div>
     <div class="q8view" aria-live="polite">{''.join(panels)}</div>
     </div><style>{STYLE}{''.join(rules)}</style></section>"""
 
@@ -82,6 +92,11 @@ STYLE = """
 .q8pick span {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
  background:white;color:var(--tone);font-weight:750;font-size:14px;min-height:100%;padding:10px 0;border:2px solid #dfe9e8;border-radius:18px}
 .q8pick svg {width:48px;height:48px}
+.q8pick .wineEntry {display:grid;grid-template-rows:1fr auto;gap:3px;min-width:0}
+.q8pick .wineEntry a {text-decoration:none}
+.q8pick .wineEntry a span {background:var(--tone);color:white;border-color:var(--tone)}
+.q8pick .wineEntry label span {min-height:44px;padding:3px 0}
+.q8pick .wineEntry a:focus-visible {outline:3px solid #1460bc;outline-offset:2px}
 .q8pick input:checked+span,.q8pick label:hover span {border-color:var(--tone);background:var(--tint)}
 .q8pick input:checked+span {box-shadow:inset 0 -4px var(--tone)}
 .q8pick input:focus-visible+span {outline:3px solid #1460bc;outline-offset:2px}

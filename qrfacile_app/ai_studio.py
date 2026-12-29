@@ -190,8 +190,8 @@ def owner(request, key):
 def page(key, body, demo=False):
     base = "/ai-demo" if demo else ROOT
     nav = "".join(
-        f'<a href="{base}/{k}"'
-        + (' aria-current="page"' if k == key else "")
+        ('<a href="/app/modules/wine/activate"' if k == "wine" else f'<a href="{base}/{k}"')
+        + (' aria-current="page"' if k == key and k != "wine" else "")
         + f">{v[0]}</a>"
         for k, v in SAMPLES.items()
     )

@@ -198,7 +198,7 @@ def _tile(
     """
     demo = "" if disabled else example(mode, title)
     ai_key = {"dashboard": "wine", "wine_activate": "wine", "qr_link": "link"}.get(mode, mode)
-    if ai_enabled() and not disabled and ai_key in SAMPLES:
+    if ai_key != "wine" and ai_enabled() and not disabled and ai_key in SAMPLES:
         demo += f'<a style="display:block;padding:12px;color:#075b54;font-weight:700" href="/app/ai/{ai_key}">Personalizza con AI →</a>'
     return f'<div class="qr-choice">{tile}{demo}</div>' if demo else tile
 
@@ -238,8 +238,8 @@ def start(request: Request, msg: str = "", err: str = ""):
     if owned["wine"]:
         tiles.append(_tile(
             "dashboard",
-            "Etichette del vino",
-            "Crea l'etichetta digitale, pubblicala e scarica il QR per la stampa. 10 anni = 1 credito · 25 anni = 2 crediti.",
+            "QRFacile Wine",
+            "Gestisci etichette, lotti, ingredienti, allergeni, valori nutrizionali e QR per la stampa. 10 anni = 1 credito · 25 anni = 2 crediti.",
             "📋",
             "Attivo",
             "Apri i miei vini",

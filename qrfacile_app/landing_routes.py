@@ -66,7 +66,8 @@ def _module_chooser(link_on: bool) -> str:
         _chooser_card("wine", "Ho una cantina",
                       "Etichette digitali del vino, senza canone annuale.",
                       '<span class="chooserFree">3 QR gratis</span>'
-                      '<a class="btn btn-primary" href="/register-winery" aria-label="Inizia con Wine">Inizia</a>'
+                      '<a class="btn btn-primary" href="/app/modules/wine/activate">Apri QRFacile Wine</a>'
+                      '<a class="btn" href="/register-winery">Registra una cantina</a>'
                       '<a class="btn" href="/wine">Scopri Wine</a>',
                       active=True, guide=_WINE_GUIDE_PREVIEW),
         _chooser_card("link", "Ho un'attività",
@@ -255,7 +256,7 @@ def home(request: Request):
               Scegli la grafica, guardala sulla bottiglia e scarica la prova di stampa.</p>
               <div class="beverage-hero-actions">
                 <a class="btn btn-primary" href="/guide/retroetichetta">Prova la retroetichetta</a>
-                <a class="btn" href="/register-winery">Crea un’etichetta vino</a>
+                <a class="btn" href="/app/modules/wine/activate">Apri QRFacile Wine</a>
               </div>
               <nav class="beverage-hero-links" aria-label="Guide e moduli">
                 <a href="/guide#ean-cantina">Importa l’EAN</a>
@@ -333,7 +334,7 @@ def wine_home(request: Request):
     actions = """
     <a class="btn" href="/">QRFACILE</a>
     <a class="btn" href="/demo/public-label">Demo Wine</a>
-    <a class="btn" href="/login">Accedi</a>
+    <a class="btn" href="/app/modules/wine/activate">Apri QRFacile Wine</a>
     <a class="btn" href="/register-studio">Studi Grafici</a>
     <a class="btn btn-primary" href="/register-winery">Registrati come Cantina</a>
     """
@@ -349,8 +350,8 @@ def wine_home(request: Request):
             etichettatura digitale, dati di compliance e file pronti per la stampa.
           </p>
           <div class="moduleHeroActions">
-            <a class="btn btn-primary" href="/register-winery">Registrati come Cantina</a>
-            <a class="btn" href="/login">Accedi</a>
+            <a class="btn btn-primary" href="/app/modules/wine/activate">Apri QRFacile Wine</a>
+            <a class="btn" href="/register-winery">Registrati come Cantina</a>
             <a class="btn" href="/register-studio">Studi Grafici</a>
             <a class="btn" href="/demo/public-label">Vedi demo</a>
           </div>
@@ -449,7 +450,7 @@ def wine_home(request: Request):
         <div class="winePlanActions">
           <a class="btn btn-primary" href="/pricing">Vedi pricing Wine</a>
           <a class="btn" href="/register-winery">Registrati come Cantina</a>
-          <a class="btn" href="/login">Accedi</a>
+          <a class="btn" href="/app/modules/wine/activate">Apri QRFacile Wine</a>
           <a class="btn" href="/register-studio">Studi Grafici</a>
         </div>
       </section>
@@ -462,7 +463,7 @@ def wine_home(request: Request):
         </div>
         <div class="moduleFinalActions">
           <a class="btn btn-primary" href="/register-winery">Registrati come Cantina</a>
-          <a class="btn" href="/login">Accedi</a>
+          <a class="btn" href="/app/modules/wine/activate">Apri QRFacile Wine</a>
           <a class="btn" href="/register-studio">Studi Grafici</a>
         </div>
       </section>
