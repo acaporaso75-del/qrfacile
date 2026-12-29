@@ -658,38 +658,34 @@ def _assign_wine_management(cur, link: dict | None, label_ids: list[int], studio
     return None
 
 
+_STILL_ASSIGNED_SQL = """
+    SELECT EXISTS (
+      SELECT 1 FROM label_collaborators lc JOIN wine_labels wl ON wl.id=lc.wine_label_id
+      WHERE wl.wine_id=%(wine)s AND (%(label)s::bigint IS NULL OR wl.id=%(label)s::bigint)
+        AND lc.active=TRUE AND lc.can_view=TRUE
+    ) AS assigned"""
+_ASSIGNED_AND_INVITED_SQL = _STILL_ASSIGNED_SQL + """,
+    EXISTS (
+      SELECT 1 FROM invites i
+      WHERE i.winery_id=%(winery)s AND i.status='pending' AND i.expires_at>now()
+        AND ((i.invite_type='wine' AND i.wine_id=%(wine)s)
+             OR (i.invite_type='label' AND i.label_id IN (
+                 SELECT id FROM wine_labels
+                 WHERE wine_id=%(wine)s AND (%(label)s::bigint IS NULL OR id=%(label)s::bigint))))
+    ) AS invited"""
+
+
 def _self_managed_text(cur, wine: dict, label_id: int | None = None) -> str:
     """Che cosa dire dopo «Gestisco io» sul lotto, o su una sola etichetta: allora contano solo lei e gli inviti che la riguardano.
 
-    Si legge dopo il commit, senza blocchi: conta anche chi è arrivato nel frattempo.
+    Si legge dopo il commit, senza blocchi: conta anche chi è arrivato nel frattempo. Affidati e inviti si leggono con una
+    sola istruzione, quindi nello stesso istante: chi accetta proprio ora risulta invitato oppure già affidato, mai nessuno dei due.
     """
-    wine_id = int(wine["wine_id"])
-    cur.execute(
-        """
-        SELECT EXISTS (
-          SELECT 1 FROM label_collaborators lc JOIN wine_labels wl ON wl.id=lc.wine_label_id
-          WHERE wl.wine_id=%s AND (%s::bigint IS NULL OR wl.id=%s::bigint) AND lc.active=TRUE AND lc.can_view=TRUE
-        ) AS found
-        """,
-        (wine_id, label_id, label_id),
-    )
-    assigned = bool((cur.fetchone() or {}).get("found"))
-    invited = False
-    if {"invite_type", "label_id", "wine_id", "status", "expires_at"} <= _columns(cur, "invites"):
-        cur.execute(
-            """
-            SELECT EXISTS (
-              SELECT 1 FROM invites i
-              WHERE i.winery_id=%s AND i.status='pending' AND i.expires_at>now()
-                AND ((i.invite_type='wine' AND i.wine_id=%s)
-                     OR (i.invite_type='label' AND i.label_id IN (
-                         SELECT id FROM wine_labels WHERE wine_id=%s AND (%s::bigint IS NULL OR id=%s::bigint))))
-            ) AS found
-            """,
-            (int(wine["winery_id"]), wine_id, wine_id, label_id, label_id),
-        )
-        invited = bool((cur.fetchone() or {}).get("found"))
-    return _SELF_MANAGED[assigned, invited]
+    with_invites = {"invite_type", "label_id", "wine_id", "status", "expires_at"} <= _columns(cur, "invites")
+    cur.execute(_ASSIGNED_AND_INVITED_SQL if with_invites else _STILL_ASSIGNED_SQL,
+                {"wine": int(wine["wine_id"]), "winery": int(wine["winery_id"]), "label": label_id})
+    found = cur.fetchone() or {}
+    return _SELF_MANAGED[bool(found.get("assigned")), bool(found.get("invited"))]
 
 
 @router.post("/app/wine/{wine_id}/management/set")
@@ -1487,12 +1483,18 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
     </section>
     """
 
+    msg = _known_text(_NOTICES, request.query_params.get("msg", ""))
+    err = _known_text(_ERRORS, request.query_params.get("err", ""), "Operazione non riuscita. Riprova.")
+    if role not in ("winery", "admin"):
+        # Chi lavora sul lotto lo decide la cantina: le frasi su quella scelta sono solo per lei e per l'amministratore.
+        msg, err = "" if msg in MANAGEMENT_NOTICES else msg, "" if err in MANAGEMENT_ERRORS else err
+
     return HTMLResponse(page(
         title="QRFACILE · Lotto vino",
         subtitle="Riepilogo del lotto",
         body_html=body,
-        msg=_known_text(_NOTICES, request.query_params.get("msg", "")),
-        err=_known_text(_ERRORS, request.query_params.get("err", ""), "Operazione non riuscita. Riprova."),
+        msg=msg,
+        err=err,
         actions_html=actions,
         user_email=user.get("email", ""),
         role=role,

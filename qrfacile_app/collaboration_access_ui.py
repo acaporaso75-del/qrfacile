@@ -10,7 +10,7 @@ from qrfacile_app.ui_shell import esc, page
 from qrfacile_app.wine_hub_ui import _SELF_MANAGED
 
 router = APIRouter(tags=["collaboration-access"])
-# Solo le conferme inviate da collaboration_management_ui: un altro testo nell'indirizzo non si mostra.
+# Solo le conferme inviate da collaboration_management_ui, e solo a chi decide chi lavora: un altro testo nell'indirizzo non si mostra.
 _NOTICES = frozenset({LABEL_ASSIGNED, *_SELF_MANAGED.values()})
 
 
@@ -146,7 +146,7 @@ def wine_access_center(request: Request, wine_id: int, msg: str = ""):
         title="Accessi etichette",
         subtitle="Autorizzazioni e collaborazione",
         body_html=_access_html(wine_id, data, role),
-        msg=msg if msg in _NOTICES else "",
+        msg=msg if role in {"winery", "admin"} and msg in _NOTICES else "",
         user_email=str(user.get("email") or ""),
         role=role,
         credits=user.get("credits") if isinstance(user.get("credits"), dict) else None,
