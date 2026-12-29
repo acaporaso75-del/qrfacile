@@ -17,23 +17,24 @@ pytestmark = pytest.mark.area("g8_ruoli_area")
 PREZZI, INVITO = "/pricing", "/app/invite/…/accept/…"
 
 
-def apri_l_area(nav, db, account, pagina, arrivo, verificata):
-    """Preme «La tua area», l'unico pulsante in testata, e arriva alla sua area o alla verifica dell'email."""
-    page, ruolo = nav.page, account["ruolo"]
-    db.execute("UPDATE users SET email_verified=%s, email_verification_required=TRUE WHERE id=%s", (int(verificata), account["id"]))
-    page.reload()
-    indirizzo = arrivo if verificata else f"{VERIFICA}?next={arrivo}"
-    with nav.controllo(pagina, AREA, f"in testata c'è solo questo pulsante, e apre {indirizzo}", ruolo, destinazione=indirizzo):
-        assert pulsanti(page) == [AREA]
-        nello_schermo(page)
-        in_alto(page).get_by_role("link", name=AREA, exact=True).click()
-        if verificata:
-            nella_sua_area(page, account, arrivo)
-        else:
-            expect(page).to_have_url(BASE + indirizzo)
-            expect(page.get_by_role("heading", name="Verifica il tuo indirizzo email")).to_be_visible()
-            expect(page.locator("main")).to_contain_text(account["email"])
-        assert sessioni(db, account) == 1
+def indirizzo(arrivo, verificata):
+    return arrivo if verificata else f"{VERIFICA}?next={arrivo}"
+
+
+def segna(db, account, verificata, modulo=None):
+    db.execute("UPDATE users SET email_verified=%s, email_verification_required=TRUE, last_module=%s WHERE id=%s",
+               (int(verificata), modulo, account["id"]))
+
+
+def arriva(page, db, account, arrivo, verificata):
+    """La sua area, oppure la verifica dell'email che poi porta li'."""
+    if verificata:
+        nella_sua_area(page, account, arrivo)
+    else:
+        expect(page).to_have_url(BASE + indirizzo(arrivo, verificata))
+        expect(page.get_by_role("heading", name="Verifica il tuo indirizzo email")).to_be_visible()
+        expect(page.locator("main")).to_contain_text(account["email"])
+    assert sessioni(db, account) == 1
 
 
 def stati(ruolo):
@@ -47,9 +48,14 @@ def prova_g8_dai_prezzi(nav, db, entrato, ruolo):  # noqa: F811
     # L'azienda non ha vini: per lei il cruscotto non e' mai la pagina di partenza.
     for modulo, arrivo in [("link", QR)] + ([("wine", CRUSCOTTO)] if ruolo != "business" else []):
         for verificata in stati(ruolo):
-            db.execute("UPDATE users SET last_module=%s WHERE id=%s", (modulo, account["id"]))
+            segna(db, account, verificata, modulo)
             page.goto(PREZZI)
-            apri_l_area(nav, db, account, PREZZI, arrivo, verificata)
+            verso = indirizzo(arrivo, verificata)
+            with nav.controllo(PREZZI, AREA, f"in testata c'è solo questo pulsante, e apre {verso}", ruolo, destinazione=verso):
+                assert pulsanti(page) == [AREA]
+                nello_schermo(page)
+                in_alto(page).get_by_role("link", name=AREA, exact=True).click()
+                arriva(page, db, account, arrivo, verificata)
 
 
 @pytest.mark.parametrize("ruolo", list(RUOLI))
@@ -67,7 +73,14 @@ def prova_g8_da_un_invito_annullato(nav, dsn, db, cantina, nuovo_studio, entrato
     revoke_or_resend(invite_id=numero, actor=mittente)
     assert stato_invito(db, numero) == "revoked"
     nav.ammetti("410")
+    arrivo = CRUSCOTTO if ruolo == "cantina" else "/app/start"
     for verificata in stati(ruolo):
+        segna(db, account, verificata)
         page.goto(link)
         expect(page.locator("main")).to_contain_text("Questo invito è stato revocato")
-        apri_l_area(nav, db, account, INVITO, CRUSCOTTO if ruolo == "cantina" else "/app/start", verificata)
+        verso = indirizzo(arrivo, verificata)
+        with nav.controllo(INVITO, AREA, f"in testata c'è solo questo pulsante, e apre {verso}", ruolo, destinazione=verso):
+            assert pulsanti(page) == [AREA]
+            nello_schermo(page)
+            in_alto(page).get_by_role("link", name=AREA, exact=True).click()
+            arriva(page, db, account, arrivo, verificata)

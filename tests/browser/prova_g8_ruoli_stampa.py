@@ -40,13 +40,9 @@ def non_pronto(request, nav, db, cantina, prepara):  # noqa: F811
     return apri
 
 
-def torna_al_lotto(nav, ruolo, vino, stampa, caso):
-    page = nav.page
-    stampa()
-    with nav.controllo(PAGINA, LOTTO, f"{caso}: si riapre la scheda del lotto", ruolo):
-        page.locator("main").get_by_role("link", name=LOTTO, exact=True).click()
-        expect(page).to_have_url(BASE + vino)
-        expect(testo_pagina(page)).to_contain_text(SCHEDA)
+def scheda_del_lotto(page, vino):
+    expect(page).to_have_url(BASE + vino)
+    expect(testo_pagina(page)).to_contain_text(SCHEDA)
 
 
 def prova_g8_stampa_senza_ean(nav, cantina, non_pronto):
@@ -60,7 +56,10 @@ def prova_g8_stampa_senza_ean(nav, cantina, non_pronto):
         else:
             expect(page.get_by_role("heading", name="Scegli la cantina", exact=True)).to_be_visible()
             expect(page.get_by_role("link", name=cantina["nome"], exact=True)).to_be_visible()
-    torna_al_lotto(nav, ruolo, vino, stampa, "senza EAN")
+    stampa()
+    with nav.controllo(PAGINA, LOTTO, "senza EAN: si riapre la scheda del lotto", ruolo):
+        page.locator("main").get_by_role("link", name=LOTTO, exact=True).click()
+        scheda_del_lotto(page, vino)
 
 
 def prova_g8_stampa_prima_di_pubblicare(nav, non_pronto):
@@ -70,4 +69,7 @@ def prova_g8_stampa_prima_di_pubblicare(nav, non_pronto):
         page.locator("main").get_by_role("link", name=FINALE, exact=True).click()
         expect(page).to_have_url(f"{BASE}{vino}/review")
         expect(testo_pagina(page)).to_contain_text(CONTROLLO)
-    torna_al_lotto(nav, ruolo, vino, stampa, "lotto non pubblicato")
+    stampa()
+    with nav.controllo(PAGINA, LOTTO, "lotto non pubblicato: si riapre la scheda del lotto", ruolo):
+        page.locator("main").get_by_role("link", name=LOTTO, exact=True).click()
+        scheda_del_lotto(page, vino)
