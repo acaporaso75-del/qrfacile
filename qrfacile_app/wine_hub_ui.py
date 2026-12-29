@@ -498,6 +498,18 @@ def _safe_return_to(return_to: str, wine_id: int) -> str:
     return f"/app/wine/{int(wine_id)}#gestione-grafica"
 
 
+# «Gestisco io» quando sul lotto c'è ancora qualcuno, oppure un invito che può farlo entrare.
+_WAITING_INVITE = ("un invito in attesa: chi lo accetta avrà accesso a questo lotto. "
+                   "Se non serve più, chi l’ha mandato può revocarlo dal Centro inviti.")
+_STILL_ASSIGNED = ("Fatto, ma qualche etichetta è ancora affidata a uno studio o collaboratore: il nome è in «Gestione grafica del lotto». "
+                   "Per toglierlo scegli di nuovo «Gestisco io» e premi «Salva»; se resta, scrivi all’Assistenza.")
+_SELF_MANAGED = {  # (qualcuno ancora affidato, invito in attesa)
+    (False, False): MANAGED_BY_WINERY,
+    (False, True): f"{MANAGED_BY_WINERY} C’è però {_WAITING_INVITE}",
+    (True, False): _STILL_ASSIGNED,
+    (True, True): f"{_STILL_ASSIGNED} C’è anche {_WAITING_INVITE}",
+}
+
 # The only messages this page shows. Senders use the code, or the exact sentence
 # when the same redirect can also land on pages that print the text themselves.
 _NOTICES = {
@@ -510,6 +522,7 @@ _NOTICES = {
     # Older sentences, still found in links already sent.
     "Studio assegnato": LABEL_ASSIGNED,
     "Gestione interna attivata": MANAGED_BY_WINERY,
+    **{text: text for text in _SELF_MANAGED.values()},
 }
 _NOT_CONNECTED = "Questo studio o collaboratore non è collegato alla cantina. Scegline un altro o invitalo di nuovo."
 _BAD_CHOICE = "Scelta non valida. Scegli dall'elenco chi lavora sul lotto e premi «Salva»."
@@ -641,6 +654,35 @@ def _assign_wine_management(cur, link: dict | None, label_ids: list[int], studio
     return None
 
 
+def _self_managed_text(cur, wine: dict) -> str:
+    """Che cosa dire dopo «Gestisco io». Si legge dopo il commit, senza blocchi: conta anche chi è arrivato nel frattempo."""
+    wine_id = int(wine["wine_id"])
+    cur.execute(
+        """
+        SELECT EXISTS (
+          SELECT 1 FROM label_collaborators lc JOIN wine_labels wl ON wl.id=lc.wine_label_id
+          WHERE wl.wine_id=%s AND lc.active=TRUE AND lc.can_view=TRUE
+        ) AS found
+        """,
+        (wine_id,),
+    )
+    assigned = bool((cur.fetchone() or {}).get("found"))
+    invited = False
+    if {"label_id", "wine_id", "status", "expires_at"} <= _columns(cur, "invites"):
+        cur.execute(
+            """
+            SELECT EXISTS (
+              SELECT 1 FROM invites i
+              WHERE i.winery_id=%s AND i.status='pending' AND i.expires_at>now()
+                AND (i.wine_id=%s OR i.label_id IN (SELECT id FROM wine_labels WHERE wine_id=%s))
+            ) AS found
+            """,
+            (int(wine["winery_id"]), wine_id, wine_id),
+        )
+        invited = bool((cur.fetchone() or {}).get("found"))
+    return _SELF_MANAGED[assigned, invited]
+
+
 @router.post("/app/wine/{wine_id}/management/set")
 def wine_management_set(
     request: Request,
@@ -718,7 +760,7 @@ def wine_management_set(
                     metadata={"old_studio_ids": old_studio_ids, "new_studio_id": None, "label_ids": label_ids},
                 )
                 return RedirectResponse(
-                    _with_notice(redirect_to, "msg", MANAGED_BY_WINERY),
+                    _with_notice(redirect_to, "msg", _self_managed_text(cur, wine)),
                     status_code=303,
                 )
 

@@ -22,6 +22,16 @@ from qrfacile_app.ui_shell import esc, page, top_actions
 
 router = APIRouter()
 ROLES = ("winery", "studio", "admin")
+FORMATS = "/app/wine-formats"
+NO_EAN = ("Questo lotto non ha un codice a barre (EAN) e non si può aggiungere dopo. Chiedi alla cantina di creare "
+          "un nuovo lotto con un formato che ha l’EAN, oppure di darti il permesso di creare lotti.")
+FORM_STYLE = """
+      <style>
+        .printActions { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
+        .printHint { margin:7px 0 0; font-size:13px; color:var(--muted); }
+        main form.card { margin-top:16px; }
+        main form.card h2 { margin-top:0; }
+      </style>"""
 
 
 def _enabled(request):
@@ -125,7 +135,7 @@ def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: 
         + (f'{esc(row["gtin"])} · cifra di controllo valida' if row["gtin"] else 'EAN da inserire')
         + '</li>' for row in formats
     )
-    return _page("Formati ed EAN", f"""
+    return _page("Formati ed EAN", f"""{FORM_STYLE}
       <h1>Formati ed EAN</h1>
       <p>Salva il GTIN per vino e capacità. Lo ritroverai quando crei un lotto
       e potrai riusarlo nella futura retroetichetta.</p>
@@ -142,7 +152,7 @@ def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: 
         <input class="input" id="format-ean" name="gtin" inputmode="numeric" maxlength="14">
         <p>Hai un solo codice? Copia qui le cifre sotto il codice a barre della referenza.</p>
         <p>La verifica formale controlla le cifre. La verifica del prodotto e dell’assegnatario è separata.</p>
-        <button class="btn btn-primary">Salva formato</button>
+        <div class="printActions"><button class="btn btn-primary">Salva formato</button></div>
       </form>
       <form class="card" method="post" enctype="multipart/form-data" action="/app/wine-formats/import">
         {csrf_input(request)}
@@ -158,9 +168,9 @@ def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: 
         <p><a class="btn" href="/app/wine-formats/template?winery_id={winery_id}&amp;wine_master_id={wine_master_id}">Scarica il modello Excel</a></p>
         <label for="codifico">File Excel .xlsx con GTIN, vino, capacità e unità di misura</label>
         <input class="input" id="codifico" name="file" type="file" accept=".xlsx" required>
-        <button class="btn">Vedi anteprima</button>
+        <div class="printActions"><button class="btn">Vedi anteprima</button></div>
       </form>
-      <p><a class="btn" href="/app/new-wine?winery_id={winery_id}&amp;wine_master_id={wine_master_id}">Crea lotto</a></p>
+      <div class="printActions"><a class="btn" href="/app/new-wine?winery_id={winery_id}&amp;wine_master_id={wine_master_id}">Crea lotto</a></div>
     """, user)
 
 
@@ -294,6 +304,39 @@ class _LotNotReady(HTTPException):
         self.user, self.href, self.label = user, href, label
 
 
+def _formats_button(request, winery_id, style="btn btn-primary"):
+    """Il pulsante per i formati della cantina, oppure niente: decide la stessa regola della pagina dei formati."""
+    try:
+        _access(request, winery_id)
+    except HTTPException as refused:
+        if refused.status_code != 403:
+            raise
+        return ""
+    return f'<a class="{style}" href="{FORMATS}?winery_id={int(winery_id)}">Apri Formati ed EAN</a>'
+
+
+def _not_ready(request, wine_id, missing, title):
+    """Al lotto manca l'EAN o la pubblicazione, o il codice è sbagliato: che cosa fare, oppure a chi chiederlo."""
+    text = missing.detail
+    button = f'<a class="btn btn-primary" href="{missing.href}">{missing.label}</a>'
+    if missing.href == FORMATS:
+        with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+            winery_id = _wine(cur, wine_id)["winery_id"]
+        button = _formats_button(request, winery_id)
+        if not button:
+            text = NO_EAN
+    return _page(title, f"""
+      <section class="card">
+        <h1>{title}</h1>
+        <p>{esc(text)}</p>
+        <div class="row">
+          {button}
+          <a class="btn" href="/app/wine/{wine_id}">Torna al lotto</a>
+        </div>
+      </section>
+    """, missing.user, status=409)
+
+
 def _print_lot(request, wine_id):
     _enabled(request)
     user = _require_export_access(request, wine_id)
@@ -309,7 +352,7 @@ def _print_lot(request, wine_id):
         # Il codice si abbina solo alla creazione del lotto (premium_ui): non si promette di aggiungerlo dopo.
         raise _LotNotReady(user, "Questo lotto non ha un codice a barre (EAN). Il codice si sceglie quando crei il lotto: "
                            "salvalo in Formati ed EAN, poi scegli quel formato nel prossimo lotto.",
-                           "/app/wine-formats", "Apri Formati ed EAN")
+                           FORMATS, "Apri Formati ed EAN")
     if code["status"] != "attiva":
         # Studios and collaborators never publish: they are told who does it.
         helper = str(user.get("role") or "").lower() == "studio"
@@ -337,16 +380,7 @@ def print_setup(request: Request, wine_id: int, profile: int = 0):
     try:
         user, wine, url, ean = _print_lot(request, wine_id)
     except _LotNotReady as missing:
-        return _page("Stampa in cantina", f"""
-          <section class="card">
-            <h1>Stampa in cantina</h1>
-            <p>{esc(missing.detail)}</p>
-            <div class="row">
-              <a class="btn btn-primary" href="{missing.href}">{missing.label}</a>
-              <a class="btn" href="/app/wine/{wine_id}">Torna al lotto</a>
-            </div>
-          </section>
-        """, missing.user, status=409)
+        return _not_ready(request, wine_id, missing, "Stampa in cantina")
     with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM winery_print_profiles WHERE winery_id=%s ORDER BY name", (wine["winery_id"],))
         profiles = cur.fetchall()
@@ -378,13 +412,7 @@ def print_setup(request: Request, wine_id: int, profile: int = 0):
         <div class="printActions"><button class="btn">Salva profilo</button></div>
       </form>
     """
-    return _page("Stampa in cantina", f"""
-      <style>
-        .printActions {{ display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }}
-        .printHint {{ margin:7px 0 0; font-size:13px; color:var(--muted); }}
-        main form.card {{ margin-top:16px; }}
-        main form.card h2 {{ margin-top:0; }}
-      </style>
+    return _page("Stampa in cantina", f"""{FORM_STYLE}
       <h1>Stampa in cantina</h1><p>{esc(wine["wine_name"])} · lotto {esc(wine["lot"])}</p>
       <p><a class="btn" href="/app/wine/{wine_id}/retro">Prepara la retroetichetta</a></p>
       <form action="{root}" method="get">

@@ -177,7 +177,7 @@ def _save(request: Request, wine_id: int, form) -> tuple[RedirectResponse, str]:
                 lost = missing_if_published(cur, int(wine_id)) - missing_before
                 if lost:
                     conn.rollback()
-                    names = ", ".join("imballaggi" if name == "riciclabilità" else name for name in sorted(lost))
+                    names = ", ".join(sorted(lost))
                     return _redirect_error(
                         wine_id,
                         f"Dati non salvati: il vino è pubblicato e resterebbe senza {names}."

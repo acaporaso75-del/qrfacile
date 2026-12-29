@@ -670,7 +670,7 @@ def _new_lot_page(
 
         <div class="newWineHeroCard">
           {balance_value}
-          <div class="newWineHeroCardText">Questo lotto ne usa 1 (2 per la durata di 25 anni)</div>
+          <div class="newWineHeroCardText">Questo lotto usa 1 QR vino (2 per la durata di 25 anni)</div>
         </div>
       </div>
 
