@@ -160,6 +160,7 @@ jobs:
           - biglietti
           - biglietti_pubblici
           - g6_voci_salto # menu dal telefono a 390 px
+          - g8_motori
     services: *servizi
     env: *variabili
     steps:

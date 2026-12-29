@@ -347,6 +347,9 @@ class Navigazione:
         page.on("pageerror", lambda e: self.problemi.append(f"errore JavaScript su {page.url}: {e}"))
         page.on("response", lambda r: self.problemi.append(f"risposta {r.status}: {r.url}") if r.status >= 500 else None)
         page.on("requestfailed", self._non_riuscita)
+        if MOTORE == "firefox":  # Chromium e WebKit scrivono in console le risorse negate o assenti; Firefox no.
+            page.on("response", lambda r: self.problemi.append(f"console su {page.url}: risposta {r.status}: {r.url}")
+                    if 400 <= r.status < 500 else None)
         page.on("dialog", self._finestra)
 
     def _risposta(self, risposta):
