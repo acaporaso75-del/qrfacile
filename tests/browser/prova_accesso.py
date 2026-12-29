@@ -189,9 +189,9 @@ def prova_registrazione_errori_del_server(nav, db, posta, cantina):
 def prova_login_giusto_e_sbagliato(nav, db, cantina):
     page = nav.page
     for caso, email in (("password sbagliata", cantina["email"]), ("email sconosciuta", nuova()["email"])):
-        with nav.controllo("/login", "Entra", f"{caso}: errore «Credenziali non valide» e nessuna sessione", "visitatore"):
+        with nav.controllo("/login", "Entra", f"{caso}: errore «Email o password sbagliate» e nessuna sessione", "visitatore"):
             nav.entra(email, secrets.token_urlsafe(16))
-            expect(page.get_by_role("alert")).to_contain_text("Credenziali non valide")
+            expect(page.get_by_role("alert")).to_contain_text("Email o password sbagliate")
             assert sessioni(db, cantina["id"]) == 0
             assert not [c for c in nav.contesto.cookies() if c["name"] == "session_token"]
     with nav.controllo("/login", "Entra", "dashboard aperta e sessione salvata", "visitatore"):
@@ -351,7 +351,7 @@ def prova_recupero_password(nav, db, posta, cantina):
         expect(altrove).to_have_url(re.compile("/login"))
     with nav.controllo("/login", "Entra", "la vecchia password è rifiutata", "visitatore"):
         nav.entra(cantina["email"], cantina["parola"])
-        expect(page.get_by_role("alert")).to_contain_text("Credenziali non valide")
+        expect(page.get_by_role("alert")).to_contain_text("Email o password sbagliate")
     with nav.controllo("/login", "Entra", "la nuova password apre la dashboard", "visitatore"):
         nav.entra(cantina["email"], nuova_parola)
         expect(page).to_have_url(FATTO)

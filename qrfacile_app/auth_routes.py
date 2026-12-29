@@ -40,7 +40,7 @@ LOGIN_PAIR_MAX_FAILURES = 10  # same account from the same address
 LOGIN_IP_MAX_FAILURES = 50
 LOGIN_IDENTITY_MAX_FAILURES = 100  # same account from any address
 LOGIN_LIMITED_MSG = (
-    "Credenziali non valide o troppi tentativi. "
+    "Email o password sbagliate, oppure troppi tentativi. "
     "Riprova tra 15 minuti oppure usa «Password dimenticata?»."
 )
 INVALID_LOGIN_HASH = "$pbkdf2-sha256$29000$lBLi/D.HsBYCIERIKaVUqg$Zy8JIhNq.YFMAYcld2I4LY0UhNxNTY2/KPs6E7XkZxs"  # pragma: allowlist secret
@@ -1126,7 +1126,8 @@ def login_post(
     except Exception:
         ok = False
     if not u or not ok:
-        return _login_page(err="Credenziali non valide", next=next)
+        # Lo stesso messaggio nei due casi: non si dice mai se l'email è registrata.
+        return _login_page(err="Email o password sbagliate", next=next)
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:

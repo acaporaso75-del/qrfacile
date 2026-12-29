@@ -21,6 +21,15 @@ def nello_schermo(page):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+def invito(dsn, tipo, mittente, email, cantina_id=None):
+    """Il link di un invito creato con la funzione dell'app."""
+    os.environ["DATABASE_URL"] = dsn
+    from qrfacile_app.services.invitations import create_invitation
+
+    creato = create_invitation(invite_type=tipo, inviter=mittente, recipient_email=email, winery_id=cantina_id, permissions={"can_view": True})
+    return f"/app/invite/{tipo}/accept/{creato['raw_token']}"
+
+
 def salvato(db, email):
     return db.execute("SELECT invite_type, wine_id, label_id, status FROM invites WHERE invitee_email=%s", (email,)).fetchone()
 
@@ -76,8 +85,8 @@ def prova_g8_senza_javascript_il_modulo_si_usa(nav, db, cantina, nuovo_studio, p
 
 @pytest.mark.parametrize("ruolo", ["studio", "collaboratore", "admin"])
 def prova_g8_dall_invito_accettato_alla_cantina(nav, dsn, db, cantina, ruolo):
-    page, account = nav.page, persona(db, ruolo)
-    _, link = invito_diretto(dsn, cantina, account, {"can_view": True})
+    page, account, tipo = nav.page, persona(db, ruolo), "collaborator" if ruolo == "collaboratore" else "studio"
+    link = invito(dsn, tipo, {"id": cantina["id"], "role": "winery"}, account["email"], cantina["cantina_id"])
     entra(nav, account)
     page.goto(link)
     page.get_by_role("button", name="Accetta invito", exact=True).click()
@@ -96,14 +105,10 @@ def prova_g8_dall_invito_accettato_alla_cantina(nav, dsn, db, cantina, ruolo):
 
 
 def prova_g8_la_cantina_vede_gli_studi_collegati(nav, dsn, cantina, nuovo_studio):
-    os.environ["DATABASE_URL"] = dsn
-    from qrfacile_app.services.invitations import create_invitation
-
     page, studio = nav.page, nuovo_studio()
-    invito = create_invitation(invite_type="winery", inviter={"id": studio["id"], "role": "studio"}, recipient_email=cantina["email"],
-                               winery_id=None, permissions={"can_view": True})
+    link = invito(dsn, "winery", {"id": studio["id"], "role": "studio"}, cantina["email"])
     entra(nav, cantina)
-    page.goto(f"/app/invite/winery/accept/{invito['raw_token']}")
+    page.goto(link)
     page.get_by_role("button", name="Accetta invito", exact=True).click()
     expect(page.get_by_text("Invito accettato correttamente")).to_be_visible()
     with nav.controllo(CENTRO, "Vedi gli studi collegati", "si apre l'elenco, con lo studio appena collegato"):

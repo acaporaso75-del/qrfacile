@@ -38,8 +38,8 @@ def riga(**altro):
 def test_ogni_campo_ha_un_titolo_che_si_legge(monkeypatch):
     modulo = centro(monkeypatch, "winery").split("action='/app/invitations'")[1].split("</form>")[0].replace("&#39;", "'")
     for nome, titolo in TITOLI.items():
-        (scritto,) = re.findall(rf"<label class='inviteField'>([^<]+)<(?:input|select) [^>]*name='{nome}'", modulo)
-        assert scritto == titolo
+        (campo,) = re.findall(rf"<(?:input|select) [^>]*id='([^']+)' name='{nome}'", modulo)
+        assert f"<label for='{campo}'>{titolo}</label>" in modulo
     assert "placeholder" not in modulo
 
 

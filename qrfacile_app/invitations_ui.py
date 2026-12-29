@@ -15,7 +15,7 @@ from qrfacile_app.auth_core import get_current_user, require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf
 from qrfacile_app.services.invitations import create_invitation, get_invitation, record_delivery, revoke_invitation_access, revoke_or_resend
 from qrfacile_app.services.transactional_email import send_text_email
-from qrfacile_app.ui_shell import esc, logout_form, page, page_public, pill
+from qrfacile_app.ui_shell import esc, logout_form, page, page_public, pill, top_actions
 
 router = APIRouter(tags=["invitations"])
 RESUME_COOKIE = "invite_resume"
@@ -39,6 +39,23 @@ document.addEventListener('click', function (event) {
   if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(field.value).then(function () { done(true); }, fallback);
   else fallback();
 });
+</script>"""
+
+
+# I due numeri servono solo per un vino o un'etichetta. Senza script restano visibili: il titolo dice quando servono.
+INVITE_FIELDS_SCRIPT = """<script>
+(function () {
+  const type = document.querySelector('.inviteForm select[name=invite_type]');
+  function show() {
+    document.querySelectorAll('[data-invite-for]').forEach(function (box) {
+      box.hidden = box.dataset.inviteFor !== type.value;
+      box.querySelector('input').disabled = box.hidden;
+    });
+  }
+  type.addEventListener('change', show);
+  window.addEventListener('pageshow', show);
+  show();
+})();
 </script>"""
 
 
@@ -124,7 +141,9 @@ def _landing(request: Request, invite: dict, token: str | None) -> HTMLResponse:
       <div class='h1'>Sei stato invitato</div><div class='p'><b>{esc(invite['inviter_email'])}</b> ti invita per: {esc(target)}.</div>
       <div class='note'>Cantina: <b>{esc(invite.get('winery_name') or 'da registrare')}</b><br>Permessi: {esc(', '.join(permission_names) or 'nessuno')}<br>Scadenza: {format_date(invite['expires_at'])}<br>La pubblicazione resta sempre alla cantina.</div>
       <div class='row' style='margin-top:18px'>{actions}</div></div></section>"""
-    response = HTMLResponse(page_public(title="QRFACILE · Invito",subtitle="Invito",body_html=body))
+    response = HTMLResponse(page_public(title="QRFACILE · Invito",subtitle="Invito",body_html=body,
+        # Accesso e registrazione stanno nella pagina, dove l'invito non si perde.
+        actions_html=top_actions(("/", "Home"), ("/support", "Assistenza"))))
     response.set_cookie(RESUME_COOKIE,_resume_value(invite["id"]),httponly=True,samesite="lax",secure=request.url.scheme=="https",max_age=1800,path="/")
     return response
 
@@ -275,11 +294,12 @@ def invitation_center(request:Request,msg:str=""):
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("""SELECT i.id,i.invite_type,i.invitee_email,i.status,i.expires_at,i.created_at,
-                         i.inviter_user_id,i.permissions_json,w.name winery_name,u.email inviter_email,
-                         (SELECT NOT bool_or(g.active) FROM invitation_grants g WHERE g.invitation_id=i.id) access_closed
+                         i.inviter_user_id,i.permissions_json,i.winery_id,w.name winery_name,u.email inviter_email,
+                         (SELECT NOT bool_or(g.active) FROM invitation_grants g WHERE g.invitation_id=i.id) access_closed,
+                         EXISTS(SELECT 1 FROM studio_clients sc WHERE sc.studio_user_id=%s AND sc.winery_id=i.winery_id) can_open
                          FROM invites i LEFT JOIN wineries w ON w.id=i.winery_id JOIN users u ON u.id=i.inviter_user_id
                          WHERE i.inviter_user_id=%s OR i.recipient_user_id=%s OR lower(i.invitee_email)=lower(%s)
-                         ORDER BY i.created_at DESC LIMIT 200""",(uid,uid,user["email"])); rows=[dict(r) for r in cur.fetchall()]
+                         ORDER BY i.created_at DESC LIMIT 200""",(uid,uid,uid,user["email"])); rows=[dict(r) for r in cur.fetchall()]
     cards=[]; resume_id=_resume_id(request)
     for item in rows:
         sent=int(item["inviter_user_id"])==uid
@@ -298,11 +318,23 @@ def invitation_center(request:Request,msg:str=""):
             # Senza il riferimento lasciato dal link ricevuto l'invito non si può aprire: meglio dirlo.
             if resume_id==int(item["id"]): actions="<a class='btn btn-primary' href='/app/invite/resume'>Apri</a>"
             else: actions="<div class='note'>Per accettarlo apri il link che hai ricevuto. Se non lo trovi, chiedi a chi ti ha invitato di reinviarlo.</div>"
+        elif not sent and status=="accepted" and not item["access_closed"]:
+            if str(user.get("role"))=="winery": actions="<a class='btn btn-primary' href='/app/winery/settings#studi-grafici'>Vedi gli studi collegati</a>"
+            elif item["can_open"]: actions=f"<a class='btn btn-primary' href='/studio/winery/{item['winery_id']}'>Apri la cantina</a>"
         label,tone=STATUS_LABELS.get(status,("Non disponibile","muted"))
         cards.append(f"<article class='card'><div class='h2'>{esc(TYPE_LABELS.get(item['invite_type'],'Invito'))} · {esc(item.get('winery_name') or 'Cantina da registrare')}</div><div class='p'>Mittente: {esc(item['inviter_email'])}<br>Destinatario: {esc(item['invitee_email'])}<br>Creato il {format_date(item['created_at'])} · scadenza {format_date(item['expires_at'])}</div><div class='p' style='margin-bottom:12px'>{pill(label,tone)}{' accesso revocato' if item['access_closed'] else ''}</div><div class='row'>{actions}</div></article>")
     create=""
     if str(user.get("role"))=="winery":
-        create=f"""<form class='card' method='post' action='/app/invitations' style='display:grid;gap:10px;margin-top:16px'>{csrf_input(request)}<div class='h2'>Nuovo invito</div><input class='input' type='email' name='recipient_email' required aria-label='Email del destinatario' placeholder='email destinatario'><select class='input' name='invite_type' aria-label='Tipo di invito'><option value='studio'>Studio grafico</option><option value='collaborator'>Collaboratore interno</option><option value='wine'>Singolo vino</option><option value='label'>Singola etichetta</option></select><input class='input' type='number' name='wine_id' aria-label='Numero del vino, solo per un singolo vino' placeholder='Numero del vino, solo per un singolo vino'><input class='input' type='number' name='label_id' aria-label='Numero dell&#39;etichetta, solo per una singola etichetta' placeholder='Numero dell&#39;etichetta, solo per una singola etichetta'><select class='input' name='preset' aria-label='Permessi'><option value='view'>Visualizzazione</option><option value='graphic'>Modifica grafica</option><option value='full'>Creazione e modifica</option></select><button class='btn btn-primary'>Crea invito</button></form>"""
+        create=f"""<form class='card inviteForm' method='post' action='/app/invitations' style='display:grid;gap:6px;margin-top:16px'>{csrf_input(request)}
+          <div class='h2'>Nuovo invito</div>
+          <div><label for='invite-email'>Email del destinatario</label><input class='input' type='email' id='invite-email' name='recipient_email' required></div>
+          <div><label for='invite-type'>Tipo di invito</label><select class='input' id='invite-type' name='invite_type'><option value='studio'>Studio grafico</option><option value='collaborator'>Collaboratore interno</option><option value='wine'>Singolo vino</option><option value='label'>Singola etichetta</option></select></div>
+          <div data-invite-for='wine'><label for='invite-wine'>Numero del vino, solo per un singolo vino</label><input class='input' type='number' id='invite-wine' name='wine_id'>
+            <div class='p'>Apri la scheda del vino: è il numero nell’indirizzo della pagina, dopo «/app/wine/».</div></div>
+          <div data-invite-for='label'><label for='invite-label'>Numero dell&#39;etichetta, solo per una singola etichetta</label><input class='input' type='number' id='invite-label' name='label_id'>
+            <div class='p'>Lo trovi nella scheda del vino, accanto a «Etichetta #».</div></div>
+          <div><label for='invite-preset'>Permessi</label><select class='input' id='invite-preset' name='preset'><option value='view'>Visualizzazione</option><option value='graphic'>Modifica grafica</option><option value='full'>Creazione e modifica</option></select></div>
+          <button class='btn btn-primary' style='margin-top:12px'>Crea invito</button></form>{INVITE_FIELDS_SCRIPT}"""
     body=f"<h1 class='h1'>Centro inviti</h1><div class='p'>Gli inviti che hai mandato e ricevuto. Il link si vede solo quando crei o reinvii un invito.</div>{create}<div style='display:grid;gap:12px;margin-top:16px'>{''.join(cards) or '<div class=\"card\">Nessun invito.</div>'}</div>"
     return HTMLResponse(page(
         title="Centro inviti",
