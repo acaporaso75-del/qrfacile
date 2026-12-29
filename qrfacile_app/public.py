@@ -11,6 +11,7 @@ from qrfacile_app.db import pg
 from qrfacile_app.historic_paths import historic_redirect
 from qrfacile_app.services import wine_ingredients
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
+from qrfacile_app.services.nutrition_validation import MACROS
 from qrfacile_app.services.recycling_catalog import canonical_recycling_code, normalize_recycling_items
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
@@ -61,6 +62,12 @@ LOCALES = {
         "missing_allergens": "allergeni",
         "missing_energy_kj": "energia kJ",
         "missing_energy_kcal": "energia kcal",
+        "missing_fat": "grassi",
+        "missing_saturates": "acidi grassi saturi",
+        "missing_carbs": "carboidrati",
+        "missing_sugars": "zuccheri",
+        "missing_protein": "proteine",
+        "missing_salt": "sale",
         "missing_recyclability": "riciclabilità",
         "wine": "Vino",
         "winery": "Cantina",
@@ -108,6 +115,12 @@ LOCALES = {
         "missing_allergens": "allergens",
         "missing_energy_kj": "energy kJ",
         "missing_energy_kcal": "energy kcal",
+        "missing_fat": "fat",
+        "missing_saturates": "saturates",
+        "missing_carbs": "carbohydrates",
+        "missing_sugars": "sugars",
+        "missing_protein": "protein",
+        "missing_salt": "salt",
         "missing_recyclability": "recyclability",
         "wine": "Wine",
         "winery": "Winery",
@@ -517,6 +530,14 @@ def _label_missing(locale: str, ingredient_text: str, allergens: list[str], nut:
     return missing
 
 
+def _preview_missing(locale: str, public_missing: list[str], nut: dict) -> list[str]:
+    """Words of the private preview only: ``public_missing`` also decides the public page and stays as it is."""
+    macros = [tr(locale, f"missing_{field}") for field in MACROS if nut.get(field) is None]
+    recycling = tr(locale, "missing_recyclability")
+    listed = [name for name in public_missing if name != recycling] + macros
+    return listed + [recycling] if recycling in public_missing else listed
+
+
 def _public_gate_allows(status: str, missing: list[str], compliance_report: dict) -> bool:
     return status == "attiva" and not missing and bool(compliance_report.get("publishable"))
 
@@ -898,7 +919,7 @@ def _render_label_page(
           </div>
         </section>
         """
-    elif preview and is_incomplete:
+    elif preview and (preview_missing := _preview_missing(locale, public_missing, nut)):
         warning_html = f"""
         <section class="warningBox">
           <div class="warningIcon">!</div>
@@ -906,7 +927,7 @@ def _render_label_page(
             <div class="warningTitle">{ui.esc(tr(locale, "mandatory_data_incomplete"))}</div>
             <div class="warningText">
               {ui.esc(tr(locale, "technical_verification"))}
-              <b>{ui.esc(", ".join(public_missing))}</b>.
+              <b>{ui.esc(", ".join(preview_missing))}</b>.
             </div>
           </div>
         </section>

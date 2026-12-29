@@ -4,6 +4,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.guided_flow import saved_missing_fields
 from qrfacile_app.services.wine_compliance_advisor import build_compliance_advice
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 from qrfacile_app.ui_shell import esc, page
@@ -100,14 +101,15 @@ def compliance_advice_api(request: Request, wine_id: int):
     user = require_any_role(request, ("admin", "studio", "winery"))
     payload = _load_payload(wine_id, user)
     report = run_explainable_wine_compliance(payload)
-    return JSONResponse(build_compliance_advice(report))
+    return JSONResponse(build_compliance_advice({**report, "publication_missing": saved_missing_fields(wine_id)}))
 
 
 @router.get("/app/wine/{wine_id}/compliance-advisor", response_class=HTMLResponse)
 def compliance_advisor_page(request: Request, wine_id: int):
     user = require_any_role(request, ("admin", "studio", "winery"))
     payload = _load_payload(wine_id, user)
-    advice = build_compliance_advice(run_explainable_wine_compliance(payload))
+    report = run_explainable_wine_compliance(payload)
+    advice = build_compliance_advice({**report, "publication_missing": saved_missing_fields(wine_id)})
     return HTMLResponse(
         page(
             title="Piano di correzione",

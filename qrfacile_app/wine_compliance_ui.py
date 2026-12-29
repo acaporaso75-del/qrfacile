@@ -652,7 +652,7 @@ _NUTRITION_ESTIMATOR_TEMPLATE = """
   <p class="nutritionEstimatorNote">__FORMULA__ Dopo aver usato i valori ricordati di salvare.</p>
 </details>
 <style>
-  .nutritionEstimator{margin:0 0 16px;padding:14px 16px;border:2px solid #14b8a6;border-radius:16px;background:#f0fdfa}
+  .nutritionEstimator{margin:14px 0 16px;padding:14px 16px;border:2px solid #14b8a6;border-radius:16px;background:#f0fdfa}
   .nutritionEstimator>summary{cursor:pointer;font-weight:800;color:#0f766e}
   .nutritionEstimator [hidden]{display:none}
   .nutritionEstimatorGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:10px 0}
@@ -1402,6 +1402,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         }}
 
         .complianceOverrideRequest .btn {{
+          margin-top:12px;
           border-color:rgba(245,158,11,.28);
           color:#92400e;
           font-weight:950;
@@ -1424,6 +1425,10 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
           border-radius:24px;
           padding:18px;
           box-shadow:0 18px 45px rgba(2,8,23,.06);
+        }}
+
+        #qrf-score-widget + .complianceHeroCardTitle {{
+          margin-top:16px;
         }}
 
         .complianceHeroCardTitle {{

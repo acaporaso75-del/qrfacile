@@ -53,3 +53,25 @@ def prova_g10_valori_negativi(nav, db, al_lavoro):  # noqa: F811
         expect(passo.locator("small")).to_have_text("Da completare")
         passo.click()
         expect(page).to_have_url(arrivo(f"/app/wine/{w}/compliance#nutrizione"))
+
+
+def distanza(page, sopra, sotto):
+    """Spazio in pixel fra il fondo del primo elemento e la cima del secondo, che gli sta sotto."""
+    primo, secondo = page.locator(sopra).first.bounding_box(), page.locator(sotto).first.bounding_box()
+    assert primo and secondo, (sopra, sotto)
+    return secondo["y"] - primo["y"] - primo["height"]
+
+
+def prova_g10_spazi_dei_dati(nav, al_lavoro):  # noqa: F811
+    dati, page = al_lavoro("cantina", "bozza"), nav.page
+    w = dati["w"]
+    with nav.controllo("/app/wine/…/compliance", "Ti manca un dato e devi pubblicare comunque?", "si apre la richiesta e niente è attaccato", "cantina"):
+        page.goto(f"/app/wine/{w}/compliance")
+        expect(page.locator(".qrfScoreBig")).to_have_text("Mancano 4 dati obbligatori")
+        page.locator(".complianceOverrideRequest summary").click()
+        expect(page.locator("#f-reason")).to_be_visible()
+        spazi = {coppia: distanza(page, *coppia) for coppia in (
+            ("#qrf-score-widget", ".complianceHeroCardTitle"), (".note:has(+ .nutritionEstimator)", ".nutritionEstimator"),
+            ("#f-reason", ".complianceOverrideRequest .btn"))}
+        assert all(10 <= spazio <= 40 for spazio in spazi.values()), spazi
+        senza_scorrere(page)
