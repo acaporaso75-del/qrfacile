@@ -1874,7 +1874,7 @@ def test_ogni_riga_di_tolte_a_riguarda_ancora_una_voce(matrice, vera):
     usate = set()
     for e in vera["elementi"]:
         via = (e["destinazione"] or "").split("?")[0]
-        for chiave in ((e["file"], via), (e["file"], via, e["testo"]), (e["file"], via, e["funzione"]), (e["file"], "*", e["funzione"])):
+        for chiave in ((e["file"], e["destinazione"], e["testo"]), (e["file"], via), (e["file"], via, e["testo"]), (e["file"], via, e["funzione"]), (e["file"], "*", e["funzione"])):
             if chiave in matrice.TOLTE_A and e["ruoli"] != matrice.SCONOSCIUTO:
                 usate.add(chiave)
                 assert not set(e["ruoli"]) & set(matrice.TOLTE_A[chiave]) and e["ruoli"], e["id"]
@@ -2469,6 +2469,7 @@ def test_le_voci_nuove_dell_app_vera(vera):
     ("dashboard_ui.py", "Pubblica pagina ufficiale", ["cantina", "admin"]), ("label_acl_ui.py", "Centro inviti", ["cantina"]),
     ("label_hub_ui.py", "Studio o collaboratore", ["cantina", "admin"]), ("labels_search.py", "Cambia gestione", ["cantina", "admin"]),
     ("gs1_ui.py", "Assistenza", ["cantina"]), ("billing_ui.py", "Dati fattura", ["business"]), ("billing_ui.py", "Dashboard", CON_ACCESSO),
+    ("premium_ui.py", "impostazioni della cantina", ["cantina"]),  # anche quando il modulo torna con un errore, da una funzione interna
     ("studio_area.py", "Salva suggerimento", ["studio", "collaboratore"]), ("wine_compliance_ui.py", "Invia richiesta all’assistenza", ["cantina"]),
 ])
 def test_ruoli_dalle_condizioni_dell_app_vera(vera, file, testo, ruoli):
@@ -2488,6 +2489,16 @@ def test_testi_di_chi_guarda_soltanto_e_di_chi_pubblica(monkeypatch):
     # la spiegazione «Cantina non attiva» la leggono solo admin e studio
     assert labels_search._had_access(_Finto({"x": 1}), {"id": 7}, "winery", 11) is False
     assert labels_search._had_access(_Finto({"x": 1}), {"id": 7}, "studio", 11) and labels_search._had_access(_Finto({"x": 1}), {"id": 7}, "admin", 11)
+
+
+def test_la_cantina_apre_il_nuovo_lotto_senza_scegliersi(vera):
+    import ast
+
+    albero = ast.parse((SCRIPT.parents[1] / "qrfacile_app/premium_ui.py").read_text(encoding="utf-8-sig"))
+    (scelta,) = [x.value.right for x in ast.walk(albero) if isinstance(x, ast.Assign) and ast.unparse(x.targets[0]) == "lot_href"]
+    assert ast.unparse(scelta.test) == "len(scope) == 1 and role != 'winery'" and ast.unparse(scelta.orelse) == "''"
+    ruoli = {e["destinazione"]: e["ruoli"] for e in vera["elementi"] if e["testo"] == "Crea un lotto" and e["file"].endswith("premium_ui.py")}
+    assert ruoli == {"/app/new-wine": CON_ACCESSO, "/app/new-wine?winery_id={scope[0]}": ["studio", "collaboratore", "admin"]}
 
 
 def test_cio_che_all_admin_non_si_offre(monkeypatch):

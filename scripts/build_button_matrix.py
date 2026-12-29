@@ -685,7 +685,13 @@ class Progetto:
         if isinstance(nodo, ast.Name) and self._di_un_ciclo(nodo):
             return False
         dal_parametro = self._da_chi_chiama(nodo, legami, visti, self.e_l_utente) if isinstance(nodo, ast.Name) else None
-        return self._entrato(nodo) if dal_parametro is None else dal_parametro
+        if dal_parametro is not None or not isinstance(nodo, ast.Name):
+            return self._entrato(nodo) if dal_parametro is None else dal_parametro
+        f = self.ambito(nodo)[1]
+        while f and nodo.id not in f.assegnati and nodo.id not in f.parametri:
+            f = f.padre  # la funzione scritta dentro la rotta usa il suo utente
+        valori = f.assegnati.get(nodo.id) if f and nodo.id not in f.parametri else None
+        return bool(valori) and all(v is not None and self._entrato(v) for v in valori)
 
     def e_il_ruolo(self, nodo, legami, visti=frozenset()):
         """Vero se il valore e' di sicuro il ruolo di chi guarda la pagina, come lo da' require_any_role: il collaboratore vale "studio"."""
@@ -1922,7 +1928,7 @@ REGOLE_SULLA_RISORSA = {
     "search": "serve il permesso di scaricare dato dalla cantina", "select": "serve il collegamento con la cantina",
 }
 # Pulsanti che la pagina non mostra a certi ruoli, o che per quei ruoli portano sempre a un rifiuto. Chiave: file, indirizzo
-# ("*" per tutti) e, se serve, testo o funzione. Li provano i test di test_button_matrix.py.
+# ("*" per tutti; con la query solo se e' lei a distinguere) e, se serve, testo o funzione. Li provano i test di test_button_matrix.py.
 TOLTE_A = {
     ("qrfacile_app/guide_pages.py", "/app/wine-formats"): ("business",),
     ("qrfacile_app/retro_ui.py", "/app/wine-formats"): ("business",),
@@ -1977,6 +1983,8 @@ TOLTE_A = {
     ("qrfacile_app/gs1_ui.py", "/app/dashboard", "_page"): ("visitatore", "business"),
     ("qrfacile_app/modules/private_editor.py", "/app/start", "PrivateEditor.render"): ("visitatore",),
     ("qrfacile_app/error_pages.py", "/app/billing"): ("visitatore",),
+    # l'indirizzo con la cantina gia' scelta: la cantina ha quello semplice
+    ("qrfacile_app/premium_ui.py", "/app/new-wine?winery_id={scope[0]}", "Crea un lotto"): ("cantina",),
     ("qrfacile_app/checkout_ui.py", "/paypal/start", "Vecchio pacchetto non acquistabile online"): ("visitatore", "cantina", "admin", "business"),
 }
 AREE_PRIVATE = ("/app", "/admin", "/api", "/studio", "/internal", "/paypal")
@@ -2991,7 +2999,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             ruoli = [r for r in ruoli if r in ammessi]
         dove_va = (v["file"], mostra(v["destinazione"] or "").split("?")[0])
         nome = funzione.nome if funzione else ""
-        tolti = next((TOLTE_A[k] for k in (dove_va, (*dove_va, pulito(v["testo"])), (*dove_va, nome), (v["file"], "*", nome)) if k in TOLTE_A), ())
+        tolti = next((TOLTE_A[k] for k in ((v["file"], mostra(v["destinazione"] or ""), pulito(v["testo"])), dove_va, (*dove_va, pulito(v["testo"])), (*dove_va, nome), (v["file"], "*", nome)) if k in TOLTE_A), ())
         if ruoli and set(tolti) & set(ruoli):
             ruoli, fonte = [x for x in ruoli if x not in tolti], f"{fonte}; la pagina non la mostra a {', '.join(tolti)}"
         visibile = v.get("nome_accessibile") or v["testo"]
