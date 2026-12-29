@@ -85,6 +85,7 @@ jobs:
           cache: pip
       - name: Misure
         run: |
+          mkdir -p "$RUNNER_TEMP/prove"
           for v in "log_min_duration_statement=300" "log_lock_waits=on" "deadlock_timeout='300ms'"; do
             psql -h 127.0.0.1 -U postgres -qc "ALTER SYSTEM SET $v"
           done

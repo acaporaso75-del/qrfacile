@@ -113,7 +113,7 @@ jobs:
             for tentativo in 1 2 3; do
               if "$utente" timeout -k 10 "$secondi" "$@"; then return 0; fi
               echo "::warning::Installazione, tentativo $tentativo di 3 non riuscito (limite $secondi s): ${*:1:6}"
-              if [ "$1" = apt-get ]; then altro_archivio "$tentativo"; fi
+              if [ "$utente" = sudo ]; then altro_archivio "$tentativo"; fi
             done
             echo "::error::Installazione non riuscita dopo 3 tentativi: ${*:1:6}"
             return 1
@@ -125,23 +125,23 @@ jobs:
             sudo sed -i "/azure/s/priority:$da\$/priority:$a/" /etc/apt/apt-mirrors.txt
           }
           attendi() { local esito=0 lavoro; for lavoro in "$@"; do wait "$lavoro" || esito=1; done; return "$esito"; }
-          rete=(-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o DPkg::Lock::Timeout=30)
-
-          con_limite 60 sudo apt-get update -qq "${rete[@]}" & elenchi=$!
-          con_limite 60 env python -m pip install -q playwright & playwright=$!
-          attendi "$elenchi" "$playwright"
-
-          # Playwright dice quali pacchetti servono al motore; se non lo dice piu' il lavoro si ferma qui.
-          comando=$(python -m playwright install-deps --dry-run "$MOTORE")
-          read -ra pacchetti <<< "$(sed -n 's/.*--no-install-recommends \([^"]*\).*/\1/p' <<< "$comando")"
-          if [ "${#pacchetti[@]}" -lt 5 ]; then echo "::error::Elenco dei pacchetti non riconosciuto: $comando"; exit 1; fi
-          pacchetti+=(libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev)
+          con_limite 60 env python -m pip install -q playwright
 
           # Prima si scarica soltanto: interrompere uno scaricamento non lascia pacchetti installati a meta'.
-          con_limite 100 sudo apt-get install -y --no-install-recommends --download-only "${rete[@]}" "${pacchetti[@]}" & scarica=$!
+          # E' Playwright a sapere quali pacchetti servono al motore; anche il suo apt legge questo file.
+          solo_scarico=/etc/apt/apt.conf.d/99solo-scarico
+          printf '%s\n' 'APT::Get::Download-Only "true";' 'Acquire::Retries "1";' 'Acquire::http::Timeout "15";' \
+            'Acquire::https::Timeout "15";' 'DPkg::Lock::Timeout "30";' | sudo tee "$solo_scarico" > /dev/null
+          scarica_pacchetti() {
+            con_limite 120 sudo "$(command -v python)" -m playwright install-deps "$MOTORE" &&
+              con_limite 60 sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
+          }
+          scarica_pacchetti & pacchetti=$!
           con_limite 100 env python -m playwright install "$MOTORE" & browser=$!
-          attendi "$scarica" "$browser"
-          sudo timeout -k 10 150 apt-get install -y --no-install-recommends --no-download "${pacchetti[@]}"
+          attendi "$pacchetti" "$browser"
+          sudo rm "$solo_scarico"
+          # I pacchetti sono tutti sul disco: qui la rete non serve piu'.
+          sudo timeout -k 10 150 apt-get install -y --no-install-recommends /var/cache/apt/archives/*.deb
           # Pillow si compila dal sorgente e ha bisogno dei pacchetti qui sopra.
           con_limite 150 env python -m pip install -q -r requirements.txt pytest playwright
       - &senza_rete
