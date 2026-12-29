@@ -137,7 +137,8 @@ def prova_scelta_della_cantina(nav, db, cantina, altra_cantina, creatore):  # no
     with nav.controllo(LOTTO, "Crea il vino", "cantina senza vini: il lotto è bloccato e si va a creare il vino", RUOLO):
         expect(page.get_by_role("button", name=CREA)).to_be_disabled()
         page.get_by_role("link", name="Crea il vino", exact=True).click()
-        expect(page).to_have_url(re.compile(f"{MASTER}$"))
+        expect(page).to_have_url(re.compile(rf"{MASTER}\?winery_id={altra_cantina['cantina_id']}$"))
+        expect(page.get_by_label("Cantina", exact=True)).to_have_value(str(altra_cantina["cantina_id"]))
         expect(page.get_by_label("Nome etichetta/prodotto", exact=True)).to_be_visible()
     db.execute(permesso, (False, altra_cantina["cantina_id"]))
     nav.ammetti("403")
@@ -184,7 +185,6 @@ def prova_senza_permesso_di_creare(nav, db, cantina, incarico, collaboratore):  
     page, dati = nav.page, incarico("bozza")
     entra(nav, collaboratore)
     nav.ammetti("403")
-    negato = page.get_by_role("heading", name="Accesso non consentito")
     page.goto(MASTER)
     with nav.controllo(MASTER, "Crea etichetta", "senza permesso di creare: rifiutato con la spiegazione", RUOLO):
         # Il modulo non c'e' e la pagina dice a chi chiedere; il server rifiuta comunque un invio completo.
@@ -202,8 +202,10 @@ def prova_senza_permesso_di_creare(nav, db, cantina, incarico, collaboratore):  
         assert len(lotti(db, cantina)) == 1 and crediti(db, cantina) == 3
     page.goto(f"{ETICHETTA}?wine_id={dati['w']}")
     with nav.controllo(ETICHETTA, "Crea etichetta", "senza permesso di creare: nessuna etichetta in più", RUOLO):
-        page.get_by_role("button", name="Crea etichetta", exact=True).click()
-        expect(negato).to_be_visible()
+        expect(page.get_by_role("button", name="Crea etichetta", exact=True)).to_be_disabled()
+        expect(page.get_by_text("Per creare un’etichetta chiedi alla cantina il permesso di creare.")).to_be_visible()
+        # Il pulsante spento non basta: anche il server rifiuta un invio completo.
+        rifiutata(page, f"{ETICHETTA}/create", {"wine_id": str(dati["w"])})
         assert db.execute("SELECT count(*) AS n FROM wine_labels WHERE wine_id=%s", (dati["w"],)).fetchone()["n"] == 1
 
 
