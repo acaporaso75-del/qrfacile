@@ -309,6 +309,7 @@ def _delivery_notice(recipient: str, sent: bool) -> str:
 
 # L'invito annullato nello stesso istante in cui è nato questo: _create annulla il vecchio e registra il nuovo insieme.
 # Uno annullato a mano prima, già scaduto o mai mandato a nessuno (nato con un'etichetta) non conta.
+# Di uno copiato dalla vecchia tabella non si sa se l'email era partita: conta, anche scaduto se è proprio quello reinviato.
 REPLACED_INVITE = """SELECT bool_or(old.last_sent_at IS NOT NULL) emailed
     FROM invites i
     JOIN audit_log a ON a.action='invitation_created' AND a.entity_type='invite' AND a.entity_id=i.id
@@ -317,7 +318,11 @@ REPLACED_INVITE = """SELECT bool_or(old.last_sent_at IS NOT NULL) emailed
      AND old.inviter_user_id=i.inviter_user_id AND lower(old.invitee_email)=lower(i.invitee_email)
      AND old.invite_type=i.invite_type AND old.winery_id IS NOT DISTINCT FROM i.winery_id
      AND old.label_id IS NOT DISTINCT FROM i.label_id AND old.wine_id IS NOT DISTINCT FROM i.wine_id
-    WHERE i.id=%s AND old.expires_at > old.revoked_at AND (old.send_attempts > 0 OR old.last_sent_at IS NOT NULL)"""
+    WHERE i.id=%s AND CASE WHEN old.audit_metadata->>'legacy_table'='studio_invites'
+      THEN old.expires_at > old.revoked_at OR i.supersedes_invite_id=old.id
+      ELSE old.expires_at > old.revoked_at AND (old.send_attempts > 0 OR old.last_sent_at IS NOT NULL) END"""
+REPLACES_SENT = "Usa questo link: sostituisce quello che ti avevamo mandato prima."
+REPLACES_MAYBE = "Se ti è già arrivato un altro link per questo invito, usa questo: il precedente non vale più."
 
 
 def replaced_note(invite_id: int) -> str:
@@ -332,9 +337,16 @@ def replaced_note(invite_id: int) -> str:
         logger.warning("replaced invitation not read: %s", type(exc).__name__)
         return ""
     if emailed is None: return ""
-    if emailed: return "Usa questo link: sostituisce quello che ti avevamo mandato prima."
+    if emailed: return REPLACES_SENT
     # L'email precedente non risulta partita: può essere ancora in viaggio, o il link può essere stato mandato a mano.
-    return "Se ti è già arrivato un altro link per questo invito, usa questo: il precedente non vale più."
+    return REPLACES_MAYBE
+
+
+def _old_link_notice(*, was_sent: bool, note: str) -> str:
+    """La stessa cosa dell'email, detta a chi invita: nulla se non risulta un link precedente ancora valido."""
+    if was_sent or note==REPLACES_SENT: return "<div class='p'>Il link precedente non funziona più.</div>"
+    if note==REPLACES_MAYBE: return "<div class='p'>Se avevi già mandato un altro link per questo invito, il precedente non vale più.</div>"
+    return ""
 
 
 def _send_invitation_email(*, invite: dict, link: str, replaces: bool = True, note: str = "") -> bool:
@@ -367,9 +379,10 @@ def resend(request: Request,invite_id:int,csrf_token:str=Form("")):
     recipient=str(result["invitee_email"])
     # Se l'email di prima non risulta partita, decide replaced_note: frase prudente, frase su un altro invito o nessuna frase.
     was_sent=result["previous_sent"]
-    sent=_send_invitation_email(invite=_invite_by_id(result["id"]),link=link,replaces=was_sent,note="" if was_sent else replaced_note(result["id"]))
+    note="" if was_sent else replaced_note(result["id"])
+    sent=_send_invitation_email(invite=_invite_by_id(result["id"]),link=link,replaces=was_sent,note=note)
     record_delivery(invite_id=result["id"],sent=sent)
-    return link_page(user,title="Nuovo link di invito",link=link,notice=_delivery_notice(recipient,sent)+"<div class='p'>Il link precedente non funziona più.</div>")
+    return link_page(user,title="Nuovo link di invito",link=link,notice=_delivery_notice(recipient,sent)+_old_link_notice(was_sent=was_sent,note=note))
 
 
 @router.post("/app/invitations/{invite_id}/access/revoke")

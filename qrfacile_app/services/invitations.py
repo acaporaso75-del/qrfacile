@@ -613,9 +613,9 @@ def _decide(*, user: Mapping[str, Any], decision: str,
 def _was_sent(invite: Mapping[str, Any]) -> bool:
     """Vero se l'email di questo invito risulta partita. Un tentativo non riuscito non basta.
 
-    Gli inviti di prima dell'unificazione erano partiti, ma non hanno il conto degli invii.
+    Quelli copiati dalla vecchia tabella non lo dicono, e alcuni nascevano senza email: non risultano partiti.
     """
-    return bool(invite["last_sent_at"] or invite["legacy_token"] or _from_studio_invites(invite))
+    return bool(invite["last_sent_at"] or invite["legacy_token"])
 
 
 def revoke_or_resend(*, invite_id: int, actor: Mapping[str, Any], resend: bool = False) -> dict[str, Any]:

@@ -70,7 +70,7 @@ def _redirect_login(request: Optional[Request] = None) -> None:
 
     raise HTTPException(
         status_code=303,
-        detail="Login richiesto",
+        detail="Accedi per continuare",
         headers={"Location": location},
     )
 

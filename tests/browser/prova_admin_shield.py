@@ -103,7 +103,7 @@ def prova_filtri_ed_esportazione(nav, db, admin, incidente):
         expect(page).to_have_url(re.compile(r"days=7&export=true$"))
         dati = json.loads(page.locator("pre").first.inner_text())
         attesi = db.execute("""SELECT count(*) AS n FROM shield_events WHERE closed_at IS NULL AND severity!='P4'
-                               AND ts>=date_trunc('day',now())-interval '6 days'""").fetchone()["n"]
+                               AND ts>=(date_trunc('day',now() AT TIME ZONE 'Europe/Rome')-interval '6 days') AT TIME ZONE 'Europe/Rome'""").fetchone()["n"]
         assert (dati["days"], dati["mode"], dati["counts"]["aperti"]) == (7, "ENFORCE", attesi)
         assert all(isinstance(v, (int, type(None))) for v in dati["counts"].values())
 

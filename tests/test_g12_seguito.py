@@ -202,12 +202,13 @@ def test_reinvia_negli_altri_casi_dice_ancora_che_sostituisce(inviting, db, caso
     db.execute({
         "mandato": "UPDATE invites SET send_attempts=1,last_sent_at=now()-interval '2 minutes'",
         "scaduto": "UPDATE invites SET send_attempts=1,created_at=now()-interval '20 days',last_sent_at=now()-interval '20 days',expires_at=now()-interval '6 days'",
-        # Gli inviti di prima dell'unificazione erano partiti davvero, ma non hanno il conto degli invii.
+        # Copiato dalla vecchia tabella: non si sa se l'email era partita, quindi la frase e' quella prudente.
         "vecchio-archivio": """UPDATE invites SET audit_metadata='{"legacy_table":"studio_invites"}'""",
         "vecchio-codice": "UPDATE invites SET legacy_token='codice-di-prova'",
     }[caso])
     reinvia(client, numero)
-    assert corpo(sent[0]).count(PRECEDENTE) == 1 and SOSTITUITO not in corpo(sent[0])
+    attesa, altra = (FORSE, PRECEDENTE) if caso == "vecchio-archivio" else (PRECEDENTE, FORSE)
+    assert corpo(sent[0]).count(attesa) == 1 and altra not in corpo(sent[0]) and SOSTITUITO not in corpo(sent[0])
 
 
 @pytest.mark.integration
