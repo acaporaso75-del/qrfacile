@@ -24,13 +24,13 @@ def _advisor_html(wine_id: int, advice: dict, wine_name: str = "") -> str:
         priority, field = str(item.get("priority") or ""), str(item.get("field") or "")
         codes.append(f"<li>{esc(str(item.get('title') or ''))}: {esc(str(item.get('rule_id') or '—'))} · {esc(priority or '—')} · {esc(field or '—')}</li>")
         rows.append(f"""
-        <tr>
-          <td><span class='caPriority {esc(priority.lower())}'>{esc(_PRIORITIES.get(priority, "Da controllare"))}</span></td>
-          <td><b>{esc(str(item.get('title') or ''))}</b></td>
-          <td>{esc(str(item.get('reason') or ''))}</td>
-          <td>{esc(str(item.get('action') or ''))}</td>
-          <td>{esc(_FIELDS.get(field.split(".")[0], "—"))}</td>
-          <td>{esc(str(item.get('estimated_minutes') or 0))} min</td>
+        <tr role='row'>
+          <td role='cell' data-title='Priorità'><span class='caPriority {esc(priority.lower())}'>{esc(_PRIORITIES.get(priority, "Da controllare"))}</span></td>
+          <td role='cell' data-title='Controllo'><b>{esc(str(item.get('title') or ''))}</b></td>
+          <td role='cell' data-title='Motivo'>{esc(str(item.get('reason') or ''))}</td>
+          <td role='cell' data-title='Azione'>{esc(str(item.get('action') or ''))}</td>
+          <td role='cell' data-title='Campo'>{esc(_FIELDS.get(field.split(".")[0], "—"))}</td>
+          <td role='cell' data-title='Stima'>{esc(str(item.get('estimated_minutes') or 0))} min</td>
         </tr>
         """)
     if not rows:
@@ -60,7 +60,14 @@ def _advisor_html(wine_id: int, advice: dict, wine_name: str = "") -> str:
       .caPriority.blocking{{background:#fee2e2;color:#991b1b}}.caPriority.high{{background:#ffedd5;color:#9a3412}}
       .caPriority.medium{{background:#fef3c7;color:#92400e}}.caPriority.info{{background:#e0f2fe;color:#075985}}
       .caTech{{margin-top:14px;font-size:13px;overflow-wrap:anywhere}}.caTech summary{{cursor:pointer;font-weight:800}}
-      @media(max-width:900px){{.caGrid{{grid-template-columns:repeat(2,1fr)}}.caTable{{display:block;overflow:auto}}}}
+      /* Small screens: one box for each thing to do, so that the action is always in sight. */
+      @media(max-width:900px){{
+        .caGrid{{grid-template-columns:repeat(2,1fr)}}
+        .caTable,.caTable tbody,.caTable tr,.caTable td{{display:block}}.caTable thead{{display:none}}
+        .caTable tr{{border:1px solid rgba(2,8,23,.12);border-radius:14px;padding:6px 12px;margin-top:12px}}
+        .caTable td{{border:0;padding:7px 0;overflow-wrap:anywhere}}.caTable td[data-title]{{display:grid;grid-template-columns:80px minmax(0,1fr);gap:10px;justify-items:start}}
+        .caTable td[data-title]::before{{content:attr(data-title);font-size:12px;font-weight:800;color:var(--muted)}}
+      }}
     </style>
     <div class='card'>
       <div class='h1'>Piano di correzione</div>
@@ -79,7 +86,7 @@ def _advisor_html(wine_id: int, advice: dict, wine_name: str = "") -> str:
     </div>
     <div class='card' style='margin-top:14px'>
       <div class='h2'>Piano operativo ordinato</div>
-      <table class='caTable'>
+      <table class='caTable' role='table'>
         <thead><tr><th>Priorità</th><th>Controllo</th><th>Motivo</th><th>Azione</th><th>Campo</th><th>Stima</th></tr></thead>
         <tbody>{''.join(rows)}</tbody>
       </table>

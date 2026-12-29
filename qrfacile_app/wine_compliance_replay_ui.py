@@ -117,6 +117,7 @@ def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "", wine_
     <style>
       .rpTable{{width:100%;border-collapse:collapse;background:var(--card)}}
       .rpTable th,.rpTable td{{border:1px solid var(--border);padding:10px;text-align:left;vertical-align:top}}
+      .rpTable details{{overflow-wrap:anywhere}}
       .rpHash{{max-width:280px;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--muted)}}
       /* Small screens: one box for each check, so that its button is always in sight. */
       @media(max-width:900px){{
@@ -203,7 +204,7 @@ def compliance_replay_detail_page(request: Request, replay_id: str):
     <div class='card'>
       <div class='h1'>Dettaglio verifica di conformità</div>
       <div class='p'>Data: {esc(italian_datetime(created_at))} · Integrità: <b>{esc(integrity)}</b></div>
-      <details><summary>Dettagli tecnici</summary>
+      <details style='overflow-wrap:anywhere'><summary>Dettagli tecnici</summary>
         <div>Codice della verifica: <code>{esc(str(replay.get('replay_id') or ''))}</code></div>
         <div>Impronta di controllo: <code>{esc(str(replay.get('content_hash') or ''))}</code></div>
         <a href='/api/compliance-replays/{esc(replay_id)}/download'>Esporta JSON</a>
