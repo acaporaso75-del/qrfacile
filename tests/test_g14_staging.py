@@ -21,7 +21,8 @@ SYSTEMCTL = r'''#!/usr/bin/env bash
 echo "$1" >> "$STATO/systemctl"
 case "$1" in
   show) cat "$STATO/pid" ;;
-  stop) kill "$(cat "$STATO/pid")"; echo 0 > "$STATO/pid" ;;
+  # Mai "kill 0": colpirebbe tutto il gruppo di processi, prove comprese.
+  stop) pid="$(cat "$STATO/pid")"; if (( pid > 1 )); then kill "$pid"; fi; echo 0 > "$STATO/pid" ;;
   start) avvia "$(cat "$STATO/unit")" ;;
 esac
 '''
@@ -103,7 +104,7 @@ class Staging:
         return subprocess.run(
             ["bash", str(self.script), "--sha", self.nuova, "--root", str(self.root),
              "--service", "prova.service", "--port", "8001", "--environment", "staging"],
-            env=self.env, capture_output=True, text=True, timeout=60,
+            env=self.env, capture_output=True, text=True, timeout=60, start_new_session=True,
         )
 
     def verifica_intatto(self) -> None:
