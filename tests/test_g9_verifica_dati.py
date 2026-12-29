@@ -36,6 +36,8 @@ CASI = list(dict.fromkeys(UNO_ALLA_VOLTA + random.Random(9).sample(TUTTI, 45)))
 
 def scrivi(mondo, vino, caso):  # noqa: F811
     db, w = mondo.db, vino["id"]
+    # Un valore puo' mancare da solo: lo schema di prova non lo permette.
+    db.execute("ALTER TABLE wine_nutrition ALTER salt DROP NOT NULL")
     (nomi, libero, a), (allergeni, solfiti, b), (valori, c), (imballi, d) = (
         INGREDIENTI[caso[0]], ALLERGENI[caso[1]], NUTRIZIONE[caso[2]], IMBALLAGGI[caso[3]])
     for tabella in ("wine_ingredients", "wine_allergens", "wine_nutrition", "wine_recycle_items", "wine_meta", "wine_assets"):
@@ -138,8 +140,11 @@ def test_cruscotto_senza_doppioni_e_senza_vini_altrui(mondo):  # noqa: F811
     studio = mondo.persona("studio")
     mondo.collega(studio, mondo.mia)
     # Due etichette sullo stesso vino, una sola affidata allo studio; un vino e' affidato a un altro.
+    altro = mondo.persona("studio")
+    mondo.collega(altro, mondo.mia)
     mondo.etichetta(vini[0], studio)
-    mondo.etichetta(vini[1], mondo.persona("studio"))
+    mondo.etichetta(vini[0], altro)
+    mondo.etichetta(vini[1], altro)
     visti = {"titolare": (mondo.mia["titolare"], set(attesi)), "studio": (studio, set(attesi) - {str(vini[1]["id"])})}
     for chi, ids in visti.values():
         html = whole(mondo, chi, "/app/dashboard?view=full")
