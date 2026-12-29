@@ -13,6 +13,15 @@ pytestmark = pytest.mark.area("g4_menu")
 PARTENZA = "/app/start"
 
 
+def tab_prima_del_menu(page):
+    """Quante volte si preme Tab, dall'inizio della pagina, prima che il fuoco entri nel menu."""
+    for premuti in range(90):
+        page.keyboard.press("Tab")
+        if page.evaluate("!!document.activeElement.closest('.sidebar')"):
+            return premuti
+    raise AssertionError("il menu non si raggiunge da tastiera")
+
+
 @pytest.mark.parametrize("ruolo", BARRA)
 def prova_menu(nav, db, persona, ruolo):  # noqa: F811
     page, voci, account = nav.page, BARRA[ruolo], persona(ruolo)
@@ -20,12 +29,18 @@ def prova_menu(nav, db, persona, ruolo):  # noqa: F811
     page.goto(PARTENZA)
     trovati = nomi(page, ".sidebar")
     assert set(trovati) == set(voci)
-    assert fermate(page, len(trovati) + 2) == ["Vai al contenuto principale", *trovati, "Logout"]
+    # Sul telefono il menu sta sotto la pagina: da tastiera prima si attraversa il contenuto, poi tutto il menu di seguito.
+    prima = 1 if nav.vista == "desktop" else tab_prima_del_menu(page)
+    assert (prima == 1) is (nav.vista == "desktop")
+    page.goto(PARTENZA)
+    raggiunti = fermate(page, prima + len(trovati) + 1)
+    assert raggiunti[0] == "Vai al contenuto principale"
+    assert raggiunti[prima:] == [*trovati, "Logout"]
     for indice, nome in enumerate(trovati):
         arrivo, testo = voci[nome]
         with nav.controllo(PARTENZA, nome, f"da sola tastiera: apre {arrivo}", ruolo, arrivo):
             page.goto(PARTENZA)
-            con_tab(page, collegamenti(page, ".sidebar").nth(indice), indice + 2)
+            con_tab(page, collegamenti(page, ".sidebar").nth(indice), prima + indice + 1)
             page.keyboard.press("Enter")
             expect(page).to_have_url(BASE + arrivo)
             expect(page.locator("main").get_by_text(testo).first).to_be_visible()
@@ -45,7 +60,7 @@ def prova_menu(nav, db, persona, ruolo):  # noqa: F811
             expect(page.locator("#menu .navItem").first).to_be_in_viewport()
     with nav.controllo(PARTENZA, "Logout", "da sola tastiera: sessione chiusa e pagina di accesso", ruolo):
         page.goto(PARTENZA)
-        con_tab(page, page.locator(".sidebar").get_by_role("button", name="Logout", exact=True), len(trovati) + 2)
+        con_tab(page, page.locator(".sidebar").get_by_role("button", name="Logout", exact=True), prima + len(trovati) + 1)
         page.keyboard.press("Enter")
         expect(page).to_have_url(f"{BASE}/login")
         controlla_contenuto(page, "/login")

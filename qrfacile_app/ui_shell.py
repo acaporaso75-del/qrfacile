@@ -232,6 +232,33 @@ def _credits_for_email(user_email: str) -> dict | None:
         return None
 
 
+def _studio_can_create(user_email: str) -> bool:
+    """Se lo studio può creare in almeno una cantina. In dubbio dice di sì: le pagine controllano comunque il permesso."""
+    if not (user_email or "").strip():
+        return True
+    try:
+        from qrfacile_app.db import pg
+
+        with pg() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT EXISTS (
+                      SELECT 1 FROM studio_clients sc /* security-review: selection-only */
+                      WHERE sc.studio_user_id=u.id AND sc.can_view=TRUE AND sc.can_create=TRUE
+                    ) AS allowed
+                    FROM users u
+                    WHERE lower(u.email) = lower(%s)
+                    LIMIT 1
+                    """,
+                    (user_email.strip(),),
+                )
+                row = cur.fetchone()
+        return bool(row["allowed"]) if row else True
+    except Exception:
+        return True
+
+
 def _credit_value(credits: dict | None, key: str) -> str:
     if not credits:
         return "—"
@@ -277,11 +304,15 @@ def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = 
         ("/app/billing", "💳", "Crediti", "Pacchetti"),
     ]
 
+    if role == "studio" and not _studio_can_create(user_email):
+        nav = [item for item in nav if item[0] not in ("/app/new-wine-master", "/app/new-wine")]
+
     if role == "business":
         # QRFacile Link customers: no wine entries at all.
         nav = [
             ("/app/start", "🧭", "I miei moduli", "Scegli o attiva un modulo"),
-            (link_page, "🔗", "I miei QR", "Link, PDF, mini-pagine"),
+            # Con Link spento link_page è il Centro moduli, che è già la voce qui sopra.
+            *(((link_page, "🔗", "I miei QR", "Link, PDF, mini-pagine"),) if link_page != "/app/start" else ()),
             *_cards_nav(role),
             ("/app/billing", "💳", "Crediti", "Pacchetti QR Link"),
             ("/app/billing-profile", "🧾", "Dati di fatturazione", "Per la fattura"),
@@ -375,6 +406,23 @@ def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = 
     """
 
 
+# Sotto i 900px il CSS mostra il menu dopo la pagina: qui anche Tab segue quell'ordine.
+# Si sposta il menu e non la pagina, così moduli e riquadri aperti non si ricaricano.
+_MENU_ORDER_SCRIPT = """<script>
+(function(){
+  var menu = document.getElementById("menu"), content = document.getElementById("main-content");
+  var phone = window.matchMedia("(max-width:900px)");
+  function place(){
+    var focused = document.activeElement;
+    if (phone.matches) content.after(menu); else content.before(menu);
+    if (menu.contains(focused)) focused.focus({preventScroll:true});
+  }
+  if (phone.matches) place();
+  phone.addEventListener("change", place);
+})();
+</script>"""
+
+
 def page(
     title: str,
     subtitle: str,
@@ -453,6 +501,7 @@ def page_app(
     {body_html}
   </main>
 </div>
+{_MENU_ORDER_SCRIPT}
 </body>
 </html>"""
 

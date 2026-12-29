@@ -64,6 +64,10 @@ def prova_menu_laterale(nav, db, incarico, collaboratore):  # noqa: F811
     incarico("bozza")
     entra(nav, collaboratore)
     page.goto("/app/start")
+    senza = {v.get_attribute("href") for v in page.locator(".sidebar .navItem").all()}
+    assert senza == set(BARRA) - {"/app/new-wine-master", "/app/new-wine"}, "chi non può creare non vede le voci per creare"
+    db.execute("UPDATE studio_clients SET can_create=TRUE WHERE studio_user_id=%s", (collaboratore["id"],))
+    page.goto("/app/start")
     voci = {v.get_attribute("href"): " ".join(v.inner_text().split()) for v in page.locator(".sidebar .navItem").all()}
     assert set(voci) == set(BARRA), f"menu diverso: {set(voci) ^ set(BARRA)}"
     with Errori() as errori:
