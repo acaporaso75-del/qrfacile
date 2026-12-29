@@ -1,10 +1,22 @@
-from fastapi import APIRouter, Request
+import re
+
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from qrfacile_app.auth_core import get_current_user
 from qrfacile_app.gs1 import enabled as gs1_enabled
 from qrfacile_app.ui_shell import page_public
 
 router = APIRouter()
+# Shown to a business account in place of the button: that page is not open to it.
+NO_FORMATS = "<p>I formati ed EAN si gestiscono da un account cantina o studio.</p>"
+
+
+def is_business(request: Request) -> bool:
+    try:
+        return (get_current_user(request).get("role") or "").lower().strip() == "business"
+    except HTTPException:  # a visitor
+        return False
 
 
 def _actions() -> str:
@@ -277,7 +289,8 @@ def guide(request: Request):
     if ean_link:
         from qrfacile_app.retro_ui import render_guide_section
 
-        body = body.replace(GUIDE_STYLE, EAN_GUIDE + render_guide_section() + GUIDE_STYLE, 1)
+        ean_guide = re.sub(".*/app/wine-formats.*", NO_FORMATS, EAN_GUIDE) if is_business(request) else EAN_GUIDE
+        body = body.replace(GUIDE_STYLE, ean_guide + render_guide_section() + GUIDE_STYLE, 1)
 
     return HTMLResponse(page_public(
         title="QRFACILE · Manuali operativi",

@@ -79,6 +79,16 @@ def prova_cantina(nav, cantina):
         formati_di(nav.page, cantina)
 
 
+def prova_titolare_senza_cantina(nav, db):
+    page = nav.page
+    entra(nav, persona(db, "cantina"))
+    preme(nav, "/guide", "cantina", "senza una cantina collegata spiega a chi scrivere", FORMATI, "Scegli la cantina")
+    with nav.controllo(FORMATI, "Assistenza", "apre la pagina dell'assistenza", destinazione="/support"):
+        page.locator("main").get_by_role("link", name="Assistenza", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/support")
+        titolo(page, "Supporto e assistenza")
+
+
 def prova_azienda(nav, db):
     page = nav.page
     entra(nav, persona(db, "business"))

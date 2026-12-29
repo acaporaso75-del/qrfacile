@@ -85,6 +85,8 @@ def test_admin_usa_la_cantina_attiva_o_legge_dove_sceglierla(sito):
 @pytest.mark.integration
 def test_cantina_visitatore_e_azienda_arrivano_dove_prima(sito):
     assert f'name="winery_id" value="{sito.mia["id"]}"' in sito.sito(sito.mia["titolare"], FORMATI).text
+    senza_cantina = sito.sito(sito.persona("winery"), FORMATI)
+    assert senza_cantina.status_code == 200 and "non ha ancora una cantina collegata" in senza_cantina.text
     visita = sito.sito(None, FORMATI)
     assert (visita.status_code, visita.headers["location"]) == (303, f"/login?next={FORMATI}")
     assert sito.sito(sito.persona("business"), FORMATI).status_code == 403
