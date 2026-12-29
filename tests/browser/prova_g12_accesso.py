@@ -29,7 +29,7 @@ def prova_g12_dal_recupero_alla_pagina_accedi(nav):
             page.locator("main").get_by_role("link", name="Torna all'accesso", exact=True).click()
             expect(page).to_have_url(f"{BASE}/login")
             expect(page).to_have_title("QRFACILE · Accedi")
-            expect(page.locator(".brand-sub")).to_have_text("Accedi")
+            expect(page.get_by_role("heading", level=1)).to_have_text("Accedi a QRFACILE")
             nello_schermo(page)
 
 
