@@ -24,6 +24,7 @@ class Creazione:
 
     def __init__(self, mondo):  # noqa: F811
         self.mondo, self.titolare, self.studio = mondo, mondo.mia["titolare"], mondo.persona("studio")
+        mondo.db.execute("UPDATE users SET email_verified=1")
         self.vino, self.altro = mondo.vino(mondo.mia), mondo.vino(mondo.mia)
         self.pronte = {vino["id"]: mondo.etichetta(vino) for vino in (self.vino, self.altro)}
         self.legame = None
