@@ -1,7 +1,6 @@
 """Invito che non si perde fra registrazione e accesso, invito che il browser non ricorda più e «Torna indietro» premuto dalla cantina."""
 from __future__ import annotations
 
-import re
 import secrets
 
 import pytest
@@ -10,7 +9,8 @@ from ambiente import BASE
 from passi_admin_studio import entra
 from passi_comuni2 import RUOLI, persona, rientra, sessioni
 from playwright.sync_api import expect
-from prova_g7_ruoli_c_inviti import invitato  # noqa: F401 - fixture
+from prova_g7_ruoli_c_inviti import invito_dello_studio
+from prova_g8_centro_inviti import invito
 from prova_g8_invito import ACCESSO, INVITO, stato_invito
 from prova_ruoli import invito_diretto
 from sito import controlla_contenuto
@@ -117,9 +117,15 @@ def prova_g10_invito_non_ricordato(nav, db, cantina, ruolo):
 
 
 @pytest.mark.parametrize("ruolo", [r for r in RUOLI if r != "business"])
-def prova_g10_risposta_arrivata_tardi(nav, db, invitato, ruolo):  # noqa: F811
+def prova_g10_risposta_arrivata_tardi(nav, dsn, db, cantina, nuovo_studio, ruolo):
     """L'invito resta in attesa: dal messaggio si riapre e si accetta."""
-    page, (numero, link, _) = nav.page, invitato(ruolo)
+    page, account = nav.page, cantina if ruolo == "cantina" else persona(db, ruolo)
+    if ruolo == "cantina":
+        link = invito_dello_studio(dsn, nuovo_studio(), account["email"])[1]
+    else:  # ogni account risponde solo all'invito del suo tipo
+        link = invito(dsn, "collaborator" if ruolo == "collaboratore" else "studio", {**cantina, "role": "winery"}, account["email"], cantina["cantina_id"])
+    numero = db.execute("SELECT id FROM invites WHERE invitee_email=%s", (account["email"],)).fetchone()["id"]
+    entra(nav, account)
     page.goto(link)
     dimentica(page)
     nav.ammetti("404")
@@ -129,7 +135,7 @@ def prova_g10_risposta_arrivata_tardi(nav, db, invitato, ruolo):  # noqa: F811
     nello_schermo(page)
     with nav.controllo("/app/invite/decide", RIAPRI, "si torna all'invito, ancora in attesa", ruolo):
         page.locator("main").get_by_role("link", name=RIAPRI, exact=True).click()
-        expect(page).to_have_url(re.compile(re.escape(link) + "$"))
+        expect(page).to_have_url(BASE + link)
         expect(page.get_by_role("button", name="Accetta invito", exact=True)).to_be_visible()
     accetta(page, db, numero)
 
@@ -139,10 +145,10 @@ def prova_g10_la_cantina_torna_indietro_da_un_errore(nav, db, cantina):
     entra(nav, cantina)
     nav.ammetti("404")
     page.goto("/")
-    assert page.goto(inesistente).status == 404
-    expect(page.locator("main a.btn")).to_have_text(["Torna indietro", "Assistenza"])
-    nello_schermo(page)
     with nav.controllo("/app/wine/…", "Torna indietro", "si ritrova la pagina di prima, con la sessione ancora aperta", "cantina"):
+        assert page.goto(inesistente).status == 404
+        expect(page.locator("main a.btn")).to_have_text(["Torna indietro", "Assistenza"])
+        nello_schermo(page)
         page.get_by_role("link", name="Torna indietro", exact=True).click()
         expect(page).to_have_url(f"{BASE}/")
         controlla_contenuto(page, "/")
