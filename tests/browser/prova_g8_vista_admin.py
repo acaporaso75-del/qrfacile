@@ -60,7 +60,7 @@ def prova_g8_pagamenti_agli_studi(nav, db, richiesta_studio, pulsante, azione, e
         expect(page).to_have_url(re.compile(r"status=all$"))
         scheda = page.get_by_role("article").filter(has_text=richiesta_studio["email"])
         expect(scheda).to_contain_text("Pagata" if azione == "mark-paid" else "Rifiutata")
-        expect(scheda).to_contain_text("250.00€")
+        expect(scheda).to_contain_text("250,00€")
         expect(scheda).to_contain_text("IBAN-DI-PROVA")
         expect(scheda).to_contain_text(DATA)
         expect(page.locator("main")).not_to_contain_text(DATA_GREZZA)

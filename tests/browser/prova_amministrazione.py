@@ -289,7 +289,7 @@ def prova_richiesta_di_pagamento_dello_studio(nav, db, admin, richiesta_studio, 
         assert richiesta_studio["stato"]() == (stato, "nota di prova", [commissione])
         page.goto(f"{pagina}?status={stato}")
         riga = page.get_by_role("article").filter(has_text=richiesta_studio["email"])
-        expect(riga).to_contain_text("250.00€")
+        expect(riga).to_contain_text("250,00€")
         expect(riga.get_by_role("button")).to_have_count(0)
     altro = next(c for c in CASI_PAGAMENTO if c[0] != pulsante)
     with nav.controllo(pagina, altro[0], "da una pagina vecchia la prima decisione resta", "admin"):
