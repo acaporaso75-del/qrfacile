@@ -105,13 +105,13 @@ def prova_filtri_dei_pagamenti_agli_studi(nav, db, admin):
         studi[stato] = crea_account(db, "studio")["email"]
         db.execute("INSERT INTO payout_requests (studio_user_id, amount_eur, status) SELECT id, 200, %s FROM users WHERE email=%s", (stato, studi[stato]))
     entra(nav, admin)
-    for elemento, visti in (("Paid", {"paid"}), ("Rejected", {"rejected"}), ("Requested", {"requested"}), ("All", set(studi))):
+    for elemento, visti in (("Pagate", {"paid"}), ("Rifiutate", {"rejected"}), ("In attesa", {"requested"}), ("Tutte", set(studi))):
         page.goto(pagina)
         with nav.controllo(pagina, elemento, f"mostra solo le richieste {', '.join(sorted(visti))}", "admin"):
             page.locator("main, body").first.get_by_role("link", name=elemento, exact=True).click()
-            expect(page).to_have_url(re.compile(rf"status={elemento.lower()}$"))
+            expect(page).to_have_url(re.compile(rf"status={visti.copy().pop() if len(visti) == 1 else 'all'}$"))
             for stato, email in studi.items():
-                expect(page.get_by_role("row").filter(has_text=email)).to_have_count(int(stato in visti))
+                expect(page.get_by_role("article").filter(has_text=email)).to_have_count(int(stato in visti))
 
 
 def prova_filtri_degli_eventi_paypal(nav, db, admin):

@@ -242,7 +242,7 @@ def test_who_cannot_create_is_not_sent_to_create(mondo):  # noqa: F811
     creator = mondo.persona("studio")
     mondo.collega(creator, mondo.mia)
     mondo.etichetta(wine, creator)
-    assert suggested(whole(mondo, creator)) == ("/app/new-wine", "Tutto pronto")
+    assert suggested(whole(mondo, creator)) == ("/app/new-wine", "Crea un nuovo lotto")
 
 
 @pytest.mark.integration

@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.ai_design import design_link
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
+from qrfacile_app.g5_persona import is_collaborator
 from qrfacile_app.ui_shell import page, top_actions, esc
 from qrfacile_app.ui_layout import pill
 from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
@@ -322,13 +323,12 @@ def _compliance_badge_html(r: dict, can_edit: bool = True) -> str:
               </div>
             </div>
             """
-        detail = ", ".join("foto del fronte" if w == "fronte etichetta" else "foto del retro" for w in warnings[:3])
-        return f"""
+        return """
         <div class="dashboardCompliance dashboardComplianceYellow">
           <span class="dashboardComplianceDot"></span>
           <div>
             <b>Quasi completo</b>
-            <small>Manca: {_h(detail)}</small>
+            <small>Manca: foto del fronte</small>
           </div>
         </div>
         """
@@ -365,7 +365,8 @@ def _lot_flags(r: dict) -> dict:
     )
     nutrition_ok = bool(r.get("nutrition_ok"))
     recycle_ok = int(r.get("recycle_count") or 0) > 0
-    images_ok = bool((r.get("front_thumb") or "").strip()) and bool((r.get("back_thumb") or "").strip())
+    # The back photo is optional: the front one is enough, as in the final check.
+    images_ok = bool((r.get("front_thumb") or "").strip())
     preview_ok = bool((r.get("slug") or "").strip())
     published_ok = (r.get("status") or "").strip().lower() == "attiva"
 
@@ -390,7 +391,7 @@ def _checks_html(r: dict) -> str:
       {_mini_check("Nutrizione", flags["nutrition"])}
       {_mini_check("Riciclo", flags["recycle"])}
       {_mini_check("Immagini", flags["images"])}
-      {_mini_check("Preview", flags["preview"])}
+      {_mini_check("Anteprima", flags["preview"])}
       {_mini_check("Pubblicazione", flags["published"])}
     </div>
     """
@@ -544,7 +545,7 @@ def _next_step(rows: list[dict], role: str, can_create: bool = True, filtered: s
         return ("Apri pagina pubblica", shown or "I vini che segui sono online.", f"/e/{slug}")
 
     if slug:
-        return ("Tutto pronto", f"{shown or 'I tuoi vini sono online.'} Quando hai un nuovo lotto, crealo da qui.", "/app/new-wine")
+        return ("Crea un nuovo lotto", f"{shown or 'I tuoi vini sono online.'} Quando hai un nuovo lotto, crealo da qui.", "/app/new-wine")
 
     return ("Nuovo lotto", "Aggiungi un nuovo lotto quando hai una nuova etichetta da preparare.", "/app/new-wine")
 
@@ -557,21 +558,25 @@ def _first_wine_checklist(rows: list[dict], master_count: int, role: str, *, ful
     flags = _lot_flags(first) if first else {}
     wine_id = int(first["wine_id"]) if first else 0
     base = f"/app/wine/{wine_id}" if wine_id else ""
+    # The QR exists, and never changes, from the moment the lot is created.
+    qr_ready = bool(first and flags["preview"] and _can_export(first, role))
     steps = [
         ("Dai un nome al tuo vino", master_count > 0 or bool(rows), "/app/new-wine-master"),
         ("Crea il lotto: ottieni il QR", bool(rows), "/app/new-wine"),
         ("Ingredienti e allergeni", bool(flags.get("ingredients") and flags.get("allergens")), f"{base}/compliance#ingredienti"),
         ("Valori nutrizionali", bool(flags.get("nutrition")), f"{base}/compliance#nutrizione"),
         ("Bottiglia, tappo e imballaggi", bool(flags.get("recycle")), f"{base}/compliance#riciclabilita"),
-        ("Foto dell’etichetta", bool(flags.get("images")), f"{base}/images"),
+        # The back photo is optional: only the front one keeps this step open.
+        ("Foto dell’etichetta", bool(first and (first.get("front_thumb") or "").strip()), f"{base}/images"),
         ("Controlla e pubblica", False, f"{base}/review"),
         ("Scarica il QR per la tipografia", False, f"{base}/export"),
     ]
     current = next((i for i, (_label, done, _href) in enumerate(steps) if not done), len(steps) - 1)
     items = []
     for i, (label, done, href) in enumerate(steps):
-        reachable = i <= current and (i < 2 or wine_id)
-        state = "Fatto" if done else ("Da fare adesso" if i == current else "Dopo")
+        early_qr = qr_ready and i == len(steps) - 1
+        reachable = early_qr or (i <= current and (i < 2 or wine_id))
+        state = "Fatto" if done else ("Da fare adesso" if i == current else ("Puoi farlo già ora" if early_qr else "Dopo"))
         cls = "firstWineStep" + (" done" if done else "") + (" current" if i == current else "")
         title = f'<a href="{_h(href)}">{_h(label)}</a>' if reachable and not done else _h(label)
         items.append(f'<li class="{cls}"><span>{"✓" if done else i + 1}</span><div><b>{title}</b><small>{state}</small></div></li>')
@@ -609,7 +614,7 @@ def _onboarding_html(rows: list[dict], role: str, can_create: bool = True, filte
         "Nutrizione": 0,
         "Riciclo": 0,
         "Immagini": 0,
-        "Preview": 0,
+        "Anteprima": 0,
         "Pubblicazione": 0,
     }
 
@@ -620,7 +625,7 @@ def _onboarding_html(rows: list[dict], role: str, can_create: bool = True, filte
         checklist["Nutrizione"] += 1 if flags["nutrition"] else 0
         checklist["Riciclo"] += 1 if flags["recycle"] else 0
         checklist["Immagini"] += 1 if flags["images"] else 0
-        checklist["Preview"] += 1 if flags["preview"] else 0
+        checklist["Anteprima"] += 1 if flags["preview"] else 0
         checklist["Pubblicazione"] += 1 if flags["published"] else 0
 
     checks_html = "".join([_onboarding_check(label, done, total) for label, done in checklist.items()])
@@ -695,7 +700,7 @@ def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | 
     if vintage:
         vintage_html = f"<span class='dashboardMetaPill'>Annata {vintage}</span>"
 
-    preview_link = f'<a class="btn" href="/preview/{slug_safe}" target="_blank">Preview tecnica</a>' if slug_safe else ""
+    preview_link = f'<a class="btn" href="/preview/{slug_safe}" target="_blank">Anteprima della pagina</a>' if slug_safe else ""
     primary_cta = _primary_lot_cta(r, role)
     worker_html = _worker_summary_html(r, role)
     export_links = f"<span>{EXPORT_NOTE}</span>"
@@ -925,16 +930,17 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                         )
                     )
 
-                    body_html = """
+                    collaborator = is_collaborator(request)
+                    body_html = f"""
                     <section class="dashboardWrap">
                       <div class="dashboardHero">
                         <div>
-                          <div class="dashboardEyebrow">Studio grafico</div>
+                          <div class="dashboardEyebrow">{"Collaboratore" if collaborator else "Studio grafico"}</div>
                           <div class="h1">Inizia collegando una cantina</div>
                           <div class="p">
-                            Questo account Studio non ha ancora cantine collegate.
+                            Questo account{"" if collaborator else " Studio"} non ha ancora cantine collegate.
                             Vai nell’Area Studio, crea un invito e invialo alla cantina.
-                            Quando la cantina si registra dal link, verrà collegata automaticamente al tuo studio.
+                            Quando la cantina si registra dal link, verrà collegata automaticamente {"a te" if collaborator else "al tuo studio"}.
                           </div>
                         </div>
                       </div>
@@ -958,7 +964,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                         <div class="p" style="margin-top:8px;line-height:1.6">
                           1. Crei un invito per la cantina.<br>
                           2. La cantina apre il link e completa la registrazione.<br>
-                          3. QRFACILE crea automaticamente il collegamento tra Studio e Cantina.<br>
+                          3. QRFACILE crea automaticamente il collegamento tra {"te e la cantina" if collaborator else "Studio e Cantina"}.<br>
                           4. Da quel momento potrai lavorare sui QR e sulle etichette autorizzate.
                         </div>
                       </div>
@@ -1274,7 +1280,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
 
         if q:
             empty_message = "Nessun risultato per la ricerca"
-            empty_detail = "Prova con nome vino, lotto o slug diverso."
+            empty_detail = "Prova con nome vino, lotto o codice pagina diverso."
 
         cards_html = f"""
         <div class="dashboardEmpty card">
@@ -1338,7 +1344,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
     full_dashboard_html = "" if first_wine_mode else f"""
       <div class="dashboardHero">
         <div>
-          <div class="dashboardEyebrow">Dashboard Wine</div>
+          <div class="dashboardEyebrow">Dashboard vini</div>
 
           <div class="dashboardHeroTop">
             <div>
@@ -1383,7 +1389,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
         <form method="get" class="dashboardSearchForm">
           <div>
             <label for="dash-q" style="margin-top:0">Cerca per nome del vino, lotto o codice pagina</label>
-            <input id="dash-q" class="input" name="q" value="{_h(q)}" placeholder="Es. Falanghina, lotto L25, slug...">
+            <input id="dash-q" class="input" name="q" value="{_h(q)}" placeholder="Es. Falanghina, lotto L25">
           </div>
 
           {work_filter_html}
@@ -1609,7 +1615,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
 
         .dashboardChecklist {{
           display:grid;
-          grid-template-columns:repeat(4,minmax(0,1fr));
+          grid-template-columns:repeat(3,minmax(0,1fr));
+          align-content:start;
           gap:10px;
         }}
 
@@ -1633,12 +1640,12 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
           flex:0 0 auto;
           font-size:12px;
           font-weight:950;
-          background:#f59e0b;
+          background:#b45309;
           color:#fff;
         }}
 
         .dashboardOnboardingCheck.ok span {{
-          background:#10b981;
+          background:#0f766e;
         }}
 
         .dashboardOnboardingCheck b {{
@@ -1744,6 +1751,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
         .dashboardThumbs {{
           display:grid;
           grid-template-columns:1fr 1fr;
+          align-items:start;
           gap:10px;
         }}
 
@@ -1883,7 +1891,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
         }}
 
         .dashboardMiniCheck.ok b {{
-          background:#10b981;
+          background:#0f766e;
           color:#fff;
         }}
 
@@ -1894,7 +1902,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
         }}
 
         .dashboardMiniCheck.ko b {{
-          background:#f59e0b;
+          background:#b45309;
           color:#fff;
         }}
 

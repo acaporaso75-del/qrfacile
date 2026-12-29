@@ -55,15 +55,40 @@ def test_a_chi_e_entrato_cambia_solo_accedi(stato, accesi, ruolo, area):  # noqa
 
 
 @pytest.mark.parametrize("ruolo, area", AREE.items())
-def test_nella_testata_dei_prezzi_cambia_solo_accedi(stato, monkeypatch, ruolo, area):  # noqa: F811
+def test_nella_testata_dei_prezzi_resta_solo_la_tua_area(stato, monkeypatch, ruolo, area):  # noqa: F811
     monkeypatch.setenv("PAYPAL_MODE", "sandbox")
     fuori = browser().get("/pricing")
     stato.utente = utente(ruolo)
     dentro = browser("buona").get("/pricing")
     assert intestazione(fuori.text).count(PULSANTE) == 1 and "href='/login'" not in fuori.text
-    assert intestazione(dentro.text) == intestazione(fuori.text).replace(PULSANTE, f'<a class="btn" href="{area}">{AREA}</a>')
+    # Chi è già entrato non deve più registrarsi: al posto dei tre pulsanti trova solo la sua area.
+    pulsanti = (PULSANTE + " <a class='btn' href='/register-winery'>Registrati come Cantina</a>"
+                " <a class='btn btn-primary' href='/register-studio'>Registrati come Studio Grafico</a>")
+    assert intestazione(fuori.text).count(pulsanti) == 1
+    assert intestazione(dentro.text) == intestazione(fuori.text).replace(pulsanti, f'<a class="btn" href="{area}">{AREA}</a>')
     assert fuori.headers["vary"] == dentro.headers["vary"] == "Cookie"
     assert "cache-control" not in fuori.headers and dentro.headers["cache-control"] == "private, no-store"
+
+
+@pytest.mark.parametrize("vendite", ["sandbox", "live"])
+@pytest.mark.parametrize("ruolo", AREE)
+def test_chi_e_entrato_non_legge_l_invito_a_registrarsi(stato, monkeypatch, ruolo, vendite):  # noqa: F811
+    """«Inizia gratis · alla registrazione» serve a chi non ha un account. Il resto dei prezzi resta parola per parola."""
+    monkeypatch.setenv("PAYPAL_MODE", vendite)
+    riquadro = re.compile(r'<section class="freeBanner">.*?</section>\s*', re.S)
+    for sessione in ("", "scaduta"):
+        fuori = browser(sessione).get("/pricing").text
+        assert len(riquadro.findall(fuori)) == 1 and ">Inizia gratis</a>" in riquadro.search(fuori)[0]
+    stato.utente = utente(ruolo)
+    dentro = browser("buona").get("/pricing").text
+    assert not riquadro.search(dentro) and "Inizia gratis" not in dentro and "alla registrazione" not in dentro
+    fuori = browser().get("/pricing").text
+
+    def resto(html):  # le schede dei pacchetti cambiano con il ruolo: le controlla test_g7_prezzi.py
+        html = riquadro.sub("", html).replace(intestazione(html), "")
+        return re.sub(r'<article class="priceCard.*?</article>', "", html, flags=re.S).split()
+
+    assert resto(dentro) == resto(fuori)
 
 
 # --- condizioni di acquisto e pagamento --------------------------------------------------------

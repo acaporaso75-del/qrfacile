@@ -15,6 +15,7 @@ from qrfacile_app.auth_routes import (
     EMAIL_TAKEN,
     EmailTaken,
     SHOW_HIDE_SCRIPT,
+    asked_invite,
     field_error,
     registration_error,
     registration_form,
@@ -168,9 +169,13 @@ def _input(name: str, type_: str, placeholder: str, value: str = "", required: b
 
 @router.get("/register-winery", response_class=HTMLResponse)
 def register_winery_get(request: Request, invite: str = "", err: str = "", msg: str = "", next: str = "", field: str = ""):
+    invited = asked_invite(request, next)
+    if invited and invited.resume and invited.account == "studio":
+        return RedirectResponse("/register-studio?next=/app/invite/resume", status_code=303, headers={"Cache-Control": "no-store"})
     invite = (invite or "").strip()
     next = safe_local_path(next, fallback="")
     form = registration_form(request, "/register-winery", FORM_FIELDS, err=err, field=field)
+    form.private = bool(invite or invited)  # l'indirizzo può contenere il codice dell'invito
     form.login_next = next
     terms_invalid, terms_error = field_error(form, "terms_accepted")
     privacy_invalid, privacy_error = field_error(form, "privacy_acknowledged")
@@ -181,7 +186,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
     actions = top_actions(
         ("/", "Home"),
         ("/login", "Login"),
-        ("/register-studio", "Registrati come Studio Grafico"),
+        *([("/register-studio", "Registrati come Studio Grafico")] if not invited else []),
     )
 
     inv_note = ""
@@ -303,7 +308,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                 </div>
 
                 <div>
-                  <label for="password" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Password (min {MIN_PASSWORD_LENGTH})</label>
+                  <label for="password" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Password (almeno {MIN_PASSWORD_LENGTH} caratteri)</label>
                   {_input("password", "password", "••••••••", "", True, form=form)}
                 </div>
               </div>

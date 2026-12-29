@@ -122,8 +122,10 @@ def prova_stato_dei_dati(nav, cantina, request, stato):
         if report["publishable"]:
             expect(riquadro).not_to_contain_text("Mancano")
         else:
-            errori = report["counts"]["ERROR"]
-            expect(riquadro).to_contain_text(f"Mancano {errori} dat{'o obbligatorio' if errori == 1 else 'i obbligatori'}")
+            mancano = len(report["mandatory_missing"])
+            assert mancano >= report["counts"]["ERROR"] > 0
+            expect(riquadro).to_contain_text(f"Mancano {mancano} dati obbligatori")
+            expect(page.locator(".complianceHero .complianceStatusChip.todo")).to_have_count(mancano)
         riquadro.get_by_role("link", name=DETTAGLIO, exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/wine/{numero}/compliance-report")
         expect(testo_pagina(page)).to_contain_text("Report di conformità")

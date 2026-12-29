@@ -90,25 +90,18 @@ def _score_widget(wine_id: int) -> str:
   fetch('/api/wines/{wine_id}/compliance-report',{{headers:{{'Accept':'application/json'}},credentials:'same-origin'}})
     .then(function(response){{if(!response.ok) throw new Error('HTTP '+response.status);return response.json();}})
     .then(function(report){{
-      const counts=report.counts||{{}};
-      const score=Math.max(0,Math.min(100,Number(report.score)||0));
-      const blocked=!report.publishable;
-      // Without these two the publication is refused, although the report only warns.
-      const required=(report.results||[]).filter(function(item){{return item.status==='WARNING'&&(
-        item.rule_id==='QRF-ELABEL-ALL-001'||(item.rule_id==='QRF-PACK-001'&&!((item.evidence||{{}}).component_count)));}})
-        .map(function(item){{return item.rule_id==='QRF-PACK-001'?'imballaggi':'allergeni';}});
-      const errors=Number(counts.ERROR||0), warnings=Number(counts.WARNING||0)-required.length;
-      const incomplete=blocked||required.length>0;
+      // The server lists the data to complete with the same checks of the publication: here they are only counted.
+      if(!Array.isArray(report.mandatory_missing)) throw new Error('mandatory_missing');
+      const missing=report.mandatory_missing.length, warnings=Number(report.suggestions)||0, blocked=missing>0;
       // Plain language for wineries: no score, no PASS/WARNING/ERROR codes.
       box.innerHTML=''
         +'<div class="qrfScoreTitle">Stato dei dati obbligatori</div>'
-        +'<div class="qrfScoreBig '+(incomplete?'blocked':'ready')+'">'
-        +(blocked?'Mancano '+errors+' '+(errors===1?'dato obbligatorio':'dati obbligatori'):(incomplete?'Prima di pubblicare controlla: '+required.join(', '):'✓ Tutti i dati obbligatori sono presenti'))
+        +'<div class="qrfScoreBig '+(blocked?'blocked':'ready')+'">'
+        +(blocked?(missing===1?'Manca 1 dato obbligatorio':'Mancano '+missing+' dati obbligatori'):'✓ Tutti i dati obbligatori sono presenti')
         +'</div>'
-        +(blocked&&required.length?'<div class="qrfScoreHint">Controlla anche: '+required.join(', ')+'</div>':'')
         +(warnings?'<div class="qrfScoreHint">'+warnings+' '+(warnings===1?'suggerimento facoltativo':'suggerimenti facoltativi')+' da controllare</div>':'')
-        +'<div class="qrfScoreState '+(incomplete?'blocked':'ready')+'">'
-        +(blocked?'Sono presenti errori bloccanti: completali per pubblicare.':(incomplete?'':'Nessun errore bloccante rilevato: puoi pubblicare.'))
+        +'<div class="qrfScoreState '+(blocked?'blocked':'ready')+'">'
+        +(blocked?'Sono presenti errori bloccanti: completali per pubblicare.':'Nessun errore bloccante rilevato: puoi pubblicare.')
         +' Revisione umana obbligatoria: la verifica finale resta alla cantina.</div>'
         +'<a class="qrfScoreLink" href="/app/wine/{wine_id}/compliance-report">Vedi il dettaglio dei controlli →</a>';
     }})

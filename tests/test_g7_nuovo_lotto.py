@@ -31,6 +31,8 @@ def campi(vino, **altri):
 @pytest.mark.parametrize("ruolo", ["winery", "admin"])
 def test_without_the_studio_the_form_comes_back_with_the_data(mondo, ruolo):  # noqa: F811
     chi = mondo.mia["titolare"] if ruolo == "winery" else mondo.persona("admin")
+    if ruolo == "admin":
+        attiva(mondo, chi, mondo.mia)
     vino, altro, studio = mondo.vino(mondo.mia), mondo.vino(mondo.mia), mondo.persona("studio")
     mondo.collega(studio, mondo.mia)
     risposta = mondo.invia(chi, f"{ETICHETTA}/create", **campi(vino, assigned_studio_user_id=0, invite_studio_email="nuovo@example.com"))

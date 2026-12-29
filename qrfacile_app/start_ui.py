@@ -150,7 +150,9 @@ def _tile(
     button_attrs = 'disabled aria-disabled="true"' if disabled else f'name="mode" value="{esc(mode)}"'
     button_type = "button" if disabled else "submit"
     cursor = "not-allowed" if disabled else "pointer"
-    opacity = ".74" if disabled else "1"
+    # Spenta ma leggibile: sfondo grigio e niente ombra, senza sbiadire il testo.
+    background = "#f1f5f9" if disabled else "linear-gradient(135deg,rgba(255,255,255,.96),rgba(248,252,250,.92))"
+    shadow = "none" if disabled else "0 18px 45px rgba(2,8,23,.06)"
 
     tile = f"""
     <button class="card start-tile" {button_attrs} type="{button_type}" style="
@@ -158,10 +160,9 @@ def _tile(
       cursor:{cursor};
       padding:22px;
       border:1px solid rgba(2,8,23,.08);
-      background:linear-gradient(135deg,rgba(255,255,255,.96),rgba(248,252,250,.92));
-      box-shadow:0 18px 45px rgba(2,8,23,.06);
+      background:{background};
+      box-shadow:{shadow};
       transition:transform .16s ease, box-shadow .16s ease, border-color .16s ease;
-      opacity:{opacity};
     ">
       <div style="display:flex;gap:15px;align-items:flex-start">
         <div style="

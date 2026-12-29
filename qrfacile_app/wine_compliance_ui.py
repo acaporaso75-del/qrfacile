@@ -13,7 +13,9 @@ from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc
-from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
+from qrfacile_app.guided_flow import (
+    MANDATORY_DATA, completed_steps, mandatory_missing, render_guided_stepper, saved_problems, without_problems,
+)
 from qrfacile_app.publish_routes import _publication_missing_fields
 from qrfacile_app.services import wine_ingredients
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
@@ -357,25 +359,15 @@ def _status_chip(label: str, ok: bool) -> str:
     """
 
 
-def _summary_html(ingredients: list[str], allergens: list[str], nut: dict, recycle: dict, meta: dict, role: str = '', wine_id: int = 0, csrf_html: str = '') -> str:
-    extra_ingredients = (meta.get("extra_ingredients") or "").strip()
+def _summary_html(missing: list[str] | None, role: str = '', wine_id: int = 0, csrf_html: str = '') -> str:
+    """``missing`` comes from guided_flow.mandatory_missing; None when the check could not be made."""
+    done = [] if missing is None else [label for label in MANDATORY_DATA if label not in missing]
 
-    ingredient_ok = bool(ingredients) or bool(extra_ingredients)
-    allergen_ok = bool(allergens)
-    nutrition_ok = all(nut.get(field) is not None for field in NUTRITION_FIELDS)
-    recycle_ok = bool(recycle)
-
-    checks = [
-        ("Ingredienti", ingredient_ok),
-        ("Allergeni", allergen_ok),
-        ("Valori nutrizionali", nutrition_ok),
-        ("Riciclabilità", recycle_ok),
-    ]
-
-    missing = [label for label, ok in checks if not ok]
-    done = [label for label, ok in checks if ok]
-
-    if missing:
+    if missing is None:
+        title = "Controllo dei dati non disponibile"
+        detail = "In questo momento non possiamo dirti se manca qualcosa: riprova tra poco."
+        box_cls = "todo"
+    elif missing:
         title = "Dati obbligatori da completare"
         detail = "Completa i campi mancanti prima di considerare pronta l’etichetta digitale."
         box_cls = "todo"
@@ -384,6 +376,7 @@ def _summary_html(ingredients: list[str], allergens: list[str], nut: dict, recyc
         detail = "I dati obbligatori principali risultano compilati."
         box_cls = "ok"
 
+    missing = missing or []
     missing_html = "".join(_status_chip(x, False) for x in missing)
     done_html = "".join(_status_chip(x, True) for x in done)
 
@@ -764,8 +757,10 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         (meta.get("extra_ingredients") or "").strip(), can_edit,
     )
     allergen_chips = _allergen_list(allergens, int(wine_id), csrf_html, can_edit)
+    problems = saved_problems(int(wine_id))
+    completed = without_problems(completed_steps(int(wine_id)), problems or [])
     summary_html = _summary_html(
-        ingredients, allergens, nut, recycle, meta,
+        None if problems is None else mandatory_missing(problems),
         role=role, wine_id=int(wine_id), csrf_html=csrf_html,
     )
 
@@ -850,14 +845,14 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         <div class="complianceHeroCard"><div class="complianceHeroCardTitle">Percorso guidato</div><p>{guide}</p></div>
       </div>
 
-      {render_guided_stepper(int(wine_id), "ingredients", completed_steps(int(wine_id)))}
+      {render_guided_stepper(int(wine_id), "ingredients", completed)}
 
       <!-- page tabs removed: the guided stepper above links every page -->
 
       <div id="page-message">{banner(msg, err)}</div>
       {view_note}
 
-      {_section_tabs_html(completed_steps(int(wine_id)))}
+      {_section_tabs_html(completed)}
 
       <div class="complianceGrid2" id="ingredienti">
         <div class="card compliancePanel">
@@ -1355,7 +1350,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         }}
 
         .complianceStatusChip.ok b {{
-          background:#10b981;
+          background:#0f766e;
         }}
 
         .complianceStatusChip.todo {{
@@ -1365,7 +1360,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         }}
 
         .complianceStatusChip.todo b {{
-          background:#f59e0b;
+          background:#b45309;
         }}
 
         .complianceOverrideRequest {{

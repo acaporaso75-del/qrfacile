@@ -45,7 +45,7 @@ def prova_g7c_nuovo_lotto_dell_amministratore(nav, al_cruscotto, zona):
 # (ruolo, stato della cantina, pagina, consiglio, arrivo, testo della pagina di arrivo)
 CONSIGLI = [
     *((r, "foto", CASA, "Anteprima", "/app/wine/{w}/review", CONTROLLO) for r in ESTERNI),
-    *((r, "pubblicato", CASA, "Tutto pronto", "/app/new-wine", NUOVO_LOTTO) for r in ESTERNI),
+    *((r, "pubblicato", CASA, "Crea un nuovo lotto", "/app/new-wine", NUOVO_LOTTO) for r in ESTERNI),
     *((r, "vuoto", CASA, "Nuova etichetta", "/app/new-wine-master", NUOVO_VINO) for r in (*ESTERNI, "admin")),
     ("cantina", "vuoto", f"{CASA}?view=full", "Nuova etichetta", "/app/new-wine-master", NUOVO_VINO),
     ("admin", "bozza", f"{CASA}?q=inesistente", "Vedi tutti i vini", CASA, CRUSCOTTO),

@@ -146,7 +146,7 @@ def test_chi_e_entrato_trova_la_sua_area(stato, ruolo, area):  # noqa: F811
     risposta = pagina(stato, ruolo)
     assert f'<a class="btn" href="{area}">{AREA}</a>' in risposta.text
     assert not re.search(r"href=[\"']/login", risposta.text)
-    assert all(voce in risposta.text for voce in REGISTRATI)
+    assert not any(voce in risposta.text for voce in REGISTRATI)
     assert risposta.headers["cache-control"] == "private, no-store"
     assert "cookie" in risposta.headers["vary"].lower()
     assert "ada@example.test" not in risposta.text

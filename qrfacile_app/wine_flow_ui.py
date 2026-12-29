@@ -89,7 +89,7 @@ def _image_preview(asset: dict, label: str, can_edit: bool = True) -> str:
     except (OSError, ValueError):
         missing = "Immagine fronte non caricata" if "fronte" in label.lower() else "Immagine retro non caricata"
         help_text = " Carica o sostituisci il file nel passo Immagini." if can_edit else ""
-        return f'<div class="note"><b>{esc(missing)}</b>{help_text}</div>'
+        return f'<div class="note"><b>{esc(missing)}.</b>{help_text}</div>'
 
 
 def _list(items: list[str], empty: str, bold: bool = False) -> str:

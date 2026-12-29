@@ -7,14 +7,16 @@ import time
 import secrets
 import hashlib
 import logging
+import re
 from types import SimpleNamespace
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from fastapi import APIRouter, HTTPException, Request, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 from psycopg import sql
 from passlib.hash import pbkdf2_sha256
+from starlette.requests import ClientDisconnect
 
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import COOKIE, SESSION_COOKIE_MAX_AGE_SECONDS, get_current_user
@@ -39,7 +41,7 @@ LOGIN_PAIR_MAX_FAILURES = 10  # same account from the same address
 LOGIN_IP_MAX_FAILURES = 50
 LOGIN_IDENTITY_MAX_FAILURES = 100  # same account from any address
 LOGIN_LIMITED_MSG = (
-    "Credenziali non valide o troppi tentativi. "
+    "Email o password sbagliate, oppure troppi tentativi. "
     "Riprova tra 15 minuti oppure usa «Password dimenticata?»."
 )
 INVALID_LOGIN_HASH = "$pbkdf2-sha256$29000$lBLi/D.HsBYCIERIKaVUqg$Zy8JIhNq.YFMAYcld2I4LY0UhNxNTY2/KPs6E7XkZxs"  # pragma: allowlist secret
@@ -298,13 +300,14 @@ def registration_form(
             "".join(values.values()).encode("utf-8")
         except (ValueError, AttributeError, RecursionError):
             values = {}
-    return SimpleNamespace(values=values, err=err, field=field if err else "", login_next="", had_cookie=bool(raw))
+    return SimpleNamespace(values=values, err=err, field=field if err else "", login_next="", had_cookie=bool(raw), private=False)
 
 
 def registration_response(html: str, form: SimpleNamespace, path: str) -> HTMLResponse:
     response = HTMLResponse(html)
-    if form.had_cookie:
+    if form.had_cookie or form.private:
         response.headers["Cache-Control"] = "no-store"
+    if form.had_cookie:
         response.delete_cookie(REGISTER_FORM_COOKIE, path=path)
     return response
 
@@ -519,6 +522,26 @@ def _asked_page(next: str) -> str:
     if urlsplit(next_url).path.rstrip("/") == "/login":
         return ""  # chi è entrato tornerebbe subito qui
     return next_url
+
+
+# Il riferimento lasciato dal link ricevuto, oppure il link stesso.
+_INVITE_PAGE = re.compile(r"/app/invite/(?:resume|(?P<kind>studio|winery|collaborator|label|wine)/accept/(?P<token>[A-Za-z0-9_-]+))")
+
+
+def asked_invite(request: Request | None, next: str) -> SimpleNamespace | None:
+    """L'invito a cui si vuole tornare, None se la pagina chiesta è un'altra.
+
+    ``account``: «studio» o «winery», il solo tipo di account che può rispondere; vuoto se non si sa.
+    ``resume``: vero se questo browser ha già aperto l'invito e lo ritrova senza il codice del link.
+    """
+    asked = _INVITE_PAGE.fullmatch(safe_local_path(next, fallback=""))
+    if not asked:
+        return None
+    from qrfacile_app.invitations_ui import opened_invite_type  # quel modulo importa questo
+
+    opened = opened_invite_type(request, asked["token"] or "") if request else ""
+    kind = opened or asked["kind"] or ""  # il tipo scritto nel link lo conosce già chi lo ha
+    return SimpleNamespace(account="" if not kind else "winery" if kind == "winery" else "studio", resume=bool(opened))
 
 
 def page_after_login(u: dict, next: str = "") -> str:
@@ -791,7 +814,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
         if _asked_page(next) or area.startswith("/verify-email-required"):
             return RedirectResponse(area, status_code=303, headers={"Cache-Control": "private, no-store"})
         return _already_signed_in_page(str(user.get("email") or ""), area)
-    return _login_page(expired=expired, created=created, reset=reset, err=err, next=next)
+    return _login_page(expired=expired, created=created, reset=reset, err=err, next=next, request=request)
 
 
 def _already_signed_in_page(email: str, area: str) -> HTMLResponse:
@@ -815,7 +838,7 @@ def _already_signed_in_page(email: str, area: str) -> HTMLResponse:
     ), headers={"Cache-Control": "private, no-store"})
 
 
-def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: str = "", next: str = "") -> HTMLResponse:
+def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: str = "", next: str = "", request: Request | None = None) -> HTMLResponse:
     msg = ""
 
     expired_note = ""
@@ -834,8 +857,9 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
 
     from qrfacile_app.modules.switches import is_enabled
 
-    # La registrazione aziendale esiste solo con il modulo Link acceso.
-    companies = is_enabled("link")
+    invite = asked_invite(request, next)
+    # La registrazione aziendale esiste solo con il modulo Link acceso; un account aziendale non può rispondere agli inviti.
+    companies = is_enabled("link") and not invite
     company_button = """<a class="btn" href="/register-business" style="
                   grid-column:1 / -1;
                   border-radius:999px;
@@ -845,12 +869,27 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
                 ">
                   Registrati come Azienda o Professionista
                 </a>""" if companies else ""
+    # Con un invito si propone solo l'account che può rispondere; il codice del link non passa mai da qui.
+    wineries, studios = (not invite or invite.account != "studio"), (not invite or invite.account != "winery")
+    winery_link = "/register-winery" + ("?next=/app/invite/resume" if invite and invite.resume else "")
+    studio_link = "/register-studio" + ("?next=/app/invite/resume" if invite and invite.resume else "")
+    account_note = "Cantina o studio grafico: etichette digitali vino. Azienda o professionista: biglietti da visita, QR Link e altri moduli."
+    if invite and invite.account:
+        account_note = f"Per rispondere all’invito serve un account {'Cantina' if invite.account == 'winery' else 'Studio Grafico'}."
+        if not invite.resume:
+            account_note += " Dopo la registrazione riapri il link ricevuto."
+    elif invite:
+        account_note = ("Se ti ha invitato una cantina scegli Studio Grafico; se ti ha invitato uno studio scegli Cantina. "
+                        "Dopo la registrazione riapri il link ricevuto.")
+    pill_style = "border-radius:999px;text-align:center;white-space:nowrap;padding-left:14px;padding-right:14px"
+    winery_button = f'<a class="btn btn-primary" href="{esc(winery_link)}" style="{pill_style}">Registrati come Cantina</a>' if wineries else ""
+    studio_button = f'<a class="btn" href="{esc(studio_link)}" style="{pill_style}">Registrati come Studio Grafico</a>' if studios else ""
     actions = top_actions(
         ("/", "Home"),
         ("/pricing", "Prezzi"),
         *([("/register-business", "Registrati come Azienda")] if companies else []),
-        ("/register-winery", "Registrati come Cantina"),
-        ("/register-studio", "Registrati come Studio Grafico"),
+        *([(winery_link, "Registrati come Cantina")] if wineries else []),
+        *([(studio_link, "Registrati come Studio Grafico")] if studios else []),
     )
 
     body = """
@@ -941,7 +980,7 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
               </div>
 
               <div class="p" style="margin-top:8px;line-height:1.55">
-                Cantina o studio grafico: etichette digitali vino. Azienda o professionista: biglietti da visita, QR Link e altri moduli.
+                """ + account_note + """
               </div>
 
               <div class="login-register-grid" style="
@@ -950,27 +989,7 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
                 grid-template-columns:1fr 1fr;
                 gap:12px;
               ">
-                <a class="btn btn-primary" href="/register-winery" style="
-                  border-radius:999px;
-                  text-align:center;
-                  white-space:nowrap;
-                  padding-left:14px;
-                  padding-right:14px;
-                ">
-                  Registrati come Cantina
-                </a>
-
-                <a class="btn" href="/register-studio" style="
-                  border-radius:999px;
-                  text-align:center;
-                  white-space:nowrap;
-                  padding-left:14px;
-                  padding-right:14px;
-                ">
-                  Registrati come Studio Grafico
-                </a>
-
-                """ + company_button + """
+                """ + winery_button + studio_button + company_button + """
               </div>
             </div>
           </div>
@@ -1117,7 +1136,7 @@ def login_post(
         conn.commit()
 
     if limited:
-        return _login_page(err=LOGIN_LIMITED_MSG, next=next)
+        return _login_page(err=LOGIN_LIMITED_MSG, next=next, request=request)
 
     # Verify a real hash even for unknown identities so the response
     # does not expose account existence through a cheap timing path.
@@ -1127,7 +1146,8 @@ def login_post(
     except Exception:
         ok = False
     if not u or not ok:
-        return _login_page(err="Credenziali non valide", next=next)
+        # Lo stesso messaggio nei due casi: non si dice mai se l'email è registrata.
+        return _login_page(err="Email o password sbagliate", next=next, request=request)
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -1198,12 +1218,33 @@ def logout_page(request: Request):
     ), headers={"Cache-Control": "no-store"})
 
 
+# Dove si può tornare dopo l'uscita: il modulo manda il nome, mai un indirizzo.
+LOGOUT_RETURNS = {"invito": "/login?next=/app/invite/resume"}
+LOGOUT_BODY_MAX_BYTES = 1024
+
+
+async def _logout_return(request: Request) -> str:
+    """La pagina dopo l'uscita. Non rifiuta mai: un modulo illeggibile o troppo grande non deve lasciare aperta la sessione."""
+    if not request.headers.get("content-type", "").lower().startswith("application/x-www-form-urlencoded"):
+        return "/login"
+    body = b""
+    try:
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > LOGOUT_BODY_MAX_BYTES:
+                return "/login"
+        names = parse_qs(body.decode("utf-8")).get("ritorno") or [""]
+    except (ClientDisconnect, ValueError):
+        return "/login"
+    return LOGOUT_RETURNS.get(names[-1], "/login")
+
+
 @router.post("/logout")
-def logout(request: Request):
+def logout(request: Request, target: str = Depends(_logout_return)):
     require_csrf_or_same_origin(request)
     token = (request.cookies.get(COOKIE) or "").strip()
     _delete_session(token)
 
-    resp = RedirectResponse("/login", status_code=303)
+    resp = RedirectResponse(target, status_code=303)
     resp.delete_cookie(COOKIE, path="/")
     return resp

@@ -5,7 +5,7 @@ import os
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from qrfacile_app.auth_routes import public_page_response, signed_in_user
+from qrfacile_app.auth_routes import page_after_login, public_page_response, signed_in_user
 from qrfacile_app.checkout_ui import business_refused, live_refusal, paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.ui_shell import page_public, esc, quote_request_link
 from qrfacile_app.pricing_config import (
@@ -210,6 +210,16 @@ def pricing_page(request: Request):
     for idx, (key, service) in enumerate(assisted_services[:2]):
         assisted_cards += _assisted_card(key, service, icons[idx] if idx < len(icons) else "🎧")
 
+    # The free credits come with a new account: who is signed in already has one.
+    free_banner = "" if user else f"""<section class="freeBanner">
+        <div class="freeIcon">🎁</div>
+        <div>
+          <b>{FREE_WINE_CREDITS_ON_REGISTER} crediti QR vino gratuiti</b>
+          <span>alla registrazione</span>
+        </div>
+        <a class="freeBtn" href="/register-winery">Inizia gratis</a>
+      </section>"""
+
     body = f"""
     <section class="pricingPage">
 
@@ -223,14 +233,7 @@ def pricing_page(request: Request):
         </p>
       </section>
 
-      <section class="freeBanner">
-        <div class="freeIcon">🎁</div>
-        <div>
-          <b>{FREE_WINE_CREDITS_ON_REGISTER} crediti QR vino gratuiti</b>
-          <span>alla registrazione</span>
-        </div>
-        <a class="freeBtn" href="/register-winery">Inizia gratis</a>
-      </section>
+      {free_banner}
 
       <section class="creditRules">
         <div>
@@ -740,6 +743,7 @@ def pricing_page(request: Request):
         title=("Prezzi QRFacile Wine e Link | Crediti per QR dinamici"
                if switches.is_enabled("link") else "Prezzi QRFacile Wine | Etichette digitali per il vino"),
         subtitle="Prezzi",
+        area=page_after_login(user) if user else "",
         body_html=body,
         description=("Confronta i pacchetti di crediti Wine e Link per professionisti. Per acquisti dall’estero richiedi un preventivo."
                      if switches.is_enabled("link") else
