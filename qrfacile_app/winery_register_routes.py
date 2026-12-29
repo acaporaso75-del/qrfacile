@@ -171,16 +171,23 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
     invite = (invite or "").strip()
     next = safe_local_path(next, fallback="")
     form = registration_form(request, "/register-winery", FORM_FIELDS, err=err, field=field)
-    form.login_next = next
+    form.login_next = next or "/app/modules/wine/activate"
+    login_url = "/login?next=" + quote(next, safe="/") if next else form.login_next
     terms_invalid, terms_error = field_error(form, "terms_accepted")
     privacy_invalid, privacy_error = field_error(form, "privacy_acknowledged")
     fiscal_open = " open" if form.field in FISCAL_REGISTRATION_FIELDS or any(
         form.values.get(key) for key in ("phone", *FISCAL_REGISTRATION_FIELDS)
     ) else ""
 
+    # A duplicate email already has an inline login action with the invitation target.
+    show_login = form.err != EMAIL_TAKEN
+    existing_account = (
+        f'<a class="btn" href="{esc(login_url)}" style="border-radius:16px;text-align:center;'
+        'font-size:16px;padding:15px 18px">Ho già un account</a>' if show_login else ""
+    )
     actions = top_actions(
         ("/", "Home"),
-        ("/login", "Login"),
+        *(((login_url, "Accedi"),) if show_login else ()),
         ("/register-studio", "Registrati come Studio Grafico"),
     )
 
@@ -407,14 +414,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                   Crea account Cantina
                 </button>
 
-                <a class="btn" href="/login" style="
-                  border-radius:16px;
-                  text-align:center;
-                  font-size:16px;
-                  padding:15px 18px;
-                ">
-                  Ho già un account
-                </a>
+                {existing_account}
               </div>
 
               <div class="note" style="margin-top:16px;background:rgba(255,255,255,.72)">

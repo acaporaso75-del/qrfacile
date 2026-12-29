@@ -47,3 +47,20 @@ def test_direct_registration(key):
 def test_production_showcase_requires_explicit_activation_and_active_modules():
     assert 'qrGallery' in render("menu", "production", public=True)
     assert 'qrGallery' not in render("menu", "production", enabled=False, public=True)
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_wine_is_a_direct_entry_even_when_ai_is_enabled(monkeypatch, enabled):
+    from qrfacile_app import ai_design, ai_studio, start_ui
+    from qrfacile_app.showcase import gallery
+
+    monkeypatch.setattr(ai_design, "enabled", lambda: enabled)
+    target = 'href="/app/modules/wine/activate"'
+    html = gallery("link", "")
+    assert target + ' aria-label="Apri QRFacile Wine"' in html
+    wine = html.split('id="sample-wine"')[1].split("</article>")[0]
+    assert wine.split("<a ", 1)[1].startswith(target)
+    assert ('href="/ai-demo/wine"' in wine) == enabled
+    for demo in (False, True):
+        assert target + '>Wine</a>' in ai_studio.page("link", "", demo).body.decode()
+    tile = start_ui._tile("dashboard", "QRFacile Wine", "Lotti", "W")
+    assert 'value="dashboard"' in tile and '/app/ai/wine' not in tile
