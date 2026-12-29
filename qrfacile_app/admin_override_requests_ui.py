@@ -121,8 +121,8 @@ def override_requests_page(request: Request, status: str = "pending"):
             rows = cur.fetchall() or []
 
     actions = (
-        pill(f"wine: {balances.get('wine', 0)}", "green") + " " +
-        pill(f"generic: {balances.get('generic', 0)}") + " " +
+        pill(f"QR vino: {balances.get('wine', 0)}", "green") + " " +
+        pill(f"QR link: {balances.get('generic', 0)}") + " " +
         top_actions(
             ("/admin", "Admin"),
             ("/app/dashboard", "Dashboard"),
@@ -216,7 +216,7 @@ def override_requests_page(request: Request, status: str = "pending"):
 
                 <div class="overrideActions">
                   {_open_wine(token, r, "", "Apri lotto")}
-                  {_open_wine(token, r, "/compliance", "Compliance")}
+                  {_open_wine(token, r, "/compliance", "Dati obbligatori")}
                   {manage_forms}
                 </div>
               </div>

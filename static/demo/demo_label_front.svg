@@ -9,7 +9,7 @@
   <line x1="170" y1="405" x2="450" y2="405" stroke="#d8c9a3" stroke-width="3"/>
   <text x="310" y="500" text-anchor="middle" font-family="Georgia, serif" font-size="58" font-weight="700" fill="#0f766e">Falanghina</text>
   <text x="310" y="560" text-anchor="middle" font-family="Georgia, serif" font-size="42" fill="#334155">del Taburno</text>
-  <text x="310" y="642" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#64748b" letter-spacing="4">DENOMINAZIONE DI ORIGINE PROTETTA</text>
+  <text x="310" y="642" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" font-weight="700" fill="#64748b" letter-spacing="1">DENOMINAZIONE DI ORIGINE PROTETTA</text>
   <text x="310" y="720" text-anchor="middle" font-family="Georgia, serif" font-size="42" font-weight="700" fill="#0f172a">2024</text>
   <text x="310" y="800" text-anchor="middle" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#64748b">750 ml · 13% vol</text>
 </svg>
