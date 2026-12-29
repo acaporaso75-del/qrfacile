@@ -346,7 +346,11 @@ def editor(
         fields.append(
             f'<input type="hidden" name="source" value="{escape(source, quote=True)}">'
         )
-    for key, (label, maximum) in FIELDS.items():
+    # La provincia sta con CAP e città; i campi e i loro nomi restano gli stessi.
+    order = [key for key in FIELDS if key != "region"]
+    order.insert(order.index("city") + 1, "region")
+    for key in order:
+        label, maximum = FIELDS[key]
         value = escape(str(data.get(key, "")), quote=True)
         if key == "accent":
             control = f'<input aria-label="{escape(label)}" type="color" style="height:48px" name="accent" value="{value or "#186154"}">'
@@ -364,6 +368,7 @@ def editor(
             control = f'<input aria-label="{escape(label)}" name="{key}" type="{kind}" maxlength="{maximum}" value="{value}" {"required" if key in ("first_name", "last_name") else ""}>'
         fields.append(f"<label>{escape(label)}{control}</label>")
     body = (
+        "<style>a.action,button{margin:6px 10px 6px 0}header+a.action{margin-top:14px}</style>"
         "<header><h1>Biglietto digitale</h1><p>Solo i dati pubblicati sono visibili tramite il QR.</p></header>"
         + link("/app/business-cards", "Tutti i biglietti")
     )
@@ -373,7 +378,7 @@ def editor(
         body += f'''<form class="card" method="post" action="{action}/delegate">{form_token(request)}
         <input type="hidden" name="revision" value="{revision}">
         <label>Collaboratore con accesso alla bozza<input type="email" name="editor_email" value="{escape(assignee or "", quote=True)}"></label>
-        <label>Codice collaboratore<input name="editor_code" maxlength="16" autocomplete="off"></label>
+        <label style="margin-top:12px">Codice collaboratore<input name="editor_code" maxlength="16" autocomplete="off"></label>
         <p>Chiedi al collaboratore il codice nella sezione “Il mio codice collaboratore” dei suoi biglietti.</p>
         <p>Inserisci l’email di un account QRFacile verificato. Potrà leggere e modificare solo questa bozza. Svuota il campo email per revocare l’accesso.</p>
         <button>Salva accesso</button></form>'''

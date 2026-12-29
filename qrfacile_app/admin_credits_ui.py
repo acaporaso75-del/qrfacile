@@ -15,6 +15,7 @@ router = APIRouter()
 MAX_DELTA = 2_147_483_647  # massimo della colonna INTEGER credit_ledger.delta
 REPEAT_SECONDS = 10
 CREDIT_LABELS = {"wine": "QR vino", "generic": "QR link"}
+REASON_LABELS = {"admin_manual_load": "Aggiunti a mano", "admin_manual_adjust": "Tolti a mano"}
 
 
 def _now_epoch() -> int:
@@ -28,6 +29,12 @@ def _fmt_ts(ts: int | None) -> str:
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
     except Exception:
         return "-"
+
+
+def _reason_text(reason: str) -> str:
+    """Il motivo salvato resta com'è: qui cambia solo come si legge."""
+    code, _, note = reason.partition(":")
+    return ": ".join(part for part in (REASON_LABELS.get(code, code), note) if part)
 
 
 def _balances(cur, user_id: int) -> dict:
@@ -209,8 +216,8 @@ def admin_credits_page(request: Request, q: str = "", msg: str = "", err: str = 
           <td role="cell" data-title="Ruolo">{esc(r.get("role") or "")}</td>
           <td role="cell" data-title="Tipo">{esc(CREDIT_LABELS.get(r.get("credit_type"), r.get("credit_type") or ""))}</td>
           <td role="cell" data-title="Quantità"><b>{sign}{delta}</b></td>
-          <td role="cell" data-title="Motivo">{esc(r.get("reason") or "")}</td>
-          <td role="cell" data-title="Admin ID">{esc(str(r.get("ref_id") or "-"))}</td>
+          <td role="cell" data-title="Motivo">{esc(_reason_text(r.get("reason") or ""))}</td>
+          <td role="cell" data-title="ID admin">{esc(str(r.get("ref_id") or "-"))}</td>
         </tr>
         """)
 
@@ -238,7 +245,7 @@ def admin_credits_page(request: Request, q: str = "", msg: str = "", err: str = 
               <th>Tipo</th>
               <th>Quantità</th>
               <th>Motivo</th>
-              <th>Admin ID</th>
+              <th>ID admin</th>
             </tr>
           </thead>
           <tbody>

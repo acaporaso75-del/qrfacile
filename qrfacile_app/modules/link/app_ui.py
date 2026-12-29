@@ -82,7 +82,7 @@ def _acceptance_form(request: Request) -> str:
       <a href="/privacy" target="_blank" rel="noopener">informativa privacy</a>.</p>
       <form method="post" action="/app/link/accept" style="display:grid;gap:12px">
         {csrf_input(request)}
-        <label for="link-accept" style="display:flex;gap:10px;align-items:flex-start;margin:0;line-height:1.4">
+        <label for="link-accept" style="display:flex;gap:10px;align-items:flex-start;margin:14px 0 0;line-height:1.4">
           <input type="checkbox" id="link-accept" name="accept" value="yes" required style="margin:2px 0 0;flex:none">
           Accetto le condizioni d'uso di QRFacile Link e ho letto come vengono trattate le statistiche.
         </label>

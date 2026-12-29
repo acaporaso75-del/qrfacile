@@ -2127,7 +2127,7 @@ body {
       <div class="nutritionGrid">
         <div class="nutritionItem"><span>Energia</span><b>310 kJ / 74 kcal</b></div>
         <div class="nutritionItem"><span>Grassi</span><b>0 g<br><small>Saturi 0 g</small></b></div>
-        <div class="nutritionItem"><span>Carboidrati</span><b>1.2 g<br><small>Zuccheri 0.8 g</small></b></div>
+        <div class="nutritionItem"><span>Carboidrati</span><b>1,2 g<br><small>Zuccheri 0,8 g</small></b></div>
         <div class="nutritionItem"><span>Proteine / Sale</span><b>0 g / 0 g</b></div>
       </div>
     </section>

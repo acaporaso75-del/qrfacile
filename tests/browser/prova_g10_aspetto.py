@@ -120,7 +120,7 @@ def prova_g10_pagine_dell_admin(nav, db, cantina, sblocco):  # noqa: F811
             tabella = page.get_by_role("table")
             assert tabella.evaluate("t => t.parentElement.scrollWidth - t.parentElement.clientWidth") <= 1
             movimento = tabella.get_by_role("row").filter(has_text=cantina["email"])
-            for parola in ("QR link", "+2", "regalo per la fiera di primavera"):
+            for parola in ("QR link", "+2", "Aggiunti a mano: regalo per la fiera di primavera"):
                 expect(movimento).to_contain_text(parola)
             for cella in movimento.get_by_role("cell").all():
                 area = cella.bounding_box()
@@ -140,3 +140,61 @@ def prova_g10_demo_e_pagina_wine(nav):
         foto(nav, errori, "visitatore", "g10-wine", "/wine")
         with errori.voce("parole semplici in /wine"):
             assert "compliance" not in page.locator("main").inner_text().lower()
+
+
+def prova_g10_prezzi_e_cornice_della_demo(nav):
+    page = nav.page
+    with Errori() as errori:
+        foto(nav, errori, "visitatore", "g10-prezzi", "/pricing")
+        with errori.voce("in evidenza la registrazione della cantina"):
+            expect(page.locator(".topbar .btn-primary")).to_have_text("Registrati come Cantina")
+        with nav.controllo("/pricing", "Registrati come Cantina", "si apre la registrazione della cantina", "visitatore"):
+            page.locator(".topbar").get_by_role("link", name="Registrati come Cantina").click()
+            expect(page).to_have_url(re.compile("/register-winery$"))
+        page.goto("/static/demo/demo_label_front.svg")
+        with errori.voce("scritte dentro la cornice della demo"):
+            margine = page.evaluate("""() => { const c = document.querySelectorAll('rect')[1].getBBox();
+              return Math.min(...[...document.querySelectorAll('text')].map(t => { const b = t.getBBox();
+                return Math.min(b.x - c.x, c.x + c.width - b.x - b.width); })); }""")
+            assert margine >= 16
+
+
+def prova_g10_scheda_immagine_e_tipografia(nav, cantina, prepara):  # noqa: F811
+    page, dati = nav.page, prepara("bozza")
+    entra(nav, cantina)
+    with Errori() as errori:
+        foto(nav, errori, "cantina", "g10-scheda-bozza", f"/app/wine/{dati['w']}")
+        pastiglie = page.locator(".wineComplianceIssueStatus")
+        expect(pastiglie.first).to_be_visible()
+        for pastiglia in pastiglie.all():
+            with errori.voce("scritta dentro la pastiglia"):
+                assert pastiglia.evaluate(RIGHE) == 1
+                assert pastiglia.evaluate("""e => { const r = document.createRange(); r.selectNodeContents(e);
+                  const t = r.getBoundingClientRect(), q = e.getBoundingClientRect(); return Math.min(t.left - q.left, q.right - t.right); }""") >= 6
+        foto(nav, errori, "cantina", "g10-immagine", f"/app/label/{dati['l']}/image")
+        with errori.voce("riquadri dell'immagine staccati"):
+            assert distanza(page.locator(".h1 + .p"), page.locator("form.card")) >= 10
+            anteprime = page.locator(".section > .h2")
+            assert distanza(anteprime, page.locator(".section .card").first) >= 10
+        foto(nav, errori, "cantina", "g10-tipografia-senza-qr", "/app/print/send")
+        with errori.voce("pulsante della tipografia staccato"):
+            assert distanza(page.locator("main .card > .p"), page.locator("main .card > .btn")) >= 10
+        page.goto(f"/app/print/send?slug={dati['slug']}")
+        with errori.voce("esempio della nota intero"):
+            nota = page.locator("#print-note")
+            assert nota.evaluate(AVANZA, nota.get_attribute("placeholder")) >= 0
+
+
+def prova_g10_paese_della_fattura(nav, db, cantina):
+    page = nav.page
+    entra(nav, cantina)
+    page.goto("/app/billing-profile")
+    with nav.controllo("/app/billing-profile", "Paese", "si legge «Italia» e si salva IT; VIES è spiegato"):
+        assert page.locator("#bp-country").evaluate("e => e.selectedOptions[0].text") == "Italia"
+        expect(page.locator("main")).to_contain_text("VIES, l'archivio europeo delle Partite IVA")
+        for nome, valore in {"name": "Cantina Colle", "vat_number": "12345678903", "address": "Via Inventata 1", "postcode": "82100",
+                             "city": "Benevento", "province": "BN", "sdi": "ABC1234", "invoice_email": cantina["email"]}.items():
+            page.locator(f"#bp-{nome}").fill(valore)
+        page.get_by_role("button", name="Salva dati fattura").click()
+        expect(page.get_by_text("Dati fattura salvati")).to_be_visible()
+        assert db.execute("SELECT country FROM billing_profiles WHERE user_id=%s", (cantina["id"],)).fetchone()["country"] == "IT"

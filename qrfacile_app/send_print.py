@@ -141,7 +141,7 @@ def send_form(request: Request, slug: str = "", back: str = "/app/dashboard", se
 <div class="card">
   <h1 class="h1">Invio alla tipografia</h1>
   <div class="p">Scegli prima l’etichetta di cui inviare il QR.</div>
-  <a class="btn btn-primary" href="/app/labels/search">Cerca un’etichetta</a>
+  <a class="btn btn-primary" style="margin-top:14px" href="/app/labels/search">Cerca un’etichetta</a>
 </div>
 """
     elif sent == "1":
@@ -182,7 +182,7 @@ def send_form(request: Request, slug: str = "", back: str = "/app/dashboard", se
     </div>
 
     <label for="print-note">Note (opzionale)</label>
-    <input class="input" id="print-note" name="note" maxlength="{NOTE_MAX_LENGTH}" placeholder="es. stampa 10k pezzi, back IT lotto L24-001">
+    <input class="input" id="print-note" name="note" maxlength="{NOTE_MAX_LENGTH}" placeholder="es. 10.000 pezzi, lotto L24-001">
 
     <div style="margin-top:14px">
       <button class="btn btn-primary" type="submit">Invia</button>
