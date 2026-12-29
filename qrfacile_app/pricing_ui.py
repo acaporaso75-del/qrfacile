@@ -5,7 +5,7 @@ import os
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from qrfacile_app.auth_routes import public_page_response, signed_in_user
+from qrfacile_app.auth_routes import page_after_login, public_page_response, signed_in_user
 from qrfacile_app.checkout_ui import business_refused, live_refusal, paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.ui_shell import page_public, esc, quote_request_link
 from qrfacile_app.pricing_config import (
@@ -743,6 +743,7 @@ def pricing_page(request: Request):
         title=("Prezzi QRFacile Wine e Link | Crediti per QR dinamici"
                if switches.is_enabled("link") else "Prezzi QRFacile Wine | Etichette digitali per il vino"),
         subtitle="Prezzi",
+        area=page_after_login(user) if user else "",
         body_html=body,
         description=("Confronta i pacchetti di crediti Wine e Link per professionisti. Per acquisti dall’estero richiedi un preventivo."
                      if switches.is_enabled("link") else

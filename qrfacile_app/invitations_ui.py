@@ -12,6 +12,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from qrfacile_app.auth_core import get_current_user, require_any_role
+from qrfacile_app.auth_routes import page_after_login
 from qrfacile_app.csrf_core import csrf_input, require_csrf
 from qrfacile_app.services.invitations import create_invitation, get_invitation, record_delivery, revoke_invitation_access, revoke_or_resend
 from qrfacile_app.services.transactional_email import send_text_email
@@ -110,12 +111,11 @@ def _company_note(needed: str, opening: str) -> str:
 
 
 def _landing(request: Request, invite: dict, token: str | None) -> HTMLResponse:
-    status = str(invite["status"])
+    status, user = str(invite["status"]), _current_user_or_none(request)
     if status != "pending":
         message, code = _status_copy(status)
         remedy = "<div class='p'>Chiedi a chi ti ha invitato di mandartene uno nuovo.</div>" if code != 200 else ""
-        return HTMLResponse(page_public(title="QRFACILE · Invito", subtitle="Invito", body_html=f"<div class='card'><div class='h1'>{esc(message)}</div>{remedy}</div>"), status_code=code)
-    user = _current_user_or_none(request)
+        return HTMLResponse(page_public(title="QRFACILE · Invito", subtitle="Invito", body_html=f"<div class='card'><div class='h1'>{esc(message)}</div>{remedy}</div>", area=page_after_login(user) if user else ""), status_code=code, headers={"Vary": "Cookie"})
     perms = invite.get("permissions_json") or {}
     permission_names = [name for key,name in (("can_view","visualizzazione"),("can_edit","modifica"),("can_create","creazione"),("can_manage_labels","gestione etichette")) if perms.get(key)]
     target = {"studio":"collaborazione con la cantina","winery":"collaborazione con la tua cantina","label":"gestione di una singola etichetta","wine":"gestione di un singolo vino/lotto","collaborator":"collaborazione interna"}.get(invite["invite_type"],invite["invite_type"])
@@ -287,7 +287,7 @@ def invitation_center(request:Request,msg:str=""):
         if exc.status_code!=403 or str(get_current_user(request).get("role") or "").lower()!="business": raise
         # Il rifiuto resta: cambia solo la spiegazione, senza mostrare alcun invito.
         note=_company_note("studio o collaboratore","Il Centro inviti")
-        return HTMLResponse(page_public(title="QRFACILE · Inviti",subtitle="Inviti",body_html=f"<div class='card'><h1 class='h1'>Inviti</h1>{note}</div>",robots="noindex,nofollow"),status_code=403)
+        return HTMLResponse(page_public(title="QRFACILE · Inviti",subtitle="Inviti",body_html=f"<div class='card'><h1 class='h1'>Inviti</h1>{note}</div>",robots="noindex,nofollow",area=page_after_login(get_current_user(request))),status_code=403,headers={"Vary":"Cookie"})
     uid=int(user["id"])
     from qrfacile_app.db import pg
     from psycopg.rows import dict_row

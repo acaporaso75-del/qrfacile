@@ -55,13 +55,17 @@ def test_a_chi_e_entrato_cambia_solo_accedi(stato, accesi, ruolo, area):  # noqa
 
 
 @pytest.mark.parametrize("ruolo, area", AREE.items())
-def test_nella_testata_dei_prezzi_cambia_solo_accedi(stato, monkeypatch, ruolo, area):  # noqa: F811
+def test_nella_testata_dei_prezzi_resta_solo_la_tua_area(stato, monkeypatch, ruolo, area):  # noqa: F811
     monkeypatch.setenv("PAYPAL_MODE", "sandbox")
     fuori = browser().get("/pricing")
     stato.utente = utente(ruolo)
     dentro = browser("buona").get("/pricing")
     assert intestazione(fuori.text).count(PULSANTE) == 1 and "href='/login'" not in fuori.text
-    assert intestazione(dentro.text) == intestazione(fuori.text).replace(PULSANTE, f'<a class="btn" href="{area}">{AREA}</a>')
+    # Chi è già entrato non deve più registrarsi: al posto dei tre pulsanti trova solo la sua area.
+    pulsanti = (PULSANTE + " <a class='btn' href='/register-winery'>Registrati come Cantina</a>"
+                " <a class='btn btn-primary' href='/register-studio'>Registrati come Studio Grafico</a>")
+    assert intestazione(fuori.text).count(pulsanti) == 1
+    assert intestazione(dentro.text) == intestazione(fuori.text).replace(pulsanti, f'<a class="btn" href="{area}">{AREA}</a>')
     assert fuori.headers["vary"] == dentro.headers["vary"] == "Cookie"
     assert "cache-control" not in fuori.headers and dentro.headers["cache-control"] == "private, no-store"
 

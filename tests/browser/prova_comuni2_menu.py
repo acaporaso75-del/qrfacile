@@ -118,8 +118,7 @@ def prova_salti_nella_pagina(nav, account):
 
 CORNICE = {
     ".footer": {"Note legali": "/legal", "Privacy Policy": "/privacy", "Cookie Policy": "/cookies", "Termini di servizio": "/terms"},
-    ".public-topbar": {"QRFACILE": "/", "La tua area": "/app/start", "Registrati come Cantina": "/register-winery",
-                       "Registrati come Studio Grafico": "/register-studio"},
+    ".public-topbar": {"QRFACILE": "/", "La tua area": "/app/start"},
 }
 
 
