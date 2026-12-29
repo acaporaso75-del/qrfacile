@@ -12,9 +12,9 @@ def test_nessuna_etichetta_ha_un_qr_che_non_apre_la_pagina(mondo, ruolo):  # noq
     titolare, vino = mondo.mia["titolare"], mondo.vino(mondo.mia)
     fill(mondo, vino, front=True, published=True)
     persona = titolare if ruolo == "winery" else mondo.persona(ruolo)
-    etichetta = mondo.etichetta(vino, persona if ruolo in ("studio", "collaborator") else None)
     if ruolo in ("studio", "collaborator"):
         mondo.collega(persona, mondo.mia)
+    etichetta = mondo.etichetta(vino, persona if ruolo in ("studio", "collaborator") else None)
     assert mondo.apre(titolare, f"/preview/{vino['slug']}").status_code == 200  # il QR di partenza funziona
     mondo.invia(persona, COPIA, label_id=etichetta, lots="L24-001\nL24-002")
     righe = mondo.db.execute(
