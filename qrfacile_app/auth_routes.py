@@ -538,20 +538,43 @@ _LOGIN_INTROS = {
 }
 # Le pagine che appartengono a un modulo; quelle comuni a tutti (crediti, inviti, scelta del modulo) restano fuori.
 _MODULE_PAGES = {
-    "/app/dashboard": "wine", "/app/new-wine": "wine", "/app/new-wine-master": "wine", "/app/new-label": "wine", "/app/wine": "wine",
-    "/app/label": "wine", "/app/labels": "wine", "/app/wine-formats": "wine", "/app/modules/wine": "wine", "/preview": "wine",
-    "/app/link": "link", "/app/new-external": "link", "/app/external": "link", "/app/business-cards": "vcard",
-    **{f"/app/{key}": key for key in ("marketing", "menu", "events", "quiz", "warehouse")},
+    **{f"/app/{name}": "wine" for name in (
+        "dashboard", "new-wine", "new-wine-master", "new-label", "wine", "label", "labels", "wine-formats", "modules/wine", "export",
+        "compliance-replays")},
+    "/preview": "wine", "/app/business-cards": "vcard",
+    **{f"/app/{key}": key for key in ("link", "marketing", "menu", "events", "quiz", "warehouse")},
     **{f"/app/ai/{key}": key for key in _LOGIN_INTROS},
 }
+_ALWAYS_OPEN_LINK_PAGES = ("/app/new-external/", "/app/external/")  # si aprono anche con QR Link spento
+
+
+def _module_on(module: str) -> bool:
+    """Vero se il modulo è acceso; se non si riesce a saperlo vale come spento, perché «Accedi» deve aprirsi sempre."""
+    try:
+        if module == "wine":
+            return True  # non ha un interruttore
+        if module == "vcard":
+            from qrfacile_app import business_card_ui
+
+            return business_card_ui.enabled()
+        if module == "marketing":
+            from qrfacile_app import marketing_beta
+
+            return marketing_beta.enabled()
+        return switches.is_enabled(module)
+    except Exception:
+        logger.warning("login_intro_switch_unreadable module=%s", module)
+        return False
 
 
 def login_intro(next: str) -> str:
-    """La frase iniziale di «Accedi» per il modulo della pagina chiesta: sempre un testo scritto qui, mai l'indirizzo."""
-    path = urlsplit(reachable_landing("", _asked_page(next))).path.rstrip("/") + "/"
+    """La frase iniziale di «Accedi» per il modulo acceso della pagina chiesta: sempre un testo scritto qui, mai l'indirizzo."""
+    path = urlsplit(_asked_page(next)).path.rstrip("/") + "/"
+    if path.startswith(_ALWAYS_OPEN_LINK_PAGES):
+        return _LOGIN_INTROS["link"]
     for page_path, module in _MODULE_PAGES.items():
         if path.startswith(page_path + "/"):
-            return _LOGIN_INTROS[module]
+            return _LOGIN_INTROS[module] if _module_on(module) else LOGIN_INTRO
     return LOGIN_INTRO
 
 
