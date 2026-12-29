@@ -29,10 +29,16 @@ DIMENTICATA = "Password dimenticata?"
 def prova_g9_da_un_invito_revocato_all_ultimo_modulo(nav, dsn, db, cantina, nuovo_studio, entrato, ruolo):  # noqa: F811
     page, account = nav.page, entrato(ruolo, "link")
     if ruolo == "cantina":
-        numero, link = invito_dello_studio(dsn, nuovo_studio(), account["email"])
+        mittente = {**nuovo_studio(), "role": "studio"}
+        numero, link = invito_dello_studio(dsn, mittente, account["email"])
     else:
+        mittente = {**cantina, "role": "winery"}
         numero, link = invito_diretto(dsn, cantina, account, {"can_view": True})
-    db.execute("UPDATE invites SET status='revoked' WHERE id=%s", (numero,))
+    # Solo ora: l'app legge l'indirizzo del database scelto qui sopra.
+    from qrfacile_app.services.invitations import revoke_or_resend
+
+    revoke_or_resend(invite_id=numero, actor=mittente)
+    assert stato_invito(db, numero) == "revoked"
     nav.ammetti("410")
     page.goto(link)
     expect(page.locator("main")).to_contain_text("Questo invito è stato revocato")
