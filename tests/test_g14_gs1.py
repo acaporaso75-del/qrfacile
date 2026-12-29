@@ -110,6 +110,9 @@ def test_capacita_non_intere_o_fuori_misura_rifiutate(contenuto, unita):
 @pytest.mark.parametrize("titolo,contenuto,unita,attesi", [
     ("Contenuto netto", "75 cl", "CLT", 750), ("Contenuto netto", "750 ml", "", 750), ("Contenuto netto", "750 ml", "Millilitri", 750),
     ("Volume ml", 750, "", 750), ("Volume ml", "750 ml", "MLT", 750), ("Capacità (ml)", 750, "ml", 750),
+    ("Contenuto netto", "0,75 l", "lt", 750), ("Contenuto netto", "0,75 lt", "LT.", 750), ("Contenuto netto", "750 ml.", "ml.", 750),
+    ("Contenuto netto", "750 ml", "Millilitri (ml)", 750), ("Contenuto netto", "750 ml", "MLT - Millilitri", 750),
+    ("Contenuto netto", "0,75", "Lt", 750), ("Contenuto netto", 75, "cl.", 750), ("Contenuto netto", 750, "MLT - Millilitri", 750),
 ])
 def test_unita_uguali_scritte_in_modi_diversi_vanno_bene(titolo, contenuto, unita, attesi):
     riga, = righe_lette(titolo, (contenuto, unita))
@@ -118,7 +121,7 @@ def test_unita_uguali_scritte_in_modi_diversi_vanno_bene(titolo, contenuto, unit
 
 @pytest.mark.parametrize("titolo,contenuto,unita,punti", [
     ("Contenuto netto", "75 cl", "ml", ("«cl» nel contenuto", "«ml» nella colonna dell’unità")),
-    ("Contenuto netto", "0,75 l", "kg", ("«l» nel contenuto", "«kg» nella colonna dell’unità")),
+    ("Contenuto netto", "0,75 l", "ml.", ("«l» nel contenuto", "«ml.» nella colonna dell’unità")),
     ("Volume ml", 75, "cl", ("«ml» nell’intestazione", "«cl» nella colonna dell’unità")),
     ("Volume ml", "75 cl", "", ("«cl» nel contenuto", "«ml» nell’intestazione")),
 ])
@@ -131,8 +134,22 @@ def test_unita_diverse_nella_stessa_riga_vanno_corrette(titolo, contenuto, unita
 
 
 def test_unita_mancante_o_sconosciuta_come_prima():
-    for riga in righe_lette("Contenuto netto", (750, ""), (750, "kg")):
+    ambigue = [(750, testo) for testo in ("", "kg", "PZ", "BT", "ml/cl", "ml (cl)", "€/l", "6 x ml", "-")]
+    for riga in [*righe_lette("Contenuto netto", *ambigue), *righe_lette("Volume ml", (750, "PZ"))]:
         assert riga["error"] == "Unità di misura mancante o non riconosciuta."
+
+
+@pytest.mark.parametrize("titolo", ["Contenuto netto", "Volume ml"])
+@pytest.mark.parametrize("vendita", ["PZ", "pezzi", "BT", "bottiglia", "kg"])
+def test_se_il_contenuto_ha_la_sua_unita_quella_di_vendita_si_ignora(titolo, vendita):
+    riga, = righe_lette(titolo, ("750 ml", vendita))
+    assert "error" not in riga and riga["volume_ml"] == 750
+
+
+@pytest.mark.parametrize("contenuto", ["750 kg", "750 ml/cl", "750 PZ", "6 x 750 ml", "750 -"])
+def test_contenuto_che_non_e_una_capacita_rifiutato(contenuto):
+    riga, = righe_lette("Contenuto netto", (contenuto, "ml"))
+    assert riga["error"] == "Contenuto non riconosciuto."
 
 
 # ------------------------------------------------------------------ 5. modello per un solo vino
