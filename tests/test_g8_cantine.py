@@ -6,10 +6,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote_plus
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-from qrfacile_app import paypal_ui, winery_register_routes
+from qrfacile_app import gs1_ui, paypal_ui, winery_register_routes
+from qrfacile_app.auth_routes import EMAIL_TAKEN
 from qrfacile_app.csrf_core import csrf_token_for_request
 from qrfacile_app.legal_core import REQUIRED_LEGAL_DOCUMENTS
 from tests.test_g4_accesso_vino_nuovo import mondo  # noqa: F401 - fixture condivisa
@@ -76,27 +80,35 @@ def test_registrarsi_di_nuovo_con_la_stessa_email_non_aggiunge_cantine(mondo, mo
     campi = {"password": password, "password_confirm": password, "terms_accepted": REQUIRED_LEGAL_DOCUMENTS["terms"],
              "privacy_acknowledged": REQUIRED_LEGAL_DOCUMENTS["privacy"]}
 
+    # Con le condizioni accettate si salva l'indirizzo IP: quello predefinito del client di prova non è valido.
+    visitatore = TestClient(mondo.client.app, follow_redirects=False, client=("127.0.0.1", 50000))
+
     def registra(email, nome):
-        return mondo.client.post("/register-winery", data={**campi, "email": email, "name": nome},
+        return visitatore.post("/register-winery", data={**campi, "email": email, "name": nome},
                                  headers={"origin": "http://testserver"})
 
     assert registra("nuova@example.invalid", "Prima").headers["location"].startswith("/login?created=1")
     persona = {"id": mondo.uno("SELECT id FROM users WHERE email='nuova@example.invalid'")}
     totale = mondo.uno("SELECT count(*) FROM wineries")
     for email in ("nuova@example.invalid", " NUOVA@Example.invalid ", mondo.mia["titolare"]["email"]):
-        assert "created=1" not in registra(email, "Seconda").headers.get("location", ""), email
+        assert EMAIL_TAKEN in unquote_plus(registra(email, "Seconda").headers["location"]), email
     assert cantine(mondo, persona) == ["Prima"] and cantine(mondo, mondo.mia["titolare"]) == ["Cantina Mia"]
     assert mondo.uno("SELECT count(*) FROM wineries") == totale
 
 
 @pytest.mark.integration
-def test_la_cantina_di_un_altro_resta_rifiutata(mondo, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(mondo.client.app.state, "gs1_print", True, raising=False)
+def test_la_cantina_di_un_altro_resta_rifiutata(mondo):  # noqa: F811
+    # L'app completa monta le pagine GS1 solo in staging: qui si aprono da sole, con gli stessi controlli.
+    gs1 = FastAPI()
+    gs1.state.gs1_print = True
+    gs1.include_router(gs1_ui.router)
+    pagine = TestClient(gs1, follow_redirects=False)
     titolare, mia, altra = mondo.mia["titolare"], mondo.mia["id"], mondo.altra["id"]
     for cantina, contesto, formati in ((mia, 303, 200), (altra, 403, 403)):
         scelta = mondo.invia(titolare, "/app/set-winery", winery_id=cantina, csrf_token=codice())
         assert scelta.status_code == contesto and ("active_winery_id" in scelta.headers.get("set-cookie", "")) is (contesto == 303)
-        assert mondo.apre(titolare, f"/app/wine-formats?winery_id={cantina}").status_code == formati
+        # mondo.invia ha già impostato il titolare come utente collegato.
+        assert pagine.get(f"/app/wine-formats?winery_id={cantina}").status_code == formati
 
 
 @pytest.mark.integration
