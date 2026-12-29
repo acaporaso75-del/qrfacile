@@ -1,6 +1,7 @@
 """Piani SmartCard di studio, collaboratore, azienda e amministratore. PayPal e' finto e locale, come in prova_moduli2_vendite."""
 from __future__ import annotations
 
+import prova_g4_vendite_assistenza
 import prova_moduli2_vendite as originali
 import pytest
 from area_g7_ruoli_a import ALTRI, con, nav, ruoli, solo  # noqa: F401 - fixture comprese
@@ -25,3 +26,5 @@ prova_m2_vendite_dati_di_fatturazione = solo(originali.prova_m2_vendite_dati_di_
 prova_m2_vendite_acquisto = solo(originali.prova_m2_vendite_acquisto, "ruolo, sku, chi", [
     ("collaboratore", "social5", "collaboratore"), ("business", "social10", "business"), ("admin", "social1", "admin")],
     ids=["collaboratore", "business", "admin"])
+prova_g4_assistenza_con_pagamento_in_verifica = solo(
+    prova_g4_vendite_assistenza.prova_g4_assistenza_con_pagamento_in_verifica, "ruolo, chi", [("business", "business")], ids=["business"])
