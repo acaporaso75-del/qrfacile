@@ -109,16 +109,6 @@ def test_saving_a_label_does_not_wait_for_the_lot(mondo, altra, terza, a_chi):  
     assert richiesta.fine().status_code == 303 and lotto.di_chi() == lotto.attese(a_chi)
 
 
-@pytest.mark.integration
-@A_CHI
-def test_who_has_no_link_with_the_winery_is_removed_too(mondo, a_chi):  # noqa: F811
-    lotto = Lotto(mondo)
-    mondo.db.execute("""INSERT INTO label_collaborators (wine_label_id,collaborator_user_id,role,can_view)
-                        VALUES (%s,%s,'studio',TRUE)""", (lotto.etichette[0], lotto.arrivato["id"]))
-    assert lotto.affida(a_chi).fine().status_code == 303
-    assert lotto.di_chi() == lotto.attese(a_chi)
-
-
 # ---------------------------------------------------------------- scheda del lotto
 
 

@@ -1,8 +1,9 @@
-import time
+from datetime import datetime, timezone
 from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
+from psycopg import Rollback
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
@@ -31,7 +32,7 @@ from qrfacile_app.services.collaboration_access import (
 )
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
-from qrfacile_app.wine_compliance_engine_ui import _load_payload
+from qrfacile_app.wine_compliance_engine_ui import _load_payload, italian_datetime
 from qrfacile_app.wine_flow_ui import _can_edit
 
 router = APIRouter()
@@ -41,7 +42,7 @@ def _fmt_ts(ts: int | None) -> str:
     if not ts:
         return "-"
     try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
+        return italian_datetime(datetime.fromtimestamp(int(ts), timezone.utc))
     except Exception:
         return "-"
 
@@ -537,37 +538,59 @@ def _with_notice(url: str, key: str, message: str) -> str:
     return out
 
 
-def _lock_wine_management(cur, wine: dict, studio_user_id: int) -> tuple[list[int], dict | None]:
-    """Ferma fino al commit ciò che l'affidamento legge: etichette del vino e collegamento della persona scelta.
+def _lock_wine_management(cur, wine: dict, studio_user_id: int) -> tuple[list[int], dict | None, list[int]]:
+    """Ferma fino al commit ciò che l'affidamento legge: etichette del vino e collegamenti di chi le ha o le riceve.
 
-    Ordine unico, lo stesso di inviti e nuove etichette: vino, collegamenti, etichette per id, affidamenti.
+    Restituisce le etichette, il collegamento della persona scelta e le persone che si possono toccare.
+    Segue l'ordine unico scritto in services/invitations.py: vino, collegamenti, etichette per id, affidamenti.
     I blocchi su vino ed etichette sono i più leggeri che bastano: non fermano salvataggi e pubblicazione.
+    Per questo un invito può essere accettato anche dopo il controllo finale: chi arriva così non è fra le
+    persone restituite, non si tocca e conta come arrivato subito dopo, con i soli permessi del suo invito.
     """
     wine_id = int(wine["wine_id"])
+    # Apre anche la transazione, senza la quale il blocco qui sotto non sarebbe un punto di ripristino.
     cur.execute("SELECT id FROM qr_wines WHERE id=%s FOR NO KEY UPDATE", (wine_id,))
-    cur.execute(
-        """
-        SELECT sc.studio_user_id, sc.can_view, sc.can_edit, sc.can_create
-        FROM studio_clients sc
-        WHERE sc.winery_id=%s
-          AND (sc.studio_user_id=%s OR sc.studio_user_id IN (
-              SELECT lc.collaborator_user_id
-              FROM label_collaborators lc
-              JOIN wine_labels wl ON wl.id=lc.wine_label_id
-              WHERE wl.wine_id=%s AND lc.active=TRUE))
-        ORDER BY sc.studio_user_id
-        FOR SHARE OF sc
-        """,
-        (int(wine["winery_id"]), int(studio_user_id), wine_id),
-    )
-    link = next((row for row in cur.fetchall()
-                 if int(row["studio_user_id"]) == int(studio_user_id) and row["can_view"]), None)
-    cur.execute("SELECT id FROM wine_labels WHERE wine_id=%s ORDER BY id FOR KEY SHARE", (wine_id,))
-    return [int(row["id"]) for row in cur.fetchall()], link
+    while True:
+        with cur.connection.transaction():
+            cur.execute(
+                """
+                SELECT sc.studio_user_id, sc.can_view, sc.can_edit, sc.can_create
+                FROM studio_clients sc
+                WHERE sc.winery_id=%s
+                  AND (sc.studio_user_id=%s OR sc.studio_user_id IN (
+                      SELECT lc.collaborator_user_id
+                      FROM label_collaborators lc
+                      JOIN wine_labels wl ON wl.id=lc.wine_label_id
+                      WHERE wl.wine_id=%s AND lc.active=TRUE))
+                ORDER BY sc.studio_user_id
+                FOR SHARE OF sc
+                """,
+                (int(wine["winery_id"]), int(studio_user_id), wine_id),
+            )
+            links = {int(row["studio_user_id"]): row for row in cur.fetchall()}
+            cur.execute("SELECT id FROM wine_labels WHERE wine_id=%s ORDER BY id FOR KEY SHARE", (wine_id,))
+            label_ids = [int(row["id"]) for row in cur.fetchall()]
+            cur.execute(
+                """
+                SELECT 1
+                FROM label_collaborators lc
+                JOIN studio_clients sc ON sc.studio_user_id=lc.collaborator_user_id AND sc.winery_id=%s
+                WHERE lc.wine_label_id = ANY(%s) AND lc.active=TRUE AND NOT lc.collaborator_user_id = ANY(%s)
+                LIMIT 1
+                """,
+                (int(wine["winery_id"]), label_ids, list(links)),
+            )
+            if not cur.fetchone():
+                break
+            # Mentre aspettavamo è arrivato un altro studio: il suo collegamento viene prima delle etichette.
+            raise Rollback()
+    link = links.get(int(studio_user_id))
+    return label_ids, link if link and link["can_view"] else None, sorted(links)
 
 
-def _assign_wine_management(cur, link: dict | None, label_ids: list[int], studio_user_id: int) -> str | None:
-    """`link` è il collegamento letto e bloccato da _lock_wine_management."""
+def _assign_wine_management(cur, link: dict | None, label_ids: list[int], studio_user_id: int,
+                            people: list[int]) -> str | None:
+    """`link` e `people` sono il collegamento e le persone letti e bloccati da _lock_wine_management."""
     if not link:
         return _NOT_CONNECTED
 
@@ -580,9 +603,10 @@ def _assign_wine_management(cur, link: dict | None, label_ids: list[int], studio
         SET active=FALSE, updated_at=now()
         WHERE wine_label_id = ANY(%s)
           AND active=TRUE
+          AND collaborator_user_id = ANY(%s)
           AND collaborator_user_id<>%s
         """,
-        (label_ids, int(studio_user_id)),
+        (label_ids, people, int(studio_user_id)),
     )
 
     for label_id in label_ids:
@@ -655,13 +679,13 @@ def wine_management_set(
                 except ValueError:
                     studio_user_id = 0
 
-            label_ids, link = _lock_wine_management(cur, wine, studio_user_id)
+            label_ids, link, people = _lock_wine_management(cur, wine, studio_user_id)
             old_studio_ids: list[int] = []
             if label_ids:
                 cur.execute(
                     """SELECT DISTINCT collaborator_user_id FROM label_collaborators
-                       WHERE wine_label_id = ANY(%s) AND active=TRUE AND can_view=TRUE""",
-                    (label_ids,),
+                       WHERE wine_label_id = ANY(%s) AND collaborator_user_id = ANY(%s) AND active=TRUE AND can_view=TRUE""",
+                    (label_ids, people),
                 )
                 old_studio_ids = sorted(int(row["collaborator_user_id"]) for row in (cur.fetchall() or []))
 
@@ -672,14 +696,15 @@ def wine_management_set(
                         UPDATE label_collaborators
                         SET active=FALSE, updated_at=now()
                         WHERE wine_label_id = ANY(%s)
+                          AND collaborator_user_id = ANY(%s)
                           AND active=TRUE
                         """,
-                        (label_ids,),
+                        (label_ids, people),
                     )
                     cur.execute(
                         """SELECT COUNT(*)::int AS active_count FROM label_collaborators
-                           WHERE wine_label_id = ANY(%s) AND active=TRUE AND can_view=TRUE""",
-                        (label_ids,),
+                           WHERE wine_label_id = ANY(%s) AND collaborator_user_id = ANY(%s) AND active=TRUE AND can_view=TRUE""",
+                        (label_ids, people),
                     )
                     if int((cur.fetchone() or {}).get("active_count") or 0) != 0:
                         raise RuntimeError("Verifica persistenza gestione diretta del lotto fallita")
@@ -705,7 +730,7 @@ def wine_management_set(
                         status_code=303,
                     )
 
-                err = _assign_wine_management(cur, link, label_ids, studio_user_id)
+                err = _assign_wine_management(cur, link, label_ids, studio_user_id, people)
                 if err:
                     conn.rollback()
                     return RedirectResponse(
@@ -961,6 +986,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
       <div class="card" style="margin-top:18px;padding:22px" id="stato-etichetta">
         <div class="wineHubCardHead"><div><div class="wineHubSmallLabel">Stato etichetta</div><div class="h2">{esc(workflow['state'])}</div></div><span class="pill {'pill-green' if workflow['publishable'] else 'pill-muted'}">{workflow['percent']}% completo</span></div>
         <div style="height:10px;border-radius:999px;background:#e2e8f0;overflow:hidden;margin:14px 0"><div style="height:100%;width:{workflow['percent']}%;background:#14b8a6"></div></div>
+        <p class="p">Conta i passi del percorso: {len(workflow['completed'])} di {len(STEPS)} fatti. La «Completezza» su 100 è un’altra misura: riguarda i controlli sui dati obbligatori.</p>
         {('<div class="note note-ok"><b>Etichetta pronta per la pubblicazione</b></div>' if workflow['publishable'] and not is_published else '')}
         {('<div class="note"><b>Dati mancanti:</b> ' + esc(', '.join(workflow['missing'])) + ('' if can_edit or workflow['missing'] == [NAME_LABEL] else '. Li completa chi ha il permesso di modifica.') + '</div>' if workflow['missing'] else '')}
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
