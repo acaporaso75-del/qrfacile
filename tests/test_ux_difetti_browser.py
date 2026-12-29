@@ -139,7 +139,7 @@ def test_winery_can_still_choose_its_only_studio(one_studio):
 @pytest.mark.parametrize("studio_id", [0, 99])
 def test_a_studio_that_cannot_be_assigned_is_not_ignored(one_studio, studio_id):
     answer = create_label(one_studio, studio_work_mode="connected", assigned_studio_user_id=studio_id)
-    assert answer.status_code == 400 and "Scegli lo studio" in answer.text
+    assert answer.status_code == 422 and "Scegli lo studio" in answer.text
     assert label_state(one_studio) == (1, [])
 
 

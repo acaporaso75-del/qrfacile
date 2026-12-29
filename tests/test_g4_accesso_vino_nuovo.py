@@ -217,7 +217,7 @@ def test_nessuna_etichetta_si_affida_a_chi_non_e_attivo(mondo, caso):
     persona, vino = senza_diritto(mondo, caso, "collaborator"), mondo.vino(mondo.mia)
     risposta = mondo.invia(mondo.mia["titolare"], "/app/new-label/create", wine_id=vino["id"], studio_work_mode="connected",
                            assigned_studio_user_id=persona["id"])
-    assert risposta.status_code == 400
+    assert risposta.status_code == 422
     assert mondo.uno("SELECT count(*) FROM wine_labels") == 0
     mondo.etichetta(vino)
     mondo.invia(mondo.mia["titolare"], f"/app/wine/{vino['id']}/management/set", management_value=f"studio:{persona['id']}")
