@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from test_g4_accesso_vino_nuovo import RADICE, assegnazioni, mondo  # noqa: F401 - mondo e' una fixture condivisa
 from test_g5_admin_cantina import conta
 from test_g7_permessi_creazione import Richiesta, altra, ferma  # noqa: F401 - altra e' una fixture condivisa
+from test_g8_blocchi import Invito
 
 from qrfacile_app import premium_ui
 from qrfacile_app.db import pg
@@ -269,6 +270,36 @@ def test_an_invitation_sent_again_and_the_revocation_both_finish(mondo, monkeypa
 
 
 # ---------------------------------------------------------------- una sola etichetta e profilo dello studio
+
+
+@pytest.mark.parametrize("altro", ["accetta", "annulla", "reinvia"])
+def test_an_invitation_sent_again_is_answered_only_once(mondo, monkeypatch, altro):  # noqa: F811
+    """Mentre si accetta un invito reinviato, chi vuole cambiarlo aspetta e trova la risposta già data."""
+    invito = Invito(mondo, accettato=False)
+    numero = invitations.revoke_or_resend(invite_id=invito.fatto["id"], actor=invito.titolare, resend=True)["id"]
+
+    def accetta():
+        return invitations.decide_invitation_by_id(invite_id=numero, user=invito.studio, decision="accept")
+
+    ricorda, richieste, in_attesa = invitations._remember_link, [], []
+    seconda = accetta if altro == "accetta" else lambda: invitations.revoke_or_resend(
+        invite_id=numero, actor=invito.titolare, resend=altro == "reinvia")
+
+    def con_incontro(cur, **valori):
+        ricorda(cur, **valori)
+        richieste.append(Richiesta(seconda))
+        ferma(mondo, richieste[0])
+        in_attesa.append(richieste[0].is_alive())
+
+    monkeypatch.setattr(invitations, "_remember_link", con_incontro)
+    assert accetta()["status"] == "accepted"
+    if altro == "accetta":
+        assert richieste[0].fine()["status"] == "accepted"
+    else:
+        rifiutata(richieste[0])
+    assert in_attesa == [True], "la seconda richiesta non ha aspettato"
+    assert mondo.db.execute("SELECT status FROM invites ORDER BY id").fetchall() == [{"status": "revoked"}, {"status": "accepted"}]
+    assert conta(mondo, "invitation_grants") == 2 and conta(mondo, "label_collaborators") == 1
 
 
 class Etichette:

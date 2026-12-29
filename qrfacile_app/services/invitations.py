@@ -85,7 +85,7 @@ def lock_qr(cur, qr_item_id: int) -> None:
 
 
 def _lock_invites(cur, condition: str, params: tuple) -> None:
-    cur.execute(f"SELECT id FROM invites WHERE {condition} ORDER BY id FOR UPDATE", params)
+    cur.execute(f"SELECT id FROM invites WHERE {condition} ORDER BY id FOR NO KEY UPDATE", params)
     cur.fetchall()
 
 
@@ -165,7 +165,7 @@ def get_invitation(raw: str, *, lock: bool = False, include_terminal: bool = Tru
             cur.execute(
                 """SELECT i.*, w.name winery_name, u.email inviter_email
                    FROM invites i LEFT JOIN wineries w ON w.id=i.winery_id
-                   JOIN users u ON u.id=i.inviter_user_id WHERE i.token_hash=%s LIMIT 1""" + (" FOR UPDATE OF i" if lock else ""),
+                   JOIN users u ON u.id=i.inviter_user_id WHERE i.token_hash=%s LIMIT 1""" + (" FOR NO KEY UPDATE OF i" if lock else ""),
                 (digest,),
             )
             row = cur.fetchone()
@@ -533,7 +533,7 @@ def _decide(*, user: Mapping[str, Any], decision: str,
             found = cur.fetchone()
             if decision == "accept":
                 _lock_own_winery(cur, invite=found, user_id=actor_id)
-            cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (found["id"] if found else None,))
+            cur.execute("SELECT * FROM invites WHERE id=%s FOR NO KEY UPDATE", (found["id"] if found else None,))
             invite = cur.fetchone()
             if not invite: raise HTTPException(404, "Invito non valido")
             invite = dict(invite)
@@ -860,12 +860,20 @@ def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dic
             invite = cur.fetchone()
             if not invite or int(invite["inviter_user_id"]) != actor_id:
                 raise HTTPException(404, "Invito non trovato")
-            if invite["winery_id"]:
-                lock_winery_invitations(cur, winery_id=int(invite["winery_id"]), studio_id=_linked_studio(invite))
-            cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (invite_id,))
-            invite = cur.fetchone()
-            if not invite:
-                raise HTTPException(404, "Invito non trovato")
+            while True:
+                known = (invite["winery_id"], _linked_studio(invite))
+                with cur.connection.transaction():
+                    if invite["winery_id"]:
+                        lock_winery_invitations(cur, winery_id=int(invite["winery_id"]), studio_id=known[1])
+                    cur.execute("SELECT * FROM invites WHERE id=%s FOR NO KEY UPDATE", (invite_id,))
+                    invite = cur.fetchone()
+                    if not invite:
+                        raise HTTPException(404, "Invito non trovato")
+                    if known == (invite["winery_id"], _linked_studio(invite)):
+                        break
+                    # Mentre aspettavamo, l'invito è stato accettato: solo ora si sa quale cantina e quale studio
+                    # riguarda. La cantina viene prima degli inviti: si lasciano i blocchi e si ricomincia.
+                    raise Rollback()
             if invite["status"] != "accepted":
                 raise HTTPException(409, "Accesso non attivo")
             cur.execute(
