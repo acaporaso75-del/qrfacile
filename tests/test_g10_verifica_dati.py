@@ -68,7 +68,7 @@ def due_app(mondo, tmp_path):  # noqa: F811
     finally:
         for app in trovate:
             app.p.kill()
-            app.p.wait()
+            app.p.communicate()  # chiude anche i canali
 
 
 def a_caso(mondo, vino, r):  # noqa: F811
