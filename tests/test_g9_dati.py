@@ -82,7 +82,7 @@ def test_the_final_check_still_names_every_missing_value(pages):  # noqa: F811
 def test_who_can_only_look_reads_which_values_are_missing():
     problems = guided_flow.publication_problems({}, ["allergeni", "grassi", "sale"])
     html = wine_flow_ui._check_rows(71, guided_flow.data_rows(problems), can_edit=False)
-    assert html == "<ul><li><b>Allergeni</b></li><li><b>Valori nutrizionali (grassi, sale)</b></li></ul>"
+    assert html == "<ul><li><b>Allergeni</b></li><li><b>Valori nutrizionali</b> (grassi, sale)</li></ul>"
     assert "Mancano: allergeni, valori nutrizionali." in wine_flow_ui._view_only_text(problems)
 
 

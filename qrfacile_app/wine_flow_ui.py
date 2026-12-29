@@ -116,7 +116,10 @@ def _error_text(code: str, problems: list[dict], can_edit: bool = True) -> str:
 def _check_rows(wine_id: int, items: list[dict], can_edit: bool = True) -> str:
     if not can_edit:
         # The links lead to the correction and the details say how to make it: neither is for who can only view.
-        return _list([item["label"][:1].upper() + item["label"][1:] + (f' ({item["what"]})' if item.get("what") else "") for item in items], "", bold=True)
+        return "<ul>" + "".join(
+            f'<li><b>{esc(item["label"][:1].upper() + item["label"][1:])}</b>{esc(" (" + item["what"] + ")") if item.get("what") else ""}</li>'
+            for item in items
+        ) + "</ul>"
     # The page of the lot cannot change the name: that row opens the support page.
     links = {**step_links(wine_id), "wine": "/support"}
     return "<ul>" + "".join(
