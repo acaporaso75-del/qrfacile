@@ -554,7 +554,7 @@ def page_public(
 ) -> str:
     if not actions_html:
         actions_html = (
-            "<a class='btn' href='/login'>Accedi</a> "
+            '<a class="btn" href="/login">Accedi</a> '
             "<a class='btn' href='/register-winery'>Registrati come Cantina</a> "
             "<a class='btn btn-primary' href='/register-studio'>Registrati come Studio Grafico</a>"
         )

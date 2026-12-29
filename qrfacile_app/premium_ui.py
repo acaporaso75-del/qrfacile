@@ -33,6 +33,10 @@ QR_WINES_QR_ITEM_UNIQUE_CONSTRAINT = "uq_qr_wines_qr_item_id"
 MAX_VOLUME_ML = 5000
 VOLUME_ERROR = f"Scrivi il volume in ml, da 1 a {MAX_VOLUME_ML}."
 CHOOSE_LOT = "Scegli il lotto a cui collegare l’etichetta."
+CHOOSE_STUDIO = (
+    "Scegli lo studio a cui affidare l’etichetta, oppure lascia il lavoro alla cantina. "
+    "L’etichetta non è stata creata."
+)
 INVITE_EMAIL_ERROR = "Scrivi un’email valida per lo studio da invitare."
 LOT_ALREADY_CREATED = (
     "Questo lotto era già stato creato: non abbiamo usato altri QR. "
@@ -175,13 +179,19 @@ def _studio_assignment_box(
     context: str,
     invite_email: str = "",
     email_error: bool = False,
+    assigned_id: int = 0,
+    studio_error: bool = False,
 ) -> str:
-    """With `email_error` the box opens on the invitation, with the address as it was written."""
+    """With an error the box opens on the choice to correct, with what was written."""
+    # Without connected studios that choice is off: propose the one that can be sent.
+    connected_checked = " checked" if studio_error and studios else ""
+    self_checked = "" if email_error or connected_checked else " checked"
     opts = ["<option value='0'>Seleziona studio collegato</option>"]
     for st in studios:
         sid = int(st["studio_user_id"])
         name = ((st.get("company_name") or "").strip() or (st.get("email") or "Studio"))
-        opts.append(f"<option value='{sid}'>{esc(name)}</option>")
+        selected = " selected" if sid == assigned_id else ""
+        opts.append(f"<option value='{sid}'{selected}>{esc(name)}</option>")
 
     connected_disabled = "" if studios else "disabled"
     invite_html = """
@@ -195,7 +205,8 @@ def _studio_assignment_box(
             <input type="radio" name="studio_work_mode" value="invite"{" checked" if email_error else ""}>
             <span>
               <b>Invita nuovo Studio Grafico</b>
-              <small>Prepariamo un invito per questa etichetta. Lo trovi nel Centro inviti: da qui non parte nessuna email.</small>
+              <small>Prepariamo un invito per questa etichetta. Lo trovi nel Centro inviti: da qui non parte nessuna email.
+              Dal Centro inviti puoi invitare anche un collaboratore.</small>
             </span>
           </label>
           <div class="newWineWorkNested">
@@ -207,7 +218,7 @@ def _studio_assignment_box(
 
     # Most wineries work alone: keep the studio options folded away.
     details = '<details class="newWineStudioDetails">'
-    if email_error:
+    if email_error or studio_error:
         details = details.replace(">", " open>")
     return f"""
     {details}
@@ -221,7 +232,7 @@ def _studio_assignment_box(
 
     <div class="newWineWorkBox">
       <label class="newWineWorkOption">
-        <input type="radio" name="studio_work_mode" value="self"{"" if email_error else " checked"}>
+        <input type="radio" name="studio_work_mode" value="self"{self_checked}>
         <span>
           <b>La cantina gestisce direttamente il lavoro</b>
           <small>Solo gli utenti autorizzati della cantina potranno modificare e pubblicare.</small>
@@ -229,7 +240,7 @@ def _studio_assignment_box(
       </label>
 
       <label class="newWineWorkOption">
-        <input type="radio" name="studio_work_mode" value="connected" {connected_disabled}>
+        <input type="radio" name="studio_work_mode" value="connected" {connected_disabled}{connected_checked}>
         <span>
           <b>Affida il lavoro a uno studio grafico collegato</b>
           <small>Lo studio potrà modificare l’etichetta; la pubblicazione resta sotto il controllo della cantina.</small>
@@ -237,7 +248,7 @@ def _studio_assignment_box(
       </label>
       <div class="newWineWorkNested">
         <label for="f-assigned_studio_user_id">Studio collegato</label>
-        <select id="f-assigned_studio_user_id" name="assigned_studio_user_id" {connected_disabled}>
+        <select id="f-assigned_studio_user_id" name="assigned_studio_user_id" {connected_disabled}{' aria-invalid="true"' if studio_error else ""}>
           {''.join(opts)}
         </select>
         <div class="note" style="margin-top:10px">
@@ -505,6 +516,8 @@ def _new_lot_page(
             <p><a href="/app/wine-formats?winery_id={sel_wid}&amp;wine_master_id={selected_master_id}">Gestisci formati ed EAN</a></p>
           </div>
         """
+    # An EAN needs the lot code to build its link: without formats the code is always optional.
+    lot_optional = "È facoltativo, ma serve se scegli un formato con codice EAN." if format_picker else "È facoltativo."
     master_placeholder_selected = "" if keep_master_selection else "selected"
     master_opts = [f"<option value='0' {master_placeholder_selected}>— Scegli il vino —</option>"]
 
@@ -651,7 +664,7 @@ def _new_lot_page(
               {''.join(master_opts)}
             </select>
             <div class="note" style="margin-top:10px">
-              I dati del vino scelto vengono copiati nel lotto. Il vino non è nell’elenco?
+              Dal vino scelto il lotto prende solo il nome: gli altri dati li aggiungi tu. Il vino non è nell’elenco?
               <a class="dashboardInlineLink" href="{new_master_href}">Aggiungilo qui</a>.
             </div>
           </div>
@@ -679,7 +692,7 @@ def _new_lot_page(
             <input id="f-lot" class="input" name="lot" value="{esc(values.get("lot") or "")}" placeholder="L001/7" aria-describedby="new-lot-hint">
             <div class="note" id="new-lot-hint" style="margin-top:10px">
               Lo trovi stampato sulla bottiglia o sul cartone, spesso dopo la lettera L.
-              Senza codice il passo “Dati vino” resta da completare.
+              {lot_optional}
             </div>
           </div>
 
@@ -1188,6 +1201,10 @@ def new_wine_post(
                         status_code=303,
                     )
 
+            if (user.get("role") or "").lower().strip() == "studio" and not _lock_studio_link(
+                    cur, int(winery_id), int(user["id"])):
+                raise HTTPException(403, "Forbidden")
+
             if wine_master_id > 0:
                 cur.execute(
                     """
@@ -1454,8 +1471,26 @@ def _require_label_assignment(cur, user: dict, wine_id: int) -> None:
         require_studio_wine_assignment(user, int(wine_id), "edit")
 
 
-def _lock_label_creation(cur, user: dict, wine: dict) -> None:
+def _lock_studio_link(cur, winery_id: int, studio_user_id: int) -> bool:
+    """Hold until commit the link of this person with the winery; tell whether it may create.
+
+    A change of its permissions in progress is awaited, and a later one waits for us.
+    """
+    cur.execute(
+        """
+        SELECT can_create FROM studio_clients /* security-review: selection-only */
+        WHERE winery_id=%s AND studio_user_id=%s
+        FOR SHARE
+        """,
+        (int(winery_id), int(studio_user_id)),
+    )
+    return any(row["can_create"] for row in cur.fetchall())
+
+
+def _lock_label_creation(cur, user: dict, wine: dict, chosen_studio_id: int = 0) -> None:
     """Hold until commit what the assignment check reads.
+
+    One order everywhere, as for invitations and assignments: wine, links, labels, assignments.
 
     Labels of one wine are created one at a time, and a revocation in progress is
     awaited: the check that follows sees its result, and a later one waits for us.
@@ -1463,16 +1498,10 @@ def _lock_label_creation(cur, user: dict, wine: dict) -> None:
     wine_id = int(wine["wine_id"])
     cur.execute("SELECT id FROM qr_wines WHERE id=%s FOR UPDATE", (wine_id,))
     if (user.get("role") or "").lower().strip() != "studio":
+        if chosen_studio_id:
+            _lock_studio_link(cur, int(wine["winery_id"]), chosen_studio_id)
         return
-    cur.execute(
-        """
-        SELECT can_create FROM studio_clients /* security-review: selection-only */
-        WHERE winery_id=%s AND studio_user_id=%s
-        FOR SHARE
-        """,
-        (int(wine["winery_id"]), int(user["id"])),
-    )
-    if not any(row["can_create"] for row in cur.fetchall()):
+    if not _lock_studio_link(cur, int(wine["winery_id"]), int(user["id"])):
         raise HTTPException(403, "Forbidden")
     cur.execute(
         """
@@ -1735,6 +1764,8 @@ def _new_label_page(
             context="Decidi subito chi lavora su questa etichetta. Puoi cambiare studio dalla scheda etichetta.",
             invite_email=values.get("invite_studio_email") or "",
             email_error=err.startswith(INVITE_EMAIL_ERROR),
+            assigned_id=values.get("assigned_studio_user_id") or 0,
+            studio_error=err == CHOOSE_STUDIO,
         )
 
     body = f"""
@@ -2041,6 +2072,7 @@ def new_label_create(
             values={
                 "creation_key": creation_key, "label_type": label_type, "language": language,
                 "title_override": title_override, "invite_studio_email": invite_studio_email,
+                "assigned_studio_user_id": assigned_studio_user_id,
             },
         )
 
@@ -2090,7 +2122,7 @@ def new_label_create(
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             lock_wine_invitations(cur, int(wine["wine_id"]))
-            _lock_label_creation(cur, user, wine)
+            _lock_label_creation(cur, user, wine, int(assigned_studio_user_id or 0) if work_mode == "connected" else 0)
             _require_label_assignment(cur, user, int(wine["wine_id"]))
             existing_id = _created_label(cur, wine, creation) if creation else None
             if existing_id:
@@ -2138,7 +2170,8 @@ def new_label_create(
                     int(wine["winery_id"]),
                     int(assigned_studio_user_id or 0),
                 ):
-                    raise HTTPException(400, "Scegli lo studio a cui affidare l’etichetta.")
+                    conn.rollback()
+                    return form_again(CHOOSE_STUDIO, chosen_id)
             elif work_mode == "invite":
                 _create_studio_invite_for_context(
                     cur,

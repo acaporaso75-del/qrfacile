@@ -4,11 +4,13 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from qrfacile_app.auth_core import require_any_role
-from qrfacile_app.g6_parole import ADD_LABEL_HINT, NOT_ASSIGNED, label_type_name, language_words, permission_words
+from qrfacile_app.g6_parole import ADD_LABEL_HINT, LABEL_ASSIGNED, MANAGED_BY_WINERY, NOT_ASSIGNED, label_type_name, language_words, permission_words
 from qrfacile_app.services.collaboration_access import list_wine_access
 from qrfacile_app.ui_shell import esc, page
 
 router = APIRouter(tags=["collaboration-access"])
+# Solo le conferme inviate da collaboration_management_ui: un altro testo nell'indirizzo non si mostra.
+_NOTICES = frozenset({LABEL_ASSIGNED, MANAGED_BY_WINERY})
 
 
 def _studio_options(studios: list[dict], current_id: int = 0) -> str:
@@ -57,7 +59,7 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
             elif role == "admin":
                 controls = "<div class='p'>Nessuno studio o collaboratore collegato: l’invito lo manda la cantina dal suo account.</div>"
             else:
-                controls = "<a class='btn btn-primary' href='/app/winery/settings#invite-studio'>Invita prima uno studio</a>"
+                controls = "<a class='btn btn-primary' href='/app/winery/settings#invite-studio'>Invita prima uno studio</a><div class='p'>Per invitare un collaboratore apri il <a href='/app/invitations'>Centro inviti</a>.</div>"
 
         rows.append(f"""
         <article class='card accessLabelCard'>
@@ -135,7 +137,7 @@ def wine_access_api(request: Request, wine_id: int):
 
 
 @router.get("/app/wine/{wine_id}/access-center", response_class=HTMLResponse)
-def wine_access_center(request: Request, wine_id: int):
+def wine_access_center(request: Request, wine_id: int, msg: str = ""):
     user = require_any_role(request, ("admin", "winery", "studio"))
     data = list_wine_access(user, wine_id)
     role = str(user.get("role") or "").lower()
@@ -143,6 +145,7 @@ def wine_access_center(request: Request, wine_id: int):
         title="Accessi etichette",
         subtitle="Autorizzazioni e collaborazione",
         body_html=_access_html(wine_id, data, role),
+        msg=msg if msg in _NOTICES else "",
         user_email=str(user.get("email") or ""),
         role=role,
         credits=user.get("credits") if isinstance(user.get("credits"), dict) else None,

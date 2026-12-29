@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 from ambiente import BASE
 from area_g4_ai import NOMI, PROPOSTE, bozze, qr_di_prova
+from area_g7_testata import avviso_account
 from grafica_comuni2 import scegli_grafica, tabelle_della_grafica
 from passi_admin_studio import entra
 from passi_comuni2 import RUOLI, persona
@@ -31,8 +32,9 @@ def prova_dall_accesso_alla_registrazione_aziendale(nav, db, ruolo):
         entra(nav, persona(db, ruolo))
     page.goto("/login")
     if ruolo != "visitatore":
-        # Chi e' gia' entrato non vede piu' questa pagina: arriva alla sua area.
-        expect(page).to_have_url(BASE + ("/app/dashboard" if ruolo == "cantina" else "/app/start"))
+        # Chi e' gia' entrato non vede piu' questa pagina: legge quale account e' aperto.
+        avviso_account(page)
+        expect(page.get_by_role("link", name=elemento, exact=True)).to_have_count(0)
         return
     assert larghezza_in_piu(nav, page) == 0
     with nav.controllo("/login", elemento, "si apre la registrazione delle aziende", ruolo):

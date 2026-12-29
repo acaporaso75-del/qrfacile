@@ -15,6 +15,7 @@ from types import FunctionType
 import pytest
 from aiuti_etichette import testo_pagina
 from ambiente import BASE, Navigazione
+from area_g7_testata import avviso_account
 from passi_comuni2 import persona
 from playwright.sync_api import expect
 from prova_cantina_moduli import MODULI
@@ -114,17 +115,19 @@ SMARTCARD = "Prova gratis per 90 giorni →"  # porta a un punto preciso della p
 
 
 # --- collegamenti alla pagina di accesso --------------------------------------------------------
-# «Accedi» porta chi e' gia' entrato alla sua area; nelle vetrine dei moduli il pulsante si chiama «La tua area».
+# Nelle pagine del sito che riconoscono chi e' entrato il pulsante si chiama «La tua area» e porta li'. Gli altri
+# collegamenti a /login aprono l'avviso che dice quale account e' collegato.
 PROPRIA = {"area": ""}  # area del ruolo provato in questo momento, scritta dalla fixture nav
-VETRINE = ("/", "/wine", "/link", "/menu", "/quiz", "/warehouse", "/events")
+VETRINE = ("/", "/wine", "/link", "/menu", "/quiz", "/warehouse", "/events", "/guide", "/register-interest",
+           "/legal", "/privacy", "/cookies", "/terms", "/trust", "/support")
 
 
 class Arrivi(dict):
-    """Le pagine di arrivo attese: al posto di /login c'e' l'area del ruolo che sta premendo."""
+    """Le pagine di arrivo attese: «La tua area» apre l'area del ruolo che sta premendo."""
 
     def __getitem__(self, nome):
         arrivo = super().__getitem__(nome)
-        return PROPRIA["area"] if arrivo == "/login" else arrivo
+        return PROPRIA["area"] if nome == "La tua area" else arrivo
 
 
 def arrivi_da_collegato(voci, pagina=""):
@@ -141,6 +144,8 @@ def controllo_da_collegato(controlla):
         percorso = resto[-1].partition("#")[0] if isinstance(resto[-1], str) else resto[0].partition("#")[0]
         if percorso.startswith("/app/"):
             expect(testo_pagina(page)).to_contain_text(AREE[percorso], use_inner_text=True, ignore_case=True)
+        elif percorso == "/login":
+            avviso_account(page)
         else:
             controlla(page, *resto)
     return controlla_arrivo

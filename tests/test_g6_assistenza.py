@@ -31,7 +31,7 @@ def test_live_services_are_asked_to_support(monkeypatch, role, webhook):
     shown = cards(credits_page(monkeypatch, role, link=False))
     assert tuple(shown) == SERVICES
     for pack, card in shown.items():
-        assert re.search(rf'<a [^>]*href="/support"[^>]*>{ASK}</a>', card), pack
+        assert re.search(rf'<a [^>]*href="/support\?subject={pack}"[^>]*>{ASK}</a>', card), pack
         assert "non si acquista online" in card
         assert "<form" not in card and "<button" not in card and "/paypal/start" not in card
         assert f'billingPackPrice">{pricing_config.get_purchase_pack(pack)["price"]}</div>' in card

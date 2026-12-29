@@ -512,12 +512,18 @@ def reachable_landing(role: str, path: str) -> str:
     return path
 
 
-def page_after_login(u: dict, next: str = "") -> str:
-    """Pagina per chi è entrato: quella chiesta, se è di questo sito, altrimenti la sua area."""
+def _asked_page(next: str) -> str:
+    """La pagina chiesta, se è di questo sito; altrimenti vuota."""
     # Sicurezza: accetta solo percorsi interni, niente redirect esterni.
     next_url = safe_local_path(next, fallback="")
     if urlsplit(next_url).path.rstrip("/") == "/login":
-        next_url = ""  # chi è entrato tornerebbe subito qui
+        return ""  # chi è entrato tornerebbe subito qui
+    return next_url
+
+
+def page_after_login(u: dict, next: str = "") -> str:
+    """Pagina per chi è entrato: quella chiesta, se è di questo sito, altrimenti la sua area."""
+    next_url = _asked_page(next)
     if not next_url:
         # Wineries go straight to their wines; the module chooser is for
         # studios and admins (and stays reachable from the "Menu" link).
@@ -556,6 +562,26 @@ def signed_in_user(request: Request) -> dict | None:
         logger.warning("Session lookup on a public page failed: %s", type(e).__name__)
         return None
     return {**user, "last_module": row.get("last_module")}
+
+
+_LOGIN_BUTTON = '<a class="btn" href="/login">Accedi</a>'
+_LOGIN_BUTTON_PRIMARY = '<a class="btn btn-primary" href="/login">Accedi</a>'
+
+
+def public_page_response(request: Request, html: str) -> HTMLResponse:
+    """Una pagina pubblica; chi è già entrato trova la sua area al posto di «Accedi».
+
+    La sua copia non va conservata da nessuna cache, e una cache condivisa deve
+    distinguere le richieste con sessione da quelle dei visitatori.
+    """
+    headers = {"Vary": "Cookie"}
+    user = signed_in_user(request)
+    if user:
+        area = esc(page_after_login(user))
+        html = html.replace(_LOGIN_BUTTON, f'<a class="btn" href="{area}">La tua area</a>')
+        html = html.replace(_LOGIN_BUTTON_PRIMARY, f'<a class="btn btn-primary" href="{area}">La tua area</a>')
+        headers["Cache-Control"] = "private, no-store"
+    return HTMLResponse(html, headers=headers)
 
 
 @router.get("/forgot-password", response_class=HTMLResponse)
@@ -760,8 +786,33 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
     # Dopo una registrazione o una nuova password il messaggio può riguardare un altro account: il modulo resta.
     user = None if created == "1" or reset == "1" else signed_in_user(request)
     if user:
-        return RedirectResponse(page_after_login(user, next), status_code=303, headers={"Cache-Control": "private, no-store"})
+        area = page_after_login(user, next)
+        # La pagina chiesta e quella di verifica dell'email dicono già da sole dove si è e con quale account.
+        if _asked_page(next) or area.startswith("/verify-email-required"):
+            return RedirectResponse(area, status_code=303, headers={"Cache-Control": "private, no-store"})
+        return _already_signed_in_page(str(user.get("email") or ""), area)
     return _login_page(expired=expired, created=created, reset=reset, err=err, next=next)
+
+
+def _already_signed_in_page(email: str, area: str) -> HTMLResponse:
+    """Chi apre /login con una sessione aperta sa quale account è, e può uscire per usarne un altro."""
+    return HTMLResponse(page_public(
+        title="QRFACILE · Sei già collegato",
+        subtitle="Accesso",
+        body_html=f"""
+        <div class="card" style="max-width:560px;margin:0 auto">
+          <h1 class="h1">Sei già collegato</h1>
+          <div class="p" style="margin-top:10px;overflow-wrap:anywhere">Su questo dispositivo è aperto l’account <b>{esc(email)}</b>.
+            Per usare un altro account, prima esci da questo.</div>
+          <div class="row" style="margin-top:16px;gap:10px;flex-wrap:wrap">
+            <a class="btn btn-primary" href="{esc(area)}">Vai alla tua area</a>
+            {logout_form("Esci e accedi")}
+          </div>
+        </div>
+        """,
+        actions_html=top_actions(("/", "Home"), ("/support", "Assistenza")),
+        robots="noindex,nofollow",
+    ), headers={"Cache-Control": "private, no-store"})
 
 
 def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: str = "", next: str = "") -> HTMLResponse:

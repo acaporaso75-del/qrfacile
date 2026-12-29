@@ -31,7 +31,7 @@ def _load_label_for_owner(cur, label_id: int, actor: Mapping[str, Any]) -> dict[
         JOIN wineries w ON w.id=wl.winery_id
         WHERE wl.id=%s
         LIMIT 1
-        FOR UPDATE
+        FOR UPDATE OF wl
         """,
         (int(label_id),),
     )

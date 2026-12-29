@@ -482,6 +482,7 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
           <div class="p" style="margin-top:8px">
             Scegli l'email e i permessi iniziali. Dopo l'accettazione potrai cambiarli o revocarli.
           </div>
+          <div class="p">Per invitare un collaboratore apri il <a href="/app/invitations">Centro inviti</a>.</div>
           <form method="post" action="/app/settings/studios/invite" class="wineryInviteForm">
             <div>
               <label>Email studio</label>

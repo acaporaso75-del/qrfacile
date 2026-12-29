@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
-from qrfacile_app import billing_ui, pricing_config, pricing_ui, retro_ui
+from qrfacile_app import billing_ui, paypal_ui, pricing_config, pricing_ui, retro_ui
 from qrfacile_app.checkout_ui import paypal_checkout_form
 from qrfacile_app.main import app
 from qrfacile_app.modules import private_editor, switches
@@ -67,7 +67,8 @@ def test_il_modulo_di_pagamento_e_usato_solo_da_tre_pagine():
 
 
 @pytest.mark.parametrize("entrato", [False, True])
-def test_la_pagina_prezzi_mostra_solo_acquista(vendita, entrato):
+def test_la_pagina_prezzi_mostra_solo_acquista(vendita, monkeypatch, entrato):
+    monkeypatch.setattr(paypal_ui, "PAYPAL_WEBHOOK_ID", "prova")  # in vendita reale il pagamento vende solo se e' configurato
     html = pricing_ui.pricing_page(richiesta("/pricing", entrato)).body.decode()
     assert pulsanti(html) == [("Acquista", False)] * len(pricing_config.QR_PACKS)
     assert html.count('action="/login"') == (0 if entrato else 3)

@@ -6,6 +6,8 @@ La colonna iniziale descrive la base `65b989e`. Una riga per metodo e percorso F
 
 Le regole `assigned-view` e `assigned-edit` aggiungono alla delega sulla cantina l’assegnazione di un’etichetta del vino. Per un vino ancora senza etichette vale la delega di creazione. Il rollback dello storico era un GET nella base ed è ora un POST con CSRF. I casi dello studio collegato ma non assegnato sono in [test_label_assignment_acl.py](../../tests/test_label_assignment_acl.py).
 
+La copia dei lotti (`/app/bulk/clone`) è sospesa: le sue due righe descrivono il codice attuale, non la base. I profili indicati sono quelli che superano i controlli di accesso; anche per loro il POST risponde 409 senza creare etichette. Le prove sono in [test_g6_copia_sospesa.py](../../tests/test_g6_copia_sospesa.py).
+
 Metodo | Percorso | Gestore | Controllo iniziale | SEC-001 · Ammessi o HTTP pubblico
 ---|---|---|---|---
 GET | `/01/{gtin}/10/{lot}` | `resolve` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 404
@@ -71,8 +73,8 @@ GET | `/app/billing` | `billing` | Sessione o contesto account, filtro per utent
 GET | `/app/billing-profile` | `billing_profile_get` | Sessione o contesto account, filtro per utente | A B S C D U · role
 POST | `/app/billing-profile` | `billing_profile_post` | Sessione o contesto account, filtro per utente | A B S C D U · role
 POST | `/app/billing/request-plan` | `request_plan` | Sessione o contesto account, filtro per utente | A B D · role
-GET | `/app/bulk/clone` | `bulk_clone_form` | GET precompila senza verifica, POST proprietario o ACL e create | A S D · clone
-POST | `/app/bulk/clone` | `bulk_clone_post` | GET precompila senza verifica, POST proprietario o ACL e create | A S D · clone
+GET | `/app/bulk/clone` | `bulk_clone_form` | Copia sospesa: pagina informativa, non crea nulla. Con un’etichetta: proprietario o ACL, e create | A S D · clone
+POST | `/app/bulk/clone` | `bulk_clone_post` | Copia sospesa: dopo CSRF, proprietario o ACL, e create risponde 409 e non crea nulla | A S D · clone
 GET | `/app/business-cards` | `index` | Account del modulo, risorsa o delega per utente | A B S C D U · role
 POST | `/app/business-cards/social/trial/start` | `start_trial` | Account del modulo, risorsa o delega per utente | A B S C D U · role
 GET | `/app/business-cards/{slug}` | `edit` | Account del modulo, risorsa o delega per utente | A · card

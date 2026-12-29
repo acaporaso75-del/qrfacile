@@ -29,6 +29,11 @@ _SAME_AS_MISSING = {
 }
 
 
+# The name is copied from the wine when the lot is created: no page can write it later.
+NAME_LABEL = "nome del vino"
+_NAME_HELP = "Da queste pagine non si può scrivere: chiedi all’assistenza di aggiungerlo."
+
+
 def _missing_field(field: str) -> tuple[str, str]:
     return _MISSING_FIELDS.get(field, ("nutrition", field))
 
@@ -54,12 +59,21 @@ def publication_problems(report: dict, missing: list[str]) -> list[dict]:
         problems.append({"step": step, "label": label, "detail": ""})
     for item in other_results(report, problems, "ERROR"):
         if item.get("blocking"):
+            step = _result_step(item)
+            if step == "wine":
+                problems.append({"step": step, "label": NAME_LABEL, "detail": _NAME_HELP})
+                continue
             problems.append({
-                "step": _result_step(item),
+                "step": step,
                 "label": str(item.get("title") or ""),
                 "detail": str(item.get("remediation") or item.get("explanation") or ""),
             })
-    return problems
+    # What can be corrected in the pages comes first: the main button opens the first one.
+    return sorted(problems, key=lambda problem: problem["step"] == "wine")
+
+
+def only_name_missing(problems: list[dict]) -> bool:
+    return bool(problems) and all(problem["step"] == "wine" for problem in problems)
 
 
 def publication_warnings(report: dict, problems: list[dict]) -> list[dict]:
@@ -118,11 +132,14 @@ def completion_from_counts(
     recycling: int,
     published: bool,
 ) -> set[str]:
-    """Steps that are really complete, from saved data only."""
+    """Steps that are really complete, from saved data only.
+
+    ``lot`` is optional when the lot is created, so it never leaves a step open.
+    """
     done = {
         key
         for key, ok in (
-            ("wine", bool(str(wine_name or "").strip() and str(lot or "").strip())),
+            ("wine", bool(str(wine_name or "").strip())),
             ("images", bool(has_front_image)),
             ("ingredients", ingredients > 0 and allergens > 0),
             ("nutrition", bool(has_energy)),

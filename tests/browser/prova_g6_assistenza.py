@@ -12,14 +12,16 @@ from strumenti_moduli import larghezza_in_piu
 
 pytestmark = pytest.mark.area("g6_assistenza")
 CHIEDI = "Chiedi all’assistenza"
-SERVIZI = {"Avvio assistito base": "79€", "Avvio assistito cantina": "149€", "Assistenza QRFACILE Continuativa": "1200€ / anno"}
+SERVIZI = {"Avvio assistito base": ("79€", "assistenza_start"), "Avvio assistito cantina": ("149€", "assistenza_completa"),
+           "Assistenza QRFACILE Continuativa": ("1200€ / anno", "assistenza_continuativa")}
 
 
 @pytest.mark.parametrize("ruolo", ["cantina", "studio", "collaboratore", "admin"])
 def prova_g6_servizi_con_assistenza(nav, db, cantina, ruolo):
     page, account = nav.page, account_di(db, ruolo, cantina)
     entra(nav, account)
-    for nome, prezzo in SERVIZI.items():
+    for nome, (prezzo, codice) in SERVIZI.items():
+        arrivo = f"/support?subject={codice}"
         page.goto("/app/billing")
         scheda = page.locator("main .billingPack").filter(has=page.get_by_text(nome, exact=True))
         expect(scheda).to_have_count(1)
@@ -27,10 +29,10 @@ def prova_g6_servizi_con_assistenza(nav, db, cantina, ruolo):
         expect(scheda).to_contain_text("non si acquista online")
         expect(scheda.locator("form, button")).to_have_count(0)
         assert larghezza_in_piu(nav, page) == 0
-        with nav.controllo("/app/billing", CHIEDI, f"{nome}: si apre l'assistenza", ruolo, "/support"):
+        with nav.controllo("/app/billing", CHIEDI, f"{nome}: si apre l'assistenza col servizio scelto", ruolo, arrivo):
             scheda.get_by_role("link", name=CHIEDI, exact=True).click()
-            expect(page).to_have_url(f"{BASE}/support")
-            controlla_contenuto(page, "/support")
+            expect(page).to_have_url(BASE + arrivo)
+            controlla_contenuto(page, arrivo)
     assert ordini(db, account) == []
 
 

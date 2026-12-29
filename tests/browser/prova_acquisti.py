@@ -5,6 +5,7 @@ import re
 
 import pytest
 from ambiente import crea_account
+from area_g7_prezzi_testi import AZIENDA, PREVENTIVO
 from finto_paypal import (
     ANNULLATO, IN_ATTESA, PARTITA_IVA, RIFIUTATO, accrediti, apri_a_paypal, chromium, dai_profilo_fiscale, due_clic_lenti, entra, fatture, ordini, paypal,  # noqa: F401
     regole_del_browser, saldo, su_paypal, testo_xml,
@@ -409,14 +410,25 @@ def prova_permesso_mancante(nav, db, paypal, nuovo_studio):  # noqa: F811
     page, azienda = nav.page, crea_account(db, "business")
     entra(nav, azienda)
     with nav.controllo("/pricing", START_PREZZI, "l'azienda senza cantina non compra crediti vino e legge perché", "business"):
+        page.goto("/pricing")
+        expect(page.locator(".priceCard").filter(has_text=AZIENDA)).to_have_count(3)
+        expect(page.get_by_role("button", name=START_PREZZI, exact=True)).to_have_count(0)
+    with nav.controllo("/paypal/start", "invio diretto", "il pagamento rifiuta comunque l'azienda e dice perché", "business"):
         nav.ammetti("403")
-        prepara(page, START_PREZZI, "/pricing").click()
+        page.goto("/app/billing-profile")
+        page.evaluate("""pack => { const modulo = document.createElement('form');
+                                   modulo.method = 'post'; modulo.action = '/paypal/start';
+                                   modulo.append(document.querySelector('input[name=csrf_token]').cloneNode());
+                                   modulo.append(Object.assign(document.createElement('input'), {name: 'pack', value: pack}));
+                                   document.body.append(modulo); modulo.submit(); }""", "start")
         expect(page.get_by_text("Acquisto non ancora disponibile per questo account")).to_be_visible()
         assert ordini(db, azienda) == []
     studio = nuovo_studio()
     altra = nav.altro_accesso(studio)
-    with nav.controllo("/pricing", START_PREZZI, "lo studio viene portato alla richiesta di preventivo", "studio"):
-        prepara(altra, START_PREZZI, "/pricing").click()
+    with nav.controllo("/pricing", PREVENTIVO, "lo studio viene portato alla richiesta di preventivo", "studio"):
+        altra.goto("/pricing")
+        expect(altra.get_by_role("button", name=START_PREZZI, exact=True)).to_have_count(0)
+        altra.get_by_role("link", name=PREVENTIVO, exact=True).first.click()
         expect(altra).to_have_url(re.compile("/support"))
         expect(altra.get_by_role("heading", name="Supporto e assistenza")).to_be_visible()
         assert ordini(db, studio) == []

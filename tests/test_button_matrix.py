@@ -1932,7 +1932,8 @@ def test_ruoli_a_cui_la_pagina_non_mostra_un_pulsante(monkeypatch):
     ("auth_routes.py logout_page", "Esci dall’account", TUTTI_DENTRO),
     ("auth_routes.py logout_page", "Home", ["visitatore", *TUTTI_DENTRO]),  # c'e' in entrambe le pagine
     ("email_verification_ui.py verify_email_page", "Accedi", ["visitatore"]), ("email_verification_ui.py", "Esci e accedi", TUTTI_DENTRO),
-    ("email_verification_ui.py", "Vai alla tua area", TUTTI_DENTRO), ("invitations_ui.py", "Esci da questo account", ["business"]),
+    ("email_verification_ui.py", "Vai alla tua area", TUTTI_DENTRO), ("invitations_ui.py _company_note", "Esci da questo account", ["business"]),
+    ("invitations_ui.py _landing", "Esci da questo account", TUTTI_DENTRO),
     ("invitations_ui.py _landing", "Accetta invito", TUTTI_DENTRO), ("invitations_ui.py _landing", "Accedi per accettare", ["visitatore"]),
 ])
 def test_chi_e_entrato_e_il_visitatore_vedono_pulsanti_diversi(vera, file, testo, ruoli):

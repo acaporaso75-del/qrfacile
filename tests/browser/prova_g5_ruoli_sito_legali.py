@@ -14,7 +14,7 @@ controlla = controllo_da_collegato(prova_sito_legali.controlla_contenuto)
 prova_collegamenti = copia(
     solo(prova_sito_legali.prova_collegamenti, pagina=(
         "/legal", "/trust", "/support", "/forgot-password", "/register-winery", "/register-studio")),
-    VOCI={pagina: arrivi_da_collegato(voci) for pagina, voci in prova_sito_legali.VOCI.items()},
+    VOCI={pagina: arrivi_da_collegato(voci, pagina) for pagina, voci in prova_sito_legali.VOCI.items()},
     controlla_contenuto=controlla)
 prova_email_gia_registrata = copia(
     solo(prova_sito_legali.prova_email_gia_registrata, pagina=("/register-winery",), prossima=("",)),

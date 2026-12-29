@@ -15,6 +15,7 @@ from qrfacile_app.g6_parole import (
     ADD_LABEL_HINT, LABEL_ASSIGNED, MANAGED_BY_WINERY, NOT_ASSIGNED, label_type_name, language_words,
 )
 from qrfacile_app.guided_flow import (
+    NAME_LABEL,
     STEPS,
     completion_from_missing,
     publication_problems,
@@ -179,12 +180,12 @@ def _workflow_snapshot(wine: dict, assets: dict, published: bool, missing_fields
         published=published,
     )
     completed = without_problems(completed, problems)
-    missing = [label for key, label in (("wine", "dati vino"), ("images", "immagine fronte")) if key not in completed]
+    missing = [label for key, label in (("wine", NAME_LABEL), ("images", "immagine fronte")) if key not in completed]
     missing += [problem["label"] for problem in problems if problem["step"] != "wine"]
     publishable = not missing
     percent = round(len(completed) / len(STEPS) * 100)
     state = "Pubblicata" if published else ("Pronta per la pubblicazione" if publishable else ("In compilazione" if completed else "Bozza"))
-    # The lot data have no page of their own: the final check says what to do.
+    # The name of the wine has no page of its own: the final check says what to do.
     next_step = next((key for key, _label in STEPS if key != "wine" and key not in completed), "review")
     return {"completed": completed, "missing": missing, "publishable": publishable, "percent": percent, "state": state, "next_step": next_step}
 
@@ -535,28 +536,38 @@ def _with_notice(url: str, key: str, message: str) -> str:
     return out
 
 
-def _wine_label_ids(cur, wine_id: int) -> list[int]:
-    cur.execute(
-        "SELECT id FROM wine_labels WHERE wine_id=%s ORDER BY id",
-        (int(wine_id),),
-    )
-    return [int(r["id"]) for r in (cur.fetchall() or [])]
+def _lock_wine_management(cur, wine: dict, studio_user_id: int) -> tuple[list[int], dict | None]:
+    """Ferma fino al commit ciò che l'affidamento legge: etichette del vino e collegamento della persona scelta.
 
-
-def _assign_wine_management(cur, wine: dict, label_ids: list[int], studio_user_id: int) -> str | None:
+    Ordine unico, lo stesso di inviti e nuove etichette: vino, collegamenti, etichette per id, affidamenti.
+    I blocchi su vino ed etichette sono i più leggeri che bastano: non fermano salvataggi e pubblicazione.
+    """
+    wine_id = int(wine["wine_id"])
+    cur.execute("SELECT id FROM qr_wines WHERE id=%s FOR NO KEY UPDATE", (wine_id,))
     cur.execute(
         """
-        SELECT can_view, can_edit, can_create
-        FROM studio_clients /* security-review: selection-only */
-        WHERE winery_id=%s
-          AND studio_user_id=%s
-          AND can_view=TRUE
-        LIMIT 1
+        SELECT sc.studio_user_id, sc.can_view, sc.can_edit, sc.can_create
+        FROM studio_clients sc
+        WHERE sc.winery_id=%s
+          AND (sc.studio_user_id=%s OR sc.studio_user_id IN (
+              SELECT lc.collaborator_user_id
+              FROM label_collaborators lc
+              JOIN wine_labels wl ON wl.id=lc.wine_label_id
+              WHERE wl.wine_id=%s AND lc.active=TRUE))
+        ORDER BY sc.studio_user_id
+        FOR SHARE OF sc
         """,
-        (int(wine["winery_id"]), int(studio_user_id)),
+        (int(wine["winery_id"]), int(studio_user_id), wine_id),
     )
-    sc = cur.fetchone()
-    if not sc:
+    link = next((row for row in cur.fetchall()
+                 if int(row["studio_user_id"]) == int(studio_user_id) and row["can_view"]), None)
+    cur.execute("SELECT id FROM wine_labels WHERE wine_id=%s ORDER BY id FOR KEY SHARE", (wine_id,))
+    return [int(row["id"]) for row in cur.fetchall()], link
+
+
+def _assign_wine_management(cur, link: dict | None, label_ids: list[int], studio_user_id: int) -> str | None:
+    """`link` è il collegamento letto e bloccato da _lock_wine_management."""
+    if not link:
         return _NOT_CONNECTED
 
     if not label_ids:
@@ -598,8 +609,8 @@ def _assign_wine_management(cur, wine: dict, label_ids: list[int], studio_user_i
             (
                 int(label_id),
                 int(studio_user_id),
-                bool(sc.get("can_edit")),
-                bool(sc.get("can_edit") or sc.get("can_create")),
+                bool(link.get("can_edit")),
+                bool(link.get("can_edit") or link.get("can_create")),
             ),
         )
     return None
@@ -636,7 +647,14 @@ def wine_management_set(
                     status_code=303,
                 )
 
-            label_ids = _wine_label_ids(cur, int(wine_id))
+            studio_user_id = 0
+            if value.startswith("studio:"):
+                try:
+                    studio_user_id = int(value.split(":", 1)[1])
+                except ValueError:
+                    studio_user_id = 0
+
+            label_ids, link = _lock_wine_management(cur, wine, studio_user_id)
             old_studio_ids: list[int] = []
             if label_ids:
                 cur.execute(
@@ -679,11 +697,6 @@ def wine_management_set(
                 )
 
             if value.startswith("studio:"):
-                try:
-                    studio_user_id = int(value.split(":", 1)[1])
-                except Exception:
-                    studio_user_id = 0
-
                 if studio_user_id <= 0:
                     conn.rollback()
                     return RedirectResponse(
@@ -691,7 +704,7 @@ def wine_management_set(
                         status_code=303,
                     )
 
-                err = _assign_wine_management(cur, wine, label_ids, studio_user_id)
+                err = _assign_wine_management(cur, link, label_ids, studio_user_id)
                 if err:
                     conn.rollback()
                     return RedirectResponse(
@@ -948,7 +961,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
         <div class="wineHubCardHead"><div><div class="wineHubSmallLabel">Stato etichetta</div><div class="h2">{esc(workflow['state'])}</div></div><span class="pill {'pill-green' if workflow['publishable'] else 'pill-muted'}">{workflow['percent']}% completo</span></div>
         <div style="height:10px;border-radius:999px;background:#e2e8f0;overflow:hidden;margin:14px 0"><div style="height:100%;width:{workflow['percent']}%;background:#14b8a6"></div></div>
         {('<div class="note note-ok"><b>Etichetta pronta per la pubblicazione</b></div>' if workflow['publishable'] and not is_published else '')}
-        {('<div class="note"><b>Dati mancanti:</b> ' + esc(', '.join(workflow['missing'])) + ('' if can_edit else '. Li completa chi ha il permesso di modifica.') + '</div>' if workflow['missing'] else '')}
+        {('<div class="note"><b>Dati mancanti:</b> ' + esc(', '.join(workflow['missing'])) + ('' if can_edit or workflow['missing'] == [NAME_LABEL] else '. Li completa chi ha il permesso di modifica.') + '</div>' if workflow['missing'] else '')}
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
           {main_action}
           {('<a class="btn" target="_blank" rel="noopener" href="/preview/' + esc(slug) + '">Apri anteprima</a>' if slug else '')}
