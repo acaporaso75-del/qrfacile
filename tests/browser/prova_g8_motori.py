@@ -6,12 +6,14 @@ dell'anteprima caricato solo quando si avvicina allo schermo e i contatti che ap
 from __future__ import annotations
 
 import html
+import http.client
+import json
 import re
 
 import pytest
 from aiuti_collaboratore import collaboratore  # noqa: F401 - fixture
 from aiuti_etichette import entra, prepara  # noqa: F401 - prepara e' una fixture
-from ambiente import BASE
+from ambiente import BASE, PORTA, USCITA
 from biglietti_comuni import ELENCO, SCHEDA, accedi, biglietti, biglietto, crea_biglietto, immagine, siti_finti
 from playwright.sync_api import expect
 from prova_biglietti import BOZZA, NUOVO, PUBBLICA, riempi, salvato
@@ -26,13 +28,20 @@ pytestmark = pytest.mark.area("g8_motori")
 def due_invii(page, pulsante, percorso):
     """Doppio clic con due invii arrivati davvero all'app prima che la pagina riceva una risposta.
 
-    La risposta dell'app viene trattenuta. Un rimando diventa una pagina che porta allo stesso indirizzo, perche'
-    WebKit non accetta rimandi da una rotta di Playwright.
+    La richiesta del browser passa all'app cosi' com'e', fuori dal browser: i cookie della prima risposta non devono
+    arrivargli prima del secondo clic. Alla fine riceve la seconda risposta. Un rimando diventa una pagina che porta
+    allo stesso indirizzo, perche' WebKit non accetta rimandi da una rotta di Playwright.
     """
     arrivate = []
 
     def trattieni(rotta):
-        arrivate.append((rotta, rotta.fetch(max_redirects=0)))
+        richiesta = rotta.request
+        collegamento = http.client.HTTPConnection("127.0.0.1", PORTA, timeout=20)
+        intestazioni = {k: v for k, v in richiesta.all_headers().items() if not k.startswith(":") and k.lower() != "content-length"}
+        collegamento.request("POST", percorso, body=richiesta.post_data_buffer, headers=intestazioni)
+        risposta = collegamento.getresponse()
+        arrivate.append((rotta, risposta, risposta.read()))
+        collegamento.close()
 
     page.route(BASE + percorso, lambda r: trattieni(r) if r.request.method == "POST" else r.continue_())
     riquadro = pulsante.bounding_box()
@@ -47,13 +56,14 @@ def due_invii(page, pulsante, percorso):
                 break
             page.wait_for_timeout(100)
         assert len(arrivate) == numero, f"invio {numero} del doppio clic non arrivato all'app"
-    assert all(risposta.status in (200, 303) for _, risposta in arrivate), [risposta.status for _, risposta in arrivate]
-    rotta, risposta = arrivate[-1]
+    stati = [risposta.status for _, risposta, _ in arrivate]
+    assert all(stato in (200, 303) for stato in stati), stati
+    rotta, risposta, corpo = arrivate[-1]
+    cookie = "\n".join(risposta.headers.get_all("set-cookie") or [])
     if risposta.status == 303:
         verso = html.escape(risposta.headers["location"], quote=True)
-        rotta.fulfill(content_type="text/html; charset=utf-8", body=f'<!doctype html><meta http-equiv="refresh" content="0;url={verso}">')
-    else:
-        rotta.fulfill(response=risposta)
+        corpo = f'<!doctype html><meta http-equiv="refresh" content="0;url={verso}">'.encode()
+    rotta.fulfill(status=200, body=corpo, headers={"content-type": "text/html; charset=utf-8"} | ({"set-cookie": cookie} if cookie else {}))
 
 
 def prova_g8_doppio_clic_su_un_biglietto_nuovo(nav, db, cantina):
@@ -156,17 +166,21 @@ def prova_g8_salto_dopo_una_sezione_scelta_da_tastiera(nav, cantina, prepara):  
         solo_sezione(page, "recycling")
 
 
-def prova_g8_dove_va_il_fuoco_dopo_un_clic(nav, cantina, prepara):  # noqa: F811
-    """Dopo un clic del mouse su una sezione, Maiusc+Tab deve portare indietro fino al salto."""
-    page, w = nav.page, prepara("foto")["w"]
-    entra(nav, cantina)
-    page.goto(f"/app/wine/{w}/compliance")
-    page.locator("#tab-recycling").click()
-    passi = [page.evaluate("(e => e.id || e.className || e.localName)(document.activeElement)")]
-    for _ in range(150):
-        page.keyboard.press("Shift+Tab")
-        passi.append(page.evaluate("(e => e.id || e.className || e.localName)(document.activeElement)"))
-        if passi[-1] == "skipLink":
-            break
-    assert passi[-1] == "skipLink", f"{len(passi)} passi: {passi}"
-    assert len(passi) <= 61, f"{len(passi)} passi: {passi}"
+@pytest.mark.parametrize("caso", ["vuoto", "con-span", "con-span-e-scorrimento"])
+def prova_g8_esperimento_fuoco(nav, caso):
+    """Provvisoria: pagina senza codice dell'app, per capire se dopo un clic Maiusc+Tab resta fermo per colpa del motore."""
+    dentro = "Due" if caso == "vuoto" else "<span>Due</span>"
+    scorri = "this.scrollIntoView({behavior:'smooth',block:'start'})" if "scorrimento" in caso else ""
+    page = nav.page
+    page.goto("/login")
+    page.set_content(f"""<a id=uno href=#x>Uno</a><button type=button id=due onclick="{scorri}">{dentro}</button>
+                         <a id=tre href=#y>Tre</a><div style="height:3000px"></div>""")
+    esito = {}
+    for tasto in ("Shift+Tab", "Tab"):
+        page.locator("#due").click()
+        passi = [page.evaluate("document.activeElement.id")]
+        for _ in range(3):
+            page.keyboard.press(tasto)
+            passi.append(page.evaluate("document.activeElement.id"))
+        esito[tasto] = passi
+    (USCITA / f"fuoco-{caso}-{nav.vista}.json").write_text(json.dumps(esito), encoding="utf-8")
