@@ -114,7 +114,7 @@ def remember_invite(request: Request, response, value: str, *, max_age: int = 18
     response.set_cookie(RESUME_COOKIE,value,httponly=True,samesite="lax",secure=request.url.scheme=="https",max_age=max_age,path="/")
 
 
-def keep_opened_invite(request: Request, response, *, max_age: int) -> None:
+def keep_opened_invite(request: Request, response, *, max_age: int = 1800) -> None:
     """Fa durare ancora ``max_age`` secondi il riferimento che questo browser ha già."""
     invite_id = _resume_id(request)
     if invite_id: remember_invite(request,response,_resume_value(invite_id),max_age=max_age)
@@ -305,7 +305,37 @@ def _delivery_notice(recipient: str, sent: bool) -> str:
     return f"<div class='note note-err' role='alert'>Email non inviata a <b>{esc(recipient)}</b>. Copia il link qui sotto e mandalo tu.</div>"
 
 
-def _send_invitation_email(*, invite: dict, link: str, replaces: bool = True) -> bool:
+# L'invito annullato nello stesso istante in cui è nato questo: _create annulla il vecchio e registra il nuovo insieme.
+# Uno annullato a mano prima, già scaduto o mai mandato a nessuno (nato con un'etichetta) non conta.
+REPLACED_INVITE = """SELECT bool_or(old.last_sent_at IS NOT NULL) emailed
+    FROM invites i
+    JOIN audit_log a ON a.action='invitation_created' AND a.entity_type='invite' AND a.entity_id=i.id
+     AND a.created_at > now()-interval '1 hour'
+    JOIN invites old ON old.revoked_at=a.created_at AND old.id<>i.id AND old.status='revoked'
+     AND old.inviter_user_id=i.inviter_user_id AND lower(old.invitee_email)=lower(i.invitee_email)
+     AND old.invite_type=i.invite_type AND old.winery_id IS NOT DISTINCT FROM i.winery_id
+     AND old.label_id IS NOT DISTINCT FROM i.label_id AND old.wine_id IS NOT DISTINCT FROM i.wine_id
+    WHERE i.id=%s AND old.expires_at > old.revoked_at AND (old.send_attempts > 0 OR old.last_sent_at IS NOT NULL)"""
+
+
+def _replaced_note(invite_id: int) -> str:
+    """Che cosa dire del link precedente a chi riceve questo nuovo invito; vuoto se non ce n'era uno ancora valido."""
+    from qrfacile_app.db import pg
+    from psycopg.rows import dict_row
+    try:
+        with pg() as conn:
+            with conn.cursor(row_factory=dict_row) as cur: cur.execute(REPLACED_INVITE,(invite_id,)); emailed=(cur.fetchone() or {}).get("emailed")
+    except Exception as exc:
+        # L'invito esiste già: per una frase in meno non si ferma l'email.
+        logger.warning("replaced invitation not read: %s", type(exc).__name__)
+        return ""
+    if emailed is None: return ""
+    if emailed: return "Usa questo link: sostituisce quello che ti avevamo mandato prima."
+    # L'email precedente non risulta partita: può essere ancora in viaggio, o il link può essere stato mandato a mano.
+    return "Se ti è già arrivato un altro link per questo invito, usa questo: il precedente non vale più."
+
+
+def _send_invitation_email(*, invite: dict, link: str, replaces: bool = True, note: str = "") -> bool:
     recipient=str(invite["invitee_email"])
     if not SINGLE_EMAIL.fullmatch(recipient): return False
     winery=None if invite["invite_type"]=="winery" else invite.get("winery_name")
@@ -314,7 +344,7 @@ def _send_invitation_email(*, invite: dict, link: str, replaces: bool = True) ->
         sent,_=send_text_email(
             to_email=recipient,
             subject=f"{sender} ti invita a collaborare su QRFACILE",
-            body=f"Buongiorno,\n\n{sender} ti invita a collaborare in QRFACILE.\n\nApri questo link per accettare o rifiutare:\n{link}\n\nIl link scade dopo 14 giorni{' e sostituisce quello ricevuto in precedenza' if replaces else ''}.\n\nSe non riconosci l'invito, ignoralo.\n",
+            body=f"Buongiorno,\n\n{sender} ti invita a collaborare in QRFACILE.\n\nApri questo link per accettare o rifiutare:\n{link}\n\n{note + chr(10) * 2 if note else ''}Il link scade dopo 14 giorni{' e sostituisce quello ricevuto in precedenza' if replaces else ''}.\n\nSe non riconosci l'invito, ignoralo.\n",
         )
     except Exception as exc:
         logger.error("invitation email not sent: reason=%s", type(exc).__name__)
@@ -442,6 +472,6 @@ def create(request:Request,recipient_email:str=Form(...),invite_type:str=Form(..
         if exc.status_code not in (422,429): raise
         return _problem_page(user,title="Invito non creato",exc=exc)
     link=invite_link(request,result)
-    sent=_send_invitation_email(invite=_invite_by_id(result["id"]),link=link,replaces=False)
+    sent=_send_invitation_email(invite=_invite_by_id(result["id"]),link=link,replaces=False,note=_replaced_note(result["id"]))
     record_delivery(invite_id=result["id"],sent=sent)
     return link_page(user,title="Invito creato",link=link,notice=_delivery_notice(str(result["invitee_email"]),sent))

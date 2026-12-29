@@ -449,7 +449,7 @@ def _forgot_password_body(msg: str = "", err: str = "", login: str = "/login") -
           <button class="btn btn-primary" type="submit" style="width:100%;font-size:16px;padding:15px 18px;border-radius:16px">
             Invia link di recupero
           </button>
-          <a class="btn" href="{esc(login)}" style="text-align:center;border-radius:16px">Torna al login</a>
+          <a class="btn" href="{esc(login)}" style="text-align:center;border-radius:16px">Torna all'accesso</a>
         </form>
       </div>
     </section>
@@ -481,7 +481,7 @@ def _reset_password_body(token: str, err: str = "", login: str = "/login") -> st
           <button class="btn btn-primary" type="submit" style="width:100%;font-size:16px;padding:15px 18px;border-radius:16px">
             Salva nuova password
           </button>
-          <a class="btn" href="{esc(login)}" style="text-align:center;border-radius:16px">Torna al login</a>
+          <a class="btn" href="{esc(login)}" style="text-align:center;border-radius:16px">Torna all'accesso</a>
         </form>
       </div>
     </section>
@@ -564,8 +564,9 @@ def login_after_registration(request: Request, next: str) -> RedirectResponse:
 
     Se è un invito ancora in attesa lo ricorda questo browser, come quando si apre il link: il codice non resta
     nell'indirizzo. Un invito che non si può ricordare tiene il suo link, e la sua pagina spiega il perché.
+    Se questo browser lo ricordava già, i 30 minuti ripartono da adesso: la registrazione può averne usati molti.
     """
-    from qrfacile_app.invitations_ui import remember_invite, waiting_invite_value  # quel modulo importa questo
+    from qrfacile_app.invitations_ui import keep_opened_invite, remember_invite, waiting_invite_value  # quel modulo importa questo
 
     target = safe_local_path(next, fallback="")
     invite = asked_invite(request, target)
@@ -575,6 +576,8 @@ def login_after_registration(request: Request, next: str) -> RedirectResponse:
     response = RedirectResponse("/login?created=1" + (f"&next={quote(target, safe='/')}" if target else ""), status_code=303)
     if reference:
         remember_invite(request, response, reference)
+    elif invite and invite.resume:
+        keep_opened_invite(request, response)
     return response
 
 
@@ -765,7 +768,7 @@ def reset_password_get(request: Request, token: str = ""):
             <div class="note note-err" role="alert" style="margin-top:16px">{esc(err)}</div>
             <div class="row" style="margin-top:18px;gap:10px;flex-wrap:wrap">
               <a class="btn btn-primary" href="/forgot-password">Richiedi nuovo link</a>
-              <a class="btn" href="{esc(login)}">Torna al login</a>
+              <a class="btn" href="{esc(login)}">Torna all'accesso</a>
             </div>
           </div>
         </section>
@@ -1148,8 +1151,8 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
     """ + SHOW_HIDE_SCRIPT
 
     return HTMLResponse(page(
-        title="QRFACILE · Login",
-        subtitle="Login",
+        title="QRFACILE · Accedi",
+        subtitle="Accedi",
         body_html=expired_note + body.replace("__LOGIN_RETURN_PATH__", esc(safe_local_path(next, fallback="")), 1),
         actions_html=actions,
         msg=msg,

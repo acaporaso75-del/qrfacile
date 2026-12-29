@@ -23,7 +23,7 @@ ARRIVI = {
     "/events": ("QRFACILE Eventi", "QRFACILE Eventi"),
     "/guide": ("QRFACILE · Manuali operativi", "Manuali operativi QRFACILE"),
     "/demo/public-label": ("Demo pagina QR · QRFACILE", re.compile("^Il QR del vino,")),
-    "/login": ("QRFACILE · Login", "Accedi a QRFACILE"),
+    "/login": ("QRFACILE · Accedi", "Accedi a QRFACILE"),
     "/forgot-password": ("QRFACILE · Recupero password", "Recupero password"),
     "/register-winery": ("QRFACILE · Registrazione Cantina", "Registrazione Cantina"),
     "/register-studio": ("QRFACILE · Registrazione Studio", "Registrazione Studio"),

@@ -535,7 +535,9 @@ def test_the_other_remembered_invitation_survives(persona, caso):
         link = RIPRENDI
     persona.client.get(link_altro)
     risposta = persona.registra(link)
-    assert destinazione(risposta) == link and biscotti(risposta) == [] and ricordato(persona.client) == altro
+    assert destinazione(risposta) == link and ricordato(persona.client) == altro
+    # Si rinnova solo il riferimento all'invito a cui si torna davvero.
+    assert len(biscotti(risposta)) == (caso == "riferimento")
     persona.conferma_email()
     assert persona.entra(link).headers["location"] == link
     pagina = persona.client.get(link)
@@ -562,9 +564,9 @@ def test_a_reference_not_signed_by_the_site_is_ignored(persona, valore):
 def test_a_late_login_explains_and_loses_nothing(persona, ruolo, capsys):
     """Oltre i 30 minuti: che cosa si legge, e che il link ricevuto funziona ancora."""
     numero, link = persona.invito(ruolo)
-    persona.client.get(link)  # l'invito è già aperto: registrarsi non allunga il tempo che resta
+    aperta = persona.client.get(link)  # l'invito è già aperto: i 30 minuti ripartono dalla registrazione
     risposta = persona.registra(link, ruolo)
-    assert destinazione(risposta) == RIPRENDI and biscotti(risposta) == []
+    assert destinazione(risposta) == RIPRENDI and biscotti(risposta) == biscotti(aperta) and len(biscotti(aperta)) == 1
     persona.client.cookies.delete(COOKIE)  # come fa il browser alla scadenza
     prima_di_verificare = persona.entra(RIPRENDI).headers["location"]
     assert prima_di_verificare == f"/verify-email-required?next={RIPRENDI}"

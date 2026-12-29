@@ -57,8 +57,8 @@ def prova_g9_password_dimenticata_con_un_invito(nav, dsn, db, posta, cantina, nu
     with nav.controllo("/login", DIMENTICATA, "si apre il recupero e l'invito non si perde", "visitatore", destinazione="/forgot-password"):
         page.get_by_role("link", name=DIMENTICATA, exact=True).click()
         expect(page).to_have_url(f"{BASE}/forgot-password")
-    with nav.controllo("/forgot-password", "Torna al login", "si torna all'accesso con l'invito ancora aperto", "visitatore", destinazione=f"/login?next={INVITO}"):
-        page.get_by_role("link", name="Torna al login", exact=True).click()
+    with nav.controllo("/forgot-password", "Torna all'accesso", "si torna all'accesso con l'invito ancora aperto", "visitatore", destinazione=f"/login?next={INVITO}"):
+        page.get_by_role("link", name="Torna all'accesso", exact=True).click()
         expect(page).to_have_url(ACCESSO)
     page.goto("/forgot-password")
     page.get_by_label("Email", exact=True).fill(invitato["email"])
@@ -70,8 +70,8 @@ def prova_g9_password_dimenticata_con_un_invito(nav, dsn, db, posta, cantina, nu
         nello_schermo(page)
     nuova = link_recupero(messaggio)
     page.goto(nuova)
-    with nav.controllo("/reset-password", "Torna al login", "si torna all'accesso con l'invito ancora aperto", "visitatore", destinazione=f"/login?next={INVITO}"):
-        page.get_by_role("link", name="Torna al login", exact=True).click()
+    with nav.controllo("/reset-password", "Torna all'accesso", "si torna all'accesso con l'invito ancora aperto", "visitatore", destinazione=f"/login?next={INVITO}"):
+        page.get_by_role("link", name="Torna all'accesso", exact=True).click()
         expect(page).to_have_url(ACCESSO)
     page.goto(nuova)
     with nav.controllo("/reset-password", "Salva nuova password", "password cambiata e accesso che riporta all'invito", "visitatore"):

@@ -245,7 +245,7 @@ def prova_m2_link_contenuto_non_piu_disponibile(nav, db, ruolo):
 
 # «Accedi» premuto da chi e' gia' entrato: si apre la sua area.
 # Chi e' gia' entrato non trova il modulo: legge quale account e' aperto.
-ACCEDI = {"visitatore": "QRFACILE · Login", **dict.fromkeys(RUOLI, "QRFACILE · Sei già collegato")}
+ACCEDI = {"visitatore": "QRFACILE · Accedi", **dict.fromkeys(RUOLI, "QRFACILE · Sei già collegato")}
 
 
 def prova_m2_link_registrazione_da_ogni_ruolo(nav, db):

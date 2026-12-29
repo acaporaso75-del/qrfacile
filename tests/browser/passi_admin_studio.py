@@ -16,7 +16,7 @@ COMMISSIONI = """CREATE TABLE IF NOT EXISTS commission_ledger (
 # nome: (percorso di arrivo, titolo della pagina, testo proprio della pagina)
 ARRIVI = {
     "menu": ("/app/start", "QRFACILE · Centro Moduli", "Centro Moduli"),
-    "accesso": ("/login", "QRFACILE · Login", "Password dimenticata?"),
+    "accesso": ("/login", "QRFACILE · Accedi", "Password dimenticata?"),
     "home": ("/", re.compile("QRFacile"), "QR"),
     "registra-cantina": ("/register-winery", "QRFACILE · Registrazione Cantina", "Crea account Cantina"),
     "termini": ("/terms", "QRFACILE · Termini di servizio", "Termini di servizio"),
