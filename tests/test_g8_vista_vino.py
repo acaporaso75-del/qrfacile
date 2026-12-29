@@ -21,6 +21,7 @@ def without_code(html):
 
 @pytest.fixture
 def pages(site, monkeypatch):  # noqa: F811
+    site.db.execute("ALTER TABLE qr_wines ADD IF NOT EXISTS alcohol text, ADD IF NOT EXISTS volume_ml int")
     for name in ("wine_compliance_ui", "wine_compliance_engine_ui", "export_qr_ui", "wine_images_ui"):
         monkeypatch.setattr(f"qrfacile_app.{name}.require_any_role", lambda *a, **k: site.user)
     monkeypatch.setattr("qrfacile_app.export_qr_ui._require_export_access", lambda *a: site.user)
@@ -41,8 +42,11 @@ def test_every_page_counts_the_same_missing_data(pages, state):
     assert report["mandatory_missing"] == missing
 
     data = without_code(pages.get(f"{VINO}/compliance"))
-    chips = re.findall(r'(?s)complianceStatusChip todo".*?<b>!</b>\s*([^<]+?)\s*<', data)
-    assert chips == missing
+    # The box is written at the top and again before the final check.
+    boxes = data.split('class="complianceSummaryBox')[1:]
+    assert len(boxes) == 2
+    for box in boxes:
+        assert re.findall(r'(?s)complianceStatusChip todo".*?<b>!</b>\s*([^<]+?)\s*<', box) == missing
     assert ("Dati obbligatori completi" in data) is publishable
 
     export = without_code(pages.get(f"{VINO}/export"))
@@ -51,6 +55,8 @@ def test_every_page_counts_the_same_missing_data(pages, state):
     assert "Completati o verificati" not in export
 
     page = without_code(pages.get(f"{VINO}/compliance-report"))
+    name = pages.db.execute("SELECT wine_name FROM qr_wines WHERE id=71").fetchone()[0]
+    assert name and f"Vino: <b>{name}</b>" in page.split("<details", 1)[0]
     assert (f"<span>Pubblicabile</span><b>{'Sì' if publishable else 'No'}</b>") in page
     assert f"<span>Dati da completare</span><b>{len(missing)}</b>" in page
     assert (">Manca<" in page or ">Da correggere<" in page) is not publishable

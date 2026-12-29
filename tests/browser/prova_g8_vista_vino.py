@@ -40,13 +40,13 @@ def nello_schermo(page, elemento):
 
 def prova_g8_un_solo_conteggio(nav, db, vino_pronto):
     page, vino = nav.page, vino_pronto("bozza")
-    grande, mancanti = page.locator(".qrfScoreBig"), page.locator(".complianceStatusChip.todo")
+    grande, mancanti = page.locator(".qrfScoreBig"), page.locator(".complianceHero .complianceStatusChip.todo")
     with nav.controllo("/app/wine/…/compliance", "Stato dei dati obbligatori", "bozza: quattro dati a sinistra e a destra", RUOLO):
         page.goto(f"{vino}/compliance")
         expect(grande).to_have_text("Mancano 4 dati obbligatori")
         expect(mancanti).to_have_count(4)
         expect(page.get_by_text("Controlla anche")).to_have_count(0)
-        for cerchio in page.locator(".complianceStatusChip b").all():
+        for cerchio in page.locator(".complianceHero .complianceStatusChip b").all():
             assert cerchio.evaluate(CONTRASTO) >= 4.5
 
 
@@ -58,8 +58,8 @@ def prova_g8_manca_un_dato(nav, db, vino_pronto, tabella, voce):
     with nav.controllo("/app/wine/…/compliance", "Vedi il dettaglio dei controlli →", f"manca {voce}: lo stesso numero nella pagina e nel report", RUOLO):
         page.goto(f"{vino}/compliance")
         expect(page.locator(".qrfScoreBig")).to_have_text("Manca 1 dato obbligatorio")
-        expect(page.locator(".complianceStatusChip.todo")).to_have_count(1)
-        expect(page.locator(".complianceStatusChip.todo")).to_contain_text(voce)
+        expect(page.locator(".complianceHero .complianceStatusChip.todo")).to_have_count(1)
+        expect(page.locator(".complianceHero .complianceStatusChip.todo")).to_contain_text(voce)
         page.get_by_role("link", name="Vedi il dettaglio dei controlli →", exact=True).click()
         expect(page.locator(".ceMetric").nth(0)).to_have_text(re.compile(r"Pubblicabile\s*No"))
         expect(page.locator(".ceMetric").nth(1)).to_have_text(re.compile(r"Dati da completare\s*1"))
@@ -112,6 +112,8 @@ def prova_g8_report_leggibile(nav, vino_pronto):
         expect(page.locator(".ceBadge", has_text="Manca")).to_have_count(5)
         for cella in page.locator(".ceTable tbody td").all():
             nello_schermo(page, cella)
+        for riquadro in page.locator(".ceMetric").all():
+            assert riquadro.evaluate("e => e.scrollWidth <= e.clientWidth"), riquadro.inner_text()
     chiuso = "Evidenza e dettagli tecnici (per l’assistenza)"
     with nav.controllo("/app/wine/…/compliance-report", chiuso, "le prove tecniche si aprono solo su richiesta", RUOLO):
         expect(page.get_by_text("QRF-ELABEL-ING-001")).not_to_be_visible()

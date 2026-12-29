@@ -166,6 +166,10 @@ def _report_html(report: dict, *, verified_at: datetime | None = None, missing: 
         publish_text, general_status = "Sì", "Conforme ai controlli automatici"
     else:
         publish_text, general_status = "No", "Correzioni obbligatorie"
+    # The report says which wine it is about, also when it comes from the archive.
+    names = [str((item.get("evidence") or {}).get("wine_name") or "") for item in report["results"]
+             if item.get("rule_id") == "QRF-CORE-001"]
+    wine_html = f"<div class='p'>Vino: <b>{esc(names[0])}</b></div>" if names and names[0] else ""
     todo_html = f"<div class='p'>Da completare: {esc(', '.join(todo))}.</div>" if todo else ""
     return f"""
     <style>
@@ -183,16 +187,20 @@ def _report_html(report: dict, *, verified_at: datetime | None = None, missing: 
       .ceEvidence{{margin:6px 0 0;display:grid;grid-template-columns:minmax(110px,auto) minmax(0,1fr);gap:4px 8px}}
       .ceEvidence dt{{font-weight:700}}.ceEvidence dd{{margin:0;overflow-wrap:anywhere}}
       @media(max-width:900px){{
-        .ceMetric{{padding:12px}}
         .ceTable,.ceTable tbody,.ceTable tr{{display:block}}.ceTable thead{{display:none}}
-        .ceTable tr{{border:1px solid var(--border);border-radius:14px;padding:6px 12px;margin-top:12px}}
+        .ceTable tr{{border:1px solid rgba(2,8,23,.12);border-radius:14px;padding:6px 12px;margin-top:12px}}
         .ceTable td{{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;border:0;padding:7px 0}}
         .ceTable td::before{{content:attr(data-title);font-size:12px;font-weight:800;color:var(--muted)}}
         .ceTable td > .ceBadge{{justify-self:start}}
       }}
+      @media(max-width:560px){{
+        .ceGrid{{grid-template-columns:1fr;gap:0}}
+        .ceMetric{{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0}}
+      }}
     </style>
     <div class='card'>
       <div class='h1'>Report di conformità</div>
+      {wine_html}
       <div class='p'>Verifica automatica leggibile e motivata. Il risultato supporta la revisione umana e non costituisce certificazione automatica.</div>
       <div class='ceGrid'>
         <div class='ceMetric'><span>Pubblicabile</span><b>{publish_text}</b></div>

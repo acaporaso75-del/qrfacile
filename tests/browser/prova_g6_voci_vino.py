@@ -147,7 +147,7 @@ def prova_riquadro_con_il_report(nav, pronto, ruolo, stato):
         assert report["publishable"] == (stato == "completo")
         mancano = len(report["mandatory_missing"])
         assert mancano == (0 if stato == "completo" else 4)
-        expect(page.locator(".complianceStatusChip.todo")).to_have_count(mancano)
+        expect(page.locator(".complianceHero .complianceStatusChip.todo")).to_have_count(mancano)
         expect(riquadro.locator(".qrfScoreBig")).to_have_text(
             "✓ Tutti i dati obbligatori sono presenti" if report["publishable"]
             else f"Mancano {mancano} dati obbligatori")
