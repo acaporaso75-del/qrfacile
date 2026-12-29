@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import random
 import subprocess
-import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -33,7 +32,14 @@ ESITI = {"mark-paid": PAGATA, "reject": RIFIUTATA}
 
 def misura(testo):
     """Si legge nel registro della CI anche quando la prova riesce."""
-    print(f"MISURA {testo}", file=sys.__stderr__, flush=True)
+    with cattura.global_and_fixture_disabled():
+        print(f"\nMISURA {testo}", flush=True)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def registro_della_ci(pytestconfig):
+    global cattura
+    cattura = pytestconfig.pluginmanager.getplugin("capturemanager")
 
 
 def versione_precedente(nome):
