@@ -183,7 +183,7 @@ EAN_GUIDE = """
           Se ti mancano i codici, <a href="https://gs1it.org/iscriviti/">richiedili a GS1 Italy</a>
           e assegnali ai prodotti della cantina in <a href="https://codifico.gs1it.org/">Codifico</a>.</li>
           <li><strong>Scarica i numeri.</strong> In Codifico apri <strong>Strumenti → Esporta</strong>
-          e scegli l’export delle anagrafiche in formato Excel. Per QRFacile serve il foglio .xlsx
+          e scegli di esportare le anagrafiche in formato Excel. Per QRFacile serve il foglio .xlsx
           con i numeri GTIN, la descrizione e il contenuto. Codifico permette anche di scaricare
           le immagini dei barcode finalizzati dalla <strong>Area di Download</strong>.</li>
           <li><strong>Importa in QRFacile.</strong> In <strong>Crea lotto → Gestisci formati ed EAN</strong>,
@@ -231,9 +231,9 @@ def guide(request: Request):
             <li>Registrazione e accesso alla dashboard.</li>
             <li>Creazione lotto vino e dati principali.</li>
             <li>Compilazione dati obbligatori.</li>
-            <li>Controllo preview tecnica.</li>
+            <li>Controllo dell’anteprima tecnica.</li>
             <li>Pubblicazione controllata.</li>
-            <li>Export QR per stampa e archivio.</li>
+            <li>QR da scaricare per stampa e archivio.</li>
           </ul>
           <div class="guideCardAction">
             <a class="btn btn-primary" href="/static/manuali/manuale_cantina.pdf" target="_blank">Scarica PDF</a>
@@ -252,7 +252,7 @@ def guide(request: Request):
             <li>Workspace cantina e gestione operativa.</li>
             <li>Permessi di vista, modifica e creazione.</li>
             <li>Preparazione immagini ed etichette.</li>
-            <li>Export professionale per QR.</li>
+            <li>File del QR pronti per la tipografia.</li>
             <li>Supporto cliente durante il workflow.</li>
           </ul>
           <div class="guideCardAction">

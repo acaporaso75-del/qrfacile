@@ -81,7 +81,7 @@ def admin_legacy_pages(request: Request, q: str = ""):
         cards = """
         <div class="card">
           <div class="h2">Nessun risultato</div>
-          <div class="p">Nessuna pagina legacy trovata con questi filtri.</div>
+          <div class="p">Nessuna pagina trovata con questi filtri.</div>
         </div>
         """
 
@@ -96,7 +96,7 @@ def admin_legacy_pages(request: Request, q: str = ""):
       <div class="legacyHero">
         <div>
           <div class="legacyEyebrow">Compatibilità QR storici</div>
-          <div class="h1">Pagine legacy</div>
+          <div class="h1">Pagine dei QR storici</div>
           <div class="p">
             Queste pagine mantengono online i vecchi QR creati sul precedente qrfacile.it.
             Restano gratuite e accessibili senza login.
@@ -104,15 +104,15 @@ def admin_legacy_pages(request: Request, q: str = ""):
         </div>
 
         <div class="legacyHeroBox">
-          <span>Legacy attive</span>
+          <span>Pagine attive</span>
           <b>{sum(bool(r.get("active")) for r in rows)}</b>
         </div>
       </div>
 
       <form method="get" action="/admin/legacy" class="card legacySearch">
         <div>
-          <label>Cerca legacy</label>
-          <input class="input" name="q" value="{esc(q)}" placeholder="cliente, vino, slug...">
+          <label>Cerca una pagina</label>
+          <input class="input" name="q" value="{esc(q)}" placeholder="cliente, vino, indirizzo...">
         </div>
 
         <div class="legacySearchActions">
@@ -126,7 +126,7 @@ def admin_legacy_pages(request: Request, q: str = ""):
       </div>
 
       <div class="note" style="margin-top:18px">
-        Regola operativa: le pagine legacy non consumano crediti, non richiedono piano e non vanno spente.
+        Regola operativa: queste pagine non consumano crediti, non richiedono piano e non vanno spente.
         I nuovi QR invece devono passare da registrazione, piano e crediti.
       </div>
 
@@ -278,8 +278,8 @@ def admin_legacy_pages(request: Request, q: str = ""):
     """
 
     return HTMLResponse(page(
-        title="QRFACILE · Legacy",
-        subtitle="Pagine legacy",
+        title="QRFACILE · QR storici",
+        subtitle="Pagine dei QR storici",
         body_html=body,
         actions_html=actions,
         user_email=user.get("email", ""),

@@ -53,7 +53,7 @@ def prova_g8_pagamenti_agli_studi(nav, db, richiesta_studio, pulsante, azione, e
         modulo = page.locator(f'form[action="/admin/payouts/{richiesta_studio["id"]}/{azione}"]')
         modulo.locator("input[name=note]").fill("nota di prova")
         modulo.get_by_role("button", name=pulsante, exact=True).click()
-        expect(page.get_by_text("Payout segnato pagato" if azione == "mark-paid" else "Payout rifiutato")).to_be_visible()
+        expect(page.get_by_text("Richiesta segnata come pagata" if azione == "mark-paid" else "Richiesta rifiutata")).to_be_visible()
         assert richiesta_studio["stato"]() == (esito[0], "nota di prova", [esito[1]])
     with nav.controllo(pagina, "Tutte", "stato e date in italiano, importo invariato, niente fuori vista", "admin", destinazione=f"{pagina}?status=all"):
         page.get_by_role("link", name="Tutte", exact=True).click()

@@ -46,7 +46,7 @@ def test_browser_remembers_the_session_a_little_longer_than_the_server():
     assert auth_core.SESSION_COOKIE_MAX_AGE_SECONDS > auth_core.SESSION_MAX_AGE_SECONDS
 
 
-# ---------------------------------------------------------------- 2. pulsante Export QR dello studio
+# ---------------------------------------------------------------- 2. pulsante Scarica QR dello studio
 
 
 @pytest.fixture

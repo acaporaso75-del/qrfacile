@@ -287,9 +287,9 @@ def prova_assegnazione_e_lavoro_dello_studio(nav, db, cantina, collegati, nuovo_
         stato = lavoro.evaluate("u => fetch(u, {method: 'POST'}).then(r => r.status)", f"/app/wine/{vino_completo}/publish")
         assert stato == 403 and vino(db, vino_completo)["status"] == "bozza"
 
-    with nav.controllo("/studio/winery/…", "Export QR", "lo studio scarica il QR giusto", "studio"):
+    with nav.controllo("/studio/winery/…", "Scarica QR", "lo studio scarica il QR giusto", "studio"):
         lavoro.goto(f"/studio/winery/{cantina['cantina_id']}")
-        lavoro.get_by_role("link", name="Export QR").click()
+        lavoro.get_by_role("link", name="Scarica QR").click()
         nome, dati = scarica(lavoro, lavoro.get_by_role("link", name="Scarica PDF per la tipografia"))
         assert leggi_file(nav, nome, dati) == f"{BASE}/e/{vino(db, vino_completo)['slug']}"
 
@@ -314,18 +314,18 @@ def prova_assegnazione_dalla_scheda_vino(nav, db, cantina, collegati, etichetta,
         expect(page.get_by_text(f"Assegnato a: {collegati['nome']}")).to_be_visible()
     # L'assegnazione dalla scheda vino non dà il permesso di scaricare: chi può darlo lo decide la cantina.
     lavoro = nav.altro_accesso(collegati)
-    with nav.controllo("/studio/winery/…", "Export QR", "senza permesso il pulsante non c'è e la pagina dice a chi chiederlo", "studio"):
+    with nav.controllo("/studio/winery/…", "Scarica QR", "senza permesso il pulsante non c'è e la pagina dice a chi chiederlo", "studio"):
         for indirizzo in (f"/studio/winery/{cantina['cantina_id']}", "/app/dashboard", f"/app/wine/{vino_completo}"):
             lavoro.goto(indirizzo)
             expect(lavoro.get_by_text("Per scaricare il QR chiedi il permesso alla cantina.").first).to_be_visible()
             assert lavoro.locator('main a[href*="export"]').count() == 0, indirizzo
     db.execute("UPDATE label_collaborators SET can_export=TRUE WHERE wine_label_id=%s AND active", (etichetta,))
-    with nav.controllo("/studio/winery/…", "Export QR", "il pulsante offerto allo studio funziona", "studio"):
+    with nav.controllo("/studio/winery/…", "Scarica QR", "il pulsante offerto allo studio funziona", "studio"):
         lavoro.goto(f"/studio/winery/{cantina['cantina_id']}")
         with lavoro.expect_navigation() as attesa:
-            lavoro.get_by_role("link", name="Export QR").click()
+            lavoro.get_by_role("link", name="Scarica QR").click()
         nav.ammetti("403")
-        assert attesa.value.status == 200, f"risposta {attesa.value.status} per il pulsante Export QR"
+        assert attesa.value.status == 200, f"risposta {attesa.value.status} per il pulsante Scarica QR"
         expect(lavoro.get_by_role("link", name="Scarica PDF per la tipografia")).to_be_visible()
 
 

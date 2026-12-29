@@ -200,9 +200,9 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
           <div class="note note-warn"><b>Non disponibile</b>: migrazione ambiente pagamenti non applicata.</div>
         """
     legacy_revenue_html = (
-        f"<div class='muted' style='font-size:12px;margin-top:6px'>Legacy credit_orders: {kpi['revenue_legacy_eur']:.2f}€</div>"
+        f"<div class='muted' style='font-size:12px;margin-top:6px'>Vecchi ordini di crediti: {kpi['revenue_legacy_eur']:.2f}€</div>"
         if kpi["legacy_revenue_available"]
-        else "<div class='muted' style='font-size:12px;margin-top:6px'>Legacy credit_orders: non disponibile</div>"
+        else "<div class='muted' style='font-size:12px;margin-top:6px'>Vecchi ordini di crediti: non disponibile</div>"
     )
 
     kpi_html = f"""

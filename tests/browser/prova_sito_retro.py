@@ -240,11 +240,11 @@ def prova_lotto_non_pronto(nav, cantina, bozza):
     nav.ammetti("409")
     nav.entra(cantina["email"], cantina["parola"])
     expect(page).to_have_url(re.compile("/app/dashboard"))
-    with nav.controllo("/app/wine/…/retro", "Torna indietro", "una bozza senza EAN spiega che cosa manca"):
+    with nav.controllo("/app/wine/…/retro", "Torna al lotto", "una bozza senza EAN spiega che cosa manca e riapre il lotto"):
         assert page.goto(f"/app/wine/{bozza}/retro").status == 409
         expect(page.get_by_text("Questo lotto non ha un codice a barre (EAN)")).to_be_visible()
-        page.get_by_role("link", name="Torna indietro").click()
-        expect(page).to_have_url(re.compile("/app/dashboard"))
+        page.get_by_role("link", name="Torna al lotto", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/app/wine/{bozza}")
 
 
 def prova_lingue_dal_qr_gs1(nav, lotto):
