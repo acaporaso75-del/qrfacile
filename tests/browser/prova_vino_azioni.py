@@ -280,7 +280,9 @@ def prova_storico_delle_verifiche(nav, db, cantina, prepara):  # noqa: F811
         expect(page.get_by_text("Verifica salvata nello storico")).to_be_visible()
         righe = db.execute("SELECT replay_id::text AS id, publishable, reason FROM wine_compliance_replays WHERE wine_id=%s", (dati["w"],)).fetchall()
         assert [(r["publishable"], r["reason"]) for r in righe] == [(False, "manual")]
-        expect(page.get_by_role("cell", name="Integra", exact=True)).to_be_visible()
+        integra = page.locator(".rpTable tbody td").nth(4)
+        expect(integra).to_have_text("Integra")
+        expect(integra).to_be_visible()
     codice = righe[0]["id"]
     with nav.controllo("/app/wine/…/compliance-replays", "Esporta JSON", "file JSON valido di questa verifica"):
         nome, dati_file = scarica(page, collegamento_a(page, "Esporta JSON", f"/api/compliance-replays/{codice}/download"))

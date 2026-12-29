@@ -2,11 +2,16 @@
 import re
 from datetime import datetime, timezone
 
+import psycopg
 import pytest
-from test_g8_vista_vino import ALL, MISSING, REPORT, VINO, pages, without_code  # noqa: F401
+from test_g4_accesso_vino_nuovo import mondo  # noqa: F401 - fixture condivisa
+from test_g4_sola_vista import whole
+from test_g8_vista_vino import ALL, FULL, GLASS, MISSING, REPORT, VINO, pages, without_code  # noqa: F401
 from test_ux_controllo_pubblicazione import ALLERGEN, BOTTLE, INGREDIENT, NUTRITION, STATES, site  # noqa: F401
 
-from qrfacile_app import guided_flow, wine_compliance_engine_ui, wine_compliance_replay_ui, wine_flow_ui
+from qrfacile_app import guided_flow, wine_compliance_advisor_ui, wine_compliance_engine_ui, wine_compliance_replay_ui, wine_flow_ui
+from qrfacile_app.services.wine_compliance_advisor import build_compliance_advice
+from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 
 FIELDS = ["energia kJ", "energia kcal", "grassi", "acidi grassi saturi", "carboidrati", "zuccheri", "proteine", "sale"]
 ROW = {"wine_id": 1, "wine_name": "Prova", "ingredient_count": 1, "allergen_count": 1,
@@ -52,7 +57,106 @@ def test_every_page_tells_that_the_ingredient_has_no_name(pages):  # noqa: F811
     assert pages.db.execute("SELECT status FROM qr_items WHERE id=61").fetchone()[0] == "attiva"
 
 
+def dashboard_wine(world, winery, ingredients, name="Vino Riservato"):
+    """A wine with every other data; ``ingredients`` are names of the general list, also empty."""
+    wine = world.vino(winery, name)
+    for statement in ("INSERT INTO wine_allergens(wine_id,custom_text) VALUES (%s,'Solfiti')", FULL.format(312, 75), GLASS,
+                      "INSERT INTO wine_assets(wine_id,kind,img_thumb,updated_at) VALUES (%s,'front','x/thumb.webp',1)"):
+        world.db.execute(statement, (wine["id"],))
+    for ingredient in ingredients:
+        world.db.execute("INSERT INTO ingredients_master(name) VALUES (%s) ON CONFLICT DO NOTHING", (ingredient,))
+        world.db.execute("INSERT INTO wine_ingredients(wine_id,ingredient_id) SELECT %s,id FROM ingredients_master WHERE name=%s", (wine["id"], ingredient))
+    return wine
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("ingredients, free_text, accepted", [
+    ([""], "", False), (["", "  "], "", False), (["", "Uva"], "", True), ([""], "Uva", True), (["Uva"], "", True)])
+def test_the_dashboard_judges_an_ingredient_without_name_like_the_server(mondo, ingredients, free_text, accepted):  # noqa: F811
+    wine, owner = dashboard_wine(mondo, mondo.mia, ingredients), mondo.mia["titolare"]
+    mondo.db.execute("INSERT INTO wine_meta(wine_id,extra_ingredients) VALUES (%s,%s)", (wine["id"], free_text))
+    html = whole(mondo, owner, "/app/dashboard?view=full")
+    assert html.count(f'id="wine-{wine["id"]}"') == 1
+    assert ("Dati obbligatori completi" in html) is accepted
+    assert ("Manca: ingredienti<" in html) is not accepted
+    assert ("Pubblica pagina ufficiale" in html) is accepted
+    assert mondo.invia(owner, f"/app/wine/{wine['id']}/publish").status_code == 303
+    assert (mondo.uno("SELECT status FROM qr_items WHERE id=%s", (wine["qr"],)) == "attiva") is accepted
+
+
+@pytest.mark.integration
+def test_the_dashboard_reads_all_the_names_at_once(mondo, monkeypatch):  # noqa: F811
+    done, execute = [], psycopg.Cursor.execute
+    monkeypatch.setattr(psycopg.Cursor, "execute", lambda self, *a, **k: done.append(1) or execute(self, *a, **k))
+
+    def queries():
+        done.clear()
+        html = whole(mondo, mondo.mia["titolare"], "/app/dashboard?view=full")
+        return len(done), len(set(re.findall(r'id="wine-(\d+)"', html)))
+
+    dashboard_wine(mondo, mondo.mia, ["", "Uva"])
+    one = queries()
+    for _ in range(4):
+        dashboard_wine(mondo, mondo.mia, ["", "Uva"])
+    assert one[1] == 1 and queries() == (one[0], 5)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("role", ["winery", "studio", "collaborator"])
+def test_the_dashboard_never_mixes_the_wines_of_another_winery(mondo, role):  # noqa: F811
+    mine = dashboard_wine(mondo, mondo.mia, ["Uva"], "Vino Mio")
+    other = dashboard_wine(mondo, mondo.altra, ["", "Uva"], "Vino Altrui")
+    person = mondo.mia["titolare"] if role == "winery" else mondo.persona(role)
+    if role != "winery":
+        mondo.collega(person, mondo.mia)
+    html = whole(mondo, person, "/app/dashboard?view=full")
+    assert set(re.findall(r'id="wine-(\d+)"', html)) == {str(mine["id"])}
+    assert "Vino Altrui" not in html and f"/app/wine/{other['id']}" not in html
+    assert "Dati obbligatori completi" in html
+
+
 # ---------------------------------------------------------------- stessi gruppi dappertutto
+
+
+@pytest.mark.integration
+def test_the_wine_page_names_the_same_data(pages):  # noqa: F811
+    assert f"<b>Dati mancanti:</b> {', '.join(ALL).lower()}</div>" in pages.get(VINO)
+
+
+# ---------------------------------------------------------------- piano di correzione
+
+
+def plan(payload):
+    advice = build_compliance_advice(run_explainable_wine_compliance(payload))
+    return advice, without_code(wine_compliance_advisor_ui._advisor_html(71, advice, wine_name="Greco <b>"))
+
+
+def test_the_plan_speaks_plain_italian_and_keeps_the_codes_closed():
+    advice, html = plan({"nutrition": {"energy_kj": -1, "energy_kcal": -1}})
+    shown, closed = html.split("<details", 1)
+    text = re.sub(r"<[^>]+>", " ", shown)
+    assert not re.search(r"Compliance|Advisor|BLOCKING|HIGH|MEDIUM|INFO|QRF-|nutrition|ingredients|allergens|recycle|wine|vino 71|deterministic", text), text
+    assert "Greco &lt;b&gt;" in shown and "non sostituiscono la revisione professionale" in shown
+    cells = re.findall(r"<td>([^<]*)</td>", shown)
+    for name in ("Nome del vino", "Ingredienti", "Allergeni", "Valori nutrizionali", "Riciclabilità"):
+        assert name in cells, name
+    assert set(re.findall(r"caPriority \w+'>([^<]+)<", shown)) == {"Da correggere", "Da controllare"}
+    # Nothing is lost: same actions, same order, same count, and the codes for the support.
+    titles = re.findall(r"<td><b>([^<]+)</b></td>", shown)
+    assert titles == [a["title"] for a in advice["actions"]] and len(titles) == advice["total_actions"]
+    assert f"<span>Da correggere</span><b>{advice['priority_counts']['BLOCKING']}</b>" in shown
+    assert not closed.startswith(" open")
+    for action in advice["actions"]:
+        assert action["rule_id"] in closed and action["priority"] in closed and action["field"] in closed
+
+
+def test_an_unknown_field_or_priority_is_never_shown_raw():
+    advice = {"actions": [{"priority": "NEW", "field": "new.field", "title": "Prova", "rule_id": "R-9"}]}
+    shown, closed = wine_compliance_advisor_ui._advisor_html(71, advice).split("<details", 1)
+    assert "NEW" not in shown and "new.field" not in shown and "new.field" in closed
+
+
+# ---------------------------------------------------------------- controllo finale
 
 
 @pytest.mark.integration
@@ -117,7 +221,7 @@ def test_the_history_list_speaks_plain_italian():
     item = {"replay_id": "a", "created_at": datetime(2026, 12, 29, 7, 19, tzinfo=timezone.utc), "score": 91, "publishable": False, "integrity_valid": True}
     html = without_code(wine_compliance_replay_ui._history_html(71, [item, {**item, "score": None}], wine_name="Greco <b>"))
     assert re.findall(r"<th>([^<]+)</th>", html)[:3] == ["Data", "Completezza", "Pubblicabile"]
-    assert "<td>29/12/2026 alle 08:19</td>" in html and "<td>91/100</td>" in html and "None" not in html
+    assert ">29/12/2026 alle 08:19</td>" in html and ">91/100</td>" in html and "None" not in html
     assert "Greco &lt;b&gt;" in html
     for word in ("Score", "Hash", "Replay", "fotografi", "vino 71"):
         assert word.casefold() not in re.sub(r"<[^>]+>", " ", html).casefold(), word

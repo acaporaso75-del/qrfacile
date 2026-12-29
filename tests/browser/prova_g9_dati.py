@@ -18,6 +18,7 @@ pytestmark = pytest.mark.area("g9_dati")
 RUOLI = ("cantina", "studio")
 CONTROLLO, COMPILA = "/app/wine/…/review", "/app/wine/…/compliance"
 STORICO, DETTAGLIO = "/app/wine/…/compliance-replays", "/app/compliance-replays/…"
+PIANO = "/app/wine/…/compliance-advisor"
 SALVA = "Salva verifica corrente nello storico"
 
 
@@ -108,6 +109,15 @@ def prova_g9_storico(nav, db, al_lavoro, ruolo):  # noqa: F811
     with nav.controllo(STORICO, "Esporta JSON", "si scarica il file di questa verifica", ruolo):
         nome, contenuto = scarica(page, collegamento_a(page, "Esporta JSON", f"/api/compliance-replays/{codice}/download"))
         assert nome == f"compliance-replay-{codice}.json" and json.loads(contenuto)["wine_id"] == w
+    with nav.controllo(STORICO, "Apri dettaglio", "si vede tutto senza scorrere di lato, né la pagina né la tabella", ruolo):
+        page.goto(f"/app/wine/{w}/compliance-replays")
+        apri = page.get_by_role("link", name="Apri dettaglio", exact=True)
+        larga = page.evaluate("document.documentElement.clientWidth")
+        for elemento in (apri, *page.locator(".rpTable tbody td").all()):
+            r = elemento.bounding_box()
+            assert r and r["x"] >= 0 and r["x"] + r["width"] <= larga, (r, larga)
+        assert page.locator(".rpTable").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+        assert apri.bounding_box()["height"] >= 32
     with nav.controllo(STORICO, "Apri dettaglio", "la stessa data, leggibile, nel dettaglio e nel report", ruolo):
         page.get_by_role("link", name="Apri dettaglio", exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/compliance-replays/{codice}")
@@ -124,3 +134,39 @@ def prova_g9_storico(nav, db, al_lavoro, ruolo):  # noqa: F811
     with nav.controllo(DETTAGLIO, "Esporta JSON", "anche dal dettaglio si scarica lo stesso file", ruolo):
         nome, contenuto = scarica(page, page.get_by_role("link", name="Esporta JSON", exact=True))
         assert json.loads(contenuto)["replay_id"] == codice
+
+
+@pytest.mark.parametrize("ruolo", RUOLI)
+def prova_g9_piano_in_parole_semplici(nav, al_lavoro, ruolo):  # noqa: F811
+    dati, page = al_lavoro(ruolo, "bozza"), nav.page
+    w, tecnici = dati["w"], "Dettagli tecnici (per l’assistenza)"
+    page.goto(f"/app/wine/{w}")
+    with nav.controllo("/app/wine/…", "Piano di correzione", "si apre il piano, senza nomi interni", ruolo):
+        collegamento_a(page, "Piano di correzione", f"/app/wine/{w}/compliance-advisor").click()
+        expect(page).to_have_url(f"{BASE}/app/wine/{w}/compliance-advisor")
+        testo = page.locator("main").inner_text()
+        assert not re.search(r"Compliance|Advisor|BLOCKING|HIGH|MEDIUM|QRF-|nutrition|recycle", testo, re.I), testo
+        assert "Da correggere" in testo and VINO in testo
+        with Errori() as errori:
+            scatta(nav, errori, ruolo, "piano")
+    with nav.controllo(PIANO, tecnici, "i codici per l'assistenza compaiono solo su richiesta", ruolo):
+        codice = page.get_by_text("QRF-ELABEL-ING-001")
+        expect(codice).to_be_hidden()
+        page.get_by_text(tecnici, exact=True).click()
+        expect(codice).to_be_visible()
+        senza_scorrere(page)
+
+
+@pytest.mark.parametrize("ruolo", RUOLI)
+def prova_g9_cruscotto_ingrediente_senza_nome(nav, db, al_lavoro, ruolo):  # noqa: F811
+    dati, page = al_lavoro(ruolo, "foto"), nav.page
+    w = dati["w"]
+    db.execute("INSERT INTO ingredients_master (name) VALUES ('') ON CONFLICT DO NOTHING")
+    db.execute("UPDATE wine_ingredients SET ingredient_id=(SELECT id FROM ingredients_master WHERE name='') WHERE wine_id=%s", (w,))
+    with nav.controllo("/app/dashboard", "Completa i dati obbligatori", "ingrediente senza nome: il vino è da completare, come per il server", ruolo):
+        page.goto("/app/dashboard?view=full")
+        expect(page.locator(f"#wine-{w}")).to_contain_text("Manca: ingredienti")
+        expect(page.get_by_text("Dati obbligatori completi")).to_have_count(0)
+        page.get_by_role("link", name="Completa i dati obbligatori", exact=True).first.click()
+        expect(page).to_have_url(re.compile(f"/app/wine/{w}/compliance"))
+        expect(page.locator(".qrfScoreBig")).to_have_text("Manca 1 dato obbligatorio")
