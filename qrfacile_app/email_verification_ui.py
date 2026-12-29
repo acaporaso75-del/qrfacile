@@ -77,20 +77,27 @@ def verify_email_page(request: Request, token: str):
         write_audit_event(action="email_verified", resource_type="user", resource_id=result["user_id"], request=request)
         return HTMLResponse(page_public(title="QRFACILE · Email verificata", subtitle="Verifica email", body_html=body, actions_html=actions))
     except HTTPException as exc:
+        user = signed_in_user(request)
         advice = (
             "Il link vale 24 ore. Accedi e chiedi una nuova email."
             if exc.status_code == 410
             else "Forse è già stato usato, oppure ne hai ricevuto uno più recente: apri quello dell’ultima email."
         )
+        button = "<a class='btn btn-primary' href='/verify-email-required'>Accedi e chiedi una nuova email</a>"
+        if user and bool(user.get("email_verification_required")) and not bool(user.get("email_verified")):
+            advice = advice.replace("Accedi e chiedi", "Chiedi")
+            button = "<a class='btn btn-primary' href='/verify-email-required'>Chiedi una nuova email</a>"
+        elif user:
+            advice = "L’account aperto qui non ha bisogno di altre verifiche. Se il link era per un altro indirizzo, esci e accedi con quello."
+            button = f'<a class="btn btn-primary" href="{esc(page_after_login(user))}">Vai alla tua area</a>'
         body = f"""
         <div class='card'>
           <h1 class='h1'>Verifica non riuscita</h1>
           <div class='p'>{esc(str(exc.detail))}</div>
           <div class='p' style='margin-top:8px'>{esc(advice)}</div>
-          <div class='row' style='margin-top:14px'><a class='btn btn-primary' href='/verify-email-required'>Accedi e chiedi una nuova email</a></div>
+          <div class='row' style='margin-top:14px'>{button}</div>
         </div>
         """
-        user = signed_in_user(request)
         headers = {"Vary": "Cookie", **({"Cache-Control": "private, no-store"} if user else {})}
         return HTMLResponse(
             page_public(title="QRFACILE · Verifica email", subtitle="Verifica email", body_html=body, area=page_after_login(user) if user else ""),

@@ -1,4 +1,5 @@
 # /opt/qrfacile/qrfacile_app/auth_routes.py
+import asyncio
 import base64
 import ipaddress
 import hmac
@@ -427,7 +428,7 @@ def _reset_token_error(row: dict | None) -> str:
     return ""
 
 
-def _forgot_password_body(msg: str = "", err: str = "") -> str:
+def _forgot_password_body(msg: str = "", err: str = "", login: str = "/login") -> str:
     notice = f'<div class="note" role="status" aria-live="polite" style="margin-top:16px">{esc(msg)}</div>' if msg else ""
     error = f'<div class="note note-err" role="alert" style="margin-top:16px">{esc(err)}</div>' if err else ""
     return f"""
@@ -448,14 +449,14 @@ def _forgot_password_body(msg: str = "", err: str = "") -> str:
           <button class="btn btn-primary" type="submit" style="width:100%;font-size:16px;padding:15px 18px;border-radius:16px">
             Invia link di recupero
           </button>
-          <a class="btn" href="/login" style="text-align:center;border-radius:16px">Torna al login</a>
+          <a class="btn" href="{esc(login)}" style="text-align:center;border-radius:16px">Torna al login</a>
         </form>
       </div>
     </section>
     """
 
 
-def _reset_password_body(token: str, err: str = "") -> str:
+def _reset_password_body(token: str, err: str = "", login: str = "/login") -> str:
     error = f'<div class="note note-err" role="alert" style="margin-top:16px">{esc(err)}</div>' if err else ""
     return f"""
     <section style="max-width:760px;margin:34px auto 0;padding:0 20px">
@@ -480,7 +481,7 @@ def _reset_password_body(token: str, err: str = "") -> str:
           <button class="btn btn-primary" type="submit" style="width:100%;font-size:16px;padding:15px 18px;border-radius:16px">
             Salva nuova password
           </button>
-          <a class="btn" href="/login" style="text-align:center;border-radius:16px">Torna al login</a>
+          <a class="btn" href="{esc(login)}" style="text-align:center;border-radius:16px">Torna al login</a>
         </form>
       </div>
     </section>
@@ -524,8 +525,9 @@ def _asked_page(next: str) -> str:
     return next_url
 
 
-# Il riferimento lasciato dal link ricevuto, oppure il link stesso.
-_INVITE_PAGE = re.compile(r"/app/invite/(?:resume|(?P<kind>studio|winery|collaborator|label|wine)/accept/(?P<token>[A-Za-z0-9_-]+))")
+INVITE_RESUME = "/app/invite/resume"
+# Il riferimento lasciato dal link ricevuto, oppure il link stesso, anche se un programma di posta vi ha aggiunto qualcosa in coda.
+_INVITE_PAGE = re.compile(r"/app/invite/(?:resume|(?P<kind>studio|winery|collaborator|label|wine)/accept/(?P<token>[A-Za-z0-9_-]+)/?(?:[?#].*)?)")
 
 
 def asked_invite(request: Request | None, next: str) -> SimpleNamespace | None:
@@ -542,6 +544,12 @@ def asked_invite(request: Request | None, next: str) -> SimpleNamespace | None:
     opened = opened_invite_type(request, asked["token"] or "") if request else ""
     kind = opened or asked["kind"] or ""  # il tipo scritto nel link lo conosce già chi lo ha
     return SimpleNamespace(account="" if not kind else "winery" if kind == "winery" else "studio", resume=bool(opened))
+
+
+def _login_path(request: Request | None) -> str:
+    """La pagina di accesso; se questo browser ha aperto un invito ancora in attesa, dopo l'accesso lo ritrova."""
+    invite = asked_invite(request, INVITE_RESUME)
+    return f"/login?next={INVITE_RESUME}" if invite and invite.resume else "/login"
 
 
 def page_after_login(u: dict, next: str = "") -> str:
@@ -609,19 +617,26 @@ def public_page_response(request: Request, html: str) -> HTMLResponse:
 
 @router.get("/forgot-password", response_class=HTMLResponse)
 def forgot_password_get(request: Request, msg: str = "", err: str = ""):
+    login = _login_path(request)
     actions = top_actions(
         ("/", "Home"),
-        ("/login", "Login"),
+        (login, "Login"),
         ("/support", "Supporto"),
     )
-    return HTMLResponse(page(
+    response = HTMLResponse(page(
         title="QRFACILE · Recupero password",
         subtitle="Recupero password",
-        body_html=_forgot_password_body(msg=msg, err=err),
+        body_html=_forgot_password_body(msg=msg, err=err, login=login),
         actions_html=actions,
         msg="",
         err="",
     ))
+    if login != "/login":
+        # L'invito si ritrova finché vale il link per la nuova password. Succede per ogni indirizzo scritto, registrato o no.
+        from qrfacile_app.invitations_ui import keep_opened_invite  # quel modulo importa questo
+
+        keep_opened_invite(request, response, max_age=PASSWORD_RESET_TTL_SECONDS)
+    return response
 
 
 @router.post("/forgot-password")
@@ -692,9 +707,10 @@ def forgot_password_post(request: Request, email: str = Form(...)):
 @router.get("/reset-password", response_class=HTMLResponse)
 def reset_password_get(request: Request, token: str = ""):
     token = (token or "").strip()
+    login = _login_path(request)
     actions = top_actions(
         ("/", "Home"),
-        ("/login", "Login"),
+        (login, "Login"),
         ("/forgot-password", "Richiedi nuovo link"),
     )
 
@@ -717,13 +733,13 @@ def reset_password_get(request: Request, token: str = ""):
             <div class="note note-err" role="alert" style="margin-top:16px">{esc(err)}</div>
             <div class="row" style="margin-top:18px;gap:10px;flex-wrap:wrap">
               <a class="btn btn-primary" href="/forgot-password">Richiedi nuovo link</a>
-              <a class="btn" href="/login">Torna al login</a>
+              <a class="btn" href="{esc(login)}">Torna al login</a>
             </div>
           </div>
         </section>
         """
     else:
-        body = _reset_password_body(token)
+        body = _reset_password_body(token, login=login)
 
     return HTMLResponse(page(
         title="QRFACILE · Reimposta password",
@@ -745,14 +761,15 @@ def reset_password_post(
     token = (token or "").strip()
     password = password or ""
     password_confirm = password_confirm or ""
+    login = _login_path(request)
 
     policy_error = new_password_error(password)
     if policy_error:
         return HTMLResponse(page(
             title="QRFACILE · Reimposta password",
             subtitle="Reimposta password",
-            body_html=_reset_password_body(token, err=policy_error),
-            actions_html=top_actions(("/login", "Login"), ("/forgot-password", "Richiedi nuovo link")),
+            body_html=_reset_password_body(token, err=policy_error, login=login),
+            actions_html=top_actions((login, "Login"), ("/forgot-password", "Richiedi nuovo link")),
             msg="",
             err="",
         ))
@@ -761,8 +778,8 @@ def reset_password_post(
         return HTMLResponse(page(
             title="QRFACILE · Reimposta password",
             subtitle="Reimposta password",
-            body_html=_reset_password_body(token, err="Le password non coincidono."),
-            actions_html=top_actions(("/login", "Login"), ("/forgot-password", "Richiedi nuovo link")),
+            body_html=_reset_password_body(token, err="Le password non coincidono.", login=login),
+            actions_html=top_actions((login, "Login"), ("/forgot-password", "Richiedi nuovo link")),
             msg="",
             err="",
         ))
@@ -801,7 +818,7 @@ def reset_password_post(
         logger.warning("Password reset update failed: %s", str(e)[:180])
         return RedirectResponse("/forgot-password?err=Impossibile%20reimpostare%20la%20password", status_code=303)
 
-    return RedirectResponse("/login?reset=1", status_code=303)
+    return RedirectResponse("/login?reset=1" + (f"&next={INVITE_RESUME}" if login != "/login" else ""), status_code=303)
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -1221,20 +1238,23 @@ def logout_page(request: Request):
 # Dove si può tornare dopo l'uscita: il modulo manda il nome, mai un indirizzo.
 LOGOUT_RETURNS = {"invito": "/login?next=/app/invite/resume"}
 LOGOUT_BODY_MAX_BYTES = 1024
+LOGOUT_BODY_SECONDS = 3
 
 
 async def _logout_return(request: Request) -> str:
-    """La pagina dopo l'uscita. Non rifiuta mai: un modulo illeggibile o troppo grande non deve lasciare aperta la sessione."""
+    """La pagina dopo l'uscita. Un modulo illeggibile, troppo grande o troppo lento non deve lasciare aperta la sessione."""
+    require_csrf_or_same_origin(request)  # prima di leggere: da un altro sito non si aspetta nemmeno il modulo
     if not request.headers.get("content-type", "").lower().startswith("application/x-www-form-urlencoded"):
         return "/login"
     body = b""
     try:
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > LOGOUT_BODY_MAX_BYTES:
-                return "/login"
+        async with asyncio.timeout(LOGOUT_BODY_SECONDS):
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > LOGOUT_BODY_MAX_BYTES:
+                    return "/login"
         names = parse_qs(body.decode("utf-8")).get("ritorno") or [""]
-    except (ClientDisconnect, ValueError):
+    except (ClientDisconnect, TimeoutError, ValueError):
         return "/login"
     return LOGOUT_RETURNS.get(names[-1], "/login")
 

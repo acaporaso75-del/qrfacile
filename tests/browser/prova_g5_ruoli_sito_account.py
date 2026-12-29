@@ -87,7 +87,7 @@ def prova_recupero_password_da_collegato(nav, db, posta):  # noqa: F811
 def prova_verifica_email_da_collegato(nav, db, posta):  # noqa: F811
     page, account = nav.page, nav.account
     db.execute("UPDATE users SET email_verified=0, email_verification_required=TRUE WHERE id=%s", (account["id"],))
-    nuova_email = "Accedi e chiedi una nuova email"
+    nuova_email = "Chiedi una nuova email"  # chi è già entrato non deve accedere
 
     def collegamento_sbagliato():
         nav.ammetti("404")
@@ -109,8 +109,9 @@ def prova_verifica_email_da_collegato(nav, db, posta):  # noqa: F811
         page.locator("main").get_by_role("link", name="Vai alla tua area", exact=True).click()
         expect(page).to_have_url(BASE + ("/app/dashboard" if nav.chi == "cantina" else "/app/start"))
         expect(page.locator(".sidebarUserEmail")).to_have_text(account["email"])
-    with nav.controllo("/verify-email/…", nuova_email, "a email confermata porta al Centro Moduli", "visitatore"):
+    with nav.controllo("/verify-email/…", "Vai alla tua area", "a email confermata porta alla sua area, senza chiedere altro", "visitatore"):
         collegamento_sbagliato()
-        page.get_by_role("link", name=nuova_email).click()
-        expect(page).to_have_url(f"{BASE}/app/start")
-        expect(page.get_by_role("heading", name="Centro Moduli")).to_be_visible()
+        expect(page.get_by_role("link", name=nuova_email)).to_have_count(0)
+        page.locator("main").get_by_role("link", name="Vai alla tua area", exact=True).click()
+        expect(page).to_have_url(BASE + ("/app/dashboard" if nav.chi == "cantina" else "/app/start"))
+        expect(page.locator(".sidebarUserEmail")).to_have_text(account["email"])
