@@ -165,3 +165,14 @@ def test_label_choice_sends_a_sentence_the_wine_page_knows(monkeypatch, value, s
     answer = ui.safe_label_management_set(None, 9, management_value=value, return_to="/app/wine/7", csrf_token="")
     sent = parse_qs(urlsplit(answer.headers["location"]).query)["msg"][0]
     assert sent == said == wine_hub_ui._known_text(wine_hub_ui._NOTICES, sent)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("actor", list(ACTORS))
+def test_label_access_page_says_the_permissions_in_plain_words(site, actor):  # noqa: F811
+    client, login, db = site
+    login(*ACTORS[actor])
+    response = client.get("/app/label/91/acl")
+    assert response.status_code == 200
+    assert "=true" not in response.text and "=false" not in response.text
+    assert "può guardare" in response.text or "può solo guardare" in response.text

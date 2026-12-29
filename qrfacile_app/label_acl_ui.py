@@ -7,6 +7,7 @@ from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.g5_persona import ACCOUNT_NAMES
+from qrfacile_app.g6_parole import permission_words
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
 router = APIRouter()
@@ -187,9 +188,7 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
                     ruolo: {ACCOUNT_NAMES.get(c.get('account_role'), 'studio o collaboratore')}
                 </div></td>
                 <td class="muted" style="font-size:12px">
-                  view={str(bool(c.get('can_view'))).lower()} · edit={str(bool(c.get('can_edit'))).lower()} ·
-                  media={str(bool(c.get('can_media'))).lower()} · export={str(bool(c.get('can_export'))).lower()} ·
-                  publish={str(bool(c.get('can_publish'))).lower()}
+                  {esc(permission_words(c))}
                 </td>
                 <td style="white-space:nowrap" class="muted">{esc(_fmt_ts(None))}</td>
               </tr>
