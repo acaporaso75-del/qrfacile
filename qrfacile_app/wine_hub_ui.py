@@ -26,6 +26,7 @@ from qrfacile_app.services.collaboration_access import (
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 from qrfacile_app.wine_compliance_engine_ui import _load_payload
+from qrfacile_app.wine_flow_ui import _can_edit
 
 router = APIRouter()
 
@@ -295,21 +296,6 @@ def _label_management_map(cur, label_ids: list[int], only_studio_id: int | None 
     return out
 
 
-def _connected_studio_count(cur, winery_id: int) -> int:
-    cur.execute(
-        """
-        SELECT COUNT(*)::int AS cnt
-        FROM studio_clients sc /* security-review: selection-only */
-        JOIN users u ON u.id = sc.studio_user_id
-        WHERE sc.winery_id=%s
-          AND lower(u.role) IN ('studio', 'collaborator')
-          AND sc.can_view=TRUE
-        """,
-        (int(winery_id),),
-    )
-    return int((cur.fetchone() or {}).get("cnt") or 0)
-
-
 def _connected_studios(cur, winery_id: int) -> list[dict]:
     cur.execute(
         """
@@ -420,7 +406,7 @@ def _management_section(labels: list[dict], management: dict[int, dict], role: s
     """
 
 
-def _asset_card(kind: str, asset: dict | None, wine_id: int, wine_name: str = "") -> str:
+def _asset_card(kind: str, asset: dict | None, wine_id: int, wine_name: str = "", can_edit: bool = True) -> str:
     label = "Fronte" if kind == "front" else "Retro"
     asset = asset or {}
     thumb = (asset.get("img_thumb") or "").strip()
@@ -447,7 +433,7 @@ def _asset_card(kind: str, asset: dict | None, wine_id: int, wine_name: str = ""
           <div class="wineHubSmallLabel">Immagine etichetta</div>
           <div class="h2">{esc(label)}</div>
         </div>
-        <a class="btn" href="/app/wine/{int(wine_id)}/images">Gestisci</a>
+        <a class="btn" href="/app/wine/{int(wine_id)}/images">{"Gestisci" if can_edit else "Guarda"}</a>
       </div>
 
       {media}
@@ -818,6 +804,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
 
     report = run_explainable_wine_compliance(_load_payload(int(wine_id), user))
     workflow = _workflow_snapshot(wine, assets, main_published, missing_fields, report)
+    can_edit = _can_edit(int(wine_id), user)
 
     app_base = getattr(request.app.state, "app_base_url", "").rstrip("/")
 
@@ -868,6 +855,9 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
             """
     elif workflow["publishable"] or workflow["next_step"] == "review":
         main_action = f'<a class="btn btn-primary" href="/app/wine/{int(wine_id)}/review">Vai al controllo finale</a>'
+    elif not can_edit:
+        look_at, look_label = ("images", "Guarda le foto") if workflow["next_step"] == "images" else ("compliance", "Guarda i dati")
+        main_action = f'<a class="btn" href="/app/wine/{int(wine_id)}/{look_at}">{look_label}</a>'
     else:
         main_action = f'<a class="btn btn-primary" href="{step_links(wine_id)[workflow["next_step"]]}">Continua compilazione</a>'
 
@@ -879,8 +869,8 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
         </a>
         """
 
-    front_card = _asset_card("front", assets.get("front"), int(wine_id), wine_name)
-    back_card = _asset_card("back", assets.get("back"), int(wine_id), wine_name)
+    front_card = _asset_card("front", assets.get("front"), int(wine_id), wine_name, can_edit)
+    back_card = _asset_card("back", assets.get("back"), int(wine_id), wine_name, can_edit)
 
     if labels:
         labels_html = "".join(_label_row(r, role) for r in labels)
@@ -959,7 +949,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
         <div class="wineHubCardHead"><div><div class="wineHubSmallLabel">Stato etichetta</div><div class="h2">{esc(workflow['state'])}</div></div><span class="pill {'pill-green' if workflow['publishable'] else 'pill-muted'}">{workflow['percent']}% completo</span></div>
         <div style="height:10px;border-radius:999px;background:#e2e8f0;overflow:hidden;margin:14px 0"><div style="height:100%;width:{workflow['percent']}%;background:#14b8a6"></div></div>
         {('<div class="note note-ok"><b>Etichetta pronta per la pubblicazione</b></div>' if workflow['publishable'] and not is_published else '')}
-        {('<div class="note"><b>Dati mancanti:</b> ' + esc(', '.join(workflow['missing'])) + '</div>' if workflow['missing'] else '')}
+        {('<div class="note"><b>Dati mancanti:</b> ' + esc(', '.join(workflow['missing'])) + ('' if can_edit else '. Li completa chi ha il permesso di modifica.') + '</div>' if workflow['missing'] else '')}
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
           {main_action}
           {('<a class="btn" target="_blank" rel="noopener" href="/preview/' + esc(slug) + '">Apri anteprima</a>' if slug else '')}

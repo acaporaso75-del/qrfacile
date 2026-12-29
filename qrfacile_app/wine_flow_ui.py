@@ -91,8 +91,9 @@ def _image_preview(asset: dict, label: str, can_edit: bool = True) -> str:
         return f'<div class="note"><b>{esc(missing)}</b>{help_text}</div>'
 
 
-def _list(items: list[str], empty: str) -> str:
-    return "<ul>" + "".join(f"<li>{esc(item)}</li>" for item in items) + "</ul>" if items else f"<p>{esc(empty)}</p>"
+def _list(items: list[str], empty: str, bold: bool = False) -> str:
+    before, after = ("<b>", "</b>") if bold else ("", "")
+    return "<ul>" + "".join(f"<li>{before}{esc(item)}{after}</li>" for item in items) + "</ul>" if items else f"<p>{esc(empty)}</p>"
 
 
 # Only these codes are accepted from the URL: a link can never write its own text.
@@ -106,7 +107,10 @@ def _error_text(code: str, problems: list[dict]) -> str:
     return _ERRORS.get(code, "Operazione non riuscita. Riprova.") if code else ""
 
 
-def _check_rows(wine_id: int, items: list[dict]) -> str:
+def _check_rows(wine_id: int, items: list[dict], can_edit: bool = True) -> str:
+    if not can_edit:
+        # The links lead to the correction and the details say how to make it: neither is for who can only view.
+        return _list([item["label"][:1].upper() + item["label"][1:] for item in items], "", bold=True)
     links = step_links(wine_id)
     return "<ul>" + "".join(
         f'<li><a href="{links[item["step"]]}"><b>{esc(item["label"][:1].upper() + item["label"][1:])}</b>'
@@ -146,9 +150,9 @@ def review(request: Request, wine_id: int, err: str = ""):
     else:
         summary = "Tutti i dati obbligatori sono presenti."
         primary = '<div class="note">Solo la cantina proprietaria può pubblicare.</div>'
-    result_rows = _check_rows(wine_id, problems) if problems else ""
+    result_rows = _check_rows(wine_id, problems, can_edit) if problems else ""
     if warnings:
-        result_rows += "<p><b>Da verificare (non blocca la pubblicazione):</b></p>" + _check_rows(wine_id, warnings)
+        result_rows += "<p><b>Da verificare (non blocca la pubblicazione):</b></p>" + _check_rows(wine_id, warnings, can_edit)
     recycle = payload.get("recycle") or {}
     recycle_rows = "".join(f'<li><b>{esc(_COMPONENT_LABELS.get(key, key.capitalize()))}</b>: {esc(row.get("product") or "—")} · {esc(canonical_recycling_code(row.get("code")) or "—")}</li>' for key, row in recycle.items()) or "<li>Nessun componente</li>"
     nut = payload.get("nutrition") or {}
@@ -183,10 +187,15 @@ def complete(request: Request, wine_id: int, msg: str = ""):
     slug = str(qr.get("slug") or "")
     published = str(qr.get("status") or "").lower() == "attiva"
     problems = publication_problems(ctx["report"], ctx.get("missing") or [])
-    if not published:
+    can_edit = ctx.get("can_edit", True)
+    names = esc(", ".join(p["label"] for p in problems))
+    if not published and not can_edit:
+        content = f'<div class="note"><b>Etichetta non ancora pubblicata.</b> Nel controllo finale vedi i dati e l’anteprima; la pubblica la cantina.</div><a class="btn btn-primary" href="/app/wine/{wine_id}/review">Vai al controllo finale</a>'
+    elif not published:
         content = f'<div class="note"><b>Etichetta non ancora pubblicata.</b> Completa il controllo finale; l’anteprima rimane disponibile.</div><a class="btn btn-primary" href="/app/wine/{wine_id}/review">Vai al controllo finale</a>'
     elif problems:
-        content = f'<div class="note"><b>Il vino è pubblicato, ma mancano dati obbligatori.</b> Completa: {esc(", ".join(p["label"] for p in problems))}.</div><a class="btn btn-primary" href="/app/wine/{wine_id}/review">Vai al controllo finale</a>'
+        todo = f"Completa: {names}." if can_edit else f"Mancano: {names}. Per aggiungerli serve il permesso di modifica: chiedilo alla cantina."
+        content = f'<div class="note"><b>Il vino è pubblicato, ma mancano dati obbligatori.</b> {todo}</div><a class="btn btn-primary" href="/app/wine/{wine_id}/review">Vai al controllo finale</a>'
     else:
         send = f'<a class="btn" href="/app/wine/{wine_id}/export">Invialo per email</a>' if ctx.get("can_publish") else ""
         download = more = ""
