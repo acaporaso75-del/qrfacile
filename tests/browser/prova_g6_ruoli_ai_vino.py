@@ -23,25 +23,20 @@ NON_PREVISTO = "comandi non previsti per il ruolo"
 
 @pytest.mark.parametrize("ruolo", ["studio", "collaboratore", "admin"])
 def prova_grafica_dal_vino_di_una_cantina(nav, db, cantina, prepara, ruolo):  # noqa: F811
-    """Chi lavora per la cantina riprende la propria grafica; applicarla al vino spetta solo alla cantina."""
+    """Riprendere e applicare la grafica di un vino spetta solo alla cantina: a chi lavora per lei non viene proposto."""
     dati, page = prepara("pubblicato"), nav.page
     account = entrato(nav, db, ruolo)
     da_lavoro(db, account, cantina, dati["l"])
     esporta = f"/app/wine/{dati['w']}/export"
-    page.goto(esporta)
-    with nav.controllo("/app/wine/…/export", RIPRENDI, "prima di scegliere uno stile si parte dalla descrizione", ruolo, "/app/ai/wine?resume=1"):
-        page.get_by_role("link", name=RIPRENDI, exact=True).click()
-        expect(page).to_have_url(f"{BASE}/app/ai/wine?resume=1")
-        expect(page.get_by_role("button", name="Salva e genera tre proposte")).to_be_visible()
     scegli_grafica(db, account, "wine")
-    page.goto(esporta)
-    with nav.controllo("/app/wine/…/export", RIPRENDI, "si riapre la grafica scelta da chi e' entrato", ruolo, "/app/ai/wine?resume=1"):
-        page.get_by_role("link", name=RIPRENDI, exact=True).click()
-        expect(page).to_have_url(f"{BASE}{GRAFICA}#grafica")
-        expect(page.locator("#grafica")).to_contain_text("Crea il lotto Wine")
-
     grafica = scegli_grafica(db, cantina, "wine")
     titolare = nav.altro_accesso(cantina)
+    with nav.controllo("/app/wine/…/export", NON_PREVISTO, f"«{RIPRENDI}» manca: lo trova solo la cantina del vino", ruolo):
+        titolare.goto(esporta)
+        expect(titolare.get_by_role("link", name=RIPRENDI, exact=True)).to_have_count(1)
+        assert page.goto(esporta).status == 200
+        expect(page.locator("body")).to_contain_text("QR pronto per stampa")
+        expect(page.get_by_role("link", name=RIPRENDI, exact=True)).to_have_count(0)
     with nav.controllo(GRAFICA, NON_PREVISTO, f"«{APPLICA}» ed «{ESPORTA}» mancano: li trova solo la cantina del vino", ruolo):
         titolare.goto(GRAFICA)
         expect(titolare.locator("#grafica")).to_contain_text(dati["slug"])
@@ -66,6 +61,24 @@ def prova_grafica_dal_vino_di_una_cantina(nav, db, cantina, prepara, ruolo):  # 
         assert grafica_applicata(db, cantina) == [("wine", dati["slug"], grafica)]
 
 
+def prova_riprende_solo_un_vino_pubblicato(nav, db, cantina, prepara):  # noqa: F811
+    """La cantina riprende la grafica dal vino che poi trova nell'elenco: finche' e' una bozza il collegamento non c'e'."""
+    dati, page = prepara("completo"), nav.page
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(page).to_have_url(re.compile("/app/"))
+    esporta = f"/app/wine/{dati['w']}/export"
+    scegli_grafica(db, cantina, "wine")
+    with nav.controllo("/app/wine/…/export", "collegamento alla grafica", f"vino in bozza: «{RIPRENDI}» non c'e'"):
+        assert page.goto(esporta).status == 200
+        expect(page.get_by_role("link", name=RIPRENDI, exact=True)).to_have_count(0)
+    db.execute("UPDATE qr_items SET status='attiva' WHERE slug=%s", (dati["slug"],))
+    page.goto(esporta)
+    with nav.controllo("/app/wine/…/export", RIPRENDI, "si riapre la grafica scelta e il vino e' nell'elenco", "cantina", "/app/ai/wine?resume=1"):
+        page.get_by_role("link", name=RIPRENDI, exact=True).click()
+        expect(page).to_have_url(f"{BASE}{GRAFICA}#grafica")
+        expect(page.locator("#grafica")).to_contain_text(dati["slug"])
+
+
 def prova_l_azienda_non_gestisce_vini(nav, db, prepara):  # noqa: F811
     """Le pagine del vino rifiutano l'azienda: da li' non puo' arrivare ne' alla grafica ne' alla sua esportazione."""
     dati, page, ruolo = prepara("pubblicato"), nav.page, "business"
@@ -73,18 +86,19 @@ def prova_l_azienda_non_gestisce_vini(nav, db, prepara):  # noqa: F811
     scegli_grafica(db, account, "wine")
     nav.ammetti("403")
     page.goto(GRAFICA)
-    collegamenti = page.locator("#grafica a").evaluate_all("tutti => tutti.map(a => a.getAttribute('href'))")
+    with nav.controllo(GRAFICA, NON_PREVISTO, "niente vini da creare: la pagina spiega con quale account si fa", ruolo):
+        expect(page.locator("#grafica")).to_contain_text("account cantina, studio o collaboratore")
+        expect(page.locator('a[href^="/app/new-wine"]')).to_have_count(0)
     expect(page.locator("#grafica")).not_to_contain_text(dati["slug"])
     expect(page.get_by_role("link", name=ESPORTA, exact=True)).to_have_count(0)
     for pagina, indirizzo, comando in (
         ("/app/dashboard", "/app/dashboard", PROVA), ("/app/wine/…/export", f"/app/wine/{dati['w']}/export", RIPRENDI),
         ("/app/new-wine", "/app/new-wine", "Crea il lotto Wine →"), ("/app/new-wine-master", "/app/new-wine-master", "Crea la prima etichetta"),
     ):
-        with nav.controllo(pagina, "apertura della pagina", f"accesso negato: «{comando}» non e' per questo ruolo", ruolo) as riga:
+        with nav.controllo(pagina, "apertura della pagina", f"accesso negato: «{comando}» non e' per questo ruolo", ruolo):
             assert page.goto(indirizzo).status == 403
             expect(page.locator("body")).to_contain_text(NEGATO)
             expect(page.get_by_role("link", name=comando, exact=True)).to_have_count(0)
-            riga["ottenuto"] = f"403; nella pagina della grafica il collegamento {'compare' if indirizzo in collegamenti else 'non compare'}"
 
 
 def bozza_da_scegliere(db, account, modulo, settore):

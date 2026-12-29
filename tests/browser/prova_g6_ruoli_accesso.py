@@ -1,6 +1,7 @@
 """Accesso, uscita, email gia' registrata e prova terminata, per i ruoli non ancora coperti."""
 from __future__ import annotations
 
+import os
 import re
 
 import pytest
@@ -14,6 +15,7 @@ from strumenti import pulsante_uscita
 
 pytestmark = pytest.mark.area("g6_ruoli_accesso")
 RESTA, ESCI = "Resta collegato", "Esci dall’account"
+CAMBIA = "Esci da questo account"
 CENTRO = "QRFACILE · Centro Moduli"
 
 
@@ -81,11 +83,12 @@ def prova_accedi_con_email_gia_registrata(nav, db, ruolo, pagina):
         expect(page).to_have_url(f"{BASE}/login?next=/app/invitations")
         assert db.execute("SELECT count(*) AS n FROM users").fetchone()["n"] == quanti
         if ruolo == "business":
-            nav.ammetti("403")  # gli inviti sono di cantine e studi: l'azienda entra, ma quella pagina non e' sua
+            nav.ammetti("403")  # gli inviti restano chiusi all'azienda: la pagina lo spiega
         rientra(page, account)
         expect(page).to_have_url(f"{BASE}/app/invitations")
         if ruolo == "business":
-            expect(page.get_by_role("heading", name="Accesso non consentito")).to_be_visible()
+            expect(page.locator("main")).to_contain_text("account studio o collaboratore")
+            expect(pulsante_uscita(page, CAMBIA, "main")).to_be_visible()
         else:
             expect(page.locator(".sidebarUserEmail")).to_have_text(account["email"])
         assert sessioni(db, account) >= 1
@@ -104,3 +107,32 @@ def prova_consulta_i_piani(nav, db, ruolo):
         page.get_by_role("link", name="Consulta i piani", exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/piani")
         expect(page.get_by_text(re.compile("Prova terminata il"))).to_be_visible()
+
+
+@pytest.mark.parametrize("tipo, serve", [("studio", "studio o collaboratore"), ("collaborator", "studio o collaboratore"), ("winery", "cantina")])
+def prova_invito_aperto_da_un_azienda(nav, dsn, db, cantina, nuovo_studio, tipo, serve):
+    """L'azienda invitata legge quale account serve ed esce da li'; l'invito resta in attesa e nulla viene collegato."""
+    os.environ["DATABASE_URL"] = dsn
+    from qrfacile_app.services.invitations import create_invitation
+
+    page, azienda = nav.page, persona(db, "business")
+    da_studio = tipo == "winery"
+    mittente = {"id": nuovo_studio()["id"], "role": "studio"} if da_studio else {"id": cantina["id"], "role": "winery"}
+    invito = create_invitation(invite_type=tipo, inviter=mittente, recipient_email=azienda["email"],
+                               winery_id=None if da_studio else cantina["cantina_id"], permissions={"can_view": True})
+    page.goto(f"/app/invite/{tipo}/accept/{invito['raw_token']}")
+    with nav.controllo(f"/app/invite/{tipo}/accept/…", "Accedi per accettare", "si torna all'invito, che spiega quale account serve", "business",
+                       "/login?next=/app/invite/resume"):
+        page.get_by_role("link", name="Accedi per accettare", exact=True).click()
+        rientra(page, azienda)
+        expect(page).to_have_url(f"{BASE}/app/invite/resume")
+        expect(page.locator("body")).to_contain_text(f"Questo invito richiede un account {serve}.")
+        for pulsante in ("Accetta invito", "Rifiuta"):
+            expect(page.get_by_role("button", name=pulsante)).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    with nav.controllo("/app/invite/resume", CAMBIA, "sessione cancellata e si arriva all'accesso", "business"):
+        page.get_by_role("button", name=CAMBIA, exact=True).click()
+        expect(page).to_have_url(ACCESSO)
+        assert sessioni(db, azienda) == 0
+        assert db.execute("SELECT status FROM invites WHERE id=%s", (invito["id"],)).fetchone()["status"] == "pending"
+        assert db.execute("SELECT count(*) AS n FROM studio_clients WHERE studio_user_id=%s", (azienda["id"],)).fetchone()["n"] == 0
