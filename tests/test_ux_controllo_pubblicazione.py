@@ -136,7 +136,8 @@ def test_fields_added_later_to_the_gate_are_followed(site, monkeypatch):
     assert re.search(r'href="/app/wine/71/compliance#nutrizione"[^>]*><b>Sale</b>', review)
     hub = site.get("/app/wine/71")
     assert 'action="/app/wine/71/publish"' not in hub
-    assert "Pubblicazione bloccata" in hub and "<b>Acidi grassi saturi</b>" in hub and "<b>Sale</b>" in hub
+    assert "Pubblicazione bloccata" in hub and "<b>Valori nutrizionali</b>" in hub
+    assert "Da completare: acidi grassi saturi, sale." in hub and "<b>1 errori" in hub
     assert "Pubblicazione non riuscita. Prima di pubblicare completa: acidi grassi saturi, sale." in site.get(site.publish())
     assert _status(site.db) == "bozza"
 

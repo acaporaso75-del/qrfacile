@@ -178,5 +178,9 @@ def prova_etichetta_pubblicata_dalla_stampa(nav, db, cantina, lotto):  # noqa: F
     with nav.controllo("/app/wine/…/stampa", "vino tolto dalla pubblicazione", "la stampa si ferma e dice che cosa serve"):
         db.execute("UPDATE qr_items SET status='bozza' WHERE id=%s", (vino(db, lotto["w"])["qr_item_id"],))
         assert page.goto(lotto["stampa"]).status == 409
-        expect(testo_pagina(page)).to_contain_text("Prima pubblica questo lotto")
+        # Questa prova la usano anche studio e collaboratore: a loro si dice chi pubblica.
+        aiuta = page.locator(".sidebarUserRole").inner_text().strip().lower() in ("studio grafico", "collaboratore")
+        detto, altrui = ("lo pubblica la cantina", "Prima pubblica questo lotto")[::1 if aiuta else -1]
+        expect(testo_pagina(page)).to_contain_text(detto)
+        expect(testo_pagina(page)).not_to_contain_text(altrui)
         expect(page.get_by_role("link", name="Apri l’etichetta pubblicata")).to_have_count(0)
