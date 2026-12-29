@@ -137,12 +137,12 @@ def test_the_plan_speaks_plain_italian_and_keeps_the_codes_closed():
     text = re.sub(r"<[^>]+>", " ", shown)
     assert not re.search(r"Compliance|Advisor|BLOCKING|HIGH|MEDIUM|INFO|QRF-|nutrition|ingredients|allergens|recycle|wine|vino 71|deterministic", text), text
     assert "Greco &lt;b&gt;" in shown and "non sostituiscono la revisione professionale" in shown
-    cells = re.findall(r"<td>([^<]*)</td>", shown)
+    cells = re.findall(r"<td[^>]*>([^<]*)</td>", shown)
     for name in ("Nome del vino", "Ingredienti", "Allergeni", "Valori nutrizionali", "Riciclabilità"):
         assert name in cells, name
     assert set(re.findall(r"caPriority \w+'>([^<]+)<", shown)) == {"Da correggere", "Da controllare"}
     # Nothing is lost: same actions, same order, same count, and the codes for the support.
-    titles = re.findall(r"<td><b>([^<]+)</b></td>", shown)
+    titles = re.findall(r"<td[^>]*><b>([^<]+)</b></td>", shown)
     assert titles == [a["title"] for a in advice["actions"]] and len(titles) == advice["total_actions"]
     assert f"<span>Da correggere</span><b>{advice['priority_counts']['BLOCKING']}</b>" in shown
     assert not closed.startswith(" open")

@@ -26,6 +26,17 @@ def senza_scorrere(page):
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
 
 
+def tabella_tutta_in_vista(page, tabella):
+    """Ogni cella sta dentro lo schermo e la tabella non si scorre di lato."""
+    larga = page.evaluate("document.documentElement.clientWidth")
+    celle = page.locator(f"{tabella} tbody td").all()
+    assert celle
+    for cella in celle:
+        r = cella.bounding_box()
+        assert r and r["x"] >= 0 and r["x"] + r["width"] <= larga, (cella.inner_text(), r, larga)
+    assert page.locator(tabella).evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+
+
 def righe(page):
     return page.locator("main .card ul li > a")
 
@@ -112,12 +123,15 @@ def prova_g9_storico(nav, db, al_lavoro, ruolo):  # noqa: F811
     with nav.controllo(STORICO, "Apri dettaglio", "si vede tutto senza scorrere di lato, né la pagina né la tabella", ruolo):
         page.goto(f"/app/wine/{w}/compliance-replays")
         apri = page.get_by_role("link", name="Apri dettaglio", exact=True)
-        larga = page.evaluate("document.documentElement.clientWidth")
-        for elemento in (apri, *page.locator(".rpTable tbody td").all()):
-            r = elemento.bounding_box()
-            assert r and r["x"] >= 0 and r["x"] + r["width"] <= larga, (r, larga)
-        assert page.locator(".rpTable").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
-        assert apri.bounding_box()["height"] >= 32
+        r = apri.bounding_box()
+        assert r["x"] >= 0 and r["x"] + r["width"] <= page.evaluate("document.documentElement.clientWidth") and r["height"] >= 32, r
+        tabella_tutta_in_vista(page, ".rpTable")
+    with nav.controllo(STORICO, "Dettagli tecnici", "aperti, i codici lunghi restano dentro lo schermo", ruolo):
+        page.get_by_text("Dettagli tecnici", exact=True).click()
+        expect(page.get_by_text(codice)).to_be_visible()
+        with Errori() as errori:
+            scatta(nav, errori, ruolo, "storico-aperto")
+        tabella_tutta_in_vista(page, ".rpTable")
     with nav.controllo(STORICO, "Apri dettaglio", "la stessa data, leggibile, nel dettaglio e nel report", ruolo):
         page.get_by_role("link", name="Apri dettaglio", exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/compliance-replays/{codice}")
@@ -131,6 +145,9 @@ def prova_g9_storico(nav, db, al_lavoro, ruolo):  # noqa: F811
         expect(page.get_by_text(codice)).to_be_hidden()
         page.get_by_text("Dettagli tecnici", exact=True).click()
         expect(page.get_by_text(codice)).to_be_visible()
+        with Errori() as errori:
+            scatta(nav, errori, ruolo, "storico-dettaglio-aperto")
+        senza_scorrere(page)
     with nav.controllo(DETTAGLIO, "Esporta JSON", "anche dal dettaglio si scarica lo stesso file", ruolo):
         nome, contenuto = scarica(page, page.get_by_role("link", name="Esporta JSON", exact=True))
         assert json.loads(contenuto)["replay_id"] == codice
@@ -149,6 +166,9 @@ def prova_g9_piano_in_parole_semplici(nav, al_lavoro, ruolo):  # noqa: F811
         assert "Da correggere" in testo and VINO in testo
         with Errori() as errori:
             scatta(nav, errori, ruolo, "piano")
+        # «Azione» dice che cosa fare: si legge senza scorrere la tabella di lato.
+        expect(page.locator(".caTable tbody tr").first).to_contain_text("Inserire gli ingredienti applicabili")
+        tabella_tutta_in_vista(page, ".caTable")
     with nav.controllo(PIANO, tecnici, "i codici per l'assistenza compaiono solo su richiesta", ruolo):
         codice = page.get_by_text("QRF-ELABEL-ING-001")
         expect(codice).to_be_hidden()
