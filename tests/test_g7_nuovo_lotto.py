@@ -6,6 +6,8 @@ from test_g4_accesso_vino_nuovo import assegnazioni, mondo, senza_diritto  # noq
 from test_g5_admin_cantina import attiva, conta, proposta
 from test_g6_scelta_lotto import ETICHETTA, LOTTO, link, menu, numeri, whole
 
+from qrfacile_app import premium_ui
+
 pytestmark = pytest.mark.integration
 SCEGLI = "Scegli lo studio a cui affidare l’etichetta, oppure lascia il lavoro alla cantina. L’etichetta non è stata creata."
 
@@ -73,6 +75,8 @@ def test_the_page_opens_as_before(mondo):  # noqa: F811
     mondo.collega(mondo.persona("studio"), mondo.mia)
     html = whole(mondo, mondo.mia["titolare"], f"{ETICHETTA}?wine_id={vino['id']}")
     assert modo(html) == ["self"] and '<details class="newWineStudioDetails">' in html
+    assert "Dal Centro inviti puoi invitare anche un collaboratore." in html
+    assert re.search(r"<option[^>]*value=['\"]collaborator['\"]", whole(mondo, mondo.mia["titolare"], "/app/invitations"))
     assert tendina_studio(html)[1] == "0" and "aria-invalid" not in tendina_studio(html)[0]
 
 
@@ -90,6 +94,7 @@ def test_the_new_lot_takes_only_the_name_and_says_so(mondo):  # noqa: F811
                      (titolare["id"],))
     html = " ".join(whole(mondo, titolare, LOTTO).split())
     assert "Dal vino scelto il lotto prende solo il nome: gli altri dati li aggiungi tu." in html and "vengono copiati" not in html
+    assert "È facoltativo." in html and "resta da completare" not in html
     assert "studio_work_mode" not in html and "assigned_studio_user_id" not in html
     risposta = mondo.invia(titolare, LOTTO, winery_id=mondo.mia["id"], wine_master_id=master, volume_ml="750")
     assert risposta.status_code == 303
@@ -100,6 +105,11 @@ def test_the_new_lot_takes_only_the_name_and_says_so(mondo):  # noqa: F811
     assert lotto == {"wine_name": "Fiano", "wine_master_id": master, "vintage": None, "lot": None, "alcohol": None, "volume_ml": 750}
     for tabella in ("wine_nutrition", "wine_allergens"):
         assert mondo.uno(f"SELECT count(*) FROM {tabella} WHERE wine_id=%s", (nuovo,)) == 0
+
+
+def test_the_lot_code_is_needed_only_with_an_ean(mondo, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(premium_ui, "gs1_enabled", lambda request: True)
+    assert "È facoltativo, ma serve se scegli un formato con codice EAN." in whole(mondo, mondo.mia["titolare"], LOTTO)
 
 
 def test_admin_with_a_single_winery_finds_it_already_chosen(mondo):  # noqa: F811

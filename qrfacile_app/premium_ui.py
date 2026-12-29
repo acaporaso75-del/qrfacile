@@ -205,7 +205,8 @@ def _studio_assignment_box(
             <input type="radio" name="studio_work_mode" value="invite"{" checked" if email_error else ""}>
             <span>
               <b>Invita nuovo Studio Grafico</b>
-              <small>Prepariamo un invito per questa etichetta. Lo trovi nel Centro inviti: da qui non parte nessuna email.</small>
+              <small>Prepariamo un invito per questa etichetta. Lo trovi nel Centro inviti: da qui non parte nessuna email.
+              Dal Centro inviti puoi invitare anche un collaboratore.</small>
             </span>
           </label>
           <div class="newWineWorkNested">
@@ -515,6 +516,8 @@ def _new_lot_page(
             <p><a href="/app/wine-formats?winery_id={sel_wid}&amp;wine_master_id={selected_master_id}">Gestisci formati ed EAN</a></p>
           </div>
         """
+    # An EAN needs the lot code to build its link: without formats the code is always optional.
+    lot_optional = "È facoltativo, ma serve se scegli un formato con codice EAN." if format_picker else "È facoltativo."
     master_placeholder_selected = "" if keep_master_selection else "selected"
     master_opts = [f"<option value='0' {master_placeholder_selected}>— Scegli il vino —</option>"]
 
@@ -689,7 +692,7 @@ def _new_lot_page(
             <input id="f-lot" class="input" name="lot" value="{esc(values.get("lot") or "")}" placeholder="L001/7" aria-describedby="new-lot-hint">
             <div class="note" id="new-lot-hint" style="margin-top:10px">
               Lo trovi stampato sulla bottiglia o sul cartone, spesso dopo la lettera L.
-              Senza codice il passo “Dati vino” resta da completare.
+              {lot_optional}
             </div>
           </div>
 
