@@ -48,13 +48,22 @@ def prova_testata(nav, pagina):
 
 @pytest.mark.parametrize("ruolo", ["visitatore", "cantina"])
 def prova_uscita(nav, db, ruolo):
-    """La pagina di uscita si apre anche senza essere entrati: il pulsante porta comunque all'accesso."""
+    """Chi e' entrato conferma l'uscita; chi non lo e' legge che non c'e' un accesso attivo e puo' accedere."""
     page, account = nav.page, crea_account(db, "winery")
     if ruolo == "cantina":
         nav.entra(account["email"], account["parola"])
         page.wait_for_url(re.compile("/app/"))
         assert sessioni(db, account) == 1
     page.goto("/logout")
+    if ruolo == "visitatore":
+        with nav.controllo("/logout", "Accedi", "da sola tastiera: nessun accesso attivo, si apre la pagina di accesso", ruolo):
+            expect(page.get_by_role("heading", level=1)).to_have_text("Non c’è un accesso attivo")
+            expect(page.get_by_role("button", name="Esci dall’account", exact=True)).to_have_count(0)
+            con_tab(page, page.locator("main").get_by_role("link", name="Accedi", exact=True))
+            page.keyboard.press("Enter")
+            expect(page).to_have_url(f"{BASE}/login")
+            controlla_contenuto(page, "/login")
+        return
     with nav.controllo("/logout", "Esci dall’account", "da sola tastiera: nessuna sessione aperta e pagina di accesso", ruolo):
         con_tab(page, page.get_by_role("button", name="Esci dall’account", exact=True))
         page.keyboard.press("Enter")

@@ -139,6 +139,23 @@ def test_dopo_l_uscita_si_vede_il_modulo(stato):
     assert 'action="/login"' in client.get("/login").text
 
 
+@pytest.mark.parametrize("sessione, esiste", [("", True), ("scaduta", True), ("buona", False)], ids=["visitatore", "scaduta", "senza-utente"])
+def test_l_uscita_senza_accesso_attivo_propone_di_accedere(stato, sessione, esiste):
+    stato.utente = utente() if esiste else None
+    risposta = browser(sessione).get("/logout")
+    assert risposta.status_code == 200 and risposta.headers["cache-control"] == "no-store"
+    assert "Non c’è un accesso attivo" in risposta.text and 'href="/login">Accedi</a>' in risposta.text
+    assert "Vuoi uscire" not in risposta.text and 'action="/logout"' not in risposta.text
+
+
+@pytest.mark.parametrize("ruolo", AREE)
+def test_l_uscita_di_chi_e_entrato_chiede_ancora_conferma(stato, ruolo):
+    stato.utente = utente(ruolo)
+    risposta = browser("buona").get("/logout")
+    assert "Vuoi uscire dal tuo account?" in risposta.text and 'action="/logout"' in risposta.text
+    assert "Resta collegato" in risposta.text and "set-cookie" not in risposta.headers
+
+
 # --- sito pubblico ----------------------------------------------------------------------------
 
 
