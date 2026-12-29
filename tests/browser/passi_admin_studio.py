@@ -33,7 +33,7 @@ ARRIVI = {
     "fatture": ("/admin/invoices", "QRFACILE · Fatturazione", "Ordini pagati da fatturare in Danea"),
     "moduli": ("/admin/modules", "QRFACILE · Moduli", "Vendite Link Italia"),
     "segnalazioni": ("/admin/abuse-reports", "QRFACILE · Segnalazioni", "Contenuti segnalati dei QR Link"),
-    "legacy": ("/admin/legacy", "QRFACILE · Legacy", "Compatibilità QR storici"),
+    "legacy": ("/admin/legacy", "QRFACILE · QR storici", "Compatibilità QR storici"),
     "shield": ("/admin/shield", "QRFACILE Shield", "Copertura parziale"),
     "revisione-ai": ("/admin/compliance/ai-review", "Revisione AI", "Revisione umana output AI"),
 }

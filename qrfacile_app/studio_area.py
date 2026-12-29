@@ -636,7 +636,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
         status_tone = "green" if l.get("public_enabled") else "muted"
         export_action, export_note = "", f'<div class="note" style="margin-top:10px">{EXPORT_NOTE}</div>'
         if exportable is None or int(l["wine_id"]) in exportable:
-            export_action = f'<a class="btn" href="/app/wine/{int(l["wine_id"])}?tab=export">Export QR</a>'
+            export_action = f'<a class="btn" href="/app/wine/{int(l["wine_id"])}?tab=export">Scarica QR</a>'
             export_note = ""
         label_cards += f"""
         <article class="card studioLabelCard">

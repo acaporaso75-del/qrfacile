@@ -116,7 +116,7 @@ def studio_commissions(request: Request, msg: str = "", err: str = ""):
 
                 <div style="margin-top:14px">
                     <button class="btn btn-primary" type="submit">
-                        Richiedi Payout
+                        Richiedi pagamento
                     </button>
                 </div>
             </form>
@@ -126,7 +126,7 @@ def studio_commissions(request: Request, msg: str = "", err: str = ""):
         payout_section = f"""
         <div class="card" style="margin-top:14px">
             <div class="h2">Richiedi pagamento</div>
-            <div class="p">Minimo payout: {MIN_PAYOUT:.0f}€</div>
+            <div class="p">Importo minimo: {MIN_PAYOUT:.0f}€</div>
             <div class="note" style="margin-top:12px">
                 Soglia non raggiunta
             </div>

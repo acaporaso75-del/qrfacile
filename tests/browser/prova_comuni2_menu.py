@@ -50,7 +50,7 @@ def prova_menu_del_collaboratore(nav, db):
     for elemento, testo, arrivo in (
         ("🎨 Area Studio Inviti e cantine", "Area Studio", "studio"),
         ("⚙️ Profilo Studio Dati e impostazioni", "Profilo Studio", "profilo"),
-        ("💶 Bonus Maturazione e payout", "Bonus", ("/studio/commissions", "QRFACILE", "Commissioni")),
+        ("💶 Bonus Maturazione e pagamenti", "Bonus", ("/studio/commissions", "QRFACILE", "Commissioni")),
     ):
         with nav.controllo("/app/start", elemento, "apre la pagina giusta", "collaboratore"):
             page.goto("/app/start")

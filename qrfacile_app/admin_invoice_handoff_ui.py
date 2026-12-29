@@ -5,6 +5,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.rows import dict_row
 
+from qrfacile_app.admin_customer_ui import ENVIRONMENTS, pack_name
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf, require_csrf_or_same_origin
 from qrfacile_app.db import pg
@@ -75,6 +76,7 @@ def invoice_handoff_page(request: Request, msg: str = "", err: str = ""):
         except InvoiceHandoffError as exc:
             data = None
             reason = _ERRORS.get(str(exc), str(exc))
+        environment = str(order.get("payment_environment") or "unknown")
         customer = (data or {}).get("customer") or {}
         error = order.get("invoice_handoff_last_error") or ""
         details = (
@@ -110,7 +112,7 @@ def invoice_handoff_page(request: Request, msg: str = "", err: str = ""):
             f"""
             <article class="card" style="margin-top:12px">
               <div class="row" style="justify-content:space-between">
-                <strong>Ordine {order_id} · {esc(order.get('pack') or '-')} · {esc(order.get('payment_environment') or 'unknown')}</strong>
+                <strong>Ordine {order_id} · {esc(pack_name(order.get('pack')))} · {esc(ENVIRONMENTS.get(environment, environment))}</strong>
                 {_status(order)}
               </div>
               {details}

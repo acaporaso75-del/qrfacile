@@ -268,7 +268,7 @@ def richiesta_studio(db):
     return {"id": numero, "email": studio["email"], "stato": stato}
 
 
-CASI_PAGAMENTO = [("Segna pagato", "mark-paid", "paid", "paid", "Payout segnato pagato"), ("Rifiuta", "reject", "rejected", "available", "Payout rifiutato")]
+CASI_PAGAMENTO = [("Segna pagato", "mark-paid", "paid", "paid", "Richiesta segnata come pagata"), ("Rifiuta", "reject", "rejected", "available", "Richiesta rifiutata")]
 
 
 @pytest.mark.parametrize("pulsante, azione, stato, commissione, messaggio", CASI_PAGAMENTO)
