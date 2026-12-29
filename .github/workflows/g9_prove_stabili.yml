@@ -19,8 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        area: [g7_ruoli_a_kit]
-        giro: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        area: [moduli2_biglietti, biglietti_rubrica]
+        giro: [1, 2, 3]
     services: &servizi
       postgres:
         image: postgres:16
@@ -97,20 +97,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        motore: [firefox]
-        area: [studio]
-        giro: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-        ripeti: [1]
+        motore: [firefox, webkit]
+        area: [g9_prove_stabili]
+        giro: [1]
+        ripeti: [5]
         scelta: [""]
-        include:
-          - {motore: firefox, area: studio, giro: 11, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
-          - {motore: firefox, area: studio, giro: 12, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
-          - {motore: firefox, area: studio, giro: 13, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
-          - {motore: firefox, area: studio, giro: 14, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
-          - {motore: firefox, area: studio, giro: 15, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
-          - {motore: firefox, area: studio, giro: 16, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
-          - {motore: firefox, area: g9_prove_stabili, giro: 1, ripeti: 5, scelta: ""}
-          - {motore: webkit, area: g9_prove_stabili, giro: 1, ripeti: 5, scelta: ""}
     services: *servizi
     env: *variabili
     steps:
@@ -151,4 +142,3 @@ jobs:
           path: ${{ runner.temp }}/prove
           if-no-files-found: warn
           retention-days: 14
-

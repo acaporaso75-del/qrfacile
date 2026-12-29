@@ -11,6 +11,7 @@ from biglietti_comuni import (
     SCHEDA,
     biglietti,
     biglietto,
+    biglietto_aperto,
     crea_biglietto,
     doppio_invio,
     immagine,
@@ -112,8 +113,7 @@ def prova_m2_biglietto_completo(nav, db, ruolo):
         expect(page.locator(".sc-name")).to_have_text("Ada Prova")
     with nav.controllo(f"{SCHEDA}/social", "Apri il biglietto", "pagina pubblica sul dominio ufficiale", ruolo):
         page.get_by_role("link", name="Apri il biglietto", exact=True).click()
-        expect(page).to_have_url(pubblico)
-        expect(page.get_by_role("heading", level=1)).to_have_text("Ada Prova")
+        biglietto_aperto(page, pubblico)
     page.goto(ELENCO)
     with nav.controllo(ELENCO, "Aggiungi collaboratore con lo stesso stile", "azienda gia' scritta, persona da scrivere", ruolo):
         page.get_by_role("link", name="Aggiungi collaboratore con lo stesso stile", exact=True).click()

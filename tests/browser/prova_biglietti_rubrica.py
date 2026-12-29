@@ -11,6 +11,7 @@ import pytest
 import zxingcpp
 from ambiente import BASE
 from area_biglietti_rubrica import PUBBLICO
+from biglietti_comuni import biglietto_aperto
 from PIL import Image
 from playwright.sync_api import expect
 from strumenti import leggi_file, leggi_qr, scarica
@@ -316,14 +317,11 @@ def prova_social_prova_gratuita_e_kit(nav, db, cantina):
         posta = nav.contesto.new_page()
         posta.set_content(dati.decode())
         posta.get_by_role("link", name=f"Salva il contatto · {pubblico}", exact=True).click()
-        expect(posta).to_have_url(pubblico)
-        expect(posta.get_by_role("heading", level=1)).to_have_text("Anna Verdi")
-        posta.wait_for_load_state()  # altrimenti si lascia la pagina mentre uno script e' ancora in arrivo
+        biglietto_aperto(posta, pubblico, "Anna Verdi")
     with nav.controllo(f"{RADICE}/…/social/…/firma.html", "immagine della firma", "anche dall'immagine si apre il biglietto"):
         posta.set_content(dati.decode())
         posta.get_by_role("img", name="Anna Verdi", exact=True).click()
-        expect(posta).to_have_url(pubblico)
-        posta.wait_for_load_state()
+        biglietto_aperto(posta, pubblico, "Anna Verdi")
         posta.close()
     with nav.controllo(f"{RADICE}/…/social", "Copia link", "indirizzo del biglietto negli appunti"):
         page.get_by_role("button", name="Copia link", exact=True).click()
@@ -356,8 +354,7 @@ def prova_social_prova_gratuita_e_kit(nav, db, cantina):
             expect(page.get_by_role("link", name=nome, exact=True)).to_have_attribute("aria-current", "true")
     with nav.controllo(f"{RADICE}/…/social", "Apri il biglietto", "si apre la pagina pubblica"):
         page.get_by_role("link", name="Apri il biglietto", exact=True).click()
-        expect(page).to_have_url(pubblico)
-        expect(page.get_by_role("heading", level=1)).to_have_text("Anna Verdi")
+        biglietto_aperto(page, pubblico, "Anna Verdi")
     with nav.controllo(f"{RADICE}/…/social", "← Gestisci biglietto", "si torna al biglietto"):
         page.goto(social)
         page.get_by_role("link", name="← Gestisci biglietto", exact=True).click()

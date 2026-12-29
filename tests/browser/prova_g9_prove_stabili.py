@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import pytest
+from ambiente import MOTORE
 from biglietti_comuni import DOMINIO, biglietto_aperto, crea_biglietto, siti_finti
 from playwright.sync_api import expect
 
 pytestmark = pytest.mark.area("g9_prove_stabili")
 SCRIPT = f"{DOMINIO}/static/business-card-share.js"
+# Chromium e WebKit scrivono in console il file assente con parole loro; per Firefox lo annota ambiente.py.
+ASSENTE = f"risposta 404: {SCRIPT}" if MOTORE == "firefox" else "status of 404"
 
 
 @pytest.fixture
@@ -38,7 +41,7 @@ def prova_g9_script_lento(nav, pubblico):
 
 
 @pytest.mark.parametrize("guasto, segno", [
-    ("assente", "status of 404"), ("errore del server", "risposta 500"), ("rete interrotta", "richiesta esterna non riuscita"),
+    ("assente", ASSENTE), ("errore del server", "risposta 500"), ("rete interrotta", "richiesta esterna non riuscita"),
     ("script sbagliato", "errore JavaScript"),
 ])
 def prova_g9_un_errore_vero_resta_un_errore(nav, pubblico, guasto, segno):
