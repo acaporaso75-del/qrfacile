@@ -1,15 +1,17 @@
-"""Area tipografia: ricerca etichette, copia dei lotti, PDF con piu' QR e invio del singolo file."""
+"""Area tipografia: ricerca etichette, copia dei lotti sospesa, PDF con piu' QR e invio del singolo file."""
 from __future__ import annotations
 
 import io
 import re
 
 import pytest
+from aiuti_collaboratore import affida, collega_persona
 from aiuti_etichette import (  # noqa: F401 - prepara e amministratore sono fixture condivise
-    ASSEGNA, CRUSCOTTO, ETICHETTA, EXPORT, PRIMO_VINO, RICERCA, SCHEDA, STUDI, Errori, amministratore, arrivo, assegna, collega,
+    ASSEGNA, CRUSCOTTO, ETICHETTA, EXPORT, NUOVO_LOTTO, PRIMO_VINO, RICERCA, SCHEDA, STUDI, Errori, amministratore, arrivo, assegna, collega,
     collegamento_a, crea_etichetta, entra, prepara, segui, testo_pagina,
 )
 from ambiente import BASE, VINO, crea_account
+from passi_comuni2 import persona
 from playwright.sync_api import expect
 from strumenti import leggi_pdf, leggi_qr, leggi_svg, scarica
 
@@ -22,7 +24,8 @@ CASI = {
         ("Apri vino", S, SCHEDA), ("Apri etichetta", L, ETICHETTA), ("Cambia gestione", L + "/acl", ASSEGNA),
     ]),
     "copia": ("/app/bulk/clone", "/app/bulk/clone", [
-        ("Ricerca", "/app/labels/search", RICERCA), ("Dashboard", "/app/dashboard", PRIMO_VINO),
+        ("Nuovo lotto", "/app/new-wine", NUOVO_LOTTO), ("Ricerca etichette", "/app/labels/search", RICERCA),
+        ("Torna alla dashboard", "/app/dashboard", PRIMO_VINO),
     ]),
     "export": (S + "/export", "/app/wine/…/export", [
         ("Torna al lotto", S, SCHEDA), ("Dashboard", "/app/dashboard", PRIMO_VINO),
@@ -151,46 +154,80 @@ def prova_ricerca_dello_studio(nav, db, cantina, nuovo_studio, prepara):  # noqa
         expect(page.get_by_role("link", name="Apri etichetta")).to_have_count(1)
 
 
-# ------------------------------------------------------------------ copia dei lotti e PDF con piu' QR
+# ------------------------------------------------------------------ copia dei lotti (sospesa) e PDF con piu' QR
 
 
-def prova_copia_dei_lotti(nav, db, cantina, prepara):  # noqa: F811
-    dati, page, altra = prepara("bozza"), nav.page, altra_cantina(db)
+COPIA, SOSPESA = "/app/bulk/clone", "La copia dei lotti è sospesa"
 
-    def lotti():
-        return [r["l"] for r in db.execute("SELECT lot_override AS l FROM wine_labels WHERE winery_id=%s AND id<>%s ORDER BY id", (cantina["cantina_id"], dati["l"]))]
 
-    def clona(testo):
-        page.goto(f"/app/bulk/clone?label_id={dati['l']}")
-        page.get_by_label("Lista lotti (uno per riga)").fill(testo)
-        page.get_by_role("button", name="Clona", exact=True).click()
+def vecchio_modulo(page, etichetta, lotti):
+    """Invia il modulo che c'era prima, come da una scheda del browser rimasta aperta."""
+    with page.expect_navigation():
+        page.evaluate("""([indirizzo, campi]) => {
+            const modulo = document.createElement('form');
+            modulo.method = 'post'; modulo.action = indirizzo;
+            for (const [nome, valore] of Object.entries(campi)) {
+              const campo = document.createElement('textarea');
+              campo.name = nome; campo.value = valore; modulo.append(campo);
+            }
+            document.body.append(modulo); modulo.submit();
+        }""", [COPIA, {"label_id": str(etichetta), "lots": lotti}])
 
-    entra(nav, cantina)
-    with nav.controllo("/app/bulk/clone", "Clona", "senza lotti lo dice e non crea nulla"):
-        nav.ammetti("400")
-        clona("  \n ")
-        expect(testo_pagina(page)).to_contain_text("Inserisci almeno un lotto")
-        assert lotti() == []
-    with nav.controllo("/app/bulk/clone", "Clona", "un'etichetta per ogni riga, ciascuna con il suo lotto e un QR nuovo"):
-        clona("L24-001\n\n L24-002 ")
-        expect(testo_pagina(page)).to_contain_text("Clonate: 2")
-        assert lotti() == ["L24-001", "L24-002"]
-        codici = db.execute("SELECT count(DISTINCT i.slug) AS n FROM wine_labels w JOIN qr_items i ON i.id=w.qr_item_id WHERE w.wine_id=%s", (dati["w"],)).fetchone()["n"]
-        assert codici == 3
-    with nav.controllo("/app/bulk/clone", "Torna alla ricerca", "si vedono la prima etichetta e le due copie"):
-        collegamento_a(page, "Torna alla ricerca", "/app/labels/search", "body").click()
+
+@pytest.mark.parametrize("ruolo", ["cantina", "studio", "collaboratore", "admin"])
+def prova_copia_dei_lotti_sospesa(nav, db, cantina, prepara, ruolo):  # noqa: F811
+    dati, page = prepara("bozza"), nav.page
+    account = cantina if ruolo == "cantina" else persona(db, ruolo)
+    if ruolo in ("studio", "collaboratore"):
+        collega_persona(db, cantina, account, crea=True)
+        affida(db, dati["l"], account)
+    elif ruolo == "admin":
+        db.execute("UPDATE users SET admin_active_winery_id=%s WHERE id=%s", (cantina["cantina_id"], account["id"]))
+
+    def etichette():
+        return [r["id"] for r in db.execute("SELECT id FROM wine_labels WHERE winery_id=%s ORDER BY id", (cantina["cantina_id"],))]
+
+    entra(nav, account)
+    nav.ammetti("409")
+    for lotti in ("L24-001\nL24-002", "  \n "):
+        with nav.controllo(COPIA, "invio del vecchio modulo", "rifiutato con una spiegazione, senza creare nulla", ruolo):
+            page.goto(f"{COPIA}?label_id={dati['l']}")
+            vecchio_modulo(page, dati["l"], lotti)
+            expect(testo_pagina(page)).to_contain_text(f"{SOSPESA}: non è stata creata nessuna etichetta.")
+            assert etichette() == [dati["l"]]
+    with nav.controllo(COPIA, "Ricerca etichette", "c'e' solo l'etichetta di partenza", ruolo):
+        page.goto(COPIA)
+        collegamento_a(page, "Ricerca etichette", "/app/labels/search").click()
         expect(page).to_have_url(re.compile("/app/labels/search$"))
-        expect(page.get_by_role("link", name="Apri etichetta")).to_have_count(3)
-    with nav.controllo("/app/bulk/clone", "etichetta di un'altra cantina", "la copia è rifiutata"):
-        nav.ammetti("403")
-        nav.contesto.clear_cookies()
-        entra(nav, altra)
-        page.goto("/app/bulk/clone")
-        page.get_by_label("ID etichetta sorgente").fill(str(dati["l"]))
-        page.get_by_label("Lista lotti (uno per riga)").fill("L99")
-        page.get_by_role("button", name="Clona", exact=True).click()
+        expect(page.get_by_role("link", name="Apri etichetta")).to_have_count(1)
+    with nav.controllo(COPIA, "Nuovo lotto", "la pagina spiega la sospensione e il percorso indicato crea un lotto con un QR che apre la sua pagina", ruolo):
+        page.goto(f"{COPIA}?label_id={dati['l']}")
+        expect(page.get_by_role("heading", name=SOSPESA)).to_be_visible()
+        expect(page.get_by_role("button", name="Clona")).to_have_count(0)
+        larga, visibile = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+        assert larga <= visibile, (larga, visibile)
+        collegamento_a(page, "Nuovo lotto", f"/app/new-wine?winery_id={cantina['cantina_id']}").click()
+        page.get_by_label("Codice lotto").fill("L24-001")
+        page.get_by_role("button", name="Crea il lotto (usa 1 QR)").click()
+        expect(page).to_have_url(re.compile(r"/app/wine/\d+/compliance#ingredienti$"))
+        nuovo = db.execute("""SELECT i.slug, q.lot FROM qr_wines q JOIN qr_items i ON i.id=q.qr_item_id
+                              WHERE q.winery_id=%s AND q.id<>%s""", (cantina["cantina_id"], dati["w"])).fetchall()
+        assert [r["lot"] for r in nuovo] == ["L24-001"] and nuovo[0]["slug"] != dati["slug"]
+        assert page.goto(f"/preview/{nuovo[0]['slug']}").status == 200
+        expect(testo_pagina(page)).to_contain_text(VINO)
+
+
+def prova_copia_di_un_altra_cantina(nav, db, cantina, prepara):  # noqa: F811
+    dati, page, altra = prepara("bozza"), nav.page, altra_cantina(db)
+    nav.ammetti("403")
+    entra(nav, altra)
+    with nav.controllo(COPIA, "etichetta di un'altra cantina", "pagina e invio sono rifiutati"):
+        assert page.goto(f"{COPIA}?label_id={dati['l']}").status == 403
         expect(testo_pagina(page)).to_contain_text("Accesso non consentito")
-        assert len(lotti()) == 2
+        page.goto(COPIA)
+        vecchio_modulo(page, dati["l"], "L99")
+        expect(testo_pagina(page)).to_contain_text("Accesso non consentito")
+        assert db.execute("SELECT count(*) AS n FROM wine_labels WHERE winery_id=%s", (cantina["cantina_id"],)).fetchone()["n"] == 1
 
 
 def prova_pdf_con_piu_qr(nav, db, cantina, prepara):  # noqa: F811

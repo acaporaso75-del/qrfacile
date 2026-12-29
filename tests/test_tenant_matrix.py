@@ -286,7 +286,6 @@ WRITE_BOUNDARIES = {
     "recipient": ("update invites ", "insert into studio_clients "),
     "manage": ("update label_collaborators ", "update studio_clients "),
     "profile": ("insert into winery_print_profiles",),
-    "clone": ("insert into qr_items",),
     "recommend": ("update studio_clients ",),
 }
 
@@ -617,6 +616,10 @@ def test_permissions(matrix, case, actor):
                 assert response.content == b"test"
             if state.policy == "upload" and case["method"] == "GET":
                 assert response.content == b"synthetic"
+        elif allowed and state.policy == "clone":
+            # Copy suspended: who passes the access checks is told so and nothing changes.
+            assert code == 409 and "sospesa" in response.json()["detail"]
+            assert snapshot() == before
         elif allowed and path == "/app/set-winery":
             assert code == 303 and response.headers["location"] == "/app/dashboard"
             assert response.cookies["active_winery_id"] == "11"
