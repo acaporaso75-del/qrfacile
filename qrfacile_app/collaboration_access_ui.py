@@ -4,6 +4,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.g6_parole import ADD_LABEL_HINT, NOT_ASSIGNED, label_type_name, language_words, permission_words
 from qrfacile_app.services.collaboration_access import list_wine_access
 from qrfacile_app.ui_shell import esc, page
 
@@ -14,7 +15,7 @@ def _studio_options(studios: list[dict], current_id: int = 0) -> str:
     options = ["<option value=''>Scegli uno studio o un collaboratore</option>"]
     for studio in studios:
         name = studio.get("studio_name") or studio.get("email") or "Senza nome"
-        edit_note = "può modificare" if studio.get("can_edit") else "solo vista"
+        edit_note = "può modificare" if studio.get("can_edit") else "può solo guardare"
         studio_id = int(studio['studio_user_id'])
         selected = " selected" if studio_id == int(current_id or 0) else ""
         current = " · attuale" if selected else ""
@@ -31,19 +32,7 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
         current_id = int(item.get("studio_user_id") or item.get("collaborator_user_id") or 0)
         studio_options = _studio_options(studios, current_id)
         studio = item.get("studio_name") or "Gestione diretta della cantina"
-        permissions = []
-        if assigned:
-            if item.get("can_view"):
-                permissions.append("vede")
-            if item.get("can_edit"):
-                permissions.append("modifica")
-            if item.get("can_media"):
-                permissions.append("gestisce immagini")
-            if item.get("can_export"):
-                permissions.append("esporta")
-        permissions_text = ", ".join(permissions) if permissions else (
-            "La cantina gestisce direttamente questa etichetta" if not assigned else "nessun permesso operativo"
-        )
+        permissions_text = permission_words(item) if assigned else "La cantina gestisce direttamente questa etichetta"
         status = f"Assegnata a: {studio}" if assigned else "Gestione diretta della cantina"
 
         controls = ""
@@ -75,8 +64,8 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
           <div class='accessLabelTop'>
             <div>
               <div class='accessKicker'>Etichetta #{label_id}</div>
-              <div class='h2'>{esc(str(item.get('label_type') or 'Etichetta'))}</div>
-              <div class='p'>{esc(str(item.get('language') or ''))}</div>
+              <div class='h2'>{esc(label_type_name(item.get('label_type')) or 'Etichetta')}</div>
+              <div class='p'>{esc(language_words(item.get('language')))}</div>
             </div>
             <span class='accessStatus {'assigned' if assigned else ''}'>{'🏢' if assigned else '👤'} {esc(status)}</span>
           </div>
@@ -88,7 +77,8 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
 
     # Only the winery and the admin can open the page of the authorized studios.
     studios_link = "<a class='btn' href='/app/winery/settings'>1. Studi e collaboratori</a>" if role in {"winery", "admin"} else ""
-    empty = "<div class='card'><div class='p'>Nessuna etichetta disponibile per questo vino.</div></div>" if not rows else ""
+    empty_text = NOT_ASSIGNED if role == "studio" else f"Questo vino non ha ancora etichette. Per aggiungerne una torna al vino, {ADD_LABEL_HINT}."
+    empty = f"<div class='card'><div class='p'>{empty_text}</div></div>" if not rows else ""
     return f"""
     <style>
       .accessHero{{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:center}}

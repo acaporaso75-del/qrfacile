@@ -8,6 +8,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.g5_persona import ADMIN_CHOOSE, is_collaborator
+from qrfacile_app.g6_parole import permission_words
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
 router = APIRouter()
@@ -196,23 +197,12 @@ def label_hub(request: Request, label_id: int):
         cards = []
         for srow in assigned_studios:
             studio_name = (srow.get("company_name") or "").strip() or (srow.get("email") or "Senza nome")
-            perms = []
-            if srow.get("can_view"):
-                perms.append("view")
-            if srow.get("can_edit"):
-                perms.append("edit")
-            if srow.get("can_media"):
-                perms.append("media")
-            if srow.get("can_export"):
-                perms.append("export")
-            if srow.get("can_publish"):
-                perms.append("publish")
 
             cards.append(f"""
             <div class="card" style="margin-top:10px">
               <div class="h2">{esc(studio_name)}</div>
               <div class="p" style="margin-top:6px">
-                Permessi: <span class="mono">{esc(", ".join(perms) if perms else "-")}</span>
+                Permessi: {esc(permission_words(srow))}
               </div>
             </div>
             """)
@@ -229,7 +219,7 @@ def label_hub(request: Request, label_id: int):
           <div class="p">
             <span class="pill pill-green">Etichetta assegnata</span><br>
             {box_text}
-            La pubblicazione resta sotto controllo della cantina o dell’admin.
+            La pubblicazione resta sotto il controllo della cantina o dell’amministratore.
           </div>
           {''.join(cards)}
           {f"<div style='margin-top:12px'><a class='btn' href='/app/label/{int(label_id)}/acl'>Cambia studio o collaboratore</a></div>" if role in ('winery', 'admin') else ""}
@@ -241,7 +231,7 @@ def label_hub(request: Request, label_id: int):
           <div class="h2">Chi lavora su questa etichetta?</div>
           <div class="p">
             <span class="pill pill-warn">Invito in attesa</span><br>
-            Hai invitato uno Studio Grafico per questa etichetta. Lo studio apparirà qui dopo l'accettazione.
+            È stato mandato un invito per questa etichetta. Lo studio o il collaboratore apparirà qui dopo averlo accettato.
           </div>
           <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
             <a class="btn" href="/app/label/{int(label_id)}/acl">Assegna a studio o collaboratore</a>
@@ -278,7 +268,10 @@ def label_hub(request: Request, label_id: int):
     # ======================
     # BODY
     # ======================
-    open_public_btn = f"<a class='btn btn-primary' target='_blank' href='/e/{slug}'>Apri pubblica</a>" if pub and slug else ""
+    open_public_btn = f"<a class='btn btn-primary' target='_blank' href='/e/{slug}'>Apri pagina pubblica</a>" if pub and slug else ""
+
+    until = "la cantina non la pubblica" if role == "studio" else "non la pubblichi"
+    draft_note = "" if pub else f"<div class='note' style='margin-top:12px'>Non pubblicata: resta in bozza finché {until}.</div>"
 
     studio_context_banner = ""
     if role == "studio":
@@ -305,7 +298,7 @@ def label_hub(request: Request, label_id: int):
     </div>
 
     <div class="note" style="margin-top:12px">
-      Lotto: <b>{lot or "-"}</b> · Slug: <span class="mono">{slug or "-"}</span> · Aggiornata: {updated}
+      Lotto: <b>{lot or "-"}</b> · Codice pagina: <span class="mono">{slug or "-"}</span> · Aggiornata: {updated}
     </div>
 
     <div class="card" style="margin-top:14px">
@@ -317,14 +310,14 @@ def label_hub(request: Request, label_id: int):
         {open_public_btn}
       </div>
 
-      {"<div class='note' style='margin-top:12px'>Non pubblicata: resta in bozza finché non la attivi.</div>" if not pub else ""}
+      {draft_note}
     </div>
 
     {studio_box}
 
     <div class="note" style="margin-top:16px">
-      Flusso consigliato: <b>Immagine → Dati obbligatori → Export</b>.
-      La pubblicazione è gestita da Cantina/Admin.
+      Ordine consigliato: <b>immagini, dati obbligatori, poi il QR da scaricare</b>.
+      La pubblicazione la fa sempre la cantina o l’amministratore.
     </div>
     """
 

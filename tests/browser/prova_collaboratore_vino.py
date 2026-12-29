@@ -64,7 +64,7 @@ CASI = {
     ]),
     "scheda-pronta": ("foto", S, "/app/wine/…", [("Vai al controllo finale", S + "/review", CONTROLLO, "")]),
     "scheda-pubblicata": ("pubblicato", S, "/app/wine/…", [
-        ("Scarica QR", S + "/export", EXPORT, ""), ("Apri pagina pubblica", BASE + "/e/{slug}", VINO, ""), ("Apri pubblica", "/e/{slug}", VINO, ""),
+        ("Scarica QR", S + "/export", EXPORT, ""), ("Apri pagina pubblica", BASE + "/e/{slug}", VINO, ""), ("Vedi etichetta pubblica", "/e/{slug}", VINO, ""),
     ]),
     "dati": ("bozza", S + "/compliance", "/app/wine/…/compliance", [
         ("Scheda vino", S, SCHEDA, ""), ("Dashboard", "/app/dashboard", CRUSCOTTO, ""), ("Indietro", S + "/images", FOTO, ""),
@@ -97,7 +97,7 @@ CASI = {
         ("← Vino", S, SCHEDA, ""), ("Dashboard", "/app/dashboard", CRUSCOTTO, ""), ("Ricerca", "/app/labels/search", RICERCA, ""),
         ("Immagini", S + "/images", FOTO, ""), ("Dati obbligatori", S + "/compliance", DATI, ""), ("Storico", L + "/history", STORICO, ""),
     ]),
-    "etichetta-pubblicata": ("pubblicato", L, "/app/label/…", [("Apri pubblica", "/e/{slug}", VINO, "")]),
+    "etichetta-pubblicata": ("pubblicato", L, "/app/label/…", [("Apri pagina pubblica", "/e/{slug}", VINO, "")]),
     "etichetta-accesso": ("bozza", L + "/acl", "/app/label/…/acl", [("← Etichetta", L, MIO, ""), ("Dashboard", "/app/dashboard", CRUSCOTTO, "")]),
     "etichetta-dati": ("bozza", L + "/compliance", "/app/label/…/compliance", [
         ("← Etichetta", L, MIO, ""), ("Ricerca avanzata", "/app/labels/search", RICERCA, ""),

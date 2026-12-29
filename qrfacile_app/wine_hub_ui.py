@@ -10,6 +10,10 @@ from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
+from qrfacile_app.g5_persona import ADMIN_CHOOSE
+from qrfacile_app.g6_parole import (
+    ADD_LABEL_HINT, LABEL_ASSIGNED, MANAGED_BY_WINERY, NOT_ASSIGNED, label_type_name, language_words,
+)
 from qrfacile_app.guided_flow import (
     STEPS,
     completion_from_missing,
@@ -327,15 +331,6 @@ def _wine_management_active_id(management: dict[int, dict]) -> int:
     return 0
 
 
-def _label_type_name(label_type: str) -> str:
-    lt = (label_type or "").strip().lower()
-    if lt == "front":
-        return "Fronte"
-    if lt == "back":
-        return "Retro"
-    return (label_type or "Altro").strip().capitalize()
-
-
 def _management_picker(wine_id: int, active_studio_user_id: int, studios: list[dict], return_to: str, can_invite: bool) -> str:
     options = [f"<option value='self' {'selected' if active_studio_user_id <= 0 else ''}>Gestisco io</option>"]
     for studio in studios:
@@ -358,14 +353,17 @@ def _management_picker(wine_id: int, active_studio_user_id: int, studios: list[d
     """
 
 
-def _management_section(labels: list[dict], management: dict[int, dict], role: str, wine_id: int, studios: list[dict]) -> str:
+def _management_section(labels: list[dict], management: dict[int, dict], role: str, wine_id: int, studios: list[dict],
+                        can_add: bool = False) -> str:
     main_picker = ""
     active_id = _wine_management_active_id(management)
     assigned_names = sorted({str(info.get("assigned") or "").strip() for info in management.values() if info.get("assigned")})
     if active_id > 0 and len(assigned_names) == 1:
         current_status = f"🏢 Assegnato a: {esc(assigned_names[0])}"
+    elif len(assigned_names) == 1:
+        current_status = f"🏢 Solo alcune etichette sono affidate a: {esc(assigned_names[0])}"
     elif assigned_names:
-        current_status = "🏢 Studi diversi assegnati alle etichette del lotto"
+        current_status = f"🏢 Etichette affidate a persone diverse: {esc(', '.join(assigned_names))}"
     else:
         current_status = "👤 Gestione diretta della cantina"
     if role in ("winery", "admin") and labels:
@@ -377,18 +375,15 @@ def _management_section(labels: list[dict], management: dict[int, dict], role: s
             role == "winery",
         )
 
-    if not labels:
-        rows_html = """
-        <div class="wineHubManagementEmpty">
-          Nessuna etichetta fronte/retro ancora creata per questo lotto.
-        </div>
-        """
+    can_choose = role in ("winery", "admin")
+    intro = "Scegli chi lavora sulla grafica di questo lotto." if can_choose else "Chi lavora su questo lotto lo decide la cantina."
+    if labels:
+        note = "La scelta vale per tutte le etichette del lotto." if can_choose else ""
     else:
-        rows_html = """
-        <div class="wineHubManagementEmpty">
-          La scelta viene applicata a tutte le etichette tecniche del lotto.
-        </div>
-        """
+        note = "Questo lotto non ha ancora etichette."
+        if can_add:
+            note += " Premi «+ Etichetta» qui sopra per aggiungerne una."
+    rows_html = f'<div class="wineHubManagementEmpty">{note}</div>' if note else ""
 
     return f"""
     <div class="card wineHubManagementCard" id="gestione-grafica">
@@ -396,7 +391,7 @@ def _management_section(labels: list[dict], management: dict[int, dict], role: s
         <div>
           <div class="wineHubSmallLabel">Fronte / Retro</div>
           <div class="h2">Gestione grafica del lotto</div>
-          <div class="p" style="margin-top:4px">Scegli chi lavora sulla grafica di questo lotto.</div>
+          <div class="p" style="margin-top:4px">{intro}</div>
           <div class="p" style="margin-top:8px"><b>Stato corrente:</b> {current_status}</div>
         </div>
       </div>
@@ -457,11 +452,11 @@ def _label_row(r: dict, role: str = "") -> str:
 
     meta_parts = []
     if lt:
-        meta_parts.append(f"tipo {lt}")
+        meta_parts.append(label_type_name(lt))
     if lang:
-        meta_parts.append(f"lingua {lang}")
+        meta_parts.append(language_words(lang))
     if lot_override:
-        meta_parts.append(f"lotto {lot_override}")
+        meta_parts.append(f"Lotto: {lot_override}")
     if title_override:
         meta_parts.append(title_override)
 
@@ -471,7 +466,7 @@ def _label_row(r: dict, role: str = "") -> str:
     if pub and slug2:
         public_btn = f"""
         <a class="btn" href="/e/{esc(slug2)}" target="_blank">
-          Apri pubblica
+          Vedi etichetta pubblica
         </a>
         """
 
@@ -505,15 +500,22 @@ def _safe_return_to(return_to: str, wine_id: int) -> str:
 _NOTICES = {
     "pubblicazione_tolta": "Il vino non è più pubblicato. I dati restano salvati.",
     "dati_completi": "I dati sono completi: puoi pubblicare normalmente.",
-    "gestione_interna": "Gestione interna attivata",
+    "gestione_interna": MANAGED_BY_WINERY,
     "studio_assegnato": "Studio o collaboratore assegnato al lotto",
-    "etichetta_assegnata": "Studio assegnato",
+    "etichetta_assegnata": LABEL_ASSIGNED,
     "invito_accettato": "Invito accettato",
+    # Older sentences, still found in links already sent.
+    "Studio assegnato": LABEL_ASSIGNED,
+    "Gestione interna attivata": MANAGED_BY_WINERY,
 }
+_NOT_CONNECTED = "Questo studio o collaboratore non è collegato alla cantina. Scegline un altro o invitalo di nuovo."
+_BAD_CHOICE = "Scelta non valida. Scegli dall'elenco chi lavora sul lotto e premi «Salva»."
 _ERRORS = {
-    "studio_non_valido": "Studio o collaboratore non valido",
-    "studio_non_collegato": "Studio non collegato alla cantina",
-    "scelta_non_valida": "Scelta gestione non valida",
+    "studio_non_collegato": _NOT_CONNECTED,
+    "scelta_non_valida": _BAD_CHOICE,
+    "Studio o collaboratore non valido": _BAD_CHOICE,
+    "Studio non collegato alla cantina": _NOT_CONNECTED,
+    "Scelta gestione non valida": _BAD_CHOICE,
 }
 
 
@@ -555,7 +557,7 @@ def _assign_wine_management(cur, wine: dict, label_ids: list[int], studio_user_i
     )
     sc = cur.fetchone()
     if not sc:
-        return "Studio non collegato alla cantina"
+        return _NOT_CONNECTED
 
     if not label_ids:
         return None
@@ -622,7 +624,7 @@ def wine_management_set(
             if role == "admin":
                 active_wid = _admin_active_winery_id(cur, int(user["id"]))
                 if not active_wid or int(active_wid) != int(wine["winery_id"]):
-                    raise HTTPException(403, "Contesto cantina non corrisponde al vino")
+                    raise HTTPException(403, f"Per questo vino scegli prima la sua cantina. {ADMIN_CHOOSE}")
             elif int(user["id"]) != int(wine["owner_user_id"]):
                 raise HTTPException(403, "Forbidden")
 
@@ -672,7 +674,7 @@ def wine_management_set(
                     metadata={"old_studio_ids": old_studio_ids, "new_studio_id": None, "label_ids": label_ids},
                 )
                 return RedirectResponse(
-                    _with_notice(redirect_to, "msg", "Gestione interna attivata"),
+                    _with_notice(redirect_to, "msg", MANAGED_BY_WINERY),
                     status_code=303,
                 )
 
@@ -685,7 +687,7 @@ def wine_management_set(
                 if studio_user_id <= 0:
                     conn.rollback()
                     return RedirectResponse(
-                        _with_notice(redirect_to, "err", "Studio o collaboratore non valido"),
+                        _with_notice(redirect_to, "err", _BAD_CHOICE),
                         status_code=303,
                     )
 
@@ -724,7 +726,7 @@ def wine_management_set(
 
             conn.rollback()
             return RedirectResponse(
-                _with_notice(redirect_to, "err", "Scelta gestione non valida"),
+                _with_notice(redirect_to, "err", _BAD_CHOICE),
                 status_code=303,
             )
 
@@ -761,7 +763,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
                     )
 
                 if int(active_wid) != int(wine["winery_id"]):
-                    raise HTTPException(403, "Contesto cantina non corrisponde al vino")
+                    raise HTTPException(403, f"Per questo vino scegli prima la sua cantina. {ADMIN_CHOOSE}")
 
             elif role == "winery":
                 if int(uid) != int(wine["owner_user_id"]):
@@ -877,11 +879,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
     if labels:
         labels_html = "".join(_label_row(r, role) for r in labels)
     else:
-        empty_msg = (
-            "Nessuna etichetta assegnata a questo studio."
-            if role == "studio"
-            else "Puoi aggiungerla da “Altre opzioni”."
-        )
+        empty_msg = f"Per aggiungerne una {ADD_LABEL_HINT}." if can_add_label else NOT_ASSIGNED
 
         labels_html = f"""
         <div class="card wineHubEmptyLabels">
@@ -901,14 +899,13 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
     if role == "studio":
         studio_note = """
         <div class="note" style="margin-top:18px">
-          In questa schermata lo studio vede solo il lavoro rilevante per sé:
-          soprattutto le etichette assegnate.
+          Qui vedi solo le etichette assegnate a te.
         </div>
         """
     if not can_export:
         studio_note += f'<div class="note" style="margin-top:12px">{EXPORT_NOTE}</div>'
 
-    management_section = _management_section(labels, management, role, int(wine_id), connected_studios)
+    management_section = _management_section(labels, management, role, int(wine_id), connected_studios, can_add_label)
 
     body = f"""
     <section class="wineHubWrap">
@@ -991,7 +988,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
           <div>
             <div class="wineHubSmallLabel">Etichette collegate</div>
             <div class="h2">Etichette del vino</div>
-            {'' if role == 'studio' else '<div class="p" style="margin-top:4px">Assegna ogni etichetta allo studio grafico che la seguirà operativamente.</div>'}
+            {'' if role == 'studio' else '<div class="p" style="margin-top:4px">Premi «Apri» su un’etichetta per scegliere lo studio o il collaboratore che ci lavora.</div>'}
           </div>
         </div>
 

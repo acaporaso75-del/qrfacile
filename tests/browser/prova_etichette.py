@@ -35,7 +35,7 @@ CASI = {
         ("Studio o collaboratore", L + "/acl", ASSEGNA), ("Assegna a studio o collaboratore", L + "/acl", ASSEGNA),
         ("Studi e collaboratori", "/app/winery/settings", STUDI),
     ]),
-    "scheda-pubblicata": ("pubblicato", L, "/app/label/…", [("Apri pubblica", "/e/{slug}", VINO)]),
+    "scheda-pubblicata": ("pubblicato", L, "/app/label/…", [("Apri pagina pubblica", "/e/{slug}", VINO)]),
     "scheda-assegnata": ("assegnata", L, "/app/label/…", [("Cambia studio o collaboratore", L + "/acl", ASSEGNA)]),
     "studio-senza-studi": ("bozza", L + "/acl", "/app/label/…/acl", [
         ("← Etichetta", L, ETICHETTA), ("Dashboard", "/app/dashboard", PRIMO_VINO),
