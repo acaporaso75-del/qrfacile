@@ -421,6 +421,12 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
     timeline_html = _workflow_timeline(workflow_idx)
     primary_cta_label = "Gestisci collegamenti" if rows else "Invita studio"
     primary_cta_href = "#studios-collegati" if rows else "#invite-studio"
+    primary_cta = f'<a class="btn btn-primary" href="{esc(primary_cta_href)}">{esc(primary_cta_label)}</a>'
+    if role == "admin" and not rows:
+        # Il modulo di invito c'è solo nella pagina della cantina.
+        primary_cta = '<div class="p">L’invito lo manda la cantina dal suo account.</div>'
+        if not invites:
+            workflow_copy = "Qui compariranno i collegamenti creati dalle cantine."
     linked_section_title = _linked_title(rows)
 
     if role == "admin":
@@ -530,7 +536,7 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
           <div class="p wineryWorkflowCopy">{esc(workflow_copy)}</div>
           {intro}
           <div class="wineryHeroActions">
-            <a class="btn btn-primary" href="{esc(primary_cta_href)}">{esc(primary_cta_label)}</a>
+            {primary_cta}
           </div>
         </div>
 

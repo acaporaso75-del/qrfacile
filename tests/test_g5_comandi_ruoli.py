@@ -55,10 +55,9 @@ def test_management_choice_offers_the_invitation_only_to_the_winery(role, offere
 
 
 def test_assigned_can_be_a_studio_or_a_collaborator():
-    text = "Studio o collaboratore assegnato"
     row = {"label_id": 9, "label_count": 1, "assigned_count": 1, "assigned_label_count": 1, "assigned_studio_names": "Ada"}
-    assert f"{text}: Ada" in labels_search._worker_badge_html(row, "winery")
+    assert "Assegnata a: Ada" in labels_search._worker_badge_html(row, "winery")
     for role in ("winery", "studio"):
-        assert text in dashboard_ui._worker_summary_html(row, role)
-    assert f"{text}: Ada" in wine_hub_ui._management_section([{"id": 9}], {9: {"assigned": "Ada", "active_studio_user_id": 4}}, "studio", 7, [])
-    assert wine_hub_ui._known_text(wine_hub_ui._NOTICES, f"{text} al lotto") and wine_hub_ui._known_text(wine_hub_ui._ERRORS, "Studio o collaboratore non valido")
+        assert "<b>Studio o collaboratore</b>" in dashboard_ui._worker_summary_html(row, role)
+    assert "Assegnato a: Ada" in wine_hub_ui._management_section([{"id": 9}], {9: {"assigned": "Ada", "active_studio_user_id": 4}}, "studio", 7, [])
+    assert wine_hub_ui._known_text(wine_hub_ui._NOTICES, "Studio o collaboratore assegnato al lotto") and wine_hub_ui._known_text(wine_hub_ui._ERRORS, "Studio o collaboratore non valido")

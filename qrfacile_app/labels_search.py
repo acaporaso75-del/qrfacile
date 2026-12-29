@@ -214,7 +214,7 @@ def _worker_badge_html(r: dict, role: str) -> str:
         label = "Invito in attesa"
     elif assigned_count > 0:
         tone = "assigned"
-        label = f"Studio assegnato: {names}" if names else "Studio assegnato"
+        label = f"Assegnata a: {names}" if names else "Studio o collaboratore"
     else:
         tone = "self"
         label = "Gestisco io"
@@ -495,9 +495,11 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
             for w in wineries
         ]
 
+    # Le impostazioni della cantina si aprono solo a cantina e admin.
+    studios_link = (("/app/winery/settings", "Studi"),) if role in ("winery", "admin") else ()
     actions = top_actions(
         ("/app/dashboard", "Dashboard"),
-        ("/app/winery/settings", "Studi"),
+        *studios_link,
         ("/logout", "Logout"),
     )
 
@@ -512,7 +514,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
           <select aria-label="Chi lavora" name="work">
             <option value="all" {'selected' if work=='all' else ''}>Tutte</option>
             <option value="self" {'selected' if work=='self' else ''}>Gestisco io</option>
-            <option value="assigned" {'selected' if work=='assigned' else ''}>Studio assegnato</option>
+            <option value="assigned" {'selected' if work=='assigned' else ''}>Studio o collaboratore</option>
             <option value="pending" {'selected' if work=='pending' else ''}>Invito in attesa</option>
           </select>
         </div>

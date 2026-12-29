@@ -65,6 +65,8 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
                   </form>''' if assigned else ''}
                 </div>
                 """
+            elif role == "admin":
+                controls = "<div class='p'>Nessuno studio o collaboratore collegato: l’invito lo manda la cantina dal suo account.</div>"
             else:
                 controls = "<a class='btn btn-primary' href='/app/winery/settings#invite-studio'>Invita prima uno studio</a>"
 
