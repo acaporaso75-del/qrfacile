@@ -74,7 +74,7 @@ def refusal(conn, uid, sku, role=""):
         return ""
     return (
         "I piani si acquistano online solo da imprese con sede in Italia. "
-        f'<a href="{billing_link(sku)}">Controlla i dati di fatturazione</a> o <a href="/support">scrivi all’assistenza</a>.'
+        f'<a href="{billing_link(sku)}">Controlla i dati di fatturazione</a> o <a href="/support?subject=pass_{sku}">scrivi all’assistenza</a>.'
     )
 
 
