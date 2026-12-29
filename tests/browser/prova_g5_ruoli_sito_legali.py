@@ -17,7 +17,7 @@ prova_collegamenti = copia(
     VOCI={pagina: arrivi_da_collegato(voci, pagina) for pagina, voci in prova_sito_legali.VOCI.items()},
     controlla_contenuto=controlla)
 prova_email_gia_registrata = copia(
-    solo(prova_sito_legali.prova_email_gia_registrata, pagina=("/register-winery",), prossima=("",)),
+    solo(prova_sito_legali.prova_email_gia_registrata, pagina=("/register-winery", "/register-studio"), prossima=("",)),
     arrivo_da=lambda arrivo: arrivi_da_collegato({"": arrivo})[""], controlla_contenuto=controlla)
 prova_recupero_password_collegamenti = copia(
     prova_sito_legali.prova_recupero_password_collegamenti,

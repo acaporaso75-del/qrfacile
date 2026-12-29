@@ -47,19 +47,13 @@ def modulo_aperto(page, radice, chiave):
     expect(page.locator('nav[aria-label="Moduli"] [aria-current="page"]')).to_have_text(NOMI[chiave])
 
 
-def wine_dal_menu(nav, db, pagina, ruolo):
-    """«Wine» apre i vini, non una grafica: poi si torna alla pagina di partenza."""
-    page = nav.page
-    with nav.controllo(pagina, "Wine", "si va ai propri vini, senza creare nulla", ruolo, ATTIVA), nulla_di_nuovo(db):
-        page.locator('nav[aria-label="Moduli"]').get_by_role("link", name="Wine", exact=True).click()
-        arrivo_wine(page, ruolo)
-    page.goto(pagina)
-
-
 def prova_menu_dei_moduli_negli_esempi(nav, db, ruolo):
     page, prima = nav.page, "warehouse"
     page.goto(f"/ai-demo/{prima}")
-    wine_dal_menu(nav, db, f"/ai-demo/{prima}", ruolo)
+    with nav.controllo(f"/ai-demo/{prima}", "Wine", "si va ai propri vini, senza creare nulla", ruolo, ATTIVA), nulla_di_nuovo(db):
+        page.locator('nav[aria-label="Moduli"]').get_by_role("link", name="Wine", exact=True).click()
+        arrivo_wine(page, ruolo)
+    page.goto(f"/ai-demo/{prima}")
     for chiave, nome in SENZA_WINE.items():
         with nav.controllo(f"/ai-demo/{prima}", nome, f"si vedono i tre esempi del modulo {chiave}", ruolo, f"/ai-demo/{chiave}"):
             page.locator('nav[aria-label="Moduli"]').get_by_role("link", name=nome, exact=True).click()
@@ -73,7 +67,10 @@ def prova_menu_dei_moduli_nella_bozza(nav, db, ruolo_interno):
     page, prima = nav.page, "warehouse"
     entra(nav, persona(db, ruolo_interno))
     page.goto(f"/app/ai/{prima}")
-    wine_dal_menu(nav, db, f"/app/ai/{prima}", ruolo_interno)
+    with nav.controllo(f"/app/ai/{prima}", "Wine", "si va ai propri vini, senza creare nulla", ruolo_interno, ATTIVA), nulla_di_nuovo(db):
+        page.locator('nav[aria-label="Moduli"]').get_by_role("link", name="Wine", exact=True).click()
+        arrivo_wine(page, ruolo_interno)
+    page.goto(f"/app/ai/{prima}")
     for chiave, nome in SENZA_WINE.items():
         with nav.controllo(f"/app/ai/{prima}", nome, f"si apre la bozza del modulo {chiave}", ruolo_interno, f"/app/ai/{chiave}"):
             page.locator('nav[aria-label="Moduli"]').get_by_role("link", name=nome, exact=True).click()

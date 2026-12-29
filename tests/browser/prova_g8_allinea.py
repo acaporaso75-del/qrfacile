@@ -85,7 +85,7 @@ def prova_g8_chi_ha_un_invito_lo_ritrova(nav, dsn, db, cantina, nuovo_studio, do
     page.goto(link)
     for prossima in (INVITO, link):  # anche se l'indirizzo della registrazione contiene il link ricevuto
         page.goto(f"/register-winery?next={prossima}")
-        assert not [x for x in page.locator("a[href]").evaluate_all("e => e.map(x => x.href)") if codice in x]
+        assert not [x for x in page.locator("a[href]").evaluate_all("e => e.map(x => x.getAttribute('href'))") if codice in x]
         expect(page.locator('a[href^="/register-studio"]')).to_have_count(0)
     with nav.controllo("/register-winery", nome, "si entra e si ritrova l'invito, ancora da accettare", "visitatore", "/login?next={form.login_next}"):
         page.locator(zona).get_by_role("link", name=nome, exact=True).click()

@@ -1,6 +1,7 @@
 """«Apri QRFacile Wine» al posto di «Accedi»: ogni ruolo arriva in una pagina valida senza creare nulla, e un invito non finisce mai nei link."""
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from contextlib import nullcontext
@@ -281,3 +282,27 @@ def test_fra_due_link_uguali_decidono_le_classi_scritte_per_intero(matrice, vist
     if "cta" in scritta:  # la esclude gia' la posizione: una classe scritta deve esserci
         assert not matrice.confronta_posto(candidate[1][0], premuto, set())
     assert [c[0]["testo"] for c in matrice._per_posto(candidate, premuto, set())] == resta
+
+
+@pytest.mark.parametrize("condizione, servita", [
+    ('MOTORE != "chromium"', False), ('MOTORE == "chromium"', True), ('MOTORE == "firefox"', True), ('MOTORE != "webkit"', True), ('not MOTORE', True)])
+def test_un_aiuto_per_gli_altri_motori_non_riguarda_chromium(matrice, condizione, servita):  # noqa: F811
+    """Il doppio clic trattiene le risposte solo in Firefox e WebKit: in Chromium risponde l'app."""
+    prove = matrice.Prove({"p": f'''
+def trattenuto(page, pulsante):
+    page.route(BASE + "/paga", lambda r: r.fulfill(body="finta"))
+    pulsante.click()
+
+def doppio(page, pulsante):
+    if {condizione}:
+        trattenuto(page, pulsante)
+        return
+    pulsante.dblclick()
+
+def prova_doppia(nav, page):
+    with nav.controllo("/prezzi", "Compra", "una volta sola"):
+        doppio(page, page.get_by_role("button", name="Compra"))
+        expect(page).to_have_url("x")
+'''})
+    (blocco,) = [x for x in ast.walk(prove.funzioni["prova_doppia"][0]) if isinstance(x, ast.With)]
+    assert prove.servita_dalla_prova(blocco) is servita

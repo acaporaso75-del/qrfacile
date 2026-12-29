@@ -3690,8 +3690,9 @@ class Prove:
                 continue
             viste.add(id(f))
             coda += [g for a in f.args.args for g in self.funzioni.get(a.arg, [])]  # le fixture chieste per nome
+            altrove = self._solo_altri_motori(f)
             for x in self.nodi(f):
-                if not isinstance(x, ast.Call):
+                if not isinstance(x, ast.Call) or id(x) in altrove:
                     continue
                 coda += self.chiamate(x)
                 if f is funzione and x.lineno > blocco.end_lineno:
@@ -3700,6 +3701,10 @@ class Prove:
                         and (self._risponde(x.args[1]) or self._risponde_dopo(f)) and not self._esterno(x.args[0]):
                     return True
         return False
+
+    def _solo_altri_motori(self, funzione):
+        """I nodi dentro "if MOTORE != 'chromium':": gli esiti che contano arrivano tutti da Chromium, che non ci passa mai."""
+        return {id(y) for x in self.nodi(funzione) if isinstance(x, ast.If) and codice_di(x.test) == "MOTORE != 'chromium'" for r in x.body for y in ast.walk(r)}
 
     def _risponde(self, gestore):
         """Il gestore di una rotta del browser scrive lui la risposta?"""

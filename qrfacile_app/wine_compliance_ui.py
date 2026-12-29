@@ -760,7 +760,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
     completed = without_problems(completed_steps(int(wine_id)), problems or [])
     missing_data = None if problems is None else mandatory_missing(problems)
     # The same box again before the final check, without a second copy of the request form.
-    final_summary_html = _summary_html(missing_data, role=role, with_request=False)
+    final_summary_html = _summary_html(missing_data, role=role, wine_id=wine_id, with_request=False)
     summary_html = _summary_html(
         missing_data,
         role=role, wine_id=int(wine_id), csrf_html=csrf_html,
