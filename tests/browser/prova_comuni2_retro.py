@@ -126,8 +126,8 @@ def prova_guida_da_dentro(nav, account):
         page.get_by_role("link", name="Torna alle guide", exact=True).click()
         expect(page).to_have_url(f"{BASE}/guide")
         controlla_contenuto(page, "/guide")
-    with nav.controllo(GUIDA, "Gestisci i tuoi formati ed EAN", "senza una cantina scelta si parte dal nuovo lotto, dove la si sceglie", ruolo):
+    with nav.controllo(GUIDA, "Gestisci i tuoi formati ed EAN", "senza una cantina scelta spiega come sceglierla", ruolo):
         page.goto(GUIDA)
         page.get_by_role("link", name="Gestisci i tuoi formati ed EAN").click()
-        expect(page).to_have_url(f"{BASE}/app/new-wine")
-        expect(page).to_have_title("QRFACILE · Nuovo lotto")
+        expect(page).to_have_url(f"{BASE}/app/wine-formats")
+        expect(page.get_by_role("heading", name="Scegli la cantina", exact=True)).to_be_visible()

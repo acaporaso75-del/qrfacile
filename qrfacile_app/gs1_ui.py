@@ -11,10 +11,10 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
-from qrfacile_app.auth_core import require_any_role, winery_id_for_owner
+from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries, winery_id_for_owner
 from qrfacile_app.csrf_core import csrf_input, csrf_token_for_request, require_csrf
 from qrfacile_app.db import pg
-from qrfacile_app.export_qr_ui import _require_export_access, _wine
+from qrfacile_app.export_qr_ui import _admin_active_winery_id, _require_export_access, _wine
 from qrfacile_app.gs1 import MAX_WORKBOOK_BYTES, digital_link, enabled, format_workbook, gtin14, match_workbook, workbook_rows
 from qrfacile_app.gs1_print import MAX_PDF_BYTES, crossed_codes, drawing_for, proof_status, render_asset
 from qrfacile_app.public import _render_label_page
@@ -71,6 +71,31 @@ def _format_redirect(winery_id, **params):
     return RedirectResponse("/app/wine-formats?" + urlencode({"winery_id": winery_id, **params}), status_code=303)
 
 
+def _choose_winery(user):
+    """Explain how to reach the formats when the request names no winery. Access is checked again on the chosen one."""
+    if user["role"] == "admin":
+        text = "Cerca la cantina nella pagina Admin e premi «Imposta contesto». Poi riapri Formati ed EAN."
+        choice = '<a class="btn btn-primary" href="/admin">Scegli la cantina attiva</a>'
+    elif user["role"] == "studio":
+        with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT id, name FROM wineries WHERE id=ANY(%s) ORDER BY lower(name)",
+                        (studio_allowed_wineries(int(user["id"]), need="create"),))
+            wineries = cur.fetchall()
+        text = ("Ogni cantina ha i suoi formati. Apri quelli della cantina su cui vuoi lavorare." if wineries else
+                "Nessuna cantina ti permette ancora di gestire i formati. Chiedi alla cantina il permesso di creare lotti.")
+        choice = "".join(f'<a class="btn" href="/app/wine-formats?winery_id={w["id"]}">{esc(w["name"])}</a>' for w in wineries)
+    else:
+        text = "Il tuo account non ha ancora una cantina collegata. Scrivi all’assistenza per completarlo."
+        choice = '<a class="btn" href="/support">Assistenza</a>'
+    return _page("Formati ed EAN", f"""
+      <section class="card">
+        <h1>Scegli la cantina</h1>
+        <p>{text}</p>
+        <div class="row" style="gap:10px;flex-wrap:wrap">{choice}</div>
+      </section>
+    """, user)
+
+
 @router.get("/app/wine-formats")
 def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: str = "", err: str = ""):
     _enabled(request)
@@ -78,8 +103,11 @@ def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: 
         user = require_any_role(request, ROLES)
         if user["role"] == "winery":
             winery_id = winery_id_for_owner(int(user["id"])) or 0
+        elif user["role"] == "admin":
+            with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+                winery_id = _admin_active_winery_id(cur, int(user["id"])) or 0
         if not winery_id:
-            return RedirectResponse("/app/new-wine", status_code=303)
+            return _choose_winery(user)
     user = _access(request, winery_id)
     with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
         masters, formats = _records(cur, winery_id)

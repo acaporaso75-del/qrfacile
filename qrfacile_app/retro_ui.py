@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse, Response
 
 from qrfacile_app.gs1_print import render_asset
 from qrfacile_app.gs1_ui import _page, _print_lot
+from qrfacile_app.guide_pages import NO_FORMATS, is_business
 from qrfacile_app.retro_label import (
     HARDWARE_CHECKED, HARDWARE_UNTIL, PACKAGES, PRINTERS, RATES_FROM, RATES_UNTIL, STYLES,
     applicable_price, back_label,
@@ -157,6 +158,8 @@ def _configurator(request, style, package, wine_id=None, beverage="vino"):
         beverage_field = f'<label for="retro-beverage">Tipo di prodotto</label><select id="retro-beverage" name="bevanda">{_options(((key, data[0]) for key, data in BEVERAGES.items()), beverage)}</select>'
         note = 'I dati mostrati sono dimostrativi. Apri un lotto della tua cantina per scaricare la tua bozza.'
         download = '<a class="btn" href="/app/wine-formats">Gestisci i tuoi formati ed EAN</a>'
+        if bottle and is_business(request):
+            download = NO_FORMATS
         if not bottle:
             note = f'{esc(name)} · Anteprima con dati dimostrativi'
             guidance = esc(checklist)
