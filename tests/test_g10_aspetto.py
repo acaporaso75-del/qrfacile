@@ -17,3 +17,28 @@ def test_la_pagina_wine_non_parla_di_compliance():
 def test_ogni_paese_ha_il_nome_italiano():
     assert set(billing_ui.COUNTRY_NAMES) == set(EU_VAT_RATES)
     assert billing_ui.COUNTRY_NAMES["IT"] == "Italia"
+
+
+def test_ogni_valore_della_scelta_del_paese_resta_testo(monkeypatch):
+    class Finta:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def cursor(self, **_):
+            return self
+
+    insolito = 'a"b<i>'
+    monkeypatch.setattr(billing_ui, "require_any_role", lambda *_: {"id": 1, "role": "winery", "email": "c@example.test"})
+    monkeypatch.setattr(billing_ui, "pg", Finta)
+    monkeypatch.setattr(billing_ui, "load_billing_profile", lambda *_: {"country": insolito})
+    monkeypatch.setattr(billing_ui, "registration_form", lambda *_, **__: SimpleNamespace(values={}))
+    monkeypatch.setattr(billing_ui, "csrf_input", lambda *_: "")
+    monkeypatch.setattr(billing_ui, "registration_response", lambda html, *_: html)
+    monkeypatch.setattr(billing_ui, "page", lambda **parti: parti["body_html"])
+    html = billing_ui.billing_profile_get(SimpleNamespace(), next="")
+    assert insolito not in html
+    assert f'<option value="{billing_ui.esc(insolito)}" selected>' in html
+    assert '<option value="DE">Germania</option>' in html

@@ -71,7 +71,7 @@ def billing_profile_get(request: Request, msg: str = "", err: str = "", next: st
     countries = ["IT", *sorted((c for c in EU_VAT_RATES if c != "IT"), key=lambda c: COUNTRY_NAMES.get(c, c))]
     if country not in countries:
         countries.append(country)
-    options = "".join(f'<option value="{c}"{" selected" if c == country else ""}>{esc(COUNTRY_NAMES.get(c, c))}</option>' for c in countries)
+    options = "".join(f'<option value="{esc(c)}"{" selected" if c == country else ""}>{esc(COUNTRY_NAMES.get(c, c))}</option>' for c in countries)
     vies = ""
     if profile.get("country") and profile.get("country") != "IT" and profile.get("vat_number"):
         state = {True: "verificata su VIES", False: "non risulta valida su VIES"}.get(profile.get("vies_valid"), "non ancora verificata")
