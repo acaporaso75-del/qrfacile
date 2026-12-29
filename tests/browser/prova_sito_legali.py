@@ -16,7 +16,7 @@ TESTATA = {**CORNICE, "Home": "/", "Prezzi": "/pricing", "Affidabilità": "/trus
 ENOLAB = {"Enolab S.r.l.": "https://www.enolab.it/"}
 POSTA = "mailto:info@enolab.it?subject=QRFacile%20-%20"
 ACCOUNT = {"Registrati come Cantina": "/register-winery", "Registrati come Studio Grafico": "/register-studio"}
-MODULO = {**CORNICE, "Home": "/", "Login": "/login", "informativa privacy": "/privacy", "Ho già un account": "/login"}
+MODULO = {**CORNICE, "Home": "/", "Accedi": "/login", "informativa privacy": "/privacy", "Ho già un account": "/login"}
 APRI_WINE = "/login?next=/app/modules/wine/activate"  # chi ha gia' un account ritrova i suoi vini
 
 VOCI = {
@@ -28,7 +28,7 @@ VOCI = {
     "/support": {**TESTATA, **ENOLAB, "Affidabilità e continuità": "/trust", "info@enolab.it": f"{POSTA}Assistenza"},
     "/login": {**CORNICE, **ACCOUNT, "Home": "/", "Prezzi": "/pricing", "Password dimenticata?": "/forgot-password",
                "Torna alla home": "/"},
-    "/forgot-password": {**CORNICE, "Home": "/", "Login": "/login", "Supporto": "/support", "Torna al login": "/login"},
+    "/forgot-password": {**CORNICE, "Home": "/", "Accedi": "/login", "Supporto": "/support", "Torna al login": "/login"},
     "/register-winery": {**CORNICE, "Home": "/", "informativa privacy": "/privacy", "Accedi": APRI_WINE, "Ho già un account": APRI_WINE,
                          "Registrati come Studio Grafico": "/register-studio"},
     "/register-studio": {**MODULO, "Registrati come Cantina": "/register-winery"},
@@ -121,7 +121,7 @@ def prova_recupero_password_collegamenti(nav, posta, cantina):
     page.get_by_label("Email", exact=True).fill(cantina["email"])
     page.get_by_role("button", name="Invia link di recupero").click()
     buono = re.search(r"https?://\S+", posta.attendi(cantina["email"])[0].get_content()).group(0).removeprefix(BASE)
-    comuni = {"Home": "/", "Login": "/login", "Torna al login": "/login", "Richiedi nuovo link": "/forgot-password"}
+    comuni = {"Home": "/", "Accedi": "/login", "Torna al login": "/login", "Richiedi nuovo link": "/forgot-password"}
     for indirizzo, titolo in ((buono, "Reimposta password"), ("/reset-password?token=inesistente", "Link non valido")):
         page.goto(indirizzo)
         expect(page.get_by_role("heading", level=1)).to_have_text(titolo)

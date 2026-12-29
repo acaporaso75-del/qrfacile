@@ -94,10 +94,30 @@ def opened_invite_type(request: Request, token: str = "") -> str:
     return str(invite["invite_type"]) if current_status(invite) == "pending" else ""
 
 
+def waiting_invite_value(link: str) -> str:
+    """Riferimento firmato all'invito a cui porta questo link, se si può ancora rispondere; altrimenti vuoto."""
+    _, _, _, invite_type, _, token = link.split("/")
+    try: invite = get_invitation(token)
+    except HTTPException: return ""
+    except Exception as exc:
+        logger.warning("invitation not read after registration: %s", type(exc).__name__)
+        return ""
+    return _resume_value(invite["id"]) if invite["status"] == "pending" and _link_matches(invite_type, invite) else ""
+
+
+def _link_matches(invite_type: str, invite: dict) -> bool:
+    return invite_type == invite["invite_type"] or (invite_type == "studio" and invite["invite_type"] in {"label","wine"})
+
+
+def remember_invite(request: Request, response, value: str, *, max_age: int = 1800) -> None:
+    """Lascia al browser il riferimento firmato all'invito, senza il codice del link."""
+    response.set_cookie(RESUME_COOKIE,value,httponly=True,samesite="lax",secure=request.url.scheme=="https",max_age=max_age,path="/")
+
+
 def keep_opened_invite(request: Request, response, *, max_age: int) -> None:
     """Fa durare ancora ``max_age`` secondi il riferimento che questo browser ha già."""
     invite_id = _resume_id(request)
-    if invite_id: response.set_cookie(RESUME_COOKIE,_resume_value(invite_id),httponly=True,samesite="lax",secure=request.url.scheme=="https",max_age=max_age,path="/")
+    if invite_id: remember_invite(request,response,_resume_value(invite_id),max_age=max_age)
 
 
 def current_status(invite: dict) -> str:
@@ -167,7 +187,7 @@ def _landing(request: Request, invite: dict, token: str | None) -> HTMLResponse:
     response = HTMLResponse(page_public(title="QRFACILE · Invito",subtitle="Invito",body_html=body,
         # Accesso e registrazione stanno nella pagina, dove l'invito non si perde.
         actions_html=top_actions(("/", "Home"), ("/support", "Assistenza"))))
-    response.set_cookie(RESUME_COOKIE,_resume_value(invite["id"]),httponly=True,samesite="lax",secure=request.url.scheme=="https",max_age=1800,path="/")
+    remember_invite(request,response,_resume_value(invite["id"]))
     return response
 
 
@@ -205,7 +225,7 @@ def _not_remembered_page(request: Request, *, answered: bool) -> HTMLResponse:
 @router.get("/app/invite/{invite_type}/accept/{token}", response_class=HTMLResponse)
 def typed_invitation_landing(request: Request, invite_type: str, token: str):
     invite = get_invitation(token)
-    if invite_type != invite["invite_type"] and not (invite_type == "studio" and invite["invite_type"] in {"label","wine"}):
+    if not _link_matches(invite_type,invite):
         raise HTTPException(404,"Invito non valido")
     return _landing(request,invite,token)
 

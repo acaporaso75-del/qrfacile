@@ -270,42 +270,42 @@ def _link_for_labels(cur, *, invite: Mapping[str, Any], winery_id: int, user_id:
     Da solo non apre alcun vino e non permette di crearne. Un collegamento deciso dalla cantina non cambia;
     uno nato da un invito in sola lettura passa a modifica se il nuovo invito la concede.
     """
-    cur.execute("SELECT id,can_edit FROM studio_clients WHERE studio_user_id=%s AND winery_id=%s FOR UPDATE",
-                (user_id, winery_id))
+    held = "SELECT id,can_edit FROM studio_clients WHERE studio_user_id=%s AND winery_id=%s FOR UPDATE"
+    cur.execute(held, (user_id, winery_id))
     link = cur.fetchone()
-    if link:
-        if perms["can_edit"] and not link["can_edit"]:
-            cur.execute(
-                f"""UPDATE studio_clients sc SET can_edit=TRUE WHERE sc.id=%s AND {_BORN_FROM_INVITES}
-                      AND NOT EXISTS (SELECT 1 FROM invites i JOIN invitation_grants g ON g.invitation_id=i.id AND g.active
-                                      WHERE i.accepted_by_user_id=sc.studio_user_id
-                                        AND i.audit_metadata->>'created_link_id'=sc.id::text
-                                        AND (g.permissions->>'can_edit')::boolean
-                                        AND (g.scope_type='wine' OR EXISTS (
-                                             SELECT 1 FROM label_collaborators lc WHERE lc.active
-                                               AND lc.wine_label_id=g.scope_id AND lc.collaborator_user_id=g.user_id)))
-                    RETURNING id""",
-                (link["id"],),
-            )
-            if cur.fetchone():
-                _remember_link(cur, invite_id=invite["id"], link_id=link["id"])
-        return
-    _require_current_inviter(cur, invite=invite, winery_id=winery_id)
-    cur.execute(
-        """INSERT INTO studio_clients(studio_user_id,winery_id,can_view,can_edit,can_create,created_at)
-           VALUES(%s,%s,%s,%s,FALSE,extract(epoch from now())::bigint)
-           ON CONFLICT(studio_user_id,winery_id) DO NOTHING RETURNING id""",
-        (user_id, winery_id, perms["can_view"], perms["can_edit"]),
-    )
-    created = cur.fetchone()
-    if created:
-        _remember_link(cur, invite_id=invite["id"], link_id=created["id"])
-        return
-    # Il collegamento è nato mentre aspettavamo e non è nostro: va tenuto come gli altri, così un cambio di
-    # profilo vede questo affidamento. I suoi permessi non cambiano.
-    cur.execute("SELECT 1 FROM studio_clients WHERE studio_user_id=%s AND winery_id=%s FOR UPDATE", (user_id, winery_id))
-    if not cur.fetchone():
-        raise HTTPException(409, "La cantina sta cambiando questo accesso: riprova tra poco")
+    if not link:
+        _require_current_inviter(cur, invite=invite, winery_id=winery_id)
+        cur.execute(
+            """INSERT INTO studio_clients(studio_user_id,winery_id,can_view,can_edit,can_create,created_at)
+               VALUES(%s,%s,%s,%s,FALSE,extract(epoch from now())::bigint)
+               ON CONFLICT(studio_user_id,winery_id) DO NOTHING RETURNING id""",
+            (user_id, winery_id, perms["can_view"], perms["can_edit"]),
+        )
+        created = cur.fetchone()
+        if created:
+            _remember_link(cur, invite_id=invite["id"], link_id=created["id"])
+            return
+        # Il collegamento è nato mentre aspettavamo: va tenuto come gli altri, così un cambio di profilo vede
+        # questo affidamento, e segue la stessa regola di uno trovato subito, come se le risposte fossero in fila.
+        cur.execute(held, (user_id, winery_id))
+        link = cur.fetchone()
+        if not link:
+            raise HTTPException(409, "La cantina sta cambiando questo accesso: riprova tra poco")
+    if perms["can_edit"] and not link["can_edit"]:
+        cur.execute(
+            f"""UPDATE studio_clients sc SET can_edit=TRUE WHERE sc.id=%s AND {_BORN_FROM_INVITES}
+                  AND NOT EXISTS (SELECT 1 FROM invites i JOIN invitation_grants g ON g.invitation_id=i.id AND g.active
+                                  WHERE i.accepted_by_user_id=sc.studio_user_id
+                                    AND i.audit_metadata->>'created_link_id'=sc.id::text
+                                    AND (g.permissions->>'can_edit')::boolean
+                                    AND (g.scope_type='wine' OR EXISTS (
+                                         SELECT 1 FROM label_collaborators lc WHERE lc.active
+                                           AND lc.wine_label_id=g.scope_id AND lc.collaborator_user_id=g.user_id)))
+                RETURNING id""",
+            (link["id"],),
+        )
+        if cur.fetchone():
+            _remember_link(cur, invite_id=invite["id"], link_id=link["id"])
 
 
 def _wine_invitations(cur, wine_id: int) -> set[int]:

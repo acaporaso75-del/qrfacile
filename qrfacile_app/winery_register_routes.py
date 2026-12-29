@@ -17,6 +17,7 @@ from qrfacile_app.auth_routes import (
     SHOW_HIDE_SCRIPT,
     asked_invite,
     field_error,
+    login_after_registration,
     registration_error,
     registration_form,
     registration_response,
@@ -720,5 +721,4 @@ def register_winery_post(
         # Account remains restricted and can retry from /verify-email-required.
         pass
 
-    target = quote(safe_local_path(next, fallback=""), safe="/")
-    return RedirectResponse(f"/login?created=1&next={target}" if target else "/login?created=1", status_code=303)
+    return login_after_registration(request, next)
