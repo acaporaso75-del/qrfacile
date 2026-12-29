@@ -215,6 +215,18 @@ def test_le_righe_dinamiche_non_si_abbinano_ad_altro(matrice, costruita, pagina,
     assert not voci and len(scarti) == 1
 
 
+def test_fra_due_varianti_vale_la_piu_lunga_solo_se_allarga_l_altra(matrice):  # noqa: F811
+    """"{base}/d/{x}" e "{schema}://{host}/d/{x}" somigliano allo stesso indirizzo: quale delle due l'abbia scritto non si sa."""
+    def candidate(*testi):
+        return [({"_testo": t, "_nome": "", "_destinazione": "", "testo_dinamico": True, "dinamica": True}, matrice.POSSIBILE, matrice.CERTO) for t in testi]
+
+    a, b, c = (matrice.din(x) for x in "abc")
+    scelte = matrice._variante(candidate(a, f"{a} — {b}"), {"destinazione": "GET /x"})
+    assert [e["_testo"] for e, *_ in scelte] == [f"{a} — {b}"]
+    for testi in ((f"{a}/d/{b}", f"{c}://{a}/d/{b}"), (a, b), (a, f"{a}{b}")):
+        assert len(matrice._variante(candidate(*testi), {"destinazione": "GET /x"})) == 2
+
+
 # --- rimandi dichiarati --------------------------------------------------------------------------
 
 COMPRA = clic("/prezzi", "Compra", "POST /paga", (("div", ["listino"]), ("form", ["paga"]), ("button", ["compra"])))
