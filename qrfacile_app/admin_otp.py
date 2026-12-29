@@ -22,8 +22,8 @@ def _totp(uid):
     if secret.is_symlink() or secret.stat().st_mode & (stat.S_IWGRP | stat.S_IRWXO):
         raise PermissionError("Second factor key is not private")
     key = secret.read_text(encoding="ascii").strip()
-    # Spaces, hyphens and padding are not part of the key: passlib drops them too.
-    meaningful = re.sub(r"[\s=-]", "", key).upper()
+    # As passlib reads it: no spaces, hyphens or padding, and 8 and 0 stand for B and O.
+    meaningful = re.sub(r"[\s=-]", "", key).upper().translate(str.maketrans("80", "BO"))
     if len(meaningful) < MIN_KEY_CHARS or len(set(meaningful)) == 1:
         raise ValueError("Second factor key is empty or too weak")
     return TOTP(key)

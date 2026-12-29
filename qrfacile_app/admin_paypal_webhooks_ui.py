@@ -18,13 +18,14 @@ _EVENTS = {
     "PAYMENT.CAPTURE.PENDING": "Pagamento in attesa",
     "PAYMENT.CAPTURE.DENIED": "Pagamento rifiutato",
     "PAYMENT.CAPTURE.REFUNDED": "Pagamento rimborsato",
+    "PAYMENT.CAPTURE.REVERSED": "Pagamento ripreso da PayPal",
     "CHECKOUT.PAYMENT-APPROVAL.REVERSED": "Approvazione del pagamento annullata",
     "CUSTOMER.DISPUTE.CREATED": "Contestazione aperta da un cliente",
 }
 _REASONS = {
     "order_not_found": "nessun ordine corrispondente in QRFacile",
     "order_conditions_unavailable": "l'ordine non si può completare da solo",
-    "capture_mismatch": "i dati del pagamento non corrispondono all'ordine",
+    "capture_mismatch": "il pagamento non corrisponde all'ordine, oppure l'ordine non si poteva più pagare",
     "payment_state_requires_review": "da controllare a mano su PayPal",
 }
 

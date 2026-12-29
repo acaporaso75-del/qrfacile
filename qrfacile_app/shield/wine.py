@@ -16,9 +16,10 @@ from . import flag, mode
 from .events import emit
 
 ALREADY_APPROVED = (
-    "Nel frattempo hai già approvato questa etichetta da un’altra pagina, oppure è stato chiuso l’incidente "
-    "di una tua approvazione precedente. In ogni caso questa approvazione non è stata salvata: "
-    "riapri il riesame, controlla l’etichetta e, se serve, approva di nuovo."
+    "Questa approvazione non è stata salvata: nello stesso momento è cambiato il registro di un’approvazione "
+    "precedente. Può succedere se hai già approvato questa etichetta da un’altra pagina, se il suo incidente "
+    "è stato chiuso o se il suo avviso era in consegna. Riapri il riesame, controlla l’etichetta e, se serve, "
+    "approva di nuovo."
 )
 
 
@@ -157,8 +158,8 @@ def approve(db, slug, actor, expected):
     try:
         emit(cur, "ADMIN_REVIEW", "WINE_APPROVED", "PINNED", tenant, qr, actor=actor)
     except SerializationFailure as exc:
-        # The event this approval would update changed after our snapshot: the same admin approved this
-        # label while we waited for the locks, or somebody closed that event.
+        # The event this approval would update, or its delivery, changed after our snapshot: the same admin
+        # approved this label while we waited for the locks, somebody closed the event, or the worker sent it.
         # The caller's transaction is rolled back, so the version inserted above is not kept.
         raise HTTPException(409, ALREADY_APPROVED) from exc
     return revision
