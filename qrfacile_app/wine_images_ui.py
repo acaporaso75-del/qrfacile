@@ -125,44 +125,61 @@ def _save_images(wine_id: int, kind: str, data: bytes, ext: str) -> dict:
     temp_dir = tempfile.mkdtemp(prefix=f".{kind}-", dir=str(wine_dir.parent))
 
     orig_name = f"original{ext}"
-    orig_path = os.path.join(temp_dir, orig_name)
+    previous_dir = f"{temp_dir}-prima"
 
-    from PIL import ImageOps
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")))
-    img.load()
-    if img.mode not in ("RGB", "RGBA"):
-        img = img.convert("RGBA" if "transparency" in img.info else "RGB")
-    img.info.clear()
-    if ext.lower() in (".jpeg", ".jpg"):
-        img = img.convert("RGB")
-    img.save(orig_path, quality=96)
+    try:
+        orig_path = os.path.join(temp_dir, orig_name)
 
-    if img.mode not in ("RGB", "RGBA"):
-        img = img.convert("RGB")
+        from PIL import ImageOps
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")))
+        img.load()
+        if img.mode not in ("RGB", "RGBA"):
+            img = img.convert("RGBA" if "transparency" in img.info else "RGB")
+        img.info.clear()
+        if ext.lower() in (".jpeg", ".jpg"):
+            img = img.convert("RGB")
+        img.save(orig_path, quality=96)
 
-    if img.mode == "RGBA":
-        bg = Image.new("RGB", img.size, (255, 255, 255))
-        bg.paste(img, mask=img.split()[-1])
-        img = bg
+        if img.mode not in ("RGB", "RGBA"):
+            img = img.convert("RGB")
 
-    w, h = img.size
-    max_side = max(w, h)
+        if img.mode == "RGBA":
+            bg = Image.new("RGB", img.size, (255, 255, 255))
+            bg.paste(img, mask=img.split()[-1])
+            img = bg
 
-    if max_side > 2000:
-        scale = 2000 / max_side
-        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))))
+        w, h = img.size
+        max_side = max(w, h)
 
-    opt_path = os.path.join(temp_dir, "optimized.jpg")
-    img.save(opt_path, format="JPEG", quality=88, optimize=True, progressive=True)
+        if max_side > 2000:
+            scale = 2000 / max_side
+            img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))))
 
-    thumb = img.copy()
-    thumb.thumbnail((640, 640))
-    thumb_path = os.path.join(temp_dir, "thumb.webp")
-    thumb.save(thumb_path, format="WEBP", quality=82, method=6)
+        opt_path = os.path.join(temp_dir, "optimized.jpg")
+        img.save(opt_path, format="JPEG", quality=88, optimize=True, progressive=True)
 
-    if wine_dir.exists():
-        shutil.rmtree(wine_dir)
-    os.replace(temp_dir, wine_dir)
+        thumb = img.copy()
+        thumb.thumbnail((640, 640))
+        thumb_path = os.path.join(temp_dir, "thumb.webp")
+        thumb.save(thumb_path, format="WEBP", quality=82, method=6)
+
+        # La foto in uso si mette da parte e torna al suo posto se quella nuova non riesce a prenderlo.
+        replaced = wine_dir.exists()
+        if replaced:
+            os.replace(wine_dir, previous_dir)
+        try:
+            os.replace(temp_dir, wine_dir)
+        except BaseException:
+            if replaced:
+                os.replace(previous_dir, wine_dir)
+            raise
+    except BaseException:
+        # Solo la cartella creata da questa richiesta.
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+
+    if replaced:
+        shutil.rmtree(previous_dir, ignore_errors=True)
 
     return {
         "img_original": f"wine_assets/{wine_id}/{kind}/{orig_name}",
