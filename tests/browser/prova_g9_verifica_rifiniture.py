@@ -83,7 +83,6 @@ def prova_g9_tastiera_sulle_schede(nav, pagina):
         aperta(page, scheda)
 
 
-@pytest.mark.xfail(strict=True, reason="Il passo dell'indirizzo gia' aperto non riapre la sua scheda se nel frattempo se ne e' scelta un'altra")
 def prova_g9_stesso_passo_premuto_di_nuovo(nav, pagina):
     page = nav.page
     page.goto(pagina)
@@ -97,7 +96,7 @@ def prova_g9_stesso_passo_premuto_di_nuovo(nav, pagina):
 
 
 def prova_g9_rimedi_quando_il_passo_non_risponde(nav, pagina):
-    """Dopo quel clic nulla si perde: i dati scritti restano, la scheda si apre dal suo pulsante, un altro passo funziona."""
+    """Passando fra passi e schede i dati scritti restano, e ogni passo apre la sua scheda."""
     page = nav.page
     page.goto(pagina)
     passo(page, "Riciclabilità").click()

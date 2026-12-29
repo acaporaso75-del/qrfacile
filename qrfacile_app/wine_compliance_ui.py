@@ -586,6 +586,11 @@ _SECTION_TABS_TEMPLATE = """
     show(keyForHash(), false);
     // An address outside the sections (skip link, menu) leaves the open one as it is.
     window.addEventListener('hashchange', () => { if (!location.hash || tabForHash()) show(keyForHash(), true); });
+    // The browser stays silent when the address does not change: the same step must open its section again.
+    document.addEventListener('click', event => {
+      const link = event.target.closest('a[href*="#"]');
+      if (link && link.href === location.href && !event.ctrlKey && !event.metaKey && !event.shiftKey && tabForHash()) show(keyForHash(), true);
+    });
     document.addEventListener('qrf:show-section', event => show(event.detail, false));
     // A required field in a hidden section must become visible to be fixed.
     document.addEventListener('invalid', event => {
