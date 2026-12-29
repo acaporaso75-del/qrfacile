@@ -74,7 +74,9 @@ def _resume_id(request: Request) -> int | None:
     value = request.cookies.get(RESUME_COOKIE) or ""
     try: raw_id, signature = value.split(".", 1)
     except ValueError: return None
-    if not raw_id.isdecimal() or not hmac.compare_digest(_resume_value(int(raw_id)), value): return None
+    # Un cookie rovinato vale come nessun invito: solo cifre normali, e non più di quante ne tiene un id.
+    if not (raw_id.isascii() and raw_id.isdecimal() and len(raw_id) <= 18): return None
+    if not hmac.compare_digest(_resume_value(int(raw_id)).encode(), value.encode("utf-8", "replace")): return None
     return int(raw_id)
 
 
