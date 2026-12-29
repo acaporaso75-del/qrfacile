@@ -505,7 +505,9 @@ def default_landing(role: str, last_module: str | None = None) -> str:
 
 def reachable_landing(role: str, path: str) -> str:
     """Chi usava QRFacile Link non arriva su una pagina che ora è spenta; l'admin la vede sempre."""
-    if path == MODULE_HOMES["link"] and (role or "").lower().strip() != "admin" and not switches.is_enabled("link"):
+    home = MODULE_HOMES["link"]
+    of_link = path.partition("?")[0] == home or path.startswith(home + "/")
+    if of_link and (role or "").lower().strip() != "admin" and not switches.is_enabled("link"):
         return default_landing(role)
     return path
 
@@ -1035,7 +1037,7 @@ def login_post(
         # Wineries go straight to their wines; the module chooser is for
         # studios and admins (and stays reachable from the "Menu" link).
         next_url = default_landing(u.get("role") or "", u.get("last_module"))
-        next_url = reachable_landing(u.get("role") or "", next_url)
+    next_url = reachable_landing(u.get("role") or "", next_url)
 
     if (
         (u.get("role") or "").lower().strip() != "admin"

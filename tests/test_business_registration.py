@@ -4,7 +4,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
 
 from qrfacile_app import auth_routes, ui_shell
 
@@ -53,14 +52,14 @@ FORM = dict(email="Bar@Example.test", password="Lunga-Password-2026!", password_
             business_name="Bar Sport", terms_accepted="yes", privacy_acknowledged="yes")
 
 
-def test_register_business_404_when_link_off(monkeypatch):
-    ui = _register_ui(monkeypatch, enabled=False)
-    with pytest.raises(HTTPException) as exc:
-        ui.register_business_get(REQUEST)
-    assert exc.value.status_code == 404
-    with pytest.raises(HTTPException) as exc:
-        ui.register_business_post(REQUEST, **FORM)
-    assert exc.value.status_code == 404
+def test_register_business_creates_nothing_when_link_off(monkeypatch):
+    store = {"sql": [], "commits": 0, "rollbacks": 0, "verifications": []}
+    ui = _register_ui(monkeypatch, enabled=False, store=store)
+    html = ui.register_business_get(REQUEST).body.decode()
+    assert "<form" not in html and "Registrazione aziende non disponibile" in html
+    sent = ui.register_business_post(REQUEST, **FORM)
+    assert (sent.status_code, sent.headers["location"]) == (303, "/register-business")
+    assert store == {"sql": [], "commits": 0, "rollbacks": 0, "verifications": []}
 
 
 def test_register_business_form_is_labelled(monkeypatch):
