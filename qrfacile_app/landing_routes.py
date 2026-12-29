@@ -488,10 +488,25 @@ def wine_home(request: Request):
         }
 
         .wineHero {
-          background:
-            linear-gradient(90deg,rgba(20,83,45,.90),rgba(15,118,110,.64),rgba(255,255,255,.08)),
-            url('/static/qr3d.png') center right / contain no-repeat,
-            linear-gradient(135deg,#14532d,#f8fafc);
+          background:linear-gradient(135deg,#14532d,#0b625b);
+        }
+
+        /* La foto c'è solo dove sta accanto al testo, mai sotto. */
+        @media(min-width:1100px) {
+          .wineHero {
+            background:
+              linear-gradient(90deg,#14532d 480px,rgba(20,83,45,0) 800px),
+              url('/static/qr3d.png') center right / contain no-repeat,
+              #14532d;
+          }
+
+          .wineHero .moduleHeroOverlay {
+            padding-right:calc(100% - 510px);
+          }
+
+          .wineHero h1 {
+            font-size:76px;
+          }
         }
 
         .moduleHeroOverlay {

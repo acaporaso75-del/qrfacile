@@ -210,6 +210,16 @@ def pricing_page(request: Request):
     for idx, (key, service) in enumerate(assisted_services[:2]):
         assisted_cards += _assisted_card(key, service, icons[idx] if idx < len(icons) else "🎧")
 
+    # The free credits come with a new account: who is signed in already has one.
+    free_banner = "" if user else f"""<section class="freeBanner">
+        <div class="freeIcon">🎁</div>
+        <div>
+          <b>{FREE_WINE_CREDITS_ON_REGISTER} crediti QR vino gratuiti</b>
+          <span>alla registrazione</span>
+        </div>
+        <a class="freeBtn" href="/register-winery">Inizia gratis</a>
+      </section>"""
+
     body = f"""
     <section class="pricingPage">
 
@@ -223,14 +233,7 @@ def pricing_page(request: Request):
         </p>
       </section>
 
-      <section class="freeBanner">
-        <div class="freeIcon">🎁</div>
-        <div>
-          <b>{FREE_WINE_CREDITS_ON_REGISTER} crediti QR vino gratuiti</b>
-          <span>alla registrazione</span>
-        </div>
-        <a class="freeBtn" href="/register-winery">Inizia gratis</a>
-      </section>
+      {free_banner}
 
       <section class="creditRules">
         <div>
