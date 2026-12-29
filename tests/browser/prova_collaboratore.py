@@ -9,7 +9,7 @@ from aiuti_collaboratore import (  # noqa: F401 - fixture comprese
     nuovo_collaboratore, rifiutata, scade, sessioni,
 )
 from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture condivisa
-    AREA_STUDIO, CREDITI, CRUSCOTTO, MENU, NUOVO_LINK, NUOVO_LOTTO, RICERCA, SCHEDA, Errori, arrivo, collegamento_a, crea_etichetta,
+    AREA_STUDIO, CREDITI, CRUSCOTTO, MENU, NUOVO_LINK, NUOVO_LOTTO, NUOVO_VINO, RICERCA, SCHEDA, Errori, arrivo, collegamento_a, crea_etichetta,
     crea_vino, entra, prepara, testo_pagina,
 )
 from ambiente import BASE, VINO
@@ -51,9 +51,9 @@ def prova_senza_cantine(nav, collaboratore):  # noqa: F811
 # ------------------------------------------------------------------ menu e moduli
 
 
-CHIEDI = "chiedi alla cantina il permesso di creare"  # questo collaboratore non puo' creare
+CHIEDI = "chiedi alla cantina il permesso di creare"
 BARRA = {
-    "/app/start": MENU, "/app/dashboard": CRUSCOTTO, "/app/new-wine-master": CHIEDI, "/app/new-wine": NUOVO_LOTTO,
+    "/app/start": MENU, "/app/dashboard": CRUSCOTTO, "/app/new-wine-master": NUOVO_VINO, "/app/new-wine": NUOVO_LOTTO,
     "/app/new-external": NUOVO_LINK, "/app/billing": CREDITI, "/studio": AREA_STUDIO, "/studio/settings": "Profilo Studio",
     "/studio/commissions": "Riepilogo Commissioni",
 }
