@@ -90,6 +90,36 @@ def prova_g9_retro_prima_di_pubblicare(nav, db, cantina, prepara, ruolo):  # noq
         expect(testo_pagina(page)).to_contain_text(CONTROLLO)
 
 
+@pytest.mark.parametrize("ruolo", ["cantina", *INTERNI])
+def prova_g9_retro_con_codice_sbagliato(nav, db, cantina, prepara, ruolo):  # noqa: F811
+    page, dati = nav.page, prepara("pubblicato")
+    account, vino, giusto = cantina if ruolo == "cantina" else persona(db, ruolo), f"/app/wine/{dati['w']}", "0" + ean(cantina["id"])
+    sbagliato = giusto[:-1] + str((int(giusto[-1]) + 1) % 10)
+    db.execute("INSERT INTO wine_gs1_lots (wine_id, gtin, lot) VALUES (%s,%s,'L01')", (dati["w"], sbagliato))
+    if ruolo != "cantina":
+        da_lavoro(db, account, cantina, dati["l"])
+    entra(nav, account)
+    detto = f"Il codice a barre salvato per questo lotto ({sbagliato}) non è valido"
+    apri_retro(nav, vino, detto)
+    with nav.controllo(RETRO, "Scrivi all’assistenza", "codice sbagliato: si apre l'assistenza con l'argomento già scritto", ruolo):
+        page.locator("main").get_by_role("link", name="Scrivi all’assistenza", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/support?subject=Codice+a+barre+da+correggere")
+    apri_retro(nav, vino, detto)
+    torna_al_lotto(nav, vino, ruolo, "codice sbagliato")
+
+
+def prova_g9_pagamenti_dal_centro_moduli(nav, db):
+    page = nav.page
+    entra(nav, persona(db, "admin"))
+    page.goto("/app/start")
+    with nav.controllo("/app/start", "Admin · Pagamenti agli studi", "la scheda apre i pagamenti agli studi", "admin", destinazione=PAGAMENTI):
+        scheda = page.locator("button[value=admin_payouts]")
+        expect(scheda).to_contain_text("Admin · Pagamenti agli studi")
+        expect(scheda).not_to_contain_text(INGLESE)
+        scheda.click()
+        expect(page).to_have_url(BASE + PAGAMENTI)
+
+
 @pytest.mark.parametrize("pulsante, azione, detto, esito", [
     ("Segna pagato", "mark-paid", "Richiesta segnata come pagata", ("paid", "paid")),
     ("Rifiuta", "reject", "Richiesta rifiutata", ("rejected", "available")),

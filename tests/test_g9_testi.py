@@ -1,7 +1,9 @@
 """Pagine dell'amministratore, dello studio e della retroetichetta: parole italiane e, senza EAN, che cosa fare."""
 from __future__ import annotations
 
+import inspect
 import re
+from collections import defaultdict
 from contextlib import nullcontext
 from html import unescape
 from types import SimpleNamespace
@@ -10,7 +12,8 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from qrfacile_app import admin_customer_ui, admin_invoice_handoff_ui, admin_payouts_ui, gs1_ui, retro_ui, studio_area, ui_shell
+from qrfacile_app import admin_customer_ui, admin_home_ui, admin_invoice_handoff_ui, admin_legacy_ui, admin_payouts_ui, gs1_ui, guide_pages
+from qrfacile_app import pricing_config, retro_ui, start_ui, studio_area, studio_payout_ui, ui_shell
 
 ENGLISH = re.compile(r"payout|approve|\bpaid\b|legacy|export|sandbox|unknown|\bGTIN\b", re.I)
 FORMATS = '<a class="btn btn-primary" href="/app/wine-formats?winery_id=4">Apri Formati ed EAN</a>'
@@ -83,11 +86,17 @@ def test_invoice_page_says_environment_and_pack_in_italian(monkeypatch, stored, 
 
 
 @pytest.mark.parametrize("key,name", [
-    ("start", "Start"), ("PRO", "Cantina"), ("annual_winery", "Cantina"), ("assistenza_continuativa", "Assistenza QRFACILE Continuativa"),
+    ("start", "Start"), ("PRO", "Cantina"), ("annual_winery", "Cantina (annuale)"), ("assistenza_continuativa", "Assistenza QRFACILE Continuativa"),
     ("unlimited", "Illimitato (vecchio piano)"), ("altro_piano", "altro_piano"), ("", "-"), (None, "-"),
 ])
 def test_customer_page_shows_pack_names_not_keys(key, name):
     assert admin_customer_ui.pack_name(key) == name
+
+
+def test_different_packs_never_share_a_name():
+    keys = [*pricing_config.QR_PACKS, *pricing_config.HISTORICAL_QR_PACKS, *pricing_config.LEGACY_PACKS, *pricing_config.ASSISTED_SERVICES]
+    names = [admin_customer_ui.pack_name(key) for key in keys]
+    assert len(set(names)) == len(names), names
 
 
 @pytest.mark.parametrize("role", ["studio", "admin"])
@@ -119,8 +128,8 @@ def retro(monkeypatch):
         for module in (gs1_ui, retro_ui):
             monkeypatch.setattr(module, "pg", fake_pg(one=code), raising=False)
             monkeypatch.setattr(module, "_wine", lambda *a: wine, raising=False)
+            monkeypatch.setattr(module, "_require_export_access", lambda *a: user, raising=False)
         monkeypatch.setattr(gs1_ui, "_enabled", lambda request: None)
-        monkeypatch.setattr(gs1_ui, "_require_export_access", lambda *a: user)
         monkeypatch.setattr(gs1_ui, "require_any_role", gate)
         app = FastAPI()
         app.state.app_base_url = "https://example.test"
@@ -142,7 +151,7 @@ def test_back_label_without_ean_says_whom_to_ask(retro):
     assert answer.status_code == 409 and "/app/wine-formats" not in answer.text
     text = words(answer.text)
     assert "Questo lotto non ha un codice a barre (EAN)" in text and "Chiedi alla cantina" in text
-    assert "permesso di creare lotti" in text
+    assert "creare un nuovo lotto con un formato che ha l’EAN" in text and "permesso di creare lotti" in text
 
 
 def test_back_label_of_an_unpublished_lot_opens_the_review(retro):
@@ -159,7 +168,8 @@ def test_back_label_with_another_kind_of_code(retro, allowed):
     assert answer.status_code == 200 and "Scarica bozza PDF" in text and "GTIN" not in text
     assert "il codice di questo formato non è un EAN-13: nella bozza c’è solo il QR" in text
     assert ("/app/wine-formats?winery_id=4" in answer.text) is allowed
-    assert ("Chiedi alla cantina" in text) is not allowed
+    assert ("chiedi alla cantina di creare un nuovo lotto con un formato che ha l’EAN-13" in text) is not allowed
+    assert "un nuovo lotto" in text and "creare il lotto" not in text
 
 
 def test_back_label_with_the_ean_is_unchanged(retro):
@@ -171,3 +181,78 @@ def test_back_label_with_the_ean_is_unchanged(retro):
 @pytest.mark.parametrize("path", ["bozza.pdf", "anteprima.svg"])
 def test_back_label_files_stay_closed_without_ean(retro, path):
     assert retro(None, path=f"/app/wine/7/retro/{path}").status_code == 409
+
+
+@pytest.mark.parametrize("role", ["winery", "studio", "admin"])
+@pytest.mark.parametrize("gtin", ["09506000134353", "00000000000000"])
+def test_back_label_with_a_wrong_code_says_what_to_fix(retro, role, gtin):
+    answer = retro({**CODE, "gtin": gtin}, role=role)
+    text = words(answer.text)
+    assert answer.status_code == 409 and answer.headers["cache-control"] == "no-store"
+    assert f"Il codice a barre salvato per questo lotto ({gtin}) non è valido" in text and "Assistenza" in text
+    assert ("Avvisa anche la cantina" in text) is (role == "studio")
+    assert 'href="/support?subject=Codice+a+barre+da+correggere">Scrivi all’assistenza</a>' in answer.text
+    assert 'href="/app/wine/7">Torna al lotto</a>' in answer.text
+    assert "bozza.pdf" not in answer.text and "anteprima.svg" not in answer.text
+
+
+@pytest.mark.parametrize("path", ["bozza.pdf", "anteprima.svg"])
+def test_a_wrong_code_is_never_drawn(retro, path):
+    answer = retro({**CODE, "gtin": "09506000134353"}, path=f"/app/wine/7/retro/{path}")
+    assert answer.status_code == 409 and "application/json" in answer.headers["content-type"]
+
+
+def test_a_wrong_server_address_is_not_blamed_on_the_code(retro, monkeypatch):
+    def broken(*args):
+        raise ValueError("Origine del Digital Link non valida.")
+
+    monkeypatch.setattr(gs1_ui, "digital_link", broken)
+    with pytest.raises(ValueError, match="Origine"):
+        retro(CODE)
+
+
+def test_old_qr_pages_are_in_italian(monkeypatch):
+    monkeypatch.setattr(admin_legacy_ui, "pg", fake_pg())
+    monkeypatch.setattr(admin_legacy_ui, "require_any_role", lambda *a: {"id": 1, "role": "admin", "email": "a@example.test"})
+    html = admin_legacy_ui.admin_legacy_pages(SimpleNamespace(), "").body.decode()
+    assert not ENGLISH.search(words(html)) and "Pagine dei QR storici" in words(html)
+    assert 'action="/admin/legacy"' in html and "slug" not in html
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_admin_home_names_the_old_orders(monkeypatch, known):
+    numbers = defaultdict(int, orders_revenue_available=True, legacy_revenue_available=known, revenue_legacy_eur=12)
+    monkeypatch.setattr(admin_home_ui, "pg", fake_pg())
+    monkeypatch.setattr(admin_home_ui, "_kpi", lambda cur: numbers)
+    monkeypatch.setattr(admin_home_ui, "_get_active_winery_id", lambda *a: None)
+    monkeypatch.setattr(admin_home_ui, "require_any_role", lambda *a: {"id": 1, "role": "admin", "email": "a@example.test"})
+    text = words(admin_home_ui.admin_home(SimpleNamespace(), "").body.decode())
+    assert f"Vecchi ordini di crediti: {'12.00€' if known else 'non disponibile'}" in text
+    assert "legacy" not in text.lower() and "credit_orders" not in text
+
+
+@pytest.mark.parametrize("available", [0, 250])
+def test_studio_bonus_page_is_in_italian(monkeypatch, available):
+    monkeypatch.setattr(studio_payout_ui, "pg", fake_pg())
+    monkeypatch.setattr(studio_payout_ui, "_balances", lambda *a: {"maturing": 0, "available": available, "requested": 0, "paid": 0})
+    monkeypatch.setattr(studio_payout_ui, "require_any_role", lambda *a: {"id": 3, "role": "studio", "email": "s@example.test"})
+    html = studio_payout_ui.studio_commissions(SimpleNamespace()).body.decode()
+    assert not ENGLISH.search(words(html))
+    if available:
+        assert re.search(r'action="/studio/request-payout".*?type="submit">\s*Richiedi pagamento\s*</button>', html, re.S)
+    else:
+        assert "Importo minimo: 200€" in words(html)
+
+
+def test_guide_has_no_leftover_english():
+    client = TestClient(FastAPI())
+    client.app.include_router(guide_pages.router)
+    client.app.state.gs1_print = True
+    text = words(client.get("/guide").text)
+    assert "Manuale Cantina" in text and "Strumenti → Esporta" in text
+    assert not re.search(r"\b(export|preview)\b", text, re.I)
+
+
+def test_admin_tile_names_the_payments():
+    source = inspect.getsource(start_ui)
+    assert "Admin · Pagamenti agli studi" in source and not re.search(r"Payout|i payout", source)
