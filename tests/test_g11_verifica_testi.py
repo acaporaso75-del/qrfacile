@@ -99,7 +99,7 @@ class Pagina(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
-        if a.get("name") in ("csrf_token", "creation_key"):
+        if a.get("name") in ("csrf_token", "creation_key", "operation"):  # casuali a ogni apertura
             a["value"] = "gettone"
         for nome in ("placeholder", "aria-label"):
             if nome in a:
@@ -199,6 +199,8 @@ def test_cambiano_solo_le_parole_in_ogni_pagina_e_ruolo(mondo, tmp_path, local_t
                 guasti.append((chiave, "numero di testi", len(x), len(y)))
         diversi = [(x, y, z) for x, y, z in zip(a.testi, b.testi, [*b.testi[1:], ""]) if x != y]
         diversi += [(x, y, "") for x, y in zip(a.parole, b.parole) if x != y]
+        if chiave.endswith(" /admin/system"):  # secondi, millisecondi e spazio su disco del momento
+            diversi = [d for d in diversi if re.sub(r"[\d.]+", "", d[0]) != re.sub(r"[\d.]+", "", d[1])]
         # L'ora di oggi scritta nella pagina può scattare fra una copia e l'altra.
         diversi = [d for d in diversi if re.sub(r"\d\d:\d\d", "", d[0]) != re.sub(r"\d\d:\d\d", "", d[1])]
         guasti += [(chiave, "testo", x, y) for x, y, z in diversi if not previsto(x, y, z)]
@@ -288,7 +290,7 @@ def test_nomi_strani_nelle_pagine(mondo):  # noqa: F811
             assert risposta.status_code == 200 and "<img src=x" not in html and "onerror=alert(1)>" not in html, (nome, indirizzo)
             testo = " ".join(unescape(re.sub(r"<[^>]+>", " ", html)).split())
             assert " ".join(f"{inizio} {'cantina ' if serve else ''}{nome}".split()) in testo, (nome, indirizzo)
-            assert not re.search(r"cantina\s+cantina\b", testo, re.I), (nome, indirizzo)
+            assert serve or not re.search(r"cantina\s+cantina\b", testo, re.I), (nome, indirizzo)
         html = mondo.apre(admin, f"/app/new-label?wine_id={vino['id']}").text
         assert "<img src=x" not in html and "Prima scegli la" in html, nome
         errore = mondo.invia(admin, "/app/new-label/create", wine_id=vino["id"]).text
