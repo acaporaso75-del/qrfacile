@@ -128,7 +128,7 @@ def test_the_suggested_step_does_not_speak_for_the_hidden_lots(mondo):  # noqa: 
     ):
         mondo.db.execute(f"INSERT INTO {table} ({columns}) SELECT {values} FROM qr_wines")
     html = whole(mondo, mondo.mia["titolare"])
-    assert suggested(html) == ("/app/new-wine", "Tutto pronto")
+    assert suggested(html) == ("/app/new-wine", "Crea un nuovo lotto")
     assert "I tuoi vini sono online" not in html and "I 200 lotti mostrati sono online" in html
 
 

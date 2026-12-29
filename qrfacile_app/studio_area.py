@@ -12,6 +12,7 @@ from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
 from qrfacile_app.g5_persona import is_collaborator
+from qrfacile_app.g6_parole import label_type_name, language_words
 from qrfacile_app.invitations_ui import STATUS_LABELS, current_status, format_date, invite_link, link_page
 from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
 from qrfacile_app.services.invitations import create_invitation, record_delivery
@@ -259,12 +260,12 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
             </form>
             """
         inv_rows += f"""
-        <tr>
-          <td>{esc(i.get("invitee_email") or "")}</td>
-          <td>{pill(label, tone)}</td>
-          <td>{format_date(i.get("created_at"))}</td>
-          <td>{format_date(i.get("expires_at"))}</td>
-          <td>{resend}</td>
+        <tr role="row">
+          <td role="cell" data-label="Email cantina">{esc(i.get("invitee_email") or "")}</td>
+          <td role="cell" data-label="Stato">{pill(label, tone)}</td>
+          <td role="cell" data-label="Creato">{format_date(i.get("created_at"))}</td>
+          <td role="cell" data-label="Scadenza">{format_date(i.get("expires_at"))}</td>
+          <td role="cell" data-label="Azioni">{resend}</td>
         </tr>
         """
 
@@ -360,7 +361,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
           <a class="btn" href="/app/invitations">Centro inviti</a>
         </div>
         <div role="region" aria-label="Inviti alle cantine" tabindex="0" style="margin-top:12px;overflow:auto">
-          <table class="studioInviteTable">
+          <table class="studioInviteTable" role="table">
             <thead>
               <tr>
                 <th>Email cantina</th>
@@ -370,8 +371,8 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
                 <th>Azioni</th>
               </tr>
             </thead>
-            <tbody>
-              {inv_rows if inv_rows else "<tr><td colspan='5' class='muted'>Nessun invito.</td></tr>"}
+            <tbody role="rowgroup">
+              {inv_rows if inv_rows else "<tr role='row'><td role='cell' colspan='5' class='muted'>Nessun invito.</td></tr>"}
             </tbody>
           </table>
         </div>
@@ -418,6 +419,12 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
         .studioClientSide {{ justify-content:flex-start; }}
       }}
       @media(max-width:720px) {{
+        /* One invitation under the other: five columns do not fit a phone. */
+        .studioInviteTable thead {{ display:none; }}
+        .studioInviteTable, .studioInviteTable tbody, .studioInviteTable tr, .studioInviteTable td {{ display:block; }}
+        .studioInviteTable tr {{ padding:10px 0; border-bottom:1px solid var(--line); }}
+        .studioInviteTable td {{ padding:5px 0; border:0; overflow-wrap:anywhere; }}
+        .studioInviteTable td[data-label]::before {{ content:attr(data-label); display:block; color:#556377; font-size:12px; font-weight:850; }}
         .studioHeroStats, .studioClientMetrics {{ grid-template-columns:repeat(2,minmax(0,1fr)); }}
       }}
       @media(max-width:520px) {{
@@ -642,8 +649,8 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
                 {"<span>Annata <b>" + esc(l.get("vintage") or "") + "</b></span>" if l.get("vintage") else ""}
               </div>
               <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
-                {pill(l.get("label_type") or "-", "green")}
-                {pill(l.get("language") or "-", "warn")}
+                {pill(label_type_name(l.get("label_type")) or "-", "green")}
+                {pill(language_words(l.get("language")) or "-", "warn")}
                 {pill(status_text, status_tone)}
               </div>
               {export_note}

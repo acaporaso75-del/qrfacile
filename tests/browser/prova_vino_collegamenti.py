@@ -33,7 +33,7 @@ CASI = {
     "cruscotto-intero": ("bozza", "/app/dashboard?view=full", "/app/dashboard", [
         ("Completa i dati obbligatori", S + "/compliance", DATI, ""),
         ("Immagini", S + "?tab=images", FOTO, S + "/images"),
-        ("Preview tecnica", "/preview/{slug}", ANTEPRIMA, ""),
+        ("Anteprima della pagina", "/preview/{slug}", ANTEPRIMA, ""),
         ("Dati obbligatori", S + "/compliance", DATI, ""),
         ("Esportazione QR", S + "?tab=export", EXPORT, S + "/export"),
         ("Pubblicazione e QR", S, SCHEDA, ""),
@@ -53,7 +53,7 @@ CASI = {
     ]),
     "cruscotto-pubblicato": ("pubblicato", "/app/dashboard", "/app/dashboard", [
         ("Apri pagina pubblica", "/e/{slug}", VINO, ""),
-        ("Tutto pronto", "/app/new-wine", NUOVO_LOTTO, ""),
+        ("Crea un nuovo lotto", "/app/new-wine", NUOVO_LOTTO, ""),
     ]),
     "nuova-etichetta": ("bozza", "/app/new-label", "/app/new-label", [
         ("Menu", "/app/start", MENU, ""),
