@@ -9,7 +9,7 @@ import re
 
 import pytest
 from ambiente import BASE, crea_account
-from biglietti_comuni import DOMINIO, ELENCO, accedi, crea_biglietto, siti_finti
+from biglietti_comuni import DOMINIO, ELENCO, accedi, biglietto_aperto, crea_biglietto, siti_finti
 from finto_paypal import (  # noqa: F401 - fixture comprese
     ANNULLATO,
     accrediti,
@@ -147,10 +147,8 @@ def prova_g5_collegamenti_della_firma(nav, db, cantina):
     apri_firma()
     with nav.controllo(FIRMA, "immagine della firma", f"apre {pubblico} con il biglietto pubblicato"):
         page.locator("a:has(img)").click()
-        expect(page).to_have_url(pubblico)
-        expect(page.get_by_role("heading", level=1)).to_have_text("Ada Prova")
+        biglietto_aperto(page, pubblico)
     apri_firma()
     with nav.controllo(FIRMA, f"Salva il contatto · {pubblico}", f"apre {pubblico} con il biglietto pubblicato"):
         page.get_by_role("link", name=f"Salva il contatto · {pubblico}", exact=True).click()
-        expect(page).to_have_url(pubblico)
-        expect(page.get_by_role("heading", level=1)).to_have_text("Ada Prova")
+        biglietto_aperto(page, pubblico)

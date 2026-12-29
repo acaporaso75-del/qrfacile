@@ -1,5 +1,4 @@
 """TEMPORANEO: due schede nella stessa finestra di Firefox. Quanti clic si perdono e in quale scheda finiscono."""
-import collections
 import http.server
 import json
 import sys
@@ -10,8 +9,8 @@ from playwright.sync_api import Error, sync_playwright
 
 variante, secondi = sys.argv[1], float(sys.argv[2])
 PAGINA = b"""<!doctype html><title>x</title><link rel=icon href='data:,'><script>
-window.ev=[];for(const t of ['mousemove','mousedown','mouseup','click'])
-addEventListener(t,e=>ev.push([t,e.clientX,e.clientY,e.target.tagName]),true)</script>
+window.ev=[];for(const t of ['pointerdown','mousemove','mousedown','mouseup','click','focus','blur','visibilitychange','scroll'])
+addEventListener(t,e=>ev.push([t,Math.round(performance.now()),e.target.tagName||'finestra']),true)</script>
 <body style='margin:0;height:2100px'><div style='height:830px'></div><form method=post action='/x' style='padding:0 32px'>
 <input aria-label=IBAN name=a required style='width:300px;height:45px'><br>
 <input aria-label=Ben name=b required style='width:300px;height:45px'><br>
@@ -49,37 +48,68 @@ def invia(page):
 sito = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Sito)
 threading.Thread(target=sito.serve_forever, daemon=True).start()
 URL = f"http://127.0.0.1:{sito.server_port}/"
-riusciti, persi, mosse = 0, [], collections.Counter()
+TRACCIA = variante != "senza_traccia"
+PREFERENZE = {"formhistory": {"browser.formfill.enable": False}}.get(variante, {})
+riusciti, persi, buoni, secondo = 0, [], [], 0
+
+
+def fatto(page, attesa=3000):
+    try:
+        page.wait_for_function("document.title === 'fatto'", timeout=attesa)
+    except Error:
+        return False
+    return True
+
+
 with sync_playwright() as p:
-    browser = p.firefox.launch()
+    browser = p.firefox.launch(firefox_user_prefs=PREFERENZE)
     fine = time.time() + secondi
     while time.time() < fine:
-        contesto = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
-        contesto.tracing.start(screenshots=True, snapshots=True)
-        prima = contesto.new_page()
+        def nuovo():
+            contesto = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+            if TRACCIA:
+                contesto.tracing.start(screenshots=True, snapshots=True)
+            return contesto
+
+        contesti = [nuovo()]
+        prima = contesti[0].new_page()
         prima.goto(URL)
-        vecchia = contesto.new_page()
-        vecchia.goto(URL)
-        invia(prima)
-        prima.wait_for_function("document.title === 'fatto'")
-        if variante != "adesso":
+        if variante == "una_finestra":
+            vecchia = prima
+        else:
+            if variante == "due_contesti":
+                contesti.append(nuovo())
+            vecchia = contesti[-1].new_page()
+            vecchia.goto(URL)
+        if variante != "senza_primo_clic":
+            invia(prima)
+            assert fatto(prima), prima.evaluate("ev")
+        if variante == "una_finestra":
+            prima.goto(URL)
+        if variante == "riposo":
             vecchia.bring_to_front()
-        if variante == "puntatore":
-            # Conta quanti movimenti del mouse servono prima che la scheda ne riceva uno.
-            for numero in range(1, 200):
-                vecchia.mouse.move(5 + numero % 2, 5)
-                if vecchia.evaluate("ev.length"):
-                    break
-            mosse[numero] += 1
-        try:
+            vecchia.wait_for_timeout(1000)
+        if variante == "senza_campi":
+            vecchia.evaluate("document.forms[0].noValidate = true")
+            vecchia.get_by_role("button").click()
+        elif variante == "riposo_dopo_campi":
+            vecchia.get_by_label("IBAN").fill("u")
+            vecchia.get_by_label("Ben").fill("d")
+            vecchia.bring_to_front()
+            vecchia.wait_for_timeout(1000)
+            vecchia.get_by_role("button").click()
+        else:
             invia(vecchia)
-            vecchia.wait_for_function("document.title === 'fatto'", timeout=3000)
+        if fatto(vecchia):
             riusciti += 1
-        except Error:
-            persi.append({"vecchia": vecchia.evaluate("ev"), "prima": prima.evaluate("ev"),
-                          "fuoco": vecchia.evaluate("document.activeElement.outerHTML.slice(0, 40)")})
-        contesto.tracing.stop()
-        contesto.close()
-    print(f"ESITO {variante} {browser.version}: riusciti {riusciti}, persi {len(persi)}, movimenti prima del primo ricevuto {dict(mosse)}")
-for caso in persi[:8]:
+        else:
+            persi.append(vecchia.evaluate("ev"))
+            vecchia.get_by_role("button").click()
+            secondo += fatto(vecchia)
+        for contesto in contesti:
+            if TRACCIA:
+                contesto.tracing.stop()
+            contesto.close()
+    print(f"ESITO {variante} {browser.version}: riusciti {riusciti}, persi {len(persi)}, secondo clic arrivato {secondo}")
+for caso in persi[:6]:
     print("PERSO", json.dumps(caso))

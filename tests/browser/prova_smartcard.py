@@ -11,6 +11,7 @@ from biglietti_comuni import (
     DOMINIO,
     ELENCO,
     accedi,
+    biglietto_aperto,
     crea_biglietto,
     doppio_invio,
     immagine,
@@ -145,8 +146,7 @@ def prova_firma_html(nav, kit):
         assert firma.locator("img").evaluate("e => e.decode().then(() => e.naturalWidth)") == 960
         with nav.controllo("/app/business-cards/…/social/…/firma.html", premuto, "apre il biglietto pubblicato", "visitatore"):
             elemento.click()
-            expect(firma).to_have_url(f"{DOMINIO}/c/{kit}")
-            expect(firma.get_by_role("heading", level=1)).to_have_text("Ada Prova")
+            biglietto_aperto(firma, f"{DOMINIO}/c/{kit}")
 
 
 def prova_kit_completo(nav, kit):
@@ -195,8 +195,7 @@ def prova_collegamenti(nav, kit):
     siti_finti(page)
     with nav.controllo(KIT, "Apri il biglietto", "pagina pubblica del biglietto sul dominio ufficiale"):
         apri(page, "Apri il biglietto")
-        expect(page).to_have_url(f"{DOMINIO}/c/{kit}")
-        expect(page.get_by_role("heading", level=1)).to_have_text("Ada Prova")
+        biglietto_aperto(page, f"{DOMINIO}/c/{kit}")
     page.go_back()
     with nav.controllo(KIT, "← Gestisci biglietto", "torna alla scheda da modificare"):
         apri(page, "← Gestisci biglietto")

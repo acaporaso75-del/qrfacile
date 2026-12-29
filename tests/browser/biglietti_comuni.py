@@ -175,6 +175,18 @@ def siti_finti(page):
     page.route(re.compile(r"^https://(wa\.me|(biglietti|siti)\.example\.test)/"), rispondi)
 
 
+def biglietto_aperto(page, indirizzo, nome="Ada Prova"):
+    """La pagina pubblica del biglietto e' aperta e ha finito di caricarsi.
+
+    Il titolo compare prima che arrivi lo script «Condividi contatto». Chi lascia la pagina in quel momento interrompe
+    lo script e la prova fallisce alla chiusura per un errore causato da lei. Uno script che manca davvero fallisce
+    ancora: lo controlla prova_g9_prove_stabili.py.
+    """
+    expect(page).to_have_url(indirizzo)
+    expect(page.get_by_role("heading", level=1)).to_have_text(nome)
+    page.wait_for_load_state()
+
+
 def stato_pubblico(page, slug):
     """Codice HTTP della pagina pubblica, letto da chi non ha fatto accesso."""
     return page.request.get(f"{BASE}/c/{slug}").status
