@@ -6,6 +6,7 @@ from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries, winery_id_for_owner
 from qrfacile_app.csrf_core import require_csrf
 from qrfacile_app.db import pg
+from qrfacile_app.g5_persona import ADMIN_CHOOSE
 from qrfacile_app.navigation_security import safe_local_path
 
 router = APIRouter()
@@ -51,7 +52,7 @@ def _save_admin_winery(request: Request, user: dict, winery_id: int | None) -> N
         )
         saved = cur.fetchone()
         if not saved:
-            raise HTTPException(403, "Non puoi lavorare su questa cantina. Scegline un'altra o chiedi alla cantina di darti accesso.")
+            raise HTTPException(403, f"Questa cantina non si può scegliere. {ADMIN_CHOOSE}")
         conn.commit()
     write_audit_event(
         action="admin_winery_context_set" if winery_id else "admin_winery_context_cleared",
@@ -73,6 +74,8 @@ def set_winery(
     allowed = _allowed_wineries(user)
 
     if int(winery_id) not in allowed:
+        if _is_admin(user):
+            raise HTTPException(403, f"Questa cantina non si può scegliere. {ADMIN_CHOOSE}")
         raise HTTPException(403, "Non puoi lavorare su questa cantina. Scegline un'altra o chiedi alla cantina di darti accesso.")
     if _is_admin(user):
         _save_admin_winery(request, user, int(winery_id))
