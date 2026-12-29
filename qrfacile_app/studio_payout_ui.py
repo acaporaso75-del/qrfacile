@@ -174,13 +174,22 @@ def request_payout(
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            # sposta commissioni available -> requested: l'importo e' la somma delle righe spostate
+            # La richiesta nasce per prima, cosi' le commissioni ne portano il numero; il suo importo
+            # e' la somma delle righe spostate, scritta subito dopo nella stessa transazione.
+            cur.execute("""
+                INSERT INTO payout_requests
+                  (studio_user_id, amount_eur, iban, beneficiary, status)
+                VALUES (%s,%s,%s,%s,'requested')
+                RETURNING id
+            """, (uid, MIN_PAYOUT, iban, beneficiary))
+            payout_id = cur.fetchone()["id"]
+
             cur.execute("""
                 UPDATE commission_ledger
-                SET status='requested'
+                SET status='requested', payout_request_id=%s
                 WHERE studio_user_id=%s AND status='available'
                 RETURNING amount_eur
-            """, (uid,))
+            """, (payout_id, uid))
             available = sum(r["amount_eur"] or 0 for r in cur.fetchall())
 
             if available < MIN_PAYOUT:
@@ -190,11 +199,7 @@ def request_payout(
                     status_code=303
                 )
 
-            cur.execute("""
-                INSERT INTO payout_requests
-                  (studio_user_id, amount_eur, iban, beneficiary, status)
-                VALUES (%s,%s,%s,%s,'requested')
-            """, (uid, available, iban, beneficiary))
+            cur.execute("UPDATE payout_requests SET amount_eur=%s WHERE id=%s", (available, payout_id))
 
             conn.commit()
 

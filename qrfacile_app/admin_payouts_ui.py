@@ -1,3 +1,5 @@
+from urllib.parse import quote
+
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -11,6 +13,14 @@ from qrfacile_app.ui_shell import page, top_actions, esc
 from qrfacile_app.ui_layout import pill
 
 router = APIRouter()
+
+NOT_MATCHING = "Le commissioni di questa richiesta non danno il suo importo: non è cambiato nulla, serve un controllo"
+
+
+def _same_total(commissions, payout) -> bool:
+    """Le commissioni collegate danno, al centesimo, l'importo della richiesta."""
+    total = sum(r["amount_eur"] or 0 for r in commissions)
+    return round(float(total), 2) == round(float(payout["amount_eur"] or 0), 2)
 
 
 def _is_admin(user: dict) -> bool:
@@ -194,8 +204,6 @@ def admin_mark_paid(request: Request, payout_id: int, note: str = Form("")):
             if not pr or (pr.get("status") or "").lower() != "requested":
                 return RedirectResponse("/admin/payouts?err=Stato%20non%20valido", status_code=303)
 
-            studio_id = int(pr["studio_user_id"])
-
             cur.execute("""
                 UPDATE payout_requests
                 SET status='paid',
@@ -208,8 +216,12 @@ def admin_mark_paid(request: Request, payout_id: int, note: str = Form("")):
             cur.execute("""
                 UPDATE commission_ledger
                 SET status='paid'
-                WHERE studio_user_id=%s AND status='requested'
-            """, (studio_id,))
+                WHERE payout_request_id=%s AND status='requested'
+                RETURNING amount_eur
+            """, (int(payout_id),))
+            if not _same_total(cur.fetchall(), pr):
+                conn.rollback()
+                return RedirectResponse("/admin/payouts?err=" + quote(NOT_MATCHING), status_code=303)
 
             conn.commit()
 
@@ -232,8 +244,6 @@ def admin_reject(request: Request, payout_id: int, note: str = Form("")):
             if not pr or (pr.get("status") or "").lower() != "requested":
                 return RedirectResponse("/admin/payouts?err=Stato%20non%20valido", status_code=303)
 
-            studio_id = int(pr["studio_user_id"])
-
             cur.execute("""
                 UPDATE payout_requests
                 SET status='rejected',
@@ -244,9 +254,13 @@ def admin_reject(request: Request, payout_id: int, note: str = Form("")):
 
             cur.execute("""
                 UPDATE commission_ledger
-                SET status='available'
-                WHERE studio_user_id=%s AND status='requested'
-            """, (studio_id,))
+                SET status='available', payout_request_id=NULL
+                WHERE payout_request_id=%s AND status='requested'
+                RETURNING amount_eur
+            """, (int(payout_id),))
+            if not _same_total(cur.fetchall(), pr):
+                conn.rollback()
+                return RedirectResponse("/admin/payouts?err=" + quote(NOT_MATCHING), status_code=303)
 
             conn.commit()
 
