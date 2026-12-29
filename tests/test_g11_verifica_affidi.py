@@ -14,6 +14,7 @@ from test_g4_accesso_vino_nuovo import mondo  # noqa: F401 - fixture condivisa
 from test_g9_affidamento import Lotto, parole
 
 from qrfacile_app import wine_hub_ui
+from qrfacile_app.modules import switches
 from qrfacile_app.services import invitations
 
 pytestmark = pytest.mark.integration
@@ -263,6 +264,7 @@ def test_reads_do_not_grow_with_the_wines(mondo, monkeypatch):  # noqa: F811
         numeri = []
         for filtro in ("all", "pending", "self"):
             with monkeypatch.context() as finto:
+                switches.clear_cache()  # dura 10 secondi: se scade fra i due conteggi, uno ha una lettura in piu'
                 finto.setattr(psycopg.Cursor, "execute", conta)
                 letture.clear()
                 html = mondo.apre(lotto.titolare, f"/app/dashboard?view=full&work={filtro}&wine={lotto.vino['id']}&msg={quote(FATTO)}").text
