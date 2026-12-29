@@ -262,7 +262,7 @@ def _label_management_map(cur, label_ids: list[int], only_studio_id: int | None 
     if not label_ids:
         return {}
 
-    out = {int(label_id): {"assigned": "", "active_studio_user_id": 0, "pending": 0} for label_id in label_ids}
+    out = {int(label_id): {"assigned": "", "active_studio_user_id": 0} for label_id in label_ids}
 
     cur.execute(
         """
@@ -285,22 +285,27 @@ def _label_management_map(cur, label_ids: list[int], only_studio_id: int | None 
         out[int(row["label_id"])]["assigned"] = (row.get("studio_names") or "").strip()
         out[int(row["label_id"])]["active_studio_user_id"] = int(row.get("active_studio_user_id") or 0)
 
-    if only_studio_id is None and "source_label_id" in _columns(cur, "studio_invites"):
-        cur.execute(
-            """
-            SELECT source_label_id AS label_id, COUNT(*)::int AS pending_count
-            FROM studio_invites
-            WHERE source_label_id = ANY(%s)
-              AND used_at IS NULL
-              AND (expires_at IS NULL OR expires_at >= EXTRACT(EPOCH FROM now())::bigint)
-            GROUP BY source_label_id
-            """,
-            (label_ids,),
-        )
-        for row in cur.fetchall() or []:
-            out[int(row["label_id"])]["pending"] = int(row.get("pending_count") or 0)
-
     return out
+
+
+def _waiting_invitations(cur, wine: dict) -> list[dict]:
+    """Inviti in attesa per questo vino o per una sua etichetta: è la regola di cruscotto, ricerca e scheda dell'etichetta.
+
+    Solo per cantina e admin: a chi lavora qui rivelerebbero altri studi.
+    """
+    if not {"invite_type", "label_id", "wine_id", "status", "expires_at"} <= _columns(cur, "invites"):
+        return []
+    cur.execute(
+        """
+        SELECT i.invite_type, i.label_id
+        FROM invites i
+        WHERE i.winery_id=%(winery)s AND i.status='pending' AND i.expires_at > now()
+          AND ((i.invite_type='wine' AND i.wine_id=%(wine)s)
+               OR (i.invite_type='label' AND i.label_id IN (SELECT id FROM wine_labels WHERE wine_id=%(wine)s)))
+        """,
+        {"wine": int(wine["wine_id"]), "winery": int(wine["winery_id"])},
+    )
+    return cur.fetchall() or []
 
 
 def _connected_studios(cur, winery_id: int) -> list[dict]:
@@ -357,8 +362,9 @@ def _management_picker(wine_id: int, active_studio_user_id: int, studios: list[d
 
 
 def _management_section(labels: list[dict], management: dict[int, dict], role: str, wine_id: int, studios: list[dict],
-                        can_add: bool = False) -> str:
+                        can_add: bool = False, invitations: list[dict] | None = None) -> str:
     main_picker = ""
+    invited = (invitations or []) if role in ("winery", "admin") else []
     active_id = _wine_management_active_id(management)
     assigned_names = sorted({str(info.get("assigned") or "").strip() for info in management.values() if info.get("assigned")})
     if active_id > 0 and len(assigned_names) == 1:
@@ -367,8 +373,17 @@ def _management_section(labels: list[dict], management: dict[int, dict], role: s
         current_status = f"🏢 Solo alcune etichette sono affidate a: {esc(assigned_names[0])}"
     elif assigned_names:
         current_status = f"🏢 Etichette affidate a persone diverse: {esc(', '.join(assigned_names))}"
+    elif invited:
+        for_wine = any(i["invite_type"] == "wine" for i in invited)
+        invited_labels = {i["label_id"] for i in invited}
+        if for_wine or all(label["label_id"] in invited_labels for label in labels):
+            current_status = "✉️ Invito in attesa: chi lo accetta apparirà qui."
+        else:
+            current_status = "✉️ Gestione mista: solo per alcune etichette c’è un invito in attesa."
     else:
         current_status = "👤 Gestione diretta della cantina"
+    if assigned_names and invited:
+        current_status += ". C’è un invito in attesa."
     if role in ("winery", "admin") and labels:
         main_picker = _management_picker(
             int(wine_id),
@@ -882,6 +897,8 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
 
             labels = _labels_for_wine(cur, int(wine_id), role, uid)
             label_ids = [int(row["label_id"]) for row in labels]
+            # Prima gli inviti, poi gli affidati: chi accetta proprio ora non sparisce da tutti e due.
+            waiting = _waiting_invitations(cur, wine) if role in ("winery", "admin") else []
             management = _label_management_map(cur, label_ids, uid if role == "studio" else None)
             connected_studios = _connected_studios(cur, int(wine["winery_id"])) if role in ("winery", "admin") else []
             # The wine is published when its main QR page is active (what
@@ -991,7 +1008,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
     if not can_export:
         studio_note += f'<div class="note" style="margin-top:12px">{EXPORT_NOTE}</div>'
 
-    management_section = _management_section(labels, management, role, int(wine_id), connected_studios, can_add_label)
+    management_section = _management_section(labels, management, role, int(wine_id), connected_studios, can_add_label, waiting)
 
     body = f"""
     <section class="wineHubWrap">

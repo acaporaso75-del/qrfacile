@@ -25,7 +25,7 @@ PASSI = {
     "lotto": ("Crea il lotto: ottieni il QR", "/app/new-wine", NUOVO_LOTTO),
     "ingredienti": ("Ingredienti e allergeni", S + "/compliance#ingredienti", DATI),
     "nutrizione": ("Valori nutrizionali", S + "/compliance#nutrizione", DATI),
-    "imballaggi": ("Bottiglia, tappo e imballaggi", S + "/compliance#riciclabilita", DATI),
+    "imballaggi": ("Riciclabilità", S + "/compliance#riciclabilita", DATI),
     "foto": ("Foto dell’etichetta", S + "/images", FOTO),
     "pubblica": ("Controlla e pubblica", S + "/review", "puoi pubblicare"),
 }
