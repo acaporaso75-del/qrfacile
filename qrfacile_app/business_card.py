@@ -103,7 +103,7 @@ small{color:#53666e}footer{margin:22px 0;text-align:center}img{max-width:100%}
 main>nav{text-align:right;margin-bottom:8px}main>nav a.action{font-size:.875rem;padding:10.5px 12px;min-height:44px}
 .company-logo{display:block;width:min(240px,100%);height:72px;margin:0 0 16px;object-fit:contain;object-position:left;background:white;border-radius:10px;padding:8px}
 .portrait{float:right;width:70px;height:70px;object-fit:cover;border-radius:50%;margin:0 0 6px 12px}
-.division-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}
+.division-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
 .division{display:grid;align-content:space-between;border:1px solid #e0e8e4;border-radius:12px;padding:10px}
 .division-logo{width:100%;height:64px;object-fit:contain}
 .device{display:block;margin:20px auto;width:min(390px,100%);height:720px;border:6px solid #142c39;border-radius:24px}

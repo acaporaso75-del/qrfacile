@@ -34,12 +34,12 @@ def _access(request, winery_id):
     return require_any_role(request, ROLES, winery_id=winery_id, need="create")
 
 
-def _page(title, body, user):
+def _page(title, body, user, status=200):
     return HTMLResponse(page(
         title=f"QRFacile · {title}", subtitle=title, body_html=body,
         actions_html=top_actions(("/app/start", "Menu"), ("/app/dashboard", "Dashboard")),
         user_email=user.get("email", ""), role=user["role"], credits=None,
-    ), headers={"Cache-Control": "no-store"})
+    ), status_code=status, headers={"Cache-Control": "no-store"})
 
 
 def _records(cur, winery_id):
@@ -286,6 +286,14 @@ def resolve(request: Request, gtin: str, lot: str):
     return response
 
 
+class _LotNotReady(HTTPException):
+    """Al lotto manca qualcosa per la stampa: la pagina mostra anche il pulsante per rimediare."""
+
+    def __init__(self, user, detail, href, label):
+        super().__init__(409, detail)
+        self.user, self.href, self.label = user, href, label
+
+
 def _print_lot(request, wine_id):
     _enabled(request)
     user = _require_export_access(request, wine_id)
@@ -297,8 +305,14 @@ def _print_lot(request, wine_id):
             WHERE l.wine_id=%s
         """, (wine_id,))
         code = cur.fetchone()
-    if not code or code["status"] != "attiva":
-        raise HTTPException(409, "Per la stampa GS1 serve un lotto pubblicato associato a un formato con GTIN.")
+    if not code:
+        # Il codice si abbina solo alla creazione del lotto (premium_ui): non si promette di aggiungerlo dopo.
+        raise _LotNotReady(user, "Questo lotto non ha un codice a barre (EAN). Il codice si sceglie quando crei il lotto: "
+                           "salvalo in Formati ed EAN, poi scegli quel formato nel prossimo lotto.",
+                           "/app/wine-formats", "Apri Formati ed EAN")
+    if code["status"] != "attiva":
+        raise _LotNotReady(user, "Prima pubblica questo lotto, poi potrai stampare il codice.",
+                           f"/app/wine/{wine_id}/review", "Vai al controllo finale")
     url = digital_link(getattr(request.app.state, "gs1_base_url", request.app.state.app_base_url),
                        code["gtin"], code["lot"])
     ean = code["gtin"][1:] if code["gtin"].startswith("0") and not code["gtin"].startswith("000000") else None
@@ -307,7 +321,19 @@ def _print_lot(request, wine_id):
 
 @router.get("/app/wine/{wine_id}/stampa")
 def print_setup(request: Request, wine_id: int, profile: int = 0):
-    user, wine, url, ean = _print_lot(request, wine_id)
+    try:
+        user, wine, url, ean = _print_lot(request, wine_id)
+    except _LotNotReady as missing:
+        return _page("Stampa in cantina", f"""
+          <section class="card">
+            <h1>Stampa in cantina</h1>
+            <p>{esc(missing.detail)}</p>
+            <div class="row">
+              <a class="btn btn-primary" href="{missing.href}">{missing.label}</a>
+              <a class="btn" href="/app/wine/{wine_id}">Torna al lotto</a>
+            </div>
+          </section>
+        """, missing.user, status=409)
     with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM winery_print_profiles WHERE winery_id=%s ORDER BY name", (wine["winery_id"],))
         profiles = cur.fetchall()
@@ -323,29 +349,38 @@ def print_setup(request: Request, wine_id: int, profile: int = 0):
         <label for="roll-height">Altezza (mm)</label>
         <input class="input" type="number" id="roll-height" name="height" value="{selected.get("height_mm", 35)}" min="20" max="300" required>
         <label for="roll-dpi">Risoluzione ZPL</label>
-        <select id="roll-dpi" name="dpi">
+        <select id="roll-dpi" name="dpi" aria-describedby="roll-dpi-aiuto">
           <option value="203">203 dpi</option>
           <option value="300" {"selected" if selected.get("dpi") == 300 else ""}>300 dpi</option>
         </select>
+        <p class="printHint" id="roll-dpi-aiuto">Serve solo per il file ZPL, usato dalle stampanti di etichette. Trovi il valore nel manuale della stampante.</p>
     """
     profile_save = "" if user["role"] != "winery" else f"""
       <form class="card" method="post" action="{root}/profilo">
         {csrf_input(request)}
-        {fields.replace('id="roll-', 'id="profile-').replace('for="roll-', 'for="profile-')}
+        <h2>Salva queste misure</h2>
+        {fields.replace('="roll-', '="profile-')}
         <label for="print-profile-name">Nome del profilo da salvare</label>
         <input class="input" id="print-profile-name" name="name" maxlength="80">
-        <button class="btn">Salva profilo</button>
+        <div class="printActions"><button class="btn">Salva profilo</button></div>
       </form>
     """
     return _page("Stampa in cantina", f"""
+      <style>
+        .printActions {{ display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }}
+        .printHint {{ margin:7px 0 0; font-size:13px; color:var(--muted); }}
+        main form.card {{ margin-top:16px; }}
+        main form.card h2 {{ margin-top:0; }}
+      </style>
       <h1>Stampa in cantina</h1><p>{esc(wine["wine_name"])} · lotto {esc(wine["lot"])}</p>
       <p><a class="btn" href="/app/wine/{wine_id}/retro">Prepara la retroetichetta</a></p>
       <form action="{root}" method="get">
         <label for="print-profile">Profilo rotolo</label>
         <select id="print-profile" name="profile"><option value="0">75 × 35 mm</option>{options}</select>
-        <button class="btn">Usa profilo</button>
+        <div class="printActions"><button class="btn">Usa profilo</button></div>
       </form>
       <form class="card" action="{root}/file" method="get">
+        <h2>Stampa</h2>
         {fields}
         <label for="print-symbols">Simboli</label>
         <select id="print-symbols" name="symbols">
@@ -355,10 +390,12 @@ def print_setup(request: Request, wine_id: int, profile: int = 0):
         </select>
         <label for="print-copies">Copie</label>
         <input class="input" type="number" id="print-copies" name="copies" min="1" max="100" value="1" required>
-        <button class="btn btn-primary" name="fmt" value="print">Anteprima e stampa</button>
-        <button class="btn" name="fmt" value="pdf">PDF</button>
-        <button class="btn" name="fmt" value="svg">SVG</button>
-        <button class="btn" name="fmt" value="zpl">ZPL</button>
+        <div class="printActions">
+          <button class="btn btn-primary" name="fmt" value="print">Anteprima e stampa</button>
+          <button class="btn" name="fmt" value="pdf">PDF</button>
+          <button class="btn" name="fmt" value="svg">SVG</button>
+          <button class="btn" name="fmt" value="zpl">ZPL</button>
+        </div>
       </form>
       {profile_save}
       <form class="card" action="{root}/controlla" method="post" enctype="multipart/form-data">
@@ -366,7 +403,7 @@ def print_setup(request: Request, wine_id: int, profile: int = 0):
         <h2>Controlla prima di stampare</h2>
         <label for="proof-pdf">Bozza PDF</label>
         <input class="input" id="proof-pdf" name="file" type="file" accept=".pdf" required>
-        <button class="btn">Controlla QR ed EAN</button>
+        <div class="printActions"><button class="btn">Controlla QR ed EAN</button></div>
       </form>
       <p><a href="{esc(url)}">Apri l’etichetta pubblicata</a></p>
     """, user)

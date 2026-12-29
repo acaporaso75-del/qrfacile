@@ -181,6 +181,8 @@ def index(request: Request, msg: str = "", err: str = ""):
     body += link("/app/start", "Centro moduli") + link(
         "/app/business-cards/new", "Nuovo biglietto", True
     )
+    if not rows:
+        body += '<p class="card">Non hai ancora biglietti. Premi «Nuovo biglietto» per creare il primo.</p>'
     if trial.enabled():
         body += trial.panel(request,uid)
     if customers():
