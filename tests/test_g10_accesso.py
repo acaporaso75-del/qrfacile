@@ -18,12 +18,12 @@ def riquadro(risposta):
     return risposta.text.split("<main", 1)[1].split("</main", 1)[0]
 
 
-# --- «Login» e «Ho già un account» nella registrazione dello studio ---------------------------
+# --- «Accedi» e «Ho già un account» nella registrazione dello studio ---------------------------
 
 
 def verso_l_accesso(risposta):
-    """Le destinazioni di «Login» in testata e di «Ho già un account» nel modulo."""
-    return re.findall(r"""<a class=["']btn["'] href=["']([^"']*)["'][^>]*>\s*(?:Login|Ho già un account)\s*</a>""", risposta.text)
+    """Le destinazioni di «Accedi» in testata e di «Ho già un account» nel modulo."""
+    return re.findall(r"""<a class=["']btn["'] href=["']([^"']*)["'][^>]*>\s*(?:Accedi|Ho già un account)\s*</a>""", risposta.text)
 
 
 @pytest.mark.parametrize("richiesta", [{"next": STUDIO}, {"next": f"{STUDIO}/?da=posta"}, {"next": INVITO}, {"invite": LINK}])

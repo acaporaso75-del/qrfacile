@@ -185,7 +185,7 @@ def test_a_removed_link_is_not_made_again(mondo, nel_mezzo, local_test_database_
     assert errore.value.status_code == 409
     stato = cantina.stato(studio)
     assert stato["collegamento"] == [] and stato["inviti"][1][0] == "pending"
-    assert [riga[0] for riga in stato["etichette"]] == [cantina.etichette[0]]  # niente di nuovo dal secondo invito
+    assert stato["etichette"] == []  # con il collegamento se ne va anche l'etichetta del primo invito
 
 
 @pytest.mark.parametrize("modo", ["scollega", "revoca"])

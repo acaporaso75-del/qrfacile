@@ -35,7 +35,7 @@ def accetta(page, db, numero):
     assert stato_invito(db, numero) == "accepted"
 
 
-@pytest.mark.parametrize("nome, zona", [("Login", ".topbar-actions"), ("Ho già un account", 'form[action="/register-studio"]')], ids=["testata", "modulo"])
+@pytest.mark.parametrize("nome, zona", [("Accedi", ".topbar-actions"), ("Ho già un account", 'form[action="/register-studio"]')], ids=["testata", "modulo"])
 def prova_g10_dalla_registrazione_studio_all_accesso(nav, dsn, db, cantina, nuovo_studio, nome, zona):
     page, studio = nav.page, nuovo_studio()
     numero, link = invito_diretto(dsn, cantina, studio, {"can_view": True})

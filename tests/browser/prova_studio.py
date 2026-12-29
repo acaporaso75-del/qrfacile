@@ -59,11 +59,11 @@ def etichetta(db, cantina, bozza):
 
 
 @pytest.mark.parametrize("elemento, arrivo, scheda", [
-    ("Home", "home", False), ("Login", "accesso", False), ("Registrati come Cantina", "registra-cantina", False),
+    ("Home", "home", False), ("Accedi", "accesso", False), ("Registrati come Cantina", "registra-cantina", False),
     ("Termini di servizio", "termini", True), ("informativa privacy", "privacy", True), ("Ho già un account", "accesso", False),
 ])
 def prova_link_della_registrazione_studio(nav, elemento, arrivo, scheda):
-    zona = ".topbar-actions" if elemento in ("Home", "Login", "Registrati come Cantina") else 'form[action="/register-studio"]'
+    zona = ".topbar-actions" if elemento in ("Home", "Accedi", "Registrati come Cantina") else 'form[action="/register-studio"]'
     with nav.controllo("/register-studio", elemento, f"apre la pagina giusta: {nome(arrivo)}", "visitatore"):
         assert arrivato(segui(nav.page, "/register-studio", elemento, zona, scheda), arrivo)
 

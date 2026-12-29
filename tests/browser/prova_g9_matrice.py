@@ -24,7 +24,7 @@ def commissioni(dsn):
 
 @pytest.mark.parametrize("ruolo", ["visitatore", *RUOLI])
 def prova_g9_dal_recupero_si_ritrova_l_invito(nav, dsn, db, posta, cantina, nuovo_studio, entrato, ruolo):  # noqa: F811
-    """«Login» in testata e «Torna al login» nella pagina: il visitatore va all'accesso, chi e' entrato direttamente all'invito."""
+    """«Accedi» in testata e «Torna al login» nella pagina: il visitatore va all'accesso, chi e' entrato direttamente all'invito."""
     page, dentro = nav.page, ruolo != "visitatore"
     account = entrato(ruolo) if dentro else nuovo_studio()
     numero, link = invito_diretto(dsn, cantina, account, {"can_view": True})
@@ -42,8 +42,8 @@ def prova_g9_dal_recupero_si_ritrova_l_invito(nav, dsn, db, posta, cantina, nuov
     expect(page.locator("main")).to_contain_text("Sei stato invitato")
     page.goto("/forgot-password")
     nello_schermo(page)
-    with nav.controllo("/forgot-password", "Login", "dalla testata si ritrova l'invito aperto", ruolo, destinazione=LOGIN):
-        page.locator(".topbar-actions").get_by_role("link", name="Login", exact=True).click()
+    with nav.controllo("/forgot-password", "Accedi", "dalla testata si ritrova l'invito aperto", ruolo, destinazione=LOGIN):
+        page.locator(".topbar-actions").get_by_role("link", name="Accedi", exact=True).click()
         arriva()
     page.goto("/forgot-password")
     with nav.controllo("/forgot-password", "Torna al login", "dalla pagina si ritrova l'invito aperto", ruolo, destinazione=LOGIN):
@@ -57,8 +57,8 @@ def prova_g9_dal_recupero_si_ritrova_l_invito(nav, dsn, db, posta, cantina, nuov
     nuova = link_recupero(messaggio)
     page.goto(nuova)
     nello_schermo(page)
-    with nav.controllo("/reset-password", "Login", "dalla testata si ritrova l'invito aperto", ruolo, destinazione=LOGIN):
-        page.locator(".topbar-actions").get_by_role("link", name="Login", exact=True).click()
+    with nav.controllo("/reset-password", "Accedi", "dalla testata si ritrova l'invito aperto", ruolo, destinazione=LOGIN):
+        page.locator(".topbar-actions").get_by_role("link", name="Accedi", exact=True).click()
         arriva()
     page.goto(nuova)
     with nav.controllo("/reset-password", "Torna al login", "dalla pagina si ritrova l'invito aperto", ruolo, destinazione=LOGIN):

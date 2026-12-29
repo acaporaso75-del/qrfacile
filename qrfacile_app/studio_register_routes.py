@@ -17,6 +17,7 @@ from qrfacile_app.auth_routes import (
     SHOW_HIDE_SCRIPT,
     asked_invite,
     field_error,
+    login_after_registration,
     registration_error,
     registration_form,
     registration_response,
@@ -197,7 +198,7 @@ def register_studio_get(
                 </a>""" if show_login else ""
     actions = top_actions(
         ("/", "Home"),
-        *(((login_url, "Login"),) if show_login else ()),
+        *(((login_url, "Accedi"),) if show_login else ()),
         *([("/register-winery", "Registrati come Cantina")] if not invited else []),
     )
     terms_invalid, terms_error = field_error(form, "terms_accepted")
@@ -633,8 +634,4 @@ def register_studio_post(
     if invite:
         return RedirectResponse(f"/login?created=1&next={_invite_next_after_login(inv)}", status_code=303)
 
-    target = quote(safe_local_path(next, fallback=""), safe="/")
-    if target:
-        return RedirectResponse(f"/login?created=1&next={target}", status_code=303)
-
-    return RedirectResponse("/login?created=1", status_code=303)
+    return login_after_registration(request, next)

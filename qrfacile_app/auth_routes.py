@@ -559,6 +559,25 @@ def invite_link_left(request: Request) -> str:
     return invite.link if invite else ""
 
 
+def login_after_registration(request: Request, next: str) -> RedirectResponse:
+    """L'accesso dopo la registrazione, che poi porta alla pagina chiesta.
+
+    Se è un invito ancora in attesa lo ricorda questo browser, come quando si apre il link: il codice non resta
+    nell'indirizzo. Un invito che non si può ricordare tiene il suo link, e la sua pagina spiega il perché.
+    """
+    from qrfacile_app.invitations_ui import remember_invite, waiting_invite_value  # quel modulo importa questo
+
+    target = safe_local_path(next, fallback="")
+    invite = asked_invite(request, target)
+    reference = waiting_invite_value(invite.link) if invite and not invite.resume and invite.link else ""
+    if invite and (invite.resume or reference):
+        target = INVITE_RESUME
+    response = RedirectResponse("/login?created=1" + (f"&next={quote(target, safe='/')}" if target else ""), status_code=303)
+    if reference:
+        remember_invite(request, response, reference)
+    return response
+
+
 def _login_path(request: Request | None) -> str:
     """La pagina di accesso; se questo browser ha aperto un invito ancora in attesa, dopo l'accesso lo ritrova."""
     invite = asked_invite(request, INVITE_RESUME)
@@ -633,7 +652,7 @@ def forgot_password_get(request: Request, msg: str = "", err: str = ""):
     login = _login_path(request)
     actions = top_actions(
         ("/", "Home"),
-        (login, "Login"),
+        (login, "Accedi"),
         ("/support", "Supporto"),
     )
     response = HTMLResponse(page(
@@ -723,7 +742,7 @@ def reset_password_get(request: Request, token: str = ""):
     login = _login_path(request)
     actions = top_actions(
         ("/", "Home"),
-        (login, "Login"),
+        (login, "Accedi"),
         ("/forgot-password", "Richiedi nuovo link"),
     )
 
@@ -782,7 +801,7 @@ def reset_password_post(
             title="QRFACILE · Reimposta password",
             subtitle="Reimposta password",
             body_html=_reset_password_body(token, err=policy_error, login=login),
-            actions_html=top_actions((login, "Login"), ("/forgot-password", "Richiedi nuovo link")),
+            actions_html=top_actions((login, "Accedi"), ("/forgot-password", "Richiedi nuovo link")),
             msg="",
             err="",
         ))
@@ -792,7 +811,7 @@ def reset_password_post(
             title="QRFACILE · Reimposta password",
             subtitle="Reimposta password",
             body_html=_reset_password_body(token, err="Le password non coincidono.", login=login),
-            actions_html=top_actions((login, "Login"), ("/forgot-password", "Richiedi nuovo link")),
+            actions_html=top_actions((login, "Accedi"), ("/forgot-password", "Richiedi nuovo link")),
             msg="",
             err="",
         ))
