@@ -15,6 +15,7 @@ from playwright.sync_api import expect
 from prova_g5_admin_cantina import nello_schermo
 from prova_g7_matrice_accesso import conferma
 from prova_g7_ruoli_c_inviti import invito_dello_studio
+from prova_inviti import stato_invito
 from prova_ruoli import invito_diretto
 
 pytestmark = pytest.mark.area("g8_ruoli")
@@ -84,10 +85,16 @@ def prova_g8_accedi_dal_link_di_verifica_gia_aperto(nav, db, posta, account):
 def prova_g8_accedi_da_un_invito_revocato(nav, dsn, db, cantina, nuovo_studio, account):
     page = nav.page
     if account["ruolo"] == "cantina":
-        numero, link = invito_dello_studio(dsn, nuovo_studio(), account["email"])
+        mittente = {**nuovo_studio(), "role": "studio"}
+        numero, link = invito_dello_studio(dsn, mittente, account["email"])
     else:
+        mittente = {**cantina, "role": "winery"}
         numero, link = invito_diretto(dsn, cantina, account, {"can_view": True})
-    db.execute("UPDATE invites SET status='revoked' WHERE id=%s", (numero,))
+    # Solo ora: l'app legge l'indirizzo del database scelto qui sopra.
+    from qrfacile_app.services.invitations import revoke_or_resend
+
+    revoke_or_resend(invite_id=numero, actor=mittente)
+    assert stato_invito(db, numero) == "revoked"
     nav.ammetti("410")
     page.goto(link)
     expect(page.locator("main")).to_contain_text("Questo invito è stato revocato")
