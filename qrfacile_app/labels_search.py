@@ -207,15 +207,18 @@ def _columns(cur, table: str) -> set[str]:
 
 def _worker_badge_html(r: dict, role: str) -> str:
     assigned_count = int(r.get("assigned_count") or 0)
-    pending_count = int(r.get("pending_invite_count") or 0)
+    # Degli inviti si parla solo a chi li manda: a chi lavora qui rivelerebbero altri studi.
+    pending_count = int(r.get("pending_invite_count") or 0) if role in ("winery", "admin") else 0
     names = (r.get("assigned_studio_names") or "").strip()
+    note = ""
 
-    if pending_count > 0:
-        tone = "pending"
-        label = "Invito in attesa"
-    elif assigned_count > 0:
+    if assigned_count > 0:
         tone = "assigned"
         label = f"Assegnata a: {names}" if names else "Studio o collaboratore"
+        note = "<small>C’è un invito in attesa.</small>" if pending_count > 0 else ""
+    elif pending_count > 0:
+        tone = "pending"
+        label = "Invito in attesa"
     else:
         tone = "self"
         label = "Gestisco io"
@@ -229,6 +232,7 @@ def _worker_badge_html(r: dict, role: str) -> str:
     <div class="labelManagement labelManagement-{tone}">
       <span>Gestione:</span>
       <b>{esc(label)}</b>
+      {note}
       {action}
     </div>
     """

@@ -132,21 +132,22 @@ def _columns(cur, table: str) -> set[str]:
     return {r["column_name"] for r in (cur.fetchall() or [])}
 
 
-def _pending_invites_for_label(cur, label_id: int) -> int:
-    """Inviti che, accettati, affidano questa etichetta: a lei o a tutto il vino. È la regola del cruscotto."""
+def _pending_invites_for_label(cur, label_id: int) -> dict[str, int]:
+    """Inviti che, accettati, affidano questa etichetta, contati per tipo: «label» solo lei, «wine» tutto il vino. È la regola del cruscotto."""
     if not {"invite_type", "wine_id", "label_id", "status"} <= _columns(cur, "invites"):
-        return 0
+        return {}
     cur.execute(
         """
-        SELECT COUNT(*)::int AS cnt
+        SELECT i.invite_type, COUNT(*)::int AS cnt
         FROM invites i
         JOIN wine_labels wl ON wl.id=%s AND wl.winery_id=i.winery_id
         WHERE i.status='pending' AND i.expires_at > now()
           AND ((i.invite_type='wine' AND i.wine_id=wl.wine_id) OR (i.invite_type='label' AND i.label_id=wl.id))
+        GROUP BY i.invite_type
         """,
         (int(label_id),),
     )
-    return int((cur.fetchone() or {}).get("cnt") or 0)
+    return {row["invite_type"]: int(row["cnt"]) for row in (cur.fetchall() or [])}
 
 
 @router.get("/app/label/{label_id}", response_class=HTMLResponse)
@@ -181,7 +182,8 @@ def label_hub(request: Request, label_id: int):
             # Uno studio vede solo il proprio accesso, mai nomi ed email di altri studi.
             only_user_id = uid if role == "studio" else None
             assigned_studios = _connected_studios_for_label(cur, int(label_id), only_user_id)
-            pending_invites = _pending_invites_for_label(cur, int(label_id))
+            # Degli inviti si parla solo a chi li manda.
+            pending_invites = _pending_invites_for_label(cur, int(label_id)) if role in ("winery", "admin") else {}
 
     wine_name = esc(label.get("wine_name") or "")
     winery_name = esc(label.get("winery_name") or "")
@@ -218,25 +220,29 @@ def label_hub(request: Request, label_id: int):
             box_title = "Il tuo accesso"
             box_text = "Questa etichetta è assegnata a te." if collaborator else "Questa etichetta è assegnata al tuo studio."
 
+        invite_note = "C’è un invito in attesa.<br>" if pending_invites else ""
         studio_box = f"""
         <div class="card" style="margin-top:14px;border-left:4px solid rgba(34,197,94,.55)">
           <div class="h2">{box_title}</div>
           <div class="p">
             <span class="pill pill-green">Etichetta assegnata</span><br>
             {box_text}
+            {invite_note}
             La pubblicazione resta sotto il controllo della cantina o dell’amministratore.
           </div>
           {''.join(cards)}
           {f"<div style='margin-top:12px'><a class='btn' href='/app/label/{int(label_id)}/acl'>Cambia studio o collaboratore</a></div>" if role in ('winery', 'admin') else ""}
         </div>
         """
-    elif pending_invites > 0 and role in ("winery", "admin"):
+    elif pending_invites:
+        invited_for = " e ".join(words for kind, words in (("label", "per questa etichetta"), ("wine", "per tutto il vino"))
+                                 if pending_invites.get(kind))
         studio_box = f"""
         <div class="card" style="margin-top:14px;border-left:4px solid rgba(245,158,11,.55)">
           <div class="h2">Chi lavora su questa etichetta?</div>
           <div class="p">
             <span class="pill pill-warn">Invito in attesa</span><br>
-            È stato mandato un invito per questa etichetta. Lo studio o il collaboratore apparirà qui dopo averlo accettato.
+            È stato mandato un invito {invited_for}. Lo studio o il collaboratore apparirà qui dopo averlo accettato.
           </div>
           <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
             <a class="btn" href="/app/label/{int(label_id)}/acl">Assegna a studio o collaboratore</a>

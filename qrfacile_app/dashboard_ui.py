@@ -409,7 +409,7 @@ def _checks_html(r: dict) -> str:
       {_mini_check("Ingredienti", flags["ingredients"])}
       {_mini_check("Allergeni", flags["allergens"])}
       {_mini_check("Nutrizione", flags["nutrition"])}
-      {_mini_check("Riciclo", flags["recycle"])}
+      {_mini_check("Riciclabilità", flags["recycle"])}
       {_mini_check("Immagini", flags["images"])}
       {_mini_check("Anteprima", flags["preview"])}
       {_mini_check("Pubblicazione", flags["published"])}
@@ -584,7 +584,7 @@ def _first_wine_checklist(rows: list[dict], master_count: int, role: str, *, ful
         ("Crea il lotto: ottieni il QR", bool(rows), "/app/new-wine"),
         ("Ingredienti e allergeni", bool(flags.get("ingredients") and flags.get("allergens")), f"{base}/compliance#ingredienti"),
         ("Valori nutrizionali", bool(flags.get("nutrition")), f"{base}/compliance#nutrizione"),
-        ("Bottiglia, tappo e imballaggi", bool(flags.get("recycle")), f"{base}/compliance#riciclabilita"),
+        ("Riciclabilità", bool(flags.get("recycle")), f"{base}/compliance#riciclabilita"),
         # The back photo is optional: only the front one keeps this step open.
         ("Foto dell’etichetta", bool(first and (first.get("front_thumb") or "").strip()), f"{base}/images"),
         ("Controlla e pubblica", False, f"{base}/review"),
@@ -631,7 +631,7 @@ def _onboarding_html(rows: list[dict], role: str, can_create: bool = True, filte
         "Ingredienti": 0,
         "Allergeni": 0,
         "Nutrizione": 0,
-        "Riciclo": 0,
+        "Riciclabilità": 0,
         "Immagini": 0,
         "Anteprima": 0,
         "Pubblicazione": 0,
@@ -642,7 +642,7 @@ def _onboarding_html(rows: list[dict], role: str, can_create: bool = True, filte
         checklist["Ingredienti"] += 1 if flags["ingredients"] else 0
         checklist["Allergeni"] += 1 if flags["allergens"] else 0
         checklist["Nutrizione"] += 1 if flags["nutrition"] else 0
-        checklist["Riciclo"] += 1 if flags["recycle"] else 0
+        checklist["Riciclabilità"] += 1 if flags["recycle"] else 0
         checklist["Immagini"] += 1 if flags["images"] else 0
         checklist["Anteprima"] += 1 if flags["preview"] else 0
         checklist["Pubblicazione"] += 1 if flags["published"] else 0
@@ -795,31 +795,43 @@ def _wine_card(r: dict, role: str = "", labels_by_wine: dict[int, list[dict]] | 
     """
 
 
+def _waiting_label_count(r: dict, labels: list[dict]) -> int:
+    """Etichette ancora libere che un invito in attesa riguarda: si contano le etichette, non gli inviti."""
+    invited = set(r.get("pending_label_ids") or [])
+    return sum(
+        1 for label in labels
+        if not label.get("active_studio_user_id") and (r.get("pending_for_wine") or label["label_id"] in invited)
+    )
+
+
 def _worker_summary_html(r: dict, role: str = "") -> str:
     label_count = int(r.get("label_count") or 0)
     assigned_count = int(r.get("assigned_label_count") or 0)
     pending_count = int(r.get("pending_invite_count") or 0)
     names = (r.get("assigned_studio_names") or "").strip()
-    self_count = max(label_count - assigned_count - pending_count, 0)
-    states = int(bool(self_count)) + int(bool(assigned_count)) + int(bool(pending_count))
+    waiting_count = int(r.get("waiting_label_count") or 0)
+    self_count = max(label_count - assigned_count - waiting_count, 0)
+    states = int(bool(self_count)) + int(bool(assigned_count)) + int(bool(waiting_count))
+    note = "C’è un invito in attesa." if pending_count > 0 else ""
 
     if role == "studio":
         # Niente gestione mista o inviti: rivelerebbero il lavoro di altri studi.
         tone = "assigned"
         status = "Studio o collaboratore" if label_count else "Ancora senza etichette"
         detail = names
+        note = ""
     elif label_count > 1 and states > 1:
         tone = "mixed"
         status = "Gestione mista"
         detail = names
-    elif pending_count > 0:
-        tone = "pending"
-        status = "Invito in attesa"
-        detail = ""
     elif assigned_count > 0:
         tone = "assigned"
         status = "Studio o collaboratore"
         detail = names
+    elif pending_count > 0:
+        tone = "pending"
+        status = "Invito in attesa"
+        detail = note = ""
     else:
         tone = "self"
         status = "Gestisco io"
@@ -831,6 +843,7 @@ def _worker_summary_html(r: dict, role: str = "") -> str:
         <span>Gestione</span>
         <b>{_h(status)}</b>
         {f'<small>{_h(detail)}</small>' if detail else ''}
+        {f'<small>{note}</small>' if note else ''}
       </div>
     </div>
     """
@@ -1109,7 +1122,11 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                              SELECT wl_p.id FROM wine_labels wl_p WHERE wl_p.wine_id = qw.id)))
                 """
                 pending_select = "COALESCE(pinv.pending_invite_count, 0) AS pending_invite_count"
-                pending_join = "LEFT JOIN LATERAL (SELECT COUNT(*)::int AS pending_invite_count" + pending + ") pinv ON TRUE"
+                pending_select += ", pinv.pending_for_wine, pinv.pending_label_ids"
+                pending_join = (
+                    "LEFT JOIN LATERAL (SELECT COUNT(*)::int AS pending_invite_count, BOOL_OR(i.invite_type = 'wine') AS pending_for_wine,"
+                    " ARRAY_AGG(i.label_id) FILTER (WHERE i.invite_type = 'label') AS pending_label_ids" + pending + ") pinv ON TRUE"
+                )
                 pending_exists = "EXISTS (SELECT 1" + pending + ")"
 
             assigned_exists = """
@@ -1236,6 +1253,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 wine_ids = [int(r["wine_id"]) for r in rows]
                 winery_ids = sorted({int(r["winery_id"]) for r in rows if r.get("winery_id")})
                 labels_by_wine, studios_by_winery = _load_inline_management(cur, wine_ids, winery_ids)
+                rows = [{**r, "waiting_label_count": _waiting_label_count(r, labels_by_wine.get(int(r["wine_id"]), []))} for r in rows]
             else:
                 labels_by_wine, studios_by_winery = {}, {}
                 exportable = studio_exportable_wines(cur, uid)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 import pytest
-from aiuti_etichette import DATI, assegna, collega, entra, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
+from aiuti_etichette import assegna, collega, entra, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
 from area_g8_vista_altre import misura_vista
 from playwright.sync_api import expect
 from prova_g11_affidi import revoca

@@ -11,6 +11,7 @@ from test_g9_affidamento import Lotto, parole
 
 from qrfacile_app import dashboard_ui, label_hub_ui, labels_search, wine_hub_ui
 from qrfacile_app.modules import switches
+from qrfacile_app.services import invitations
 
 NOTA = "C’è un invito in attesa"
 ATTESA = "Invito in attesa"
@@ -86,20 +87,21 @@ def test_a_closed_invitation_leaves_no_trace(mondo, fine):  # noqa: F811
     if fine == "scaduto":
         mondo.db.execute("UPDATE invites SET expires_at=now()-interval '1 minute'")
     else:
-        mondo.db.execute("UPDATE invites SET status='revoked'")
+        invitations.revoke_or_resend(invite_id=lotto.invito["id"], actor=lotto.titolare)
     cruscotto, scheda, ricerca, _ = pagine(lotto, lotto.titolare)
     assert not re.search("invito in attesa", " ".join((cruscotto, scheda, *ricerca)), re.I)
 
 
 @pytest.mark.integration
 def test_a_lot_without_labels_waits_for_who_is_invited(mondo):  # noqa: F811
-    lotto = Lotto(mondo)
+    """L'invito a un vino senza etichette oggi non si può creare: resta così solo se le etichette spariscono dopo."""
+    lotto = prepara(mondo, 0, "vino")
     mondo.db.execute("DELETE FROM wine_labels WHERE wine_id=%s", (lotto.vino["id"],))
     lotto.etichette = []
-    assert "invito" not in " ".join(pagine(lotto, lotto.titolare)[:2]).lower()
-    invita(lotto, "wine", vino=lotto.vino)
     cruscotto, scheda, _, _ = pagine(lotto, lotto.titolare)
     assert ATTESA in cruscotto and ATTESA in scheda
+    invitations.revoke_or_resend(invite_id=lotto.invito["id"], actor=lotto.titolare)
+    assert "invito" not in " ".join(pagine(lotto, lotto.titolare)[:2]).lower()
 
 
 @pytest.mark.integration
