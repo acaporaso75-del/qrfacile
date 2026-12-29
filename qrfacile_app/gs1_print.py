@@ -70,17 +70,18 @@ def raster_page(page, dpi):
         bitmap.close()
 
 
-def crossed_codes(pdf):
+def codes_by_page(pdf):
     import zxingcpp
 
     if not pdf.startswith(b"%PDF-") or len(pdf) > MAX_PDF_BYTES:
         raise ValueError("Carica una bozza PDF di massimo 5 MB.")
-    found = {"qr": set(), "ean": set()}
+    pages = []
     try:
         with _pdfium_lock, PdfDocument(pdf) as doc:
             if not 1 <= len(doc) <= 5:
                 raise ValueError("Carica un PDF senza password con massimo 5 pagine.")
             for page in doc:
+                found = {"qr": set(), "ean": set()}
                 if max(page.get_size()) > 1600:
                     raise ValueError("Pagina troppo grande per la verifica. Esporta la singola etichetta.")
                 for code in zxingcpp.read_barcodes(
@@ -89,9 +90,15 @@ def crossed_codes(pdf):
                 ):
                     key = "qr" if code.format == zxingcpp.BarcodeFormat.QRCode else "ean"
                     found[key].add(code.text)
+                pages.append(found)
     except (PdfiumError, RuntimeError) as exc:
         raise ValueError("Il PDF non è leggibile.") from exc
-    return found
+    return pages
+
+
+def crossed_codes(pdf):
+    pages = codes_by_page(pdf)
+    return {key: set().union(*(page[key] for page in pages)) for key in ("qr", "ean")}
 
 
 def proof_status(found, expected):
@@ -104,7 +111,10 @@ def proof_status(found, expected):
 
 def render_asset(drawing, fmt, copies, dpi):
     if fmt == "svg":
-        return renderSVG.drawToString(drawing).encode(), "image/svg+xml"
+        # ReportLab writes points without a unit, which SVG readers take as pixels: state the real size.
+        size = {"width": f"{drawing.width / mm:g}mm", "height": f"{drawing.height / mm:g}mm",
+                "viewBox": f"0 0 {drawing.width} {drawing.height}"}
+        return renderSVG.drawToString(drawing, svgAttrs=size).encode(), "image/svg+xml"
     pdf = renderPDF.drawToString(drawing)
     if fmt == "pdf":
         if copies == 1:
