@@ -101,6 +101,29 @@ def test_the_studio_revokes_while_its_invitation_is_being_accepted(mondo, monkey
     assert mondo.uno("SELECT count(*) FROM label_collaborators WHERE active") == 0
 
 
+@pytest.mark.parametrize("cantina_prima", [True, False], ids=["ora", "come-prima"])
+@pytest.mark.parametrize("reinviato", [False, True], ids=["primo-invito", "reinviato"])
+def test_an_acceptance_and_the_disconnection_of_another_studio_both_finish(mondo, monkeypatch, reinviato, cantina_prima):  # noqa: F811
+    invito, altro = Invito(mondo, accettato=False), mondo.persona("studio")
+    legame, numero = mondo.collega(altro, mondo.mia), invito.fatto["id"]
+    if reinviato:
+        numero = invitations.revoke_or_resend(invite_id=numero, actor=invito.titolare, resend=True)["id"]
+    if not cantina_prima:
+        monkeypatch.setattr(servizio, "lock_winery_invitations", lambda cur, *, winery_id, studio_id: invitations._lock_invites(
+            cur, "winery_id=%s OR (winery_id IS NULL AND inviter_user_id=%s)", (winery_id, studio_id)))
+    ricorda, richieste = invitations._remember_link, []
+
+    def con_incontro(cur, **valori):
+        ricorda(cur, **valori)
+        richieste.append(Richiesta(lambda: servizio.revoke_studio_connection(actor=invito.titolare, studio_client_id=legame)))
+        ferma(mondo, richieste[0])
+
+    monkeypatch.setattr(invitations, "_remember_link", con_incontro)
+    assert invitations.decide_invitation_by_id(invite_id=numero, user=invito.studio, decision="accept")["status"] == "accepted"
+    assert richieste[0].fine()
+    assert mondo.uno("SELECT count(*) FROM studio_clients WHERE studio_user_id=%s", (altro["id"],)) == 0
+
+
 def test_the_other_operations_together(mondo, monkeypatch, capsys):  # noqa: F811
     """Come la prova a piu' persone, con cio' che manca li': approvazione, pubblicazione, reinvio, rifiuto, annullamento,
     revoca dello studio, impostazioni della cantina, piano consigliato, ingredienti, etichetta con invito."""
@@ -261,7 +284,6 @@ def test_the_other_operations_together(mondo, monkeypatch, capsys):  # noqa: F81
     riepilogo = "\n".join(f"{n:5} {k[0]:9} {k[1]}" for k, n in sorted(esiti.items()))
     with capsys.disabled():
         print("\nESITI-VERIFICA\n" + riepilogo)
-    assert not [k for k in esiti if "ERRORE" in k[1]], riepilogo
     assert conta(mondo, "wine_labels") == 2 + esiti["nuova", "303"] and esiti["nuova", "303"] > 20, riepilogo
     assert conta(mondo, "shield_wine_labels") == esiti["approva", "ok"] > 0, riepilogo
     # Nessun permesso oltre il collegamento, nessun accesso senza collegamento, nessuna concessione doppia.
@@ -275,3 +297,4 @@ def test_the_other_operations_together(mondo, monkeypatch, capsys):  # noqa: F81
               CASE WHEN i.invite_type='winery' THEN i.inviter_user_id ELSE i.accepted_by_user_id END)""").fetchall() == []
     assert mondo.db.execute("""SELECT invitation_id FROM invitation_grants
                                GROUP BY invitation_id,user_id,scope_type,scope_id HAVING count(*)>1""").fetchall() == []
+    assert not [k for k in esiti if "ERRORE" in k[1]], riepilogo
