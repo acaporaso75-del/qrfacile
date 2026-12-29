@@ -244,7 +244,7 @@ def test_un_errore_usato_in_altro_modo_lascia_il_dubbio(testata, vecchio, nuovo)
 @pytest.mark.parametrize("file, testo, pagine, ruoli", [
     ("email_verification_ui.py", "Accedi e chiedi una nuova email", ["/verify-email/{token}"], ["visitatore"]),
     ("email_verification_ui.py", "Chiedi una nuova email", ["/verify-email/{token}"], TUTTI_DENTRO),
-    ("retro_ui.py", "Apri Formati ed EAN", ["/app/wine/{wine_id}/retro"], CON_ACCESSO),
+    ("gs1_ui.py", "Apri Formati ed EAN", ["/app/wine/{wine_id}/retro", "/app/wine/{wine_id}/stampa"], CON_ACCESSO),
     ("invitations_ui.py", "Crea invito", ["/app/invitations"], ["cantina"]),
     ("invitations_ui.py", "Apri la cantina", ["/app/invitations"], ["studio", "collaboratore", "admin"]),
     ("invitations_ui.py", "Revoca accesso", ["/app/invitations"], ["cantina", "studio", "collaboratore"]),
