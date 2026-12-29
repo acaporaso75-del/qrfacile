@@ -269,7 +269,7 @@ def test_published_lot_counts_as_complete_even_without_back_image():
     badge = _compliance_badge_html(published)
     assert "Dati obbligatori completi" in badge and "foto del retro" in badge
     label, _text, _href = _next_step([published], "winery")
-    assert label == "Tutto pronto"
+    assert label == "Crea un nuovo lotto"
 
     draft = dict(published, status="bozza", recycle_count=0, front_thumb="")
     assert _dashboard_counts([draft])["incomplete"] == 1

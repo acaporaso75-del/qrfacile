@@ -30,7 +30,7 @@ SOLO_GUARDARE = "Qui puoi solo guardare: se vuoi modificare, chiedi alla cantina
 CASI = {
     "cruscotto": ("bozza", "/app/dashboard", "/app/dashboard", [
         ("Completa i dati obbligatori", S + "/compliance", DATI, ""), ("Immagini", S + "?tab=images", FOTO, S + "/images"),
-        ("Preview tecnica", "/preview/{slug}", ANTEPRIMA, ""), ("Dati obbligatori", S + "/compliance", DATI, ""),
+        ("Anteprima della pagina", "/preview/{slug}", ANTEPRIMA, ""), ("Dati obbligatori", S + "/compliance", DATI, ""),
         ("Esportazione QR", S + "?tab=export", EXPORT, S + "/export"), ("Pubblicazione e QR", S, SCHEDA, ""),
         ("Nuova etichetta", "/app/new-wine-master", NUOVO_VINO, ""), ("Nuovo lotto", "/app/new-wine", NUOVO_LOTTO, ""),
         ("QR Link", "/app/new-external", NUOVO_LINK, ""), ("Crediti", "/app/billing", CREDITI, ""), ("Menu", "/app/start", MENU, ""),

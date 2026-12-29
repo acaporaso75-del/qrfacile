@@ -27,10 +27,10 @@ def prova_dal_cruscotto_alla_prima_etichetta(nav, db, cantina, collaboratore):  
     collega_persona(db, cantina, collaboratore, crea=True)
     entra(nav, collaboratore)
     page.goto("/app/dashboard")
-    with nav.controllo("/app/dashboard", "Preview tecnica", "il vino senza etichette c'è e la sua anteprima si apre", RUOLO):
+    with nav.controllo("/app/dashboard", "Anteprima della pagina", "il vino senza etichette c'è e la sua anteprima si apre", RUOLO):
         expect(testo_pagina(page)).to_contain_text(CRUSCOTTO)
         expect(page.locator(f"#wine-{w}")).to_contain_text(VINO)
-        scheda = segui(page, collegamento_a(page, "Preview tecnica", f"/preview/{slug}"))
+        scheda = segui(page, collegamento_a(page, "Anteprima della pagina", f"/preview/{slug}"))
         expect(testo_pagina(scheda)).to_contain_text(ANTEPRIMA, use_inner_text=True, ignore_case=True)
     page.goto(f"/app/wine/{w}")
     with nav.controllo("/app/wine/…", "+ Etichetta", "porta alla nuova etichetta con questo lotto già scelto", RUOLO):
