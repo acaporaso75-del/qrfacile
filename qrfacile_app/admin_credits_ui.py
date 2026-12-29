@@ -14,6 +14,7 @@ router = APIRouter()
 
 MAX_DELTA = 2_147_483_647  # massimo della colonna INTEGER credit_ledger.delta
 REPEAT_SECONDS = 10
+CREDIT_LABELS = {"wine": "QR vino", "generic": "QR link"}
 
 
 def _now_epoch() -> int:
@@ -163,7 +164,7 @@ def admin_credits_page(request: Request, q: str = "", msg: str = "", err: str = 
                   </div>
 
                   <div class="note" style="margin-top:10px">
-                    Saldo attuale · wine: <b>{int(usr.get('bal_wine') or 0)}</b> · generic: <b>{int(usr.get('bal_generic') or 0)}</b>
+                    Saldo attuale · QR vino: <b>{int(usr.get('bal_wine') or 0)}</b> · QR link: <b>{int(usr.get('bal_generic') or 0)}</b>
                   </div>
 
                   <form method="post" action="/admin/credits/load" style="margin-top:12px">
@@ -173,8 +174,8 @@ def admin_credits_page(request: Request, q: str = "", msg: str = "", err: str = 
                       <div>
                         <label>Tipo credito</label>
                         <select name="credit_type">
-                          <option value="wine">wine</option>
-                          <option value="generic">generic</option>
+                          <option value="wine">QR vino</option>
+                          <option value="generic">QR link</option>
                         </select>
                       </div>
 
@@ -202,30 +203,41 @@ def admin_credits_page(request: Request, q: str = "", msg: str = "", err: str = 
         delta = int(r.get("delta") or 0)
         sign = "+" if delta > 0 else ""
         recent_rows.append(f"""
-        <tr>
-          <td>{esc(_fmt_ts(r.get("created_at")))}</td>
-          <td>{esc(r.get("email") or "")}</td>
-          <td>{esc(r.get("role") or "")}</td>
-          <td>{esc(r.get("credit_type") or "")}</td>
-          <td><b>{sign}{delta}</b></td>
-          <td>{esc(r.get("reason") or "")}</td>
-          <td>{esc(str(r.get("ref_id") or "-"))}</td>
+        <tr role="row">
+          <td role="cell" data-title="Data">{esc(_fmt_ts(r.get("created_at")))}</td>
+          <td role="cell" data-title="Utente">{esc(r.get("email") or "")}</td>
+          <td role="cell" data-title="Ruolo">{esc(r.get("role") or "")}</td>
+          <td role="cell" data-title="Tipo">{esc(CREDIT_LABELS.get(r.get("credit_type"), r.get("credit_type") or ""))}</td>
+          <td role="cell" data-title="Quantità"><b>{sign}{delta}</b></td>
+          <td role="cell" data-title="Motivo">{esc(r.get("reason") or "")}</td>
+          <td role="cell" data-title="Admin ID">{esc(str(r.get("ref_id") or "-"))}</td>
         </tr>
         """)
 
     recent_html = f"""
+    <style>
+      .creditTable td{{overflow-wrap:anywhere}}
+      /* Sotto i 1300 px sette colonne non ci stanno: un riquadro per movimento, niente scorrimento di lato. */
+      @media(max-width:1300px){{
+        .creditTable,.creditTable tbody,.creditTable tr,.creditTable td{{display:block}}.creditTable thead{{display:none}}
+        .creditTable tr{{border:1px solid var(--line);border-radius:14px;padding:6px 12px;margin-top:12px}}
+        .creditTable td{{border:0;padding:7px 0}}
+        .creditTable td[data-title]{{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px}}
+        .creditTable td[data-title]::before{{content:attr(data-title);font-size:12px;font-weight:800;color:var(--muted)}}
+      }}
+    </style>
     <div class="card" style="margin-top:14px">
       <div class="h2">Ultimi movimenti manuali</div>
       <div style="margin-top:12px;overflow:auto">
-        <table>
+        <table class="creditTable" role="table">
           <thead>
             <tr>
               <th>Data</th>
               <th>Utente</th>
               <th>Ruolo</th>
               <th>Tipo</th>
-              <th>Delta</th>
-              <th>Reason</th>
+              <th>Quantità</th>
+              <th>Motivo</th>
               <th>Admin ID</th>
             </tr>
           </thead>
@@ -320,7 +332,7 @@ def admin_credits_load(
                 cur.execute("SELECT pg_advisory_xact_lock(72825, hashtext(%s))", (str(int(target_user_id)),))
                 available = _balances(cur, int(target_user_id))[credit_type]
                 if available < -delta_int:
-                    err = (f"Non puoi togliere {-delta_int} crediti {credit_type} (disponibili: {available}). "
+                    err = (f"Non puoi togliere {-delta_int} crediti {CREDIT_LABELS[credit_type]} (disponibili: {available}). "
                            "Nessun movimento salvato.")
                     return RedirectResponse(f"/admin/credits?q={int(target_user_id)}&err={quote(err)}", status_code=303)
 

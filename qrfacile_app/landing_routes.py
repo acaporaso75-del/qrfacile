@@ -347,7 +347,7 @@ def wine_home(request: Request):
           <h1>QRFACILE Wine</h1>
           <p>
             Il modulo per cantine e studi grafici che devono gestire QR vino,
-            etichettatura digitale, dati di compliance e file pronti per la stampa.
+            etichettatura digitale, dati obbligatori del vino e file pronti per la stampa.
           </p>
           <div class="moduleHeroActions">
             <a class="btn btn-primary" href="/app/modules/wine/activate">Apri QRFacile Wine</a>
@@ -366,7 +366,7 @@ def wine_home(request: Request):
 
       <section class="moduleIntro">
         <div>
-          <div class="moduleEyebrow">Wine Compliance</div>
+          <div class="moduleEyebrow">Etichetta digitale del vino</div>
           <h2>Dal lotto al QR stampabile.</h2>
           <p>
             QRFACILE Wine aiuta la cantina a creare lotti, compilare ingredienti,
@@ -2035,14 +2035,14 @@ body {
         </div>
       </div>
 
-      <div class="heroActions" style="margin-top:22px">
+      <div class="heroActions" style="margin-top:22px;display:flex;gap:10px;flex-wrap:wrap">
         <a class="btn btn-primary" href="/register-winery">Sono una Cantina</a>
         <a class="btn" href="/register-studio">Sono uno Studio Grafico</a>
         <a class="btn" href="/pricing">Prezzi</a>
       </div>
     </div>
 
-    <div class="heroMedia">
+    <div class="heroMedia" style="margin-top:18px">
       <div style="background:linear-gradient(135deg,#dcd6ff,#cfe8ff);border-radius:30px;padding:18px;box-shadow:0 24px 80px rgba(2,8,23,.10)">
         <img src="/static/qr3d.png" alt="QR vino digitale QRFACILE" style="width:100%;display:block;border-radius:24px;background:#fff">
       </div>

@@ -296,16 +296,24 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
 
         <form method="post" action="/studio/invite" style="margin-top:12px">
           <div class="studioInviteForm">
-            <input class="input" name="winery_email" aria-label="Email della cantina da invitare" placeholder="Email cantina (es. cantina@...)" required>
-            <select name="mode" aria-label="Permessi richiesti alla cantina">
-              <option value="both">Autorizza vista + modifica</option>
-              <option value="view">Solo vista</option>
-            </select>
-
-            <select name="recommended_pack" aria-label="Pacchetto da suggerire alla cantina">
-              <option value="" selected>Da valutare dopo registrazione</option>
-              {''.join(f'<option value="{key}">{esc(wine_pack_label(key))}</option>' for key in QR_PACKS)}
-            </select>
+            <div>
+              <label for="invite-email">Email della cantina da invitare</label>
+              <input class="input" id="invite-email" name="winery_email" placeholder="es. cantina@..." required>
+            </div>
+            <div>
+              <label for="invite-mode">Permessi richiesti alla cantina</label>
+              <select id="invite-mode" name="mode">
+                <option value="both">Autorizza vista + modifica</option>
+                <option value="view">Solo vista</option>
+              </select>
+            </div>
+            <div>
+              <label for="invite-pack">Pacchetto da suggerire alla cantina</label>
+              <select id="invite-pack" name="recommended_pack">
+                <option value="" selected>Da valutare dopo registrazione</option>
+                {''.join(f'<option value="{key}">{esc(wine_pack_label(key))}</option>' for key in QR_PACKS)}
+              </select>
+            </div>
 
             <button class="btn btn-primary" type="submit">Invita una cantina</button>
           </div>
@@ -402,7 +410,9 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
       .studioSectionHead {{ display:flex; justify-content:space-between; gap:14px; align-items:center; flex-wrap:wrap; }}
       .studioSectionTop {{ margin-top:18px; }}
       .studioTotal {{ color:#64748b; font-size:13px; font-weight:900; }}
-      .studioInviteForm {{ display:grid; grid-template-columns:minmax(220px,1fr) 240px 300px auto; gap:10px; align-items:end; }}
+      .studioInviteForm {{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 14px; align-items:end; }}
+      .studioInviteForm label {{ margin-top:0; }}
+      .studioInviteForm .btn {{ justify-self:start; white-space:nowrap; }}
       .studioClientGrid {{ display:grid; gap:12px; margin-top:12px; }}
       .studioClientCard {{ padding:0; overflow:hidden; }}
       .studioClientMain {{ display:grid; grid-template-columns:minmax(280px,1fr) 440px auto; gap:16px; align-items:center; padding:16px; }}

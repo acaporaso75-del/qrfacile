@@ -148,7 +148,7 @@ def send_form(request: Request, slug: str = "", back: str = "/app/dashboard", se
         msg = "Email inviata alla tipografia con il QR allegato."
         again = urlencode({"slug": slug, "back": back})
         body = f"""
-<div class="card">
+<div class="card" style="margin-top:14px">
   <h1 class="h1">Invio alla tipografia</h1>
   <div class="row" style="margin-top:14px">
     <a class="btn btn-primary" href="{esc(back)}">Torna indietro</a>
