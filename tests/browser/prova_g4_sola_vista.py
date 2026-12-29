@@ -129,9 +129,9 @@ def prova_g4_passi_di_chi_guarda(nav, db, cantina, persona, affidato):
         consigliato(page, "Guarda le foto").click()
         expect(page).to_have_url(re.compile(f"/app/wine/{w}/images$"))
         expect(page.get_by_text(solo_guardare(cantina), exact=True)).to_be_visible()
-    with nav.controllo(FOTO, "2 Dati obbligatori Guarda i dati del vino", "il percorso parla a chi guarda e apre i dati", ruolo):
-        expect(page.get_by_role("link", name="1 Immagini Guarda fronte e retro", exact=True)).to_be_visible()
-        page.get_by_role("link", name="2 Dati obbligatori Guarda i dati del vino", exact=True).click()
+    with nav.controllo(FOTO, "Dati obbligatori Guarda i dati del vino", "il percorso parla a chi guarda e apre i dati", ruolo):
+        expect(page.get_by_role("link", name="Immagini Guarda fronte e retro", exact=True)).to_be_visible()
+        page.get_by_role("link", name="Dati obbligatori Guarda i dati del vino", exact=True).click()
         expect(page).to_have_url(re.compile(f"/app/wine/{w}/compliance$"))
         expect(page.get_by_text(solo_guardare(cantina), exact=True)).to_be_visible()
     db.execute("DELETE FROM wine_ingredients WHERE wine_id=%s", (w,))

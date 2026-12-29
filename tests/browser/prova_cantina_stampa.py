@@ -178,5 +178,5 @@ def prova_etichetta_pubblicata_dalla_stampa(nav, db, cantina, lotto):  # noqa: F
     with nav.controllo("/app/wine/…/stampa", "vino tolto dalla pubblicazione", "la stampa si ferma e dice che cosa serve"):
         db.execute("UPDATE qr_items SET status='bozza' WHERE id=%s", (vino(db, lotto["w"])["qr_item_id"],))
         assert page.goto(lotto["stampa"]).status == 409
-        expect(testo_pagina(page)).to_contain_text("serve un lotto pubblicato")
+        expect(testo_pagina(page)).to_contain_text("Prima pubblica questo lotto")
         expect(page.get_by_role("link", name="Apri l’etichetta pubblicata")).to_have_count(0)

@@ -2805,7 +2805,7 @@ def test_indirizzi_della_sola_pagina_riservata(monkeypatch, vera):
 
     from qrfacile_app import retro_ui, ui_shell
 
-    monkeypatch.setattr(ui_shell, "_studio_menu", lambda _e, saldi: (saldi, True))
+    monkeypatch.setattr(ui_shell, "_studio_menu", lambda _e, saldi: (saldi, True, False))
     monkeypatch.setattr(ui_shell, "_cards_nav", lambda _r: ())
     for ruolo, casa in (("winery", "/app/start"), ("studio", "/app/start"), ("admin", "/app/start"), ("business", "/app/link")):
         barra = ui_shell._sidebar(ruolo, "a@example.invalid", {"wine": 1, "generic": 1})

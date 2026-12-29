@@ -7,6 +7,7 @@ import time
 import secrets
 import hashlib
 import logging
+import re
 from types import SimpleNamespace
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -39,7 +40,7 @@ LOGIN_PAIR_MAX_FAILURES = 10  # same account from the same address
 LOGIN_IP_MAX_FAILURES = 50
 LOGIN_IDENTITY_MAX_FAILURES = 100  # same account from any address
 LOGIN_LIMITED_MSG = (
-    "Credenziali non valide o troppi tentativi. "
+    "Email o password sbagliate, oppure troppi tentativi. "
     "Riprova tra 15 minuti oppure usa «Password dimenticata?»."
 )
 INVALID_LOGIN_HASH = "$pbkdf2-sha256$29000$lBLi/D.HsBYCIERIKaVUqg$Zy8JIhNq.YFMAYcld2I4LY0UhNxNTY2/KPs6E7XkZxs"  # pragma: allowlist secret
@@ -521,6 +522,16 @@ def _asked_page(next: str) -> str:
     return next_url
 
 
+# Il riferimento lasciato dal link ricevuto, oppure il link stesso.
+_INVITE_PAGE = re.compile(r"/app/invite/(?:resume|(?:studio|winery|collaborator|label|wine)/accept/[A-Za-z0-9_-]+)")
+
+
+def _open_invite(next: str) -> str:
+    """L'invito a cui tornare dopo la registrazione; vuoto per ogni altra pagina."""
+    target = safe_local_path(next, fallback="")
+    return target if _INVITE_PAGE.fullmatch(target) else ""
+
+
 def page_after_login(u: dict, next: str = "") -> str:
     """Pagina per chi è entrato: quella chiesta, se è di questo sito, altrimenti la sua area."""
     next_url = _asked_page(next)
@@ -845,12 +856,20 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
                 ">
                   Registrati come Azienda o Professionista
                 </a>""" if companies else ""
+    # Chi ha un invito aperto e non ha ancora un account lo ritrova dopo la registrazione.
+    # L'account aziendale no: non può rispondere agli inviti.
+    invite = _open_invite(next)
+    winery_link = "/register-winery" + (f"?next={invite}" if invite else "")
+    studio_link = "/register-studio" + (f"?next={invite}" if invite else "")
+    pill_style = "border-radius:999px;text-align:center;white-space:nowrap;padding-left:14px;padding-right:14px"
+    winery_button = f'<a class="btn btn-primary" href="{esc(winery_link)}" style="{pill_style}">Registrati come Cantina</a>'
+    studio_button = f'<a class="btn" href="{esc(studio_link)}" style="{pill_style}">Registrati come Studio Grafico</a>'
     actions = top_actions(
         ("/", "Home"),
         ("/pricing", "Prezzi"),
         *([("/register-business", "Registrati come Azienda")] if companies else []),
-        ("/register-winery", "Registrati come Cantina"),
-        ("/register-studio", "Registrati come Studio Grafico"),
+        (winery_link, "Registrati come Cantina"),
+        (studio_link, "Registrati come Studio Grafico"),
     )
 
     body = """
@@ -950,27 +969,7 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
                 grid-template-columns:1fr 1fr;
                 gap:12px;
               ">
-                <a class="btn btn-primary" href="/register-winery" style="
-                  border-radius:999px;
-                  text-align:center;
-                  white-space:nowrap;
-                  padding-left:14px;
-                  padding-right:14px;
-                ">
-                  Registrati come Cantina
-                </a>
-
-                <a class="btn" href="/register-studio" style="
-                  border-radius:999px;
-                  text-align:center;
-                  white-space:nowrap;
-                  padding-left:14px;
-                  padding-right:14px;
-                ">
-                  Registrati come Studio Grafico
-                </a>
-
-                """ + company_button + """
+                """ + winery_button + studio_button + company_button + """
               </div>
             </div>
           </div>
@@ -1127,7 +1126,8 @@ def login_post(
     except Exception:
         ok = False
     if not u or not ok:
-        return _login_page(err="Credenziali non valide", next=next)
+        # Lo stesso messaggio nei due casi: non si dice mai se l'email è registrata.
+        return _login_page(err="Email o password sbagliate", next=next)
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -1198,12 +1198,16 @@ def logout_page(request: Request):
     ), headers={"Cache-Control": "no-store"})
 
 
+# Dove si può tornare dopo l'uscita: il modulo manda il nome, mai un indirizzo.
+LOGOUT_RETURNS = {"invito": "/login?next=/app/invite/resume"}
+
+
 @router.post("/logout")
-def logout(request: Request):
+def logout(request: Request, ritorno: str = Form("")):
     require_csrf_or_same_origin(request)
     token = (request.cookies.get(COOKIE) or "").strip()
     _delete_session(token)
 
-    resp = RedirectResponse("/login", status_code=303)
+    resp = RedirectResponse(LOGOUT_RETURNS.get(ritorno, "/login"), status_code=303)
     resp.delete_cookie(COOKIE, path="/")
     return resp
