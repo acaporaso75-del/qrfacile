@@ -49,11 +49,12 @@ STATI = [(ruolo, "link", QR) for ruolo in RUOLI] + [(ruolo, "wine", CRUSCOTTO) f
 
 @pytest.mark.parametrize("ruolo, modulo, arrivo", STATI)
 def prova_g8_dal_sito_all_ultimo_modulo(nav, db, entrato, ruolo, modulo, arrivo):
+    # Il primo della pagina: quasi sempre in testata, che /register-interest non ha.
     page, account = nav.page, entrato(ruolo, modulo)
     for pagina in PAGINE:
         page.goto(pagina)
-        with nav.controllo(pagina, AREA, f"in testata: si apre {arrivo}, l'ultimo modulo usato", ruolo, arrivo):
-            page.locator(".public-topbar").get_by_role("link", name=AREA, exact=True).click()
+        with nav.controllo(pagina, AREA, f"si apre {arrivo}, l'ultimo modulo usato", ruolo, arrivo):
+            page.get_by_role("link", name=AREA, exact=True).first.click()
             nella_sua_area(page, account, arrivo)
     page.goto("/guide")
     with nav.controllo("/guide", AREA, f"nel riquadro: si apre {arrivo}, l'ultimo modulo usato", ruolo, arrivo):
@@ -87,7 +88,7 @@ def prova_g8_email_da_verificare(nav, db, entrato, ruolo):
     for pagina in PAGINE:
         page.goto(pagina)
         with nav.controllo(pagina, AREA, "si apre la verifica dell'email, che poi porta alla sua area", ruolo):
-            page.locator(".public-topbar").get_by_role("link", name=AREA, exact=True).click()
+            page.get_by_role("link", name=AREA, exact=True).first.click()
             expect(page).to_have_url(f"{BASE}{VERIFICA}?next={dopo}")
             expect(page.get_by_role("heading", name="Verifica il tuo indirizzo email")).to_be_visible()
             expect(page.locator("main")).to_contain_text(account["email"])
@@ -102,7 +103,7 @@ def prova_g8_email_da_verificare_amministratore(nav, entrato):
         page.goto(pagina)
         expect(page.locator(f'a[href^="{VERIFICA}"]')).to_have_count(0)
         with nav.controllo(pagina, AREA, "anche con l'email da verificare si apre il Centro Moduli", "admin", "/app/start"):
-            page.locator(".public-topbar").get_by_role("link", name=AREA, exact=True).click()
+            page.get_by_role("link", name=AREA, exact=True).first.click()
             nella_sua_area(page, account, "/app/start")
 
 
