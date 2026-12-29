@@ -115,11 +115,14 @@ CASI = {
     ]),
 }
 
+# «Nuova etichetta» e «Nuovo lotto» ci sono solo per chi ha il permesso di creare; senza, vedi prova_g5_cruscotto.
+CON_CREAZIONE = ("cruscotto", "cruscotto-senza-risultati")
+
 
 @pytest.mark.parametrize("caso", list(CASI))
 def prova_link_del_collaboratore(nav, incarico, collaboratore, caso):  # noqa: F811
     stato, partenza, pagina, voci = CASI[caso]
-    dati, page = incarico(stato), nav.page
+    dati, page = incarico(stato, crea=caso in CON_CREAZIONE), nav.page
     entra(nav, collaboratore)
     with Errori() as errori:
         for elemento, href, testo, verso in voci:
