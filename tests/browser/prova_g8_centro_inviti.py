@@ -104,7 +104,7 @@ def prova_g8_dall_invito_accettato_alla_cantina(nav, dsn, db, cantina, ruolo):
     expect(page.get_by_role("link", name="Apri la cantina", exact=True)).to_have_count(0)
 
 
-def prova_g8_la_cantina_vede_gli_studi_collegati(nav, dsn, cantina, nuovo_studio):
+def prova_g8_la_cantina_vede_gli_studi_collegati(nav, dsn, db, cantina, nuovo_studio):
     page, studio = nav.page, nuovo_studio()
     link = invito(dsn, "winery", {"id": studio["id"], "role": "studio"}, cantina["email"])
     entra(nav, cantina)
@@ -115,6 +115,10 @@ def prova_g8_la_cantina_vede_gli_studi_collegati(nav, dsn, cantina, nuovo_studio
         page.get_by_role("link", name="Vedi gli studi collegati", exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/winery/settings#studi-grafici")
         expect(testo_pagina(page)).to_contain_text(studio["email"])
+    db.execute("DELETE FROM studio_clients WHERE studio_user_id=%s", (studio["id"],))
+    page.goto(CENTRO)
+    expect(testo_pagina(page)).to_contain_text(studio["email"])
+    expect(page.get_by_role("link", name="Vedi gli studi collegati", exact=True)).to_have_count(0)
 
 
 @pytest.mark.parametrize("ruolo", ["visitatore", *RUOLI])

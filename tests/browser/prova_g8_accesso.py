@@ -118,4 +118,10 @@ def prova_g8_registrazione_aziende_dalla_testata(nav, db, entrato, ruolo):
         expect(page).to_have_url(f"{BASE}/register-business")
         expect(page.get_by_role("heading", name="Crea il tuo account aziendale")).to_be_visible()
         expect(page.get_by_label("Email", exact=True)).to_be_editable()
+    for nome, arrivo in (("Registrati come Cantina", "/register-winery"), ("Registrati come Studio Grafico", "/register-studio")):
+        page.goto("/login?reset=1")
+        with nav.controllo("/login", nome, f"in testata: si apre {arrivo}", ruolo, arrivo):
+            page.locator(".topbar-actions").get_by_role("link", name=nome, exact=True).click()
+            expect(page).to_have_url(BASE + arrivo)
+            controlla_contenuto(page, arrivo)
     assert account is None or sessioni(db, account) == 1

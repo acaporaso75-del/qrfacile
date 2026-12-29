@@ -14,7 +14,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from qrfacile_app.auth_core import get_current_user, require_any_role
 from qrfacile_app.auth_routes import page_after_login
 from qrfacile_app.csrf_core import csrf_input, require_csrf
-from qrfacile_app.services.invitations import create_invitation, get_invitation, record_delivery, revoke_invitation_access, revoke_or_resend
+from qrfacile_app.services.invitations import create_invitation, get_invitation, record_delivery, revoke_invitation_access, revoke_or_resend, token_hash
 from qrfacile_app.services.transactional_email import send_text_email
 from qrfacile_app.ui_shell import esc, logout_form, page, page_public, pill, top_actions
 
@@ -74,8 +74,23 @@ def _resume_id(request: Request) -> int | None:
     value = request.cookies.get(RESUME_COOKIE) or ""
     try: raw_id, signature = value.split(".", 1)
     except ValueError: return None
-    if not raw_id.isdecimal() or not hmac.compare_digest(_resume_value(int(raw_id)), value): return None
+    # Un cookie rovinato vale come nessun invito: solo cifre normali, e non più di quante ne tiene un id.
+    if not (raw_id.isascii() and raw_id.isdecimal() and len(raw_id) <= 18): return None
+    if not hmac.compare_digest(_resume_value(int(raw_id)).encode(), value.encode("utf-8", "replace")): return None
     return int(raw_id)
+
+
+def opened_invite_type(request: Request, token: str = "") -> str:
+    """Tipo dell'invito in attesa che questo browser ha già aperto, e del solo ``token`` se c'è; vuoto se non si sa."""
+    invite_id = _resume_id(request)
+    if not invite_id: return ""
+    try: invite = _invite_by_id(invite_id)
+    except HTTPException: return ""
+    except Exception as exc:
+        logger.warning("opened invitation not read: %s", type(exc).__name__)
+        return ""
+    if token and not hmac.compare_digest(token_hash(token), str(invite.get("token_hash") or "")): return ""
+    return str(invite["invite_type"]) if current_status(invite) == "pending" else ""
 
 
 def current_status(invite: dict) -> str:
@@ -296,10 +311,12 @@ def invitation_center(request:Request,msg:str=""):
             cur.execute("""SELECT i.id,i.invite_type,i.invitee_email,i.status,i.expires_at,i.created_at,
                          i.inviter_user_id,i.permissions_json,i.winery_id,w.name winery_name,u.email inviter_email,
                          (SELECT NOT bool_or(g.active) FROM invitation_grants g WHERE g.invitation_id=i.id) access_closed,
-                         EXISTS(SELECT 1 FROM studio_clients sc WHERE sc.studio_user_id=%s AND sc.winery_id=i.winery_id) can_open
+                         EXISTS(SELECT 1 FROM studio_clients sc JOIN wineries own ON own.id=sc.winery_id
+                                WHERE (sc.studio_user_id=%s AND sc.winery_id=i.winery_id)
+                                   OR (sc.studio_user_id=i.inviter_user_id AND own.owner_user_id=%s)) can_open
                          FROM invites i LEFT JOIN wineries w ON w.id=i.winery_id JOIN users u ON u.id=i.inviter_user_id
                          WHERE i.inviter_user_id=%s OR i.recipient_user_id=%s OR lower(i.invitee_email)=lower(%s)
-                         ORDER BY i.created_at DESC LIMIT 200""",(uid,uid,uid,user["email"])); rows=[dict(r) for r in cur.fetchall()]
+                         ORDER BY i.created_at DESC LIMIT 200""",(uid,uid,uid,uid,user["email"])); rows=[dict(r) for r in cur.fetchall()]
     cards=[]; resume_id=_resume_id(request)
     for item in rows:
         sent=int(item["inviter_user_id"])==uid
@@ -318,9 +335,9 @@ def invitation_center(request:Request,msg:str=""):
             # Senza il riferimento lasciato dal link ricevuto l'invito non si può aprire: meglio dirlo.
             if resume_id==int(item["id"]): actions="<a class='btn btn-primary' href='/app/invite/resume'>Apri</a>"
             else: actions="<div class='note'>Per accettarlo apri il link che hai ricevuto. Se non lo trovi, chiedi a chi ti ha invitato di reinviarlo.</div>"
-        elif not sent and status=="accepted" and not item["access_closed"]:
+        elif not sent and status=="accepted" and item["can_open"] and not item["access_closed"]:
             if str(user.get("role"))=="winery": actions="<a class='btn btn-primary' href='/app/winery/settings#studi-grafici'>Vedi gli studi collegati</a>"
-            elif item["can_open"]: actions=f"<a class='btn btn-primary' href='/studio/winery/{item['winery_id']}'>Apri la cantina</a>"
+            else: actions=f"<a class='btn btn-primary' href='/studio/winery/{item['winery_id']}'>Apri la cantina</a>"
         label,tone=STATUS_LABELS.get(status,("Non disponibile","muted"))
         cards.append(f"<article class='card'><div class='h2'>{esc(TYPE_LABELS.get(item['invite_type'],'Invito'))} · {esc(item.get('winery_name') or 'Cantina da registrare')}</div><div class='p'>Mittente: {esc(item['inviter_email'])}<br>Destinatario: {esc(item['invitee_email'])}<br>Creato il {format_date(item['created_at'])} · scadenza {format_date(item['expires_at'])}</div><div class='p' style='margin-bottom:12px'>{pill(label,tone)}{' accesso revocato' if item['access_closed'] else ''}</div><div class='row'>{actions}</div></article>")
     create=""
