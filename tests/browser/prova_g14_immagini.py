@@ -5,7 +5,7 @@ import pytest
 from area_g8_vista_altre import misura_vista
 from PIL import Image
 from playwright.sync_api import expect
-from prova_link import azienda, entra_nel_modulo  # noqa: F401 - azienda e' una fixture
+from prova_link import azienda, entra_nel_modulo, modulo_link  # noqa: F401 - fixture comprese
 from prova_link_pagine import nuovo
 from prova_primo_qr import figura
 from strumenti_moduli import attendi
