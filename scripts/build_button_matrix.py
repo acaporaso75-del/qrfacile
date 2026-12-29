@@ -2199,6 +2199,99 @@ def sostituiti(progetto):
     return esito
 
 
+def mai_cercato_da_dentro(progetto, nodo, gestore):
+    """Vero se chi e' entrato non trova questo pulsante in quella pagina: la funzione che lo scrive esce prima con "if parametro: return ...",
+    e il gestore passa in quel parametro "valore if utente else ''"."""
+    _, funzione, catena = progetto.ambito(nodo)
+    if funzione is None:
+        return False
+    corpo = list(itertools.takewhile(lambda y: y not in catena and y is not nodo, funzione.nodo.body))
+    nomi = [y.test.id for y in corpo if isinstance(y, ast.If) and not y.orelse and isinstance(y.test, ast.Name) and isinstance(y.body[-1], ast.Return)
+            and y.test.id in funzione.parametri and y.test.id not in funzione.assegnati]
+
+    def pieno(f, nome, visti=()):
+        """Da quel gestore si arriva a f, e sempre con quel parametro pieno per chi e' entrato."""
+        raggiunte = {gestore, *progetto.raggiunte(gestore)}
+        chiamate = [c for c in progetto.chiamate.get(f, []) if progetto.ambito(c)[1] in raggiunte]
+        if (f, nome) in visti or not chiamate or any(not isinstance(c.genitore, ast.Call) or c.genitore.func is not c for c in progetto.citazioni[f]):
+            return False
+        for c in chiamate:
+            chi, valore = progetto.ambito(c)[1], progetto.argomento(c, f, nome)
+            if isinstance(valore, ast.Name) and valore.id in chi.parametri and valore.id not in chi.assegnati:
+                if not pieno(chi, valore.id, (*visti, (f, nome))):
+                    return False
+            elif not (isinstance(valore, ast.IfExp) and isinstance(valore.orelse, ast.Constant) and not valore.orelse.value and chi_vede(progetto, valore.body) == "dentro"):
+                return False
+        return True
+
+    return any(pieno(funzione, n) for n in nomi)
+
+
+def parametro_pieno(progetto, nodo):
+    """(funzione, parametro) se il pezzo di HTML vale solo quando quel parametro e' pieno: "if area: return ..."."""
+    _, funzione, catena = progetto.ambito(nodo)
+    precedente = nodo
+    for x in catena if funzione else ():
+        if x is funzione.nodo:
+            return None
+        if isinstance(x, ast.If) and any(precedente is y for y in x.body) and isinstance(x.test, ast.Name) and x.test.id in funzione.parametri and x.test.id not in funzione.assegnati:
+            return funzione, x.test.id
+        precedente = x
+    return None
+
+
+def pieno_solo_da_dentro(progetto, funzione, nome, visti=()):
+    """Vero se ogni chiamata lascia vuoto quel parametro, o lo riempie soltanto per chi e' entrato."""
+    chiamate = progetto.chiamate.get(funzione, [])
+    if (funzione, nome) in visti or not chiamate or any(not isinstance(c.genitore, ast.Call) or c.genitore.func is not c for c in progetto.citazioni[funzione]):
+        return False
+    for c in chiamate:
+        chi, valore = progetto.ambito(c)[1], progetto.argomento(c, funzione, nome)
+        if isinstance(valore, ast.Constant) and not valore.value:
+            continue
+        if chi and isinstance(valore, ast.Name) and valore.id in chi.parametri and valore.id not in chi.assegnati:
+            if not pieno_solo_da_dentro(progetto, chi, valore.id, (*visti, (funzione, nome))):
+                return False
+        elif isinstance(valore, ast.IfExp) and isinstance(valore.orelse, ast.Constant) and not valore.orelse.value and chi_vede(progetto, valore.body) == "dentro":
+            continue
+        elif valore is None or not any(isinstance(y, ast.Call) and getattr(y.func, "id", "") == "get_current_user" for y in ast.walk(valore)):  # al visitatore risponde con un rimando
+            return False
+    return True
+
+
+def togli_pagine_senza_il_cercato(progetto, elementi, gestori):
+    """html.replace(COSTANTE, altro) non trova nulla nelle pagine che a chi e' entrato non scrivono quel pulsante: li' "altro" non si vede.
+
+    Se nella pagina non si riconosce nessun pulsante uguale a quello cercato, la pagina resta: potrebbe scriverlo codice che non si legge.
+    """
+    in_uso = [e for e in elementi if e["in_uso"] == "si" and e["tipo"] == "link"]
+    for m in progetto.moduli.values():
+        for x in m.nodi:
+            if not (isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "replace" and len(x.args) == 2 and isinstance(x.args[0], ast.Name)):
+                continue
+            funzione, valori = progetto.ambito(x)[1], m.assegnati.get(x.args[0].id, [])
+            if funzione is None or len(valori) != 1 or not isinstance(valori[0], ast.Constant) or not isinstance(valori[0].value, str) or chi_vede(progetto, x) != "dentro":
+                continue
+            letti = LettoreHTML(valori[0].value).elementi
+            if len(letti) != 1 or letti[0]["tipo"] != "link":
+                continue
+            testo, via, scritti = letti[0]["testo"].strip(), letti[0]["attributi"].get("href"), {id(y) for y in ast.walk(x.args[1])}
+            cercati = [e for e in in_uso if (e["_testo"].strip(), e["_destinazione"]) == (testo, via)]
+            for e in in_uso:
+                if id(e["_nodo"]) not in scritti:
+                    continue
+                vuote = set()
+                for p in e["_pagine"]:
+                    qui, chi = [c for c in cercati if p in c["_pagine"]], [g for g, percorsi in gestori.items() if p in percorsi]
+                    if qui and chi and all(c["_nodo"] is not None and mai_cercato_da_dentro(progetto, c["_nodo"], g) for c in qui for g in chi):
+                        vuote.add(p)
+                if vuote:
+                    e["_pagine"] = [p for p in e["_pagine"] if p not in vuote]
+                    e["pagine"], e["numero_pagine"] = e["_pagine"][:12], len(e["_pagine"])
+                    if not e["_pagine"]:
+                        e["in_uso"], e["prova_non_uso"] = "no: sostituisce un testo che nessuna pagina scrive a chi e' entrato", f"{e['file']}:{e['riga']}"
+
+
 def testo_cercato(nodo):
     """Vero per il testo scritto dentro html.replace("...", altro): serve a trovarlo, non a mostrarlo."""
     chiamata = getattr(nodo, "genitore", None)
@@ -2569,17 +2662,23 @@ def senza_il_guscio(progetto, gestori, raggiunte):
     """{(gestore, funzione)}: funzioni che il gestore non raggiunge mai perche' una scelta su un parametro le esclude.
 
     La scelta e' scritta cosi': "if not parametro: return g()", poi il resto. Chi passa sempre quel parametro pieno non
-    arriva a g; chi non lo passa mai, o lo passa vuoto, non arriva al resto.
+    arriva a g; chi non lo passa mai, o lo passa vuoto, non arriva al resto. Vale anche "if not parametro: parametro = g()",
+    il valore predefinito: li' il resto lo raggiungono tutti.
     """
     esito = set()
     for h in progetto.funzioni:
         for n, x in enumerate(h.nodo.body):
             if not (isinstance(x, ast.If) and not x.orelse and isinstance(x.test, ast.UnaryOp) and isinstance(x.test.op, ast.Not) and isinstance(x.test.operand, ast.Name)
-                    and x.test.operand.id in h.parametri and x.test.operand.id not in h.assegnati and isinstance(x.body[-1], ast.Return)):
+                    and x.test.operand.id in h.parametri):
                 continue
-            nome = x.test.operand.id
+            nome, esce = x.test.operand.id, isinstance(x.body[-1], ast.Return)
+            dentro = {id(d) for y in x.body for d in cammina(y)}
+            if any(id(y) not in dentro for y in h.nodi if isinstance(y, ast.Name) and y.id == nome and not isinstance(y.ctx, ast.Load)):
+                continue  # prima della scelta, o dopo, il parametro cambia
+            if not esce and any(isinstance(y, (ast.Return, ast.Raise)) for z in x.body for y in cammina(z)):
+                continue
             vuoto, resto = [{id(d) for y in ramo for d in cammina(y)} for ramo in (x.body, h.nodo.body[n + 1:])]
-            for ramo, chi in ((vuoto, progetto.con_parametro_vuoto(h, nome)), (resto, progetto.con_parametro_pieno(h, nome))):
+            for ramo, chi in ((vuoto, progetto.con_parametro_vuoto(h, nome)), (resto, progetto.con_parametro_pieno(h, nome) if esce else None)):
                 if chi is None:
                     continue
                 # solo le funzioni che h nomina in questo ramo e da nessun'altra parte
@@ -3075,6 +3174,10 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         if chi is not None:  # le pagine che riempiono sempre quel parametro non mostrano mai questa voce
             dove = sorted({p for f in chi for p in pagine.get(f, ())})
         possibili = sorted(larghe.get(funzione, set()) - set(dove)) if funzione and chi is None else []
+        pieno = parametro_pieno(progetto, v["nodo"]) if funzione and v.get("nodo") and chi is None else None
+        riempiono = progetto.con_parametro_pieno(*pieno) if pieno else None
+        if riempiono is not None and not possibili:  # le pagine che non riempiono mai quel parametro non mostrano questa voce
+            dove = sorted({p for f in riempiono for p in pagine.get(f, ())} & set(dove))
         nullo = parametro_nullo(progetto, v["nodo"]) if chi is None and funzione and v.get("nodo") else None
         chi = progetto.chiamanti_per_nullo(*nullo) if nullo else None
         if chi is None and v.get("da_parametro") and v["destinazione"] and vuoto is None:
@@ -3117,6 +3220,8 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         punto = v.get("nodo") or v.get("punto")
         punti = [x for x in (punto, v.get("coppia")) if x is not None] if funzione else []
         lato = next(filter(None, (chi_vede(progetto, x) for x in punti)), "")
+        if not lato and pieno and pieno_solo_da_dentro(progetto, *pieno):
+            lato = "dentro"
         for _, chi_cambia, e in cambiati:  # chi e' entrato trova un altro pulsante al posto di questo
             posti = v.get("posti") or []
             if dove and set(dove) <= pagine.get(chi_cambia, set()) and (v["testo"], v["destinazione"]) == (e["testo"].strip(), e["attributi"].get("href")) and posti and all(
@@ -3143,7 +3248,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         tag = v["gruppo"][0] if isinstance(v.get("gruppo"), tuple) else v.get("gruppo")
         elementi.append({
             "id": impronta("E-", usati, v["file"], v["tipo"], funzione.nome if funzione else "", v["testo"], v["destinazione"]),
-            "tipo": v["tipo"], "file": v["file"], "riga": v["riga"], "funzione": funzione.nome if funzione else "",
+            "tipo": v["tipo"], "file": v["file"], "riga": v["riga"], "funzione": funzione.nome if funzione else "", "_nodo": v.get("nodo"),
             "_testo": v["testo"], "_nome": v.get("nome_accessibile", ""), "_valori": v.get("valori", {}),
             "_muto": v.get("solo_titolo", False), "_destinazione": v["destinazione"], "_tag": tag,
 "_elenco": v.get("coppia") is not None, "_posti": [posto_scritto(p) for p in v.get("posti") or []], "_modulo": v.get("modulo_tag"), "_nome_ignoto": v.get("nome_ignoto", False) and not v.get("nomi"),
@@ -3164,6 +3269,9 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             "esiti_per_ruolo": {}, "esito_altro_sha": "",
         })
 
+    togli_pagine_senza_il_cercato(progetto, elementi, gestori)
+    for e in elementi:
+        del e["_nodo"]
     elementi = unisci_doppioni(elementi)
     citazioni = altre_citazioni(progetto, instradatore)
     fuori = []
