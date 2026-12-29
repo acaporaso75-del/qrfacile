@@ -11,18 +11,21 @@ from types import SimpleNamespace
 
 import psycopg
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from passlib.totp import TOTP, TokenError
 from psycopg import errors
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from test_g4_accesso_vino_nuovo import mondo  # noqa: F401 - e' una fixture condivisa
 from test_g5_admin_cantina import conta
 from test_g7_permessi_creazione import Richiesta, altra  # noqa: F401 - altra e' una fixture condivisa
 from test_g9_stalli import approva, in_due  # noqa: F401 - approva e' una fixture condivisa
 from test_g9_testi import words
 
-from qrfacile_app import admin_otp
+from qrfacile_app import admin_otp, error_pages
 from qrfacile_app.csrf_core import csrf_token_for_request
 from qrfacile_app.db import pg
+from qrfacile_app.shield import admin as pannello
 from qrfacile_app.shield import events
 from qrfacile_app.shield import wine as shield
 
@@ -263,8 +266,14 @@ def test_only_an_admin_hears_about_the_second_factor(mondo, monkeypatch, tmp_pat
     def invia(persona, csrf=gettone):
         return mondo.invia(persona, indirizzo, csrf_token=csrf, otp="123456", **campi)
 
-    # Shield spento, come per default: la pagina non esiste nemmeno per l'amministratore.
+    # Shield spento, come per default: l'app vera non ha nemmeno queste pagine e, se le avesse, resterebbero chiuse.
     monkeypatch.delenv("SHIELD_ENABLED", raising=False)
+    assert invia(admin).status_code == 404 and mondo.apre(admin, "/admin/shield").status_code == 404
+    # main.py le aggiunge solo se Shield e' acceso all'avvio: qui le stesse pagine e gli stessi errori in un'app a parte.
+    app = FastAPI()
+    app.include_router(pannello.router)
+    app.add_exception_handler(StarletteHTTPException, error_pages.http_error)
+    mondo.client = TestClient(app, follow_redirects=False)
     assert invia(admin).status_code == 404 and mondo.apre(admin, "/admin/shield").status_code == 404
     monkeypatch.setenv("SHIELD_ENABLED", "1")
     risposta = invia(admin)
