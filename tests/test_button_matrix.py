@@ -1873,11 +1873,10 @@ def test_pulsanti_che_la_pagina_non_mostra_a_un_ruolo(monkeypatch, matrice, vera
 def test_ogni_riga_di_tolte_a_riguarda_ancora_una_voce(matrice, vera):
     usate = set()
     for e in vera["elementi"]:
-        via = (e["destinazione"] or "").split("?")[0]
-        for chiave in ((e["file"], e["destinazione"], e["testo"]), (e["file"], via), (e["file"], via, e["testo"]), (e["file"], via, e["funzione"]), (e["file"], "*", e["funzione"])):
-            if chiave in matrice.TOLTE_A and e["ruoli"] != matrice.SCONOSCIUTO:
-                usate.add(chiave)
-                assert not set(e["ruoli"]) & set(matrice.TOLTE_A[chiave]) and e["ruoli"], e["id"]
+        chiave = next((k for k in matrice.chiavi_di_tolte_a(e["file"], e["destinazione"], e["testo"], e["funzione"]) if k in matrice.TOLTE_A), None)
+        if chiave and e["ruoli"] != matrice.SCONOSCIUTO:
+            usate.add(chiave)
+            assert not set(e["ruoli"]) & set(matrice.TOLTE_A[chiave]) and e["ruoli"], e["id"]
     assert usate == set(matrice.TOLTE_A)
 
 
@@ -1937,6 +1936,8 @@ def test_ruoli_a_cui_la_pagina_non_mostra_un_pulsante(monkeypatch):
     ("invitations_ui.py _landing", "Accetta invito", TUTTI_DENTRO), ("invitations_ui.py _landing", "Accedi per accettare", ["visitatore"]),
 ])
 def test_chi_e_entrato_e_il_visitatore_vedono_pulsanti_diversi(vera, file, testo, ruoli):
+    if testo == "Accetta invito":
+        ruoli = CON_ACCESSO  # l'azienda al suo posto legge quale account serve
     voci = [e for e in vera["elementi"] if f"{e['file']} {e['funzione']} ".startswith(f"qrfacile_app/{file} ") and e["testo"] == testo and e["in_uso"] == "si"]
     assert voci and {r for e in voci for r in e["ruoli"]} == set(ruoli)
 
@@ -1986,6 +1987,11 @@ def test_l_area_di_chi_e_entrato(monkeypatch):
         albero = ast.parse((SCRIPT.parents[1] / "qrfacile_app" / nome).read_text(encoding="utf-8-sig"))
         assert [ast.unparse(x) for x in ast.walk(albero) if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "page_after_login"] == [chiamata]
     assert "UPDATE users SET email_verified=1" in Path(email_verification.__file__).read_text(encoding="utf-8")
+    # dove la pagina di accesso mostra «Vai alla tua area», chi deve ancora verificare l'email e' gia' stato mandato alla verifica
+    accesso = next(x for x in ast.walk(ast.parse(Path(auth_routes.__file__).read_text(encoding="utf-8-sig"))) if isinstance(x, ast.FunctionDef) and x.name == "login_get")
+    mostrata = [x.lineno for x in ast.walk(accesso) if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "_already_signed_in_page"]
+    rinvii = [x.lineno for x in ast.walk(accesso) if isinstance(x, ast.If) and "area.startswith('/verify-email-required')" in ast.unparse(x.test) and isinstance(x.body[-1], ast.Return)]
+    assert not mostrata or rinvii and rinvii[0] < mostrata[0]
 
 
 # --- voci uguali per il browser: le distinguono solo la pagina di partenza e le risposte registrate --------------
@@ -2393,6 +2399,30 @@ def vini(request: Request, chi: str = ""):
     return alto + f\'<div class="card"><a class="btn" href="/app/nuovo">Nuovo vino</a><a href="{CASE[chi]}">La tua area</a></div>\' + "".join(pezzi)
 
 
+def get_current_user(request): ...
+
+
+def chi_c_e(request):
+    try:
+        return get_current_user(request)
+    except KeyError:
+        return None
+
+
+CAMBIA = '<script>fetch("/app/vini")</script><a href="/app/vini">Dalla costante</a>'
+def saluto(nome): return '<a href="/app/vini">Dentro</a>' + CAMBIA
+def invito(): return '<a href="/app/vini">Uscito</a>'
+def modulo(): return '<a href="/app/vini">Fuori o altro</a>'
+
+
+@router.get("/porta")
+def porta(request: Request, creato: str = ""):
+    utente = None if creato == "1" else chi_c_e(request)
+    if utente:
+        return saluto(utente)
+    return modulo() + (invito() if chi_c_e(request) is None else "")
+
+
 @router.get("/app/nuovo")
 def nuovo(request: Request): require_any_role(request, ("winery", "studio", "admin"))
 
@@ -2400,6 +2430,51 @@ def nuovo(request: Request): require_any_role(request, ("winery", "studio", "adm
 @router.get("/app/link")
 def link(request: Request): require_any_role(request, ("winery", "studio", "admin"))
 '''
+
+
+DUE_PAGINE = '''
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse
+
+router = APIRouter()
+
+
+def require_any_role(request, ruoli): ...
+def pagina_del_link(dietro=("/app/inviti", "Centro inviti")): return HTMLResponse(f"<div class='card'><a class='btn' href='{dietro[0]}'>{dietro[1]}</a></div>")
+def pagina_del_problema(exc: HTTPException): return HTMLResponse("<div class='card'><a class='btn' href='/app/inviti'>Centro inviti</a></div>", status_code=exc.status_code)
+
+
+@router.get("/app/inviti")
+def inviti(request: Request):
+    require_any_role(request, ("winery",))
+    return "".join(f'<form method="post" action="/app/inviti/{n}/rimanda"><button>Reinvia</button></form>' for n in leggi())
+
+
+@router.post("/app/inviti/{n}/rimanda")
+def rimanda(request: Request, n: int):
+    require_any_role(request, ("winery",))
+    try:
+        spedisci(n)
+    except HTTPException as exc:
+        return pagina_del_problema(exc)
+    return pagina_del_link()
+'''
+
+
+@pytest.mark.parametrize("stato, funzione", [(200, "pagina_del_link"), (409, "pagina_del_problema"), (None, None)])
+def test_la_pagina_dell_azione_riuscita_e_quella_dell_errore(matrice, tmp_path_factory, stato, funzione):
+    """Stesso indirizzo, stesso pulsante: decide il codice con cui la pagina si e' aperta nello stesso controllo."""
+    dati = _progetto_finto(matrice, tmp_path_factory, f"due_{stato}".lower(), DUE_PAGINE)
+    via, posto = "/app/inviti/…/rimanda", (("div", ["card"]), ("a", ["btn"]))
+    clic = [_clic("/app/inviti", "Reinvia", f"POST {via}", (("form", []), ("button", []))), _clic(via, "Centro inviti", "GET /app/inviti", posto)]
+    riga = {**_riga("prova_premi", "Centro inviti", "arrivo", pagina=via), "destinazione": "", "premuti": clic if stato else clic[1:],
+            "risposte": [{"richiesta": r, "stato": s, "verso": ""} for r, s in ((f"POST {via}", stato), ("GET /app/inviti", 200)) if s]}
+    registro = 'INFO: "POST /app/inviti/7/rimanda HTTP/1.1" 200 OK\nINFO: "GET /app/inviti HTTP/1.1" 200 OK'
+    esiti, _ = matrice.abbina(dati, {"commit": SHA_PROVA, "controlli": [riga]}, matrice.Prove({"p": PROVE_VETRINA}), matrice.richieste_da_log(registro), GIRO)
+    voci = {e["id"]: e["funzione"] for e in dati["elementi"]}
+    assert funzione is None or [voci[i] for i in esiti] == [funzione]
+    if funzione is None:
+        assert "pagina_del_link" not in [voci[i] for i in esiti]
 
 
 def _progetto_finto(matrice, tmp_path_factory, nome, testo):
@@ -2430,6 +2505,7 @@ def cancello(matrice, tmp_path_factory):
     ("Chiedi", ["studio", "collaboratore"]),  # crea resta True finche' il ruolo non e' studio
     ("Non admin", ["cantina", "studio", "collaboratore"]),  # l'admin e' uscito prima
     # nel dubbio non si toglie nessuno: ruolo arrivato dall'indirizzo, ruolo di un'altra persona, nome che require_any_role non da' mai
+    ("Uscito", ["visitatore"]), ("Dentro", TUTTI_DENTRO), ("Fuori o altro", ["visitatore", *TUTTI_DENTRO]), ("Dalla costante", TUTTI_DENTRO),
     ("Incerto", CON_ACCESSO), ("Di un altro", ["cantina", "studio", "collaboratore"]), ("Mai letto", ["cantina", "studio", "collaboratore"]),
 ])
 def test_le_condizioni_sul_ruolo_restringono_i_ruoli(cancello, testo, ruoli):
@@ -2489,6 +2565,62 @@ def test_testi_di_chi_guarda_soltanto_e_di_chi_pubblica(monkeypatch):
     # la spiegazione «Cantina non attiva» la leggono solo admin e studio
     assert labels_search._had_access(_Finto({"x": 1}), {"id": 7}, "winery", 11) is False
     assert labels_search._had_access(_Finto({"x": 1}), {"id": 7}, "studio", 11) and labels_search._had_access(_Finto({"x": 1}), {"id": 7}, "admin", 11)
+
+
+def test_inviti_acquisti_e_cruscotto_per_ruolo(monkeypatch):
+    """Le righe di TOLTE_A su inviti, QR Link 10, assistenza, area dell'azienda e grafica AI del vino."""
+    import ast
+    from datetime import datetime, timezone
+
+    from fastapi import HTTPException, Request
+
+    from qrfacile_app import ai_bindings, billing_ui, checkout_ui, invitations_ui, pricing_config, start_ui
+    from qrfacile_app.services import invitations
+
+    def richiesta(**intestazioni):
+        return Request({"type": "http", "method": "GET", "path": "/", "scheme": "http", "query_string": b"", "server": ("x", 80), "session": {},
+                        "headers": [(k.encode(), v.encode()) for k, v in intestazioni.items()]})
+
+    invito = {"id": 5, "status": "pending", "invite_type": "studio", "invitee_email": "a@example.invalid", "inviter_email": "b@example.invalid",
+              "permissions_json": {}, "expires_at": datetime(2030, 1, 1, tzinfo=timezone.utc)}
+    for ruolo in ("winery", "studio", "collaborator", "admin", "business"):
+        monkeypatch.setattr(invitations_ui, "_current_user_or_none", lambda _r, x=ruolo: {"id": 7, "role": x, "email": "a@example.invalid"})
+        assert ("/app/invite/decide" in invitations_ui._landing(richiesta(), invito, None).body.decode()) is (ruolo != "business")
+    # l'admin non puo' creare un invito, nemmeno dall'area studio: la pagina con il link non la riceve mai
+    with pytest.raises(HTTPException) as errore:
+        invitations._create(_Finto(), invite_type="winery", inviter={"id": 7, "role": "admin"}, recipient_email="a@example.invalid", winery_id=None,
+                            wine_id=None, label_id=None, studio_id=None, permissions={"can_view": True})
+    assert errore.value.status_code == 404
+
+    # QR Link 10: mai in /pricing; in vendita reale l'admin, che non accetta le condizioni, legge l'avviso
+    assert checkout_ui.LINK_PACK_KEY == "generic_10" and "generic_10" not in dict(pricing_config.list_qr_packs())
+    prezzi = ast.parse((SCRIPT.parents[1] / "qrfacile_app/pricing_ui.py").read_text(encoding="utf-8-sig"))
+    moduli = [x for x in ast.walk(prezzi) if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "paypal_checkout_form"]
+    assert [next(ast.unparse(k.value) for k in x.keywords if k.arg == "button_label") for x in moduli] == ["'Acquista'"]
+    monkeypatch.setenv("PAYPAL_MODE", "live")
+    monkeypatch.setattr(checkout_ui, "csrf_input", lambda _r: "")
+    dentro = richiesta(cookie=f"{checkout_ui.COOKIE}=x")
+    avviso = checkout_ui.paypal_checkout_form(dentro, pack="generic_10", refusal=checkout_ui.ADMIN_NO_LINK)
+    aperto = checkout_ui.paypal_checkout_form(dentro, pack="generic_10")
+    for testo in (">condizioni</a>", "informativa privacy</a>", "Ordine con obbligo di pagare"):
+        assert testo in aperto and testo not in avviso
+    assert 'action="/login"' not in aperto and 'action="/login"' in checkout_ui.paypal_checkout_form(richiesta(), pack="start")
+
+    # l'azienda vede solo QR Link 10, che non si chiede mai all'assistenza
+    fonte = ast.unparse(ast.parse(Path(billing_ui.__file__).read_text(encoding="utf-8-sig")))
+    assert "role != 'business' or k == LINK_PACK_KEY" in fonte
+    assert dict(pricing_config.list_billing_packs())["generic_10"].get("kind") not in ("qr_pack", "assisted_service")
+    # e non puo' avere Wine come ultimo modulo: scegliere il cruscotto la riporta al Centro Moduli senza ricordarlo
+    ricordati = []
+    monkeypatch.setattr(start_ui, "require_csrf_or_same_origin", lambda _r: None)
+    monkeypatch.setattr(start_ui, "remember_module", lambda uid, modulo: ricordati.append(modulo))
+    for ruolo, verso in (("business", "/app/start"), ("winery", "/app/dashboard")):
+        monkeypatch.setattr(start_ui, "require_any_role", lambda *_a, x=ruolo: {"id": 7, "role": x})
+        assert start_ui.select_mode(richiesta(), "dashboard").headers["location"] == verso
+    assert ricordati == ["wine"]
+    # «Riprendi la grafica AI» del vino esce solo a chi possiede la cantina del vino
+    assert "w.owner_user_id AS uid" in ai_bindings.targets("wine")
+    assert "resume if listed(conn, 'wine', uid, slug) else ''" in ast.unparse(ast.parse((SCRIPT.parents[1] / "qrfacile_app/export_qr_ui.py").read_text(encoding="utf-8-sig")))
 
 
 def test_la_cantina_apre_il_nuovo_lotto_senza_scegliersi(vera):

@@ -106,3 +106,22 @@ def prova_g7_vecchio_pacchetto_spento(nav, db, cantina, ruolo):
         stato, testo = spedisci_lo_stesso(pulsante)
         assert stato == 400 and "Pacchetto non acquistabile online" in testo
         assert db.execute("SELECT count(*) AS n FROM orders WHERE user_id=%s", (account["id"],)).fetchone()["n"] == 0
+
+
+def prova_g7_invito_rimandato_e_ritorno_agli_inviti(nav, db, cantina, posta):
+    """Nello stesso controllo la pagina con il nuovo link si apre e porta al Centro inviti: non e' quella che spiega un errore."""
+    page, destinatario = nav.page, f"studio-{cantina['codice']}@example.test"
+    db.execute("""INSERT INTO invites (token_hash, invite_type, inviter_user_id, inviter_role, invitee_email, target_role, winery_id, status, expires_at)
+                  VALUES (%s,'studio',%s,'winery',%s,'studio',%s,'pending', now()+interval '14 days')""",
+               (cantina["codice"].ljust(64, "0"), cantina["id"], destinatario, cantina["cantina_id"]))
+    entra(nav, cantina)
+    page.goto("/app/invitations")
+    with nav.controllo("/app/invitations/…/resend", "Centro inviti", "dal nuovo link si torna agli inviti, con quello rimandato in attesa"):
+        page.get_by_role("button", name="Reinvia", exact=True).click()
+        expect(page.get_by_role("heading", name="Nuovo link di invito").or_(page.get_by_text("Nuovo link di invito", exact=True)).first).to_be_visible()
+        expect(page.get_by_label("Link di invito")).to_have_value(re.compile("/app/invite/studio/accept/"))
+        page.locator("main").get_by_role("link", name="Centro inviti", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/app/invitations")
+        expect(page.get_by_role("heading", name="Centro inviti", exact=True)).to_be_visible()
+        expect(page.locator("main")).to_contain_text(destinatario)
+        assert len(posta.attendi(destinatario)) == 1

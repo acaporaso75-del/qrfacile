@@ -720,6 +720,24 @@ class Progetto:
             return False
         return isinstance(campo, ast.Constant) and campo.value == "role" and self.e_l_utente(chi, legami, visti)
 
+    def _entrato_o_nullo(self, nodo, livello=0):
+        """Vero se il valore, quando c'e', e' chi e' entrato: None if ... else signed_in_user(request)."""
+        if isinstance(nodo, ast.IfExp):
+            return self._entrato_o_nullo(nodo.body, livello) and self._entrato_o_nullo(nodo.orelse, livello)
+        if isinstance(nodo, ast.Name) and livello < 3:
+            f = self.ambito(nodo)[1]
+            valori = f.assegnati.get(nodo.id) if f and nodo.id not in f.parametri else None
+            return bool(valori) and all(v is not None and self._entrato_o_nullo(v, livello + 1) for v in valori)
+        return isinstance(nodo, ast.Constant) and nodo.value is None or isinstance(nodo, ast.Call) and dice_chi_e_entrato(self, nodo)
+
+    def ruoli_del_ramo(self, prova, vero):
+        """I ruoli che passano di qui: per il ruolo, e perche' il ramo vale solo per chi e' entrato o solo per il visitatore."""
+        esito, lato = self.ruoli_se(prova, vero), implica(self, prova, vero)
+        if lato == "fuori":
+            return esito & {"visitatore"}
+        dentro = lato == "dentro" or vero and isinstance(prova, ast.Name) and self._entrato_o_nullo(prova)
+        return esito - {"visitatore"} if dentro else esito
+
     def ruoli_se(self, prova, vero, legami=None, livello=0):
         """I ruoli con cui la prova puo' avere questo esito. Tutti, se la prova non guarda il ruolo o non si legge."""
         tutti, legami = frozenset(RUOLI), legami or {}
@@ -769,16 +787,16 @@ class Progetto:
             return esito
         for x in catena:
             if isinstance(x, ast.IfExp) and precedente is not x.test:
-                esito &= self.ruoli_se(x.test, precedente is x.body)
+                esito &= self.ruoli_del_ramo(x.test, precedente is x.body)
             for nome in ("body", "orelse", "finalbody"):
                 blocco = getattr(x, nome, None)
                 if not isinstance(blocco, list) or not any(precedente is y for y in blocco):
                     continue
                 if isinstance(x, ast.If):
-                    esito &= self.ruoli_se(x.test, nome == "body")
+                    esito &= self.ruoli_del_ramo(x.test, nome == "body")
                 for y in itertools.takewhile(lambda z: z is not precedente, blocco):
                     if isinstance(y, ast.If) and not y.orelse and isinstance(y.body[-1], (ast.Return, ast.Raise)):
-                        esito &= self.ruoli_se(y.test, False)
+                        esito &= self.ruoli_del_ramo(y.test, False)
                     elif isinstance(y, (ast.Assign, ast.Expr)) and isinstance(y.value, ast.Call) and getattr(y.value.func, "id", "") == "require_any_role" and len(y.value.args) > 1:
                         nomi = [v.value if isinstance(v, ast.Constant) else None for v in getattr(y.value.args[1], "elts", [None])]
                         if all(n in CODICE_RUOLI for n in nomi):  # da qui in poi passano solo questi
@@ -1944,11 +1962,12 @@ TOLTE_A = {
     # solo i vini di chi possiede la cantina; le pagine Wine rifiutano l'account azienda
     ("qrfacile_app/ai_bindings.py", "/app/wine/{row['id']}/export"): ("studio", "collaboratore", "admin", "business"),
     ("qrfacile_app/ai_bindings.py", "/app/new-wine-master"): ("business",),
+    ("qrfacile_app/ai_design.py", "/app/ai/wine", "resume_link"): ("studio", "collaboratore", "admin", "business"),
     ("qrfacile_app/ai_design.py", "/app/ai/wine"): ("business",),
     # l'area di chi e' entrato: la cantina va sempre ai suoi vini, all'admin non si chiede di verificare l'email
-    ("qrfacile_app/landing_routes.py", "/app/start", "La tua area"): ("cantina",),
-    ("qrfacile_app/email_verification_ui.py", "/app/start", "Vai alla tua area"): ("cantina",),
-    ("qrfacile_app/landing_routes.py", "/verify-email-required", "La tua area"): ("admin",),
+    # l'azienda non arriva mai ai vini. Vale in ogni file che scrive page_after_login(user) in questi due pulsanti
+    **{("*", via, testo): (ruolo,) for testo in ("La tua area", "Vai alla tua area")
+       for via, ruolo in (("/app/start", "cantina"), ("/app/dashboard", "business"), ("/verify-email-required", "admin"))},
     ("qrfacile_app/invitations_ui.py", "/logout", "_company_note"): ("visitatore", "cantina", "studio", "collaboratore", "admin"),
     # chi puo' sempre modificare non trova mai i testi di chi guarda soltanto; chi non pubblica non trova i pulsanti di chi pubblica
     ("qrfacile_app/wine_flow_ui.py", "/app/wine/{wine_id}/publish", "review"): ("studio", "collaboratore"),
@@ -1983,10 +2002,30 @@ TOLTE_A = {
     ("qrfacile_app/gs1_ui.py", "/app/dashboard", "_page"): ("visitatore", "business"),
     ("qrfacile_app/modules/private_editor.py", "/app/start", "PrivateEditor.render"): ("visitatore",),
     ("qrfacile_app/error_pages.py", "/app/billing"): ("visitatore",),
+    # l'azienda che riceve un invito legge quale account serve; il link di un invito lo riceve solo chi puo' mandarlo
+    ("qrfacile_app/invitations_ui.py", "/app/invite/decide"): ("business",),
+    ("qrfacile_app/invitations_ui.py", "", "link_page"): ("admin",),
+    ("qrfacile_app/invitations_ui.py", "{back[0]}", "link_page"): ("admin",),
+    # QR Link 10 non e' fra i pacchetti di /pricing e in vendita reale l'admin legge un avviso al suo posto
+    **{("qrfacile_app/checkout_ui.py", via, testo): ("visitatore", "admin") for via, testo in (
+        ("/terms", "condizioni"), ("/privacy", "l’informativa privacy"), ("/app/link", "apri Link e verifica le condizioni del modulo"),
+        ("/paypal/start", "Ordine con obbligo di pagare · {amount_cents / 100}€"))},
+    ("qrfacile_app/checkout_ui.py", "/login", "paypal_checkout_form"): ("cantina", "studio", "collaboratore", "admin", "business"),
+    ("qrfacile_app/checkout_ui.py", "/paypal/start", "Acquista ora"): ("visitatore",),
+    ("qrfacile_app/billing_ui.py", "/support", "Chiedi all’assistenza"): ("business",),
     # l'indirizzo con la cantina gia' scelta: la cantina ha quello semplice
     ("qrfacile_app/premium_ui.py", "/app/new-wine?winery_id={scope[0]}", "Crea un lotto"): ("cantina",),
     ("qrfacile_app/checkout_ui.py", "/paypal/start", "Vecchio pacchetto non acquistabile online"): ("visitatore", "cantina", "admin", "business"),
 }
+
+
+def chiavi_di_tolte_a(file, destinazione, testo, funzione):
+    """Le righe di TOLTE_A che riguardano una voce, dalla piu' precisa."""
+    scritta = mostra(destinazione or "")
+    via = scritta.split("?")[0]
+    return ((file, scritta, testo), (file, via, testo), (file, via, funzione), (file, via), (file, "*", funzione), ("*", via, testo))
+
+
 AREE_PRIVATE = ("/app", "/admin", "/api", "/studio", "/internal", "/paypal")
 
 
@@ -2287,7 +2326,7 @@ def operazioni_di(progetto, f):
 
 
 def usi_costanti(progetto):
-    """{(modulo, costante): funzioni che la usano}, per l'HTML scritto fuori dalle funzioni."""
+    """{(modulo, costante): punti delle funzioni in cui si usa}, per l'HTML scritto fuori dalle funzioni."""
     esito = defaultdict(set)
     for m in progetto.moduli.values():
         for x in m.nodi:
@@ -2303,7 +2342,7 @@ def usi_costanti(progetto):
                 base, nome = modulo.importati.get(nome, (None, None))
                 modulo = progetto.moduli.get(base) if nome else None
             if modulo:
-                esito[modulo.nome, nome].add(funzione)
+                esito[modulo.nome, nome].add(x)
     return esito
 
 
@@ -2494,6 +2533,17 @@ def tipi_di_contenuto(progetto):
                 viste[etichetta] += 1
                 esito[etichetta] = sorted((f.modulo.file, f.nome) for f in progetto.raggiunte(pagina))
     return {k: v for k, v in esito.items() if viste[k] == 1}
+
+
+def pagina_di_errore(f):
+    """True se la funzione risponde sempre con il codice dell'errore ricevuto (status_code=exc.status_code), False se sempre con 200, None se non si legge."""
+    ritorni = [x.value for x in f.nodi if isinstance(x, ast.Return)] if f else []
+    if not ritorni or not all(isinstance(r, ast.Call) and getattr(r.func, "id", "") == "HTMLResponse" and None not in {k.arg for k in r.keywords} and len(r.args) < 2 for r in ritorni):
+        return None
+    stati = [next((k.value for k in r.keywords if k.arg == "status_code"), None) for r in ritorni]
+    if all(s is None for s in stati):
+        return False
+    return True if all(isinstance(s, ast.Attribute) and s.attr == "status_code" and isinstance(s.value, ast.Name) and s.value.id in f.parametri for s in stati) else None
 
 
 def contenitori_chiusi(progetto, radice):
@@ -2939,7 +2989,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         funzione, costante = v.pop("funzione"), v.get("costante")
         if funzione and funzione.nome in COMUNI and v["tipo"] != "modulo":
             continue  # gia' espanso nei punti di chiamata
-        dove = sorted(pagine.get(funzione, ())) if funzione else sorted({p for f in usi.get(v.pop("costante", None), ()) for p in pagine.get(f, ())})
+        dove = sorted(pagine.get(funzione, ())) if funzione else sorted({p for x in usi.get(v.pop("costante", None), ()) for p in pagine.get(progetto.ambito(x)[1], ())})
         vuoto = parametro_vuoto(progetto, v["nodo"]) if funzione and v.get("nodo") else None
         chi = progetto.con_parametro_vuoto(*vuoto) if vuoto else None
         if chi is not None:  # le pagine che riempiono sempre quel parametro non mostrano mai questa voce
@@ -2994,12 +3044,13 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             ruoli = [r for r in ruoli if (r == "visitatore") is (lato == "fuori")]
             fonte += "; solo per chi e' entrato" if lato == "dentro" else "; solo per il visitatore"
         ammessi = frozenset(RUOLI).intersection(*(progetto.ruoli_del_punto(x) for x in punti))
+        if funzione is None and usi.get(costante):  # scritta fuori dalle funzioni: la vede chi arriva dove si usa
+            ammessi = frozenset().union(*(progetto.ruoli_del_punto(x) for x in usi[costante]))
         if ruoli and set(ruoli) & ammessi and not set(ruoli) <= ammessi:
             fonte += f"; una condizione sul ruolo la toglie a {', '.join(r for r in ruoli if r not in ammessi)}"
             ruoli = [r for r in ruoli if r in ammessi]
-        dove_va = (v["file"], mostra(v["destinazione"] or "").split("?")[0])
         nome = funzione.nome if funzione else ""
-        tolti = next((TOLTE_A[k] for k in ((v["file"], mostra(v["destinazione"] or ""), pulito(v["testo"])), dove_va, (*dove_va, pulito(v["testo"])), (*dove_va, nome), (v["file"], "*", nome)) if k in TOLTE_A), ())
+        tolti = next((TOLTE_A[k] for k in chiavi_di_tolte_a(v["file"], v["destinazione"], pulito(v["testo"]), nome) if k in TOLTE_A), ())
         if ruoli and set(tolti) & set(ruoli):
             ruoli, fonte = [x for x in ruoli if x not in tolti], f"{fonte}; la pagina non la mostra a {', '.join(tolti)}"
         visibile = v.get("nome_accessibile") or v["testo"]
@@ -3015,7 +3066,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             "_muto": v.get("solo_titolo", False), "_destinazione": v["destinazione"], "_tag": tag,
 "_elenco": v.get("coppia") is not None, "_posti": [posto_scritto(p) for p in v.get("posti") or []], "_modulo": v.get("modulo_tag"), "_nome_ignoto": v.get("nome_ignoto", False) and not v.get("nomi"),
             "_nomi": v.get("nomi", []),
-            "_possibili": possibili, "_solo_possibili": solo_li, "_ramo": v.get("ramo"), "_indirizzi": v.get("indirizzi", []), "_da_parametro": bool(v.get("da_parametro")),
+            "_possibili": possibili, "_solo_possibili": solo_li, "_ramo": v.get("ramo"), "_errore": pagina_di_errore(funzione), "_indirizzi": v.get("indirizzi", []), "_da_parametro": bool(v.get("da_parametro")),
             "etichette_certe": not incerto,
             "_scritte": progetto.scritte(funzione, visibile) if funzione and not re.search(r"[^\W\d_]", DIN.sub("", visibile)) else None,
             "testo_dinamico": bool(DIN.search(v.get("nome_accessibile") or v["testo"])), "doppioni": [],
@@ -3102,16 +3153,17 @@ def leggi_irraggiungibili(radice, elementi):
     with file.open(encoding="utf-8", newline="") as f:
         righe = list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
     for r in righe:
-        voci = [e for e in elementi if e["in_uso"] == "si" and all((e[k] or "") == r[k] for k in CHIAVE_VOCE)]
+        voci = [e for e in elementi if e["in_uso"] == "si" and all((e[k] or "") == r[k] or k in ("file", "funzione") and r[k] == "*" for k in CHIAVE_VOCE)]
         nome, _, funzione = r["test"].partition("::")
         test = radice / "tests" / nome
         esiste = bool(funzione) and test.is_file() and any(
             isinstance(x, ast.FunctionDef) and x.name == funzione for x in ast.parse(test.read_text(encoding="utf-8-sig")).body)
-        if len(voci) != 1 or not esiste or not r["motivo"].strip():
-            perche = f"corrisponde a {len(voci)} voci" if len(voci) != 1 else f"il test {r['test']} non esiste" if not esiste else "manca il motivo"
+        ovunque = r["file"] == "*" and bool(voci)  # lo stesso pulsante scritto da piu' funzioni
+        if len(voci) != 1 and not ovunque or not esiste or not r["motivo"].strip():
+            perche = f"corrisponde a {len(voci)} voci" if len(voci) != 1 and not ovunque else f"il test {r['test']} non esiste" if not esiste else "manca il motivo"
             avvisi.append(f"voce irraggiungibile non accettata: «{r['testo']}» in {r['file']} {r['funzione']}: {perche}")
             continue
-        esito[voci[0]["id"]] = f"{r['motivo'].strip()} (tests/{r['test']})"
+        esito.update({e["id"]: f"{r['motivo'].strip()} (tests/{r['test']})" for e in voci})
     return esito, avvisi
 
 
@@ -3135,7 +3187,7 @@ def stessa_richiesta(a, b):
     forma = [DIN.sub("{}", re.sub(r"\{[^{}]*\}", "{}", x["destinazione"] or "")) for x in (a, b)]
     if forma[0] == forma[1]:  # due destinazioni del tutto dinamiche si somigliano senza essere la stessa
         return not forma[0].startswith("{}") or a["destinazione"] == b["destinazione"]
-    if any(a[k] != b[k] for k in ("file", "riga", "funzione", "tipo")):
+    if any(a[k] != b[k] for k in ("file", "funzione", "tipo")) or not a["funzione"] and a["riga"] != b["riga"]:
         return False
     (via_a, _, query_a), (via_b, _, query_b) = (f.partition("?") for f in forma)
     coppie = [[tuple(p.partition("=")[::2]) for p in q.split("&")] for q in (query_a, query_b)]
@@ -3897,6 +3949,7 @@ def riconosciuta(simili, riga, clic, viste, sito):
     un testo che il codice contiene, o la destinazione certa, o una classe che esiste in un punto solo.
     """
     candidate = [(e, t, d) for e, t in simili if (d := confronta_destinazione(e, riga, clic, viste)) and confronta_posto(e, clic, set())]
+    candidate = _per_esito_della_pagina(candidate, riga, clic)
     if len(candidate) > 1:
         candidate = [c for c in candidate if confronta_posto(c[0], clic, sito.chiusi)] or candidate
     if riga.get("destinazione"):  # la prova dice quale variante ha preparato, come in _voce_certa
@@ -4121,7 +4174,7 @@ def _voce_certa(riga, clic, sito, viste):
     metodo, _, via = clic["destinazione"].partition(" ")
     if not any(t == CERTO for _, t in simili):
         raise LookupError("nessuna voce in uso con questa pagina e questo testo")
-    candidate = [(e, t, d) for e, t in simili if (d := confronta_destinazione(e, riga, clic, viste))]
+    candidate = _per_esito_della_pagina([(e, t, d) for e, t in simili if (d := confronta_destinazione(e, riga, clic, viste))], riga, clic)
     if metodo and not viste and not any(d == CERTO for *_, d in candidate):
         # modulo senza method: il browser vede GET, lo script invia col metodo della rotta
         altre = sito.rotte_viste(via)
@@ -4148,6 +4201,18 @@ def _voce_certa(riga, clic, sito, viste):
     if not testo == destinazione == CERTO:
         raise LookupError("ambiguo: l'unica voce possibile ha testo o destinazione dinamici")
     return voce, viste
+
+
+def _per_esito_della_pagina(candidate, riga, clic):
+    """Fra la pagina di un'azione riuscita e quella che ne spiega l'errore sceglie il codice con cui la pagina e' stata aperta nello stesso controllo.
+
+    Lo stesso indirizzo puo' mostrare l'una o l'altra. Se il browser non ha registrato l'apertura, resta il dubbio.
+    """
+    if {c[0].get("_errore") for c in candidate} != {True, False}:
+        return candidate
+    prima = list(itertools.takewhile(lambda r: r["richiesta"] != clic["destinazione"], riga.get("risposte", ())))
+    aperte = [r["stato"] for r in prima if r["richiesta"].partition(" ")[2] == clic["pagina"] and not 300 <= r["stato"] < 400]
+    return [c for c in candidate if c[0]["_errore"] is (aperte[-1] >= 400)] if aperte else candidate
 
 
 def _per_risposta(candidate, riga, clic):
