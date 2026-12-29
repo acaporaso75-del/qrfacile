@@ -337,7 +337,8 @@ def test_a_single_label_waits_for_the_profile_without_holding_anything(mondo, al
     richiesta = casi.cambia(scelto, casi.numeri[0])
     attende(mondo, richiesta, altra)
     libera(mondo, "wine_labels", casi.numeri[0])
-    for riga in mondo.db.execute("SELECT id FROM label_collaborators").fetchall():
+    # Quelle di chi cambia profilo le tiene il cambio stesso: contano tutte le altre.
+    for riga in mondo.db.execute("SELECT id FROM label_collaborators WHERE collaborator_user_id<>%s", (casi.a["id"],)).fetchall():
         libera(mondo, "label_collaborators", riga["id"])
     altra.commit()
     richiesta.fine()

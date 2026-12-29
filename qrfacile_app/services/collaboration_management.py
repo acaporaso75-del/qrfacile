@@ -24,7 +24,7 @@ def _actor_id(actor: Mapping[str, Any]) -> int:
     return int(actor.get("id") or actor.get("user_id") or 0)
 
 
-def _load_label_for_owner(cur, label_id: int, actor: Mapping[str, Any]) -> dict[str, Any]:
+def _load_label_for_owner(cur, label_id: int, actor: Mapping[str, Any], *, lock: bool = False) -> dict[str, Any]:
     cur.execute(
         """
         SELECT wl.id AS label_id, wl.wine_id, wl.winery_id, w.owner_user_id
@@ -32,8 +32,7 @@ def _load_label_for_owner(cur, label_id: int, actor: Mapping[str, Any]) -> dict[
         JOIN wineries w ON w.id=wl.winery_id
         WHERE wl.id=%s
         LIMIT 1
-        FOR UPDATE OF wl
-        """,
+        """ + ("FOR UPDATE OF wl" if lock else ""),
         (int(label_id),),
     )
     label = cur.fetchone()
@@ -51,18 +50,20 @@ def _lock_label_and_studios(cur, label_id: int, actor: Mapping[str, Any], studio
     Restituisce l'etichetta e i collegamenti fermati. Così un cambio di profilo, che prende il
     collegamento e poi tutti i suoi affidamenti, viene interamente prima o interamente dopo.
     """
+    # Prima il permesso: chi non può gestire l'etichetta non ferma nessuno. Questa lettura apre anche la transazione,
+    # senza la quale il blocco qui sotto non sarebbe un punto di ripristino e lascerebbe subito tutte le righe.
+    label = _load_label_for_owner(cur, label_id, actor)
     holders = "SELECT lc.collaborator_user_id FROM label_collaborators lc WHERE lc.wine_label_id=%s AND lc.active"
     while True:
         with cur.connection.transaction():
             cur.execute(
-                f"""SELECT sc.id
-                    FROM studio_clients sc JOIN wine_labels wl ON wl.winery_id=sc.winery_id
-                    WHERE wl.id=%s AND (sc.studio_user_id=%s OR sc.studio_user_id IN ({holders}))
+                f"""SELECT sc.id FROM studio_clients sc
+                    WHERE sc.winery_id=%s AND (sc.studio_user_id=%s OR sc.studio_user_id IN ({holders}))
                     ORDER BY sc.studio_user_id FOR SHARE OF sc""",
-                (int(label_id), int(studio_user_id), int(label_id)),
+                (label["winery_id"], int(studio_user_id), int(label_id)),
             )
             links = [int(row["id"]) for row in cur.fetchall()]
-            label = _load_label_for_owner(cur, label_id, actor)
+            label = _load_label_for_owner(cur, label_id, actor, lock=True)
             cur.execute(
                 f"""SELECT 1 FROM studio_clients sc
                     WHERE sc.winery_id=%s AND NOT sc.id=ANY(%s) AND sc.studio_user_id IN ({holders}) LIMIT 1""",

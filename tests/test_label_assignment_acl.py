@@ -217,6 +217,7 @@ def test_studio_keeps_access_to_the_wine_it_just_created(acl, monkeypatch):
 
     # La prima etichetta creata dallo studio gli viene assegnata: l'accesso continua.
     login("studio_non_assegnato")
+    db.execute("BEGIN")  # come con la vera pg(): tutto in una transazione, che la pagina conferma
     client.post("/app/new-label/create", data={"wine_id": 72}, headers={"x-csrf-token": token()})
     assert db.execute("SELECT collaborator_user_id FROM label_collaborators WHERE wine_label_id=92 AND active").fetchall() == [(6,)]
     assert exercise(client, "GET", "wine/72/images").status_code == 200

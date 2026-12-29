@@ -73,7 +73,7 @@ def _audit(cur, action: str, actor_id: int | None, invite_id: int, metadata: dic
     )
 
 
-def lock_winery_for_invitation(cur, winery_id: int) -> dict | None:
+def lock_winery_for_invitation(cur, winery_id: int | None) -> dict | None:
     """Prima di creare un invito: aspetta le revoche in corso nella cantina e ferma quelle successive."""
     cur.execute("SELECT owner_user_id FROM wineries WHERE id=%s FOR SHARE", (winery_id,))
     return cur.fetchone()
@@ -308,6 +308,7 @@ def lock_wine_for_new_label(cur, *, wine_id: int, winery_id: int, person_id: int
     Segue l'ordine unico, dagli inviti in poi: il QR va già preso con lock_qr. Le modifiche in corso si
     aspettano, quelle successive aspettano noi. `person_id` è chi riceverà l'etichetta, oltre agli invitati.
     """
+    # Questa lettura apre anche la transazione: senza, il blocco qui sotto lascerebbe subito tutte le righe.
     known = _wine_invitations(cur, wine_id)
     while True:
         with cur.connection.transaction():
@@ -329,21 +330,21 @@ def lock_wine_for_new_label(cur, *, wine_id: int, winery_id: int, person_id: int
     )
 
 
-def _require_locked(cur, table: str, row_id: int, strength: str) -> None:
+def _require_locked(cur, table: str, condition: str, params: tuple, strength: str) -> None:
     """Errore se questa transazione non tiene già la riga con almeno questo blocco. Non aspetta mai.
 
     Chiedere un blocco che si ha già non cambia la riga; prenderlo adesso ne cambia `xmax`, e il punto di
     ripristino lo annulla. Un blocco condiviso può cambiare `xmax` anche se un altro lo prende nello stesso
     istante: per questo si riprova.
     """
-    seen = f"SELECT xmax::text AS holder FROM {table} WHERE id=%s"
+    seen = f"SELECT xmax::text AS holder FROM {table} WHERE {condition}"
     try:
         for _ in range(5):
             with cur.connection.transaction():
-                cur.execute(seen, (row_id,))
+                cur.execute(seen, params)
                 before = cur.fetchone()
-                cur.execute(f"SELECT id FROM {table} WHERE id=%s FOR {strength} NOWAIT", (row_id,))
-                cur.execute(seen, (row_id,))
+                cur.execute(f"SELECT 1 FROM {table} WHERE {condition} FOR {strength} NOWAIT", params)
+                cur.execute(seen, params)
                 if before and before == cur.fetchone():
                     return
                 raise Rollback()
@@ -359,9 +360,9 @@ def assign_wine_invitees(cur, *, wine_id: int, label_id: int) -> None:
     Prima di creare l'etichetta va chiamata lock_wine_for_new_label: senza i blocchi su vino e collegamenti
     non si affida nulla. Qui non si prendono, sarebbe fuori ordine.
     """
-    _require_locked(cur, "qr_wines", wine_id, "UPDATE")
+    _require_locked(cur, "qr_wines", "id=%s", (wine_id,), "UPDATE")
     cur.execute(
-        """SELECT g.invitation_id,g.user_id,g.permissions,sc.id AS link_id
+        """SELECT g.invitation_id,g.user_id,g.permissions,sc.winery_id
            FROM invitation_grants g
            JOIN wine_labels wl ON wl.id=%s AND wl.wine_id=g.scope_id
            JOIN studio_clients sc ON sc.studio_user_id=g.user_id AND sc.winery_id=wl.winery_id AND sc.can_view
@@ -373,8 +374,8 @@ def assign_wine_invitees(cur, *, wine_id: int, label_id: int) -> None:
         (label_id, wine_id),
     )
     grants = cur.fetchall() or []
-    for link_id in sorted({grant["link_id"] for grant in grants}):
-        _require_locked(cur, "studio_clients", link_id, "SHARE")
+    for link in sorted({(grant["winery_id"], grant["user_id"]) for grant in grants}):
+        _require_locked(cur, "studio_clients", "winery_id=%s AND studio_user_id=%s", link, "SHARE")
     for grant in grants:
         _assign_label(cur, invite_id=grant["invitation_id"], label_id=label_id, user_id=grant["user_id"],
                       perms=normalize_permissions(grant["permissions"]))
@@ -576,12 +577,13 @@ def revoke_or_resend(*, invite_id: int, actor: Mapping[str, Any], resend: bool =
     actor_id = int(actor.get("id") or 0)
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT inviter_user_id,winery_id FROM invites WHERE id=%s", (invite_id,))
+            cur.execute("SELECT inviter_user_id FROM invites WHERE id=%s", (invite_id,))
             row = cur.fetchone()
             if not row or int(row["inviter_user_id"]) != actor_id:
                 raise HTTPException(404, "Invito non trovato")
-            if resend and row["winery_id"]:
-                lock_winery_for_invitation(cur, row["winery_id"])
+            if resend:
+                cur.execute("SELECT winery_id FROM invites WHERE id=%s", (invite_id,))
+                lock_winery_for_invitation(cur, (cur.fetchone() or {}).get("winery_id"))
             _lock_invites(cur, """id=%s OR (status='pending' AND inviter_user_id=%s AND lower(invitee_email)=
                                   (SELECT lower(o.invitee_email) FROM invites o WHERE o.id=%s))""",
                           (invite_id, actor_id, invite_id))
