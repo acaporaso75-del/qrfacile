@@ -238,6 +238,7 @@ class Progetto:
                         self.citazioni[f].append(nodo)
         self._riferimenti, self._scritte, self._raggiunte, self._operazioni = {}, {}, {}, {}
         self._larghe, self._condizioni, self._scritti = {}, {}, {}
+        self._nomi_dubbi, self._in_corso = None, set()
         self.segnaposti, self._sopra = {}, {}  # id del pezzo dinamico -> (stringa HTML che lo contiene, tag aperti in quel punto)
         self.letture, self.attributi = defaultdict(list), defaultdict(list)
         for m in self.moduli.values():
@@ -639,6 +640,167 @@ class Progetto:
             return bool(valori) and livello < 6 and all(v is not None and self._entrato(v, livello + 1) for v in valori)
         return False
 
+    # -- ruoli che le condizioni del codice lasciano passare
+
+    def _solo_chiamata(self, f):
+        """Le chiamate a una funzione, se sono di sicuro tutte; None per rotte, metodi, o nomi usati in altro modo."""
+        if f is None or f.classe or f.padre or f.nodo.decorator_list or not isinstance(f.nodo, ast.FunctionDef):
+            return None
+        if self._nomi_dubbi is None:  # nomi usati in un punto che non si sa a quale funzione porti
+            self._nomi_dubbi = set()
+            for m in self.moduli.values():
+                for x in m.nodi:
+                    if isinstance(x, (ast.Name, ast.Attribute)) and isinstance(x.ctx, ast.Load) and self.funzione(x) is None:
+                        self._nomi_dubbi.add(x.id if isinstance(x, ast.Name) else x.attr)
+                    elif isinstance(x, ast.Constant) and isinstance(x.value, str) and x.value.isidentifier():
+                        self._nomi_dubbi.add(x.value)  # getattr(modulo, "nome")
+                    elif isinstance(x, ast.alias) and x.asname and x.asname != x.name:
+                        self._nomi_dubbi.add(x.name.rsplit(".", 1)[-1])
+        usi = self.citazioni.get(f, [])
+        if not usi or f.nome in self._nomi_dubbi:
+            return None
+        chiamate = [x.genitore for x in usi]
+        return chiamate if all(isinstance(c, ast.Call) and c.func is x for c, x in zip(chiamate, usi)) else None
+
+    def _da_chi_chiama(self, nodo, legami, visti, controllo):
+        """Per un parametro: vero se il controllo vale per cio' che ogni chiamata gli passa. None se non e' un parametro."""
+        f = self.ambito(nodo)[1]
+        if f is None or nodo.id not in f.parametri:
+            return None
+        if nodo.id in f.assegnati or (f, nodo.id) in visti:
+            return False
+        if (f, nodo.id) in legami:
+            valore, suoi = legami[f, nodo.id]
+            return valore is not None and controllo(valore, suoi, visti | {(f, nodo.id)})
+        chiamate = self._solo_chiamata(f)
+        return bool(chiamate) and all((v := self.argomento(c, f, nodo.id)) is not None and controllo(v, {}, visti | {(f, nodo.id)}) for c in chiamate)
+
+    def _di_un_ciclo(self, nodo):
+        """Vero se il nome e' la variabile di una lista scritta intorno a lui: "for role in ...", non quella della funzione."""
+        return any(self._posizione(g.target, nodo.id) is not None for x in self.ambito(nodo)[2]
+                   if isinstance(x, (ast.ListComp, ast.GeneratorExp, ast.SetComp, ast.DictComp)) for g in x.generators)
+
+    def e_l_utente(self, nodo, legami, visti=frozenset()):
+        """Vero se il valore e' di sicuro chi ha superato require_any_role."""
+        if isinstance(nodo, ast.Name) and self._di_un_ciclo(nodo):
+            return False
+        dal_parametro = self._da_chi_chiama(nodo, legami, visti, self.e_l_utente) if isinstance(nodo, ast.Name) else None
+        return self._entrato(nodo) if dal_parametro is None else dal_parametro
+
+    def e_il_ruolo(self, nodo, legami, visti=frozenset()):
+        """Vero se il valore e' di sicuro il ruolo di chi guarda la pagina, come lo da' require_any_role: il collaboratore vale "studio"."""
+        if len(visti) > 8 or isinstance(nodo, ast.Name) and self._di_un_ciclo(nodo):
+            return False
+        if isinstance(nodo, ast.BoolOp) and isinstance(nodo.op, ast.Or):
+            return self.e_il_ruolo(nodo.values[0], legami, visti)
+        if isinstance(nodo, ast.Name):
+            dal_parametro = self._da_chi_chiama(nodo, legami, visti, self.e_il_ruolo)
+            if dal_parametro is not None:
+                return dal_parametro
+            f = self.ambito(nodo)[1]
+            while f and nodo.id not in f.assegnati and nodo.id not in f.parametri:
+                f = f.padre  # una funzione scritta dentro un'altra usa le sue variabili
+            valori = f.assegnati.get(nodo.id) if f and nodo.id not in f.parametri else None
+            return bool(valori) and all(v is not None and self.e_il_ruolo(v, legami, visti | {(f, nodo.id)}) for v in valori)
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "str" and len(nodo.args) == 1:
+            return self.e_il_ruolo(nodo.args[0], legami, visti)
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr in ("lower", "strip") and not nodo.args:
+            return self.e_il_ruolo(nodo.func.value, legami, visti)
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "get" and nodo.args:
+            chi, campo = nodo.func.value, nodo.args[0]
+        elif isinstance(nodo, ast.Subscript):
+            chi, campo = nodo.value, nodo.slice
+        else:
+            return False
+        return isinstance(campo, ast.Constant) and campo.value == "role" and self.e_l_utente(chi, legami, visti)
+
+    def ruoli_se(self, prova, vero, legami=None, livello=0):
+        """I ruoli con cui la prova puo' avere questo esito. Tutti, se la prova non guarda il ruolo o non si legge."""
+        tutti, legami = frozenset(RUOLI), legami or {}
+        if livello > 8:
+            return tutti
+        if isinstance(prova, ast.UnaryOp) and isinstance(prova.op, ast.Not):
+            return self.ruoli_se(prova.operand, not vero, legami, livello + 1)
+        if isinstance(prova, ast.BoolOp):
+            pezzi_ = [self.ruoli_se(x, vero, legami, livello + 1) for x in prova.values]
+            return frozenset.intersection(*pezzi_) if isinstance(prova.op, ast.And) is vero else frozenset.union(*pezzi_)
+        if isinstance(prova, ast.Compare) and len(prova.ops) == 1 and isinstance(prova.ops[0], (ast.Eq, ast.NotEq, ast.In, ast.NotIn)):
+            scritto = prova.comparators[0]
+            if isinstance(prova.ops[0], (ast.In, ast.NotIn)):
+                valori = scritto.elts if isinstance(scritto, (ast.Tuple, ast.List, ast.Set)) else [None]
+            else:
+                valori = [scritto]
+            nomi = [v.value if isinstance(v, ast.Constant) else None for v in valori]
+            # "collaborator" non arriva mai: require_any_role lo chiama "studio". Un confronto cosi' non si interpreta.
+            if any(n not in CODICE_RUOLI or n == "collaborator" for n in nomi) or not self.e_il_ruolo(prova.left, legami):
+                return tutti
+            scelti = frozenset(r for n in nomi for r in CODICE_RUOLI[n])
+            return scelti if isinstance(prova.ops[0], (ast.Eq, ast.In)) is vero else tutti - scelti - {"visitatore"}
+        if isinstance(prova, ast.Call):  # una domanda con una sola risposta scritta: return role != "studio" or ...
+            f = self.funzione(prova.func)
+            corpo = [x for x in f.nodo.body if not (isinstance(x, ast.Expr) and isinstance(x.value, ast.Constant))] if f and isinstance(f.nodo, ast.FunctionDef) else []
+            if len(corpo) != 1 or not isinstance(corpo[0], ast.Return) or corpo[0].value is None or f.nodo.decorator_list or f.classe:
+                return tutti
+            suoi = {(f, p): (self.argomento(prova, f, p), legami) for p in f.parametri}
+            return self.ruoli_se(corpo[0].value, vero, suoi, livello + 1)
+        if isinstance(prova, ast.Constant):
+            return tutti if bool(prova.value) is vero else frozenset()
+        if isinstance(prova, ast.Name):  # puo = True, poi "if role == ...: puo = ...": ogni valore conta per i ruoli che ci arrivano
+            f = self.ambito(prova)[1]
+            valori = f.assegnati.get(prova.id, []) if f and prova.id not in f.parametri else []
+            if valori and None not in valori and (f, prova.id) not in self._in_corso:
+                self._in_corso.add((f, prova.id))
+                esito = frozenset().union(*(self.ruoli_se(v, vero, legami, livello + 1) & self.ruoli_del_punto(v, frozenset({f})) for v in valori))
+                self._in_corso.discard((f, prova.id))
+                return esito
+        return tutti
+
+    def ruoli_del_punto(self, nodo, visti=frozenset()):
+        """I ruoli per cui il codice puo' arrivare qui: le condizioni intorno, i return scritti prima e, se si conoscono tutte, le chiamate alla funzione."""
+        _, funzione, catena = self.ambito(nodo)
+        esito, precedente = frozenset(RUOLI), nodo
+        if funzione is None:
+            return esito
+        for x in catena:
+            if isinstance(x, ast.IfExp) and precedente is not x.test:
+                esito &= self.ruoli_se(x.test, precedente is x.body)
+            for nome in ("body", "orelse", "finalbody"):
+                blocco = getattr(x, nome, None)
+                if not isinstance(blocco, list) or not any(precedente is y for y in blocco):
+                    continue
+                if isinstance(x, ast.If):
+                    esito &= self.ruoli_se(x.test, nome == "body")
+                for y in itertools.takewhile(lambda z: z is not precedente, blocco):
+                    if isinstance(y, ast.If) and not y.orelse and isinstance(y.body[-1], (ast.Return, ast.Raise)):
+                        esito &= self.ruoli_se(y.test, False)
+                    elif isinstance(y, (ast.Assign, ast.Expr)) and isinstance(y.value, ast.Call) and getattr(y.value.func, "id", "") == "require_any_role" and len(y.value.args) > 1:
+                        nomi = [v.value if isinstance(v, ast.Constant) else None for v in getattr(y.value.args[1], "elts", [None])]
+                        if all(n in CODICE_RUOLI for n in nomi):  # da qui in poi passano solo questi
+                            esito &= frozenset(r for n in nomi for r in CODICE_RUOLI[n])
+            if x is funzione.nodo:
+                break
+            precedente = x
+        chiamate = self._solo_chiamata(funzione) if funzione not in visti else None
+        if chiamate:
+            esito &= frozenset().union(*(self.ruoli_del_punto(c, visti | {funzione}) for c in chiamate))
+        return esito
+
+    def coppie(self, nodo, livello=0):
+        """Le coppie (indirizzo, testo) di un elenco messo con * in una chiamata: scritto li', scelto da una condizione o tenuto in una variabile. None se non si leggono tutte."""
+        if livello > 6 or nodo is None:
+            return None
+        if isinstance(nodo, ast.IfExp):
+            gruppi = [self.coppie(x, livello + 1) for x in (nodo.body, nodo.orelse)]
+        elif isinstance(nodo, (ast.Tuple, ast.List)):
+            gruppi = [self.coppie(x.value, livello + 1) if isinstance(x, ast.Starred) else [x] if isinstance(x, ast.Tuple) and len(x.elts) == 2 else None for x in nodo.elts]
+        elif isinstance(nodo, ast.Name):
+            f = self.ambito(nodo)[1]
+            valori = f.assegnati.get(nodo.id) if f and nodo.id not in f.parametri else None
+            gruppi = [self.coppie(v, livello + 1) for v in valori or [None]]
+        else:
+            return None
+        return None if None in gruppi else [x for g in gruppi for x in g]
+
     def chiamanti_per_nullo(self, funzione, nome, nullo):
         """Chi chiama "funzione" in modo che quel parametro sia None (o non lo sia), nel dubbio in entrambi i casi; None se non si puo' dire."""
         chiamate = self.chiamate.get(funzione, [])
@@ -832,6 +994,12 @@ class Progetto:
             # ("Esplora", "Scopri")[i]: uno dei testi scritti
             if all(isinstance(x, ast.Constant) and isinstance(x.value, str) for x in nodo.value.elts):
                 esito = [(x.value, legami) for x in nodo.value.elts]
+        elif isinstance(nodo, ast.Subscript) and isinstance(nodo.value, ast.Name) and not isinstance(nodo.slice, ast.Constant):
+            # CASE[modulo]: uno degli indirizzi scritti nel dizionario
+            elenco_ = self._valori(nodo.value) or []
+            scritti = elenco_[0].values if len(elenco_) == 1 and isinstance(elenco_[0], ast.Dict) and None not in elenco_[0].keys else []
+            if scritti and all(isinstance(x, ast.Constant) and isinstance(x.value, str) and x.value.startswith("/") for x in scritti):
+                esito = [(x.value, legami) for x in scritti]
         elif isinstance(nodo, ast.Name):
             esito = self._nome(nodo, legami, livello)
             if esito and self._pieno(nodo, legami):
@@ -1776,6 +1944,39 @@ TOLTE_A = {
     ("qrfacile_app/email_verification_ui.py", "/app/start", "Vai alla tua area"): ("cantina",),
     ("qrfacile_app/landing_routes.py", "/verify-email-required", "La tua area"): ("admin",),
     ("qrfacile_app/invitations_ui.py", "/logout", "_company_note"): ("visitatore", "cantina", "studio", "collaboratore", "admin"),
+    # chi puo' sempre modificare non trova mai i testi di chi guarda soltanto; chi non pubblica non trova i pulsanti di chi pubblica
+    ("qrfacile_app/wine_flow_ui.py", "/app/wine/{wine_id}/publish", "review"): ("studio", "collaboratore"),
+    ("qrfacile_app/wine_flow_ui.py", "/app/wine/{wine_id}/export", "Invialo per email"): ("studio", "collaboratore"),
+    ("qrfacile_app/wine_flow_ui.py", "/app/wine/{wine_id}/compliance", "Guarda i dati"): ("cantina", "admin"),
+    ("qrfacile_app/wine_hub_ui.py", "/app/wine/{wine_id}/{look_at}"): ("cantina", "admin"),
+    ("qrfacile_app/wine_images_ui.py", "/app/wine/{wine_id}/images", "1 Immagini Guarda fronte e retro"): ("cantina", "admin"),
+    ("qrfacile_app/wine_images_ui.py", "/app/wine/{wine_id}/compliance", "2 Dati obbligatori Guarda i dati del vino"): ("cantina", "admin"),
+    # la spiegazione «Cantina non attiva»: la cantina vede solo le proprie, che sono sempre attive
+    ("qrfacile_app/labels_search.py", "/app/labels/search", "_inactive_winery_page"): ("cantina",),
+    # reinvio, revoca e invito li fanno solo cantina e studio: all'admin la pagina non li offre
+    ("qrfacile_app/invitations_ui.py", "/app/invitations/{item['id']}/resend"): ("admin",),
+    ("qrfacile_app/winery_settings_ui.py", "/app/invitations/{inv['id']}/resend"): ("admin",),
+    ("qrfacile_app/winery_settings_ui.py", "/app/invitations/{inv['id']}/revoke"): ("admin",),
+    ("qrfacile_app/winery_settings_ui.py", "#invite-studio", "Invita studio"): ("admin",),
+    # Link non chiede mai le condizioni all'admin; Wine si attiva solo da un account azienda
+    ("qrfacile_app/checkout_ui.py", "/app/link", "live_refusal"): ("admin",),
+    **{("qrfacile_app/modules/link/app_ui.py", via, "_acceptance_form"): ("admin",) for via in ("/terms", "/privacy", "/app/link/accept")},
+    ("qrfacile_app/modules/account.py", "/app/modules/wine/activate"): ("cantina", "studio", "collaboratore", "admin"),
+    # quando un'azienda attiva Wine il suo account diventa cantina: un'azienda con i vini non esiste
+    ("qrfacile_app/start_ui.py", "/app/dashboard", "Dashboard"): ("business",),
+    # il titolare puo' condividere un biglietto solo con chi non e' admin
+    ("qrfacile_app/business_card.py", "/app/business-cards/{r['slug']}", "Modifica bozza condivisa"): ("admin",),
+    # solo l'azienda parte da QRFacile Link: gli altri dal Centro Moduli
+    ("qrfacile_app/ui_shell.py", "/app/link", "Menu"): ("cantina", "studio", "collaboratore", "admin"),
+    ("qrfacile_app/ui_shell.py", "/app/link", ""): ("cantina", "studio", "collaboratore", "admin"),
+    # la stessa funzione scrive la pagina pubblica e quella riservata: questi indirizzi stanno solo nella seconda
+    ("qrfacile_app/public.py", "/app/wine/{row['wine_id']}/preview"): ("visitatore", "business"),
+    ("qrfacile_app/business_card.py", "/app/business-cards/{slug}/preview"): ("visitatore",),
+    ("qrfacile_app/retro_ui.py", "/app/wine/{wine_id}/retro"): ("visitatore", "business"),
+    ("qrfacile_app/gs1_ui.py", "/app/start", "_page"): ("visitatore", "business"),
+    ("qrfacile_app/gs1_ui.py", "/app/dashboard", "_page"): ("visitatore", "business"),
+    ("qrfacile_app/modules/private_editor.py", "/app/start", "PrivateEditor.render"): ("visitatore",),
+    ("qrfacile_app/error_pages.py", "/app/billing"): ("visitatore",),
     ("qrfacile_app/checkout_ui.py", "/paypal/start", "Vecchio pacchetto non acquistabile online"): ("visitatore", "cantina", "admin", "business"),
 }
 AREE_PRIVATE = ("/app", "/admin", "/api", "/studio", "/internal", "/paypal")
@@ -2405,12 +2606,12 @@ def elementi_python(progetto):
                 voci.append({**USCITA, "file": m.file, "riga": nodo.lineno, "funzione": funzione,
                              "punto": nodo, "testo": progetto.risolvi(nodo.args[0])[0][0], "posti": comuni.uscita(nodo, nodo.args[1:2])})
             if chiamata == "top_actions":
-                for a in nodo.args:
+                for a, da_elenco in [(b, c) for x in nodo.args for b, c in ([(x, False)] if not isinstance(x, ast.Starred) else [(y, True) for y in progetto.coppie(x.value) or [x]])]:
                     if isinstance(a, ast.Tuple) and len(a.elts) == 2:
                         for dest, legami in progetto.risolvi(a.elts[0]):
                             come = USCITA if dest == "/logout" else {"tipo": "link", "metodo": "GET", "destinazione": dest, "csrf": None}
                             voci.append({**come, "file": m.file, "riga": a.lineno, "funzione": funzione, "punto": nodo,
-                                         "testo": progetto.risolvi(a.elts[1], legami)[0][0],
+                                         "coppia": a if da_elenco else None, "testo": progetto.risolvi(a.elts[1], legami)[0][0],
                                          "posti": comuni.uscita(nodo) if dest == "/logout" else comuni.collegamento(nodo)})
                     else:
                         irrisolti.append({"file": m.file, "riga": a.lineno, "motivo": "top_actions con argomento non letterale"})
@@ -2774,7 +2975,8 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
                 ruoli = [r for r in ruoli if r != "visitatore"]
             fonte = "unione dei ruoli delle pagine che lo contengono" if certi and dove else "unione dei ruoli delle pagine che possono contenerlo" if certi else "pagina o ruoli non ricavabili"
         punto = v.get("nodo") or v.get("punto")
-        lato = chi_vede(progetto, punto) if punto is not None and funzione else ""
+        punti = [x for x in (punto, v.get("coppia")) if x is not None] if funzione else []
+        lato = next(filter(None, (chi_vede(progetto, x) for x in punti)), "")
         for _, chi_cambia, e in cambiati:  # chi e' entrato trova un altro pulsante al posto di questo
             posti = v.get("posti") or []
             if dove and set(dove) <= pagine.get(chi_cambia, set()) and (v["testo"], v["destinazione"]) == (e["testo"].strip(), e["attributi"].get("href")) and posti and all(
@@ -2783,9 +2985,13 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         if ruoli and lato:
             ruoli = [r for r in ruoli if (r == "visitatore") is (lato == "fuori")]
             fonte += "; solo per chi e' entrato" if lato == "dentro" else "; solo per il visitatore"
+        ammessi = frozenset(RUOLI).intersection(*(progetto.ruoli_del_punto(x) for x in punti))
+        if ruoli and set(ruoli) & ammessi and not set(ruoli) <= ammessi:
+            fonte += f"; una condizione sul ruolo la toglie a {', '.join(r for r in ruoli if r not in ammessi)}"
+            ruoli = [r for r in ruoli if r in ammessi]
         dove_va = (v["file"], mostra(v["destinazione"] or "").split("?")[0])
         nome = funzione.nome if funzione else ""
-        tolti = next((TOLTE_A[k] for k in (dove_va, (*dove_va, v["testo"]), (*dove_va, nome), (v["file"], "*", nome)) if k in TOLTE_A), ())
+        tolti = next((TOLTE_A[k] for k in (dove_va, (*dove_va, pulito(v["testo"])), (*dove_va, nome), (v["file"], "*", nome)) if k in TOLTE_A), ())
         if ruoli and set(tolti) & set(ruoli):
             ruoli, fonte = [x for x in ruoli if x not in tolti], f"{fonte}; la pagina non la mostra a {', '.join(tolti)}"
         visibile = v.get("nome_accessibile") or v["testo"]
@@ -2799,7 +3005,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             "tipo": v["tipo"], "file": v["file"], "riga": v["riga"], "funzione": funzione.nome if funzione else "",
             "_testo": v["testo"], "_nome": v.get("nome_accessibile", ""), "_valori": v.get("valori", {}),
             "_muto": v.get("solo_titolo", False), "_destinazione": v["destinazione"], "_tag": tag,
-"_posti": [posto_scritto(p) for p in v.get("posti") or []], "_modulo": v.get("modulo_tag"), "_nome_ignoto": v.get("nome_ignoto", False) and not v.get("nomi"),
+"_elenco": v.get("coppia") is not None, "_posti": [posto_scritto(p) for p in v.get("posti") or []], "_modulo": v.get("modulo_tag"), "_nome_ignoto": v.get("nome_ignoto", False) and not v.get("nomi"),
             "_nomi": v.get("nomi", []),
             "_possibili": possibili, "_solo_possibili": solo_li, "_ramo": v.get("ramo"), "_indirizzi": v.get("indirizzi", []), "_da_parametro": bool(v.get("da_parametro")),
             "etichette_certe": not incerto,
@@ -2934,7 +3140,8 @@ def unisci_doppioni(elementi):
     esito, per_chiave = [], defaultdict(list)
     for e in elementi:
         # Senza testo o senza pagina nota non si sa se sono la stessa cosa, salvo due varianti dello stesso tag.
-        luogo = () if e["testo"] and e["_pagine"] else (e["file"], e["riga"])
+        # Un pulsante della testata scritto in un elenco sta in un altro posto della pagina: si prova da solo.
+        luogo = ("testata",) if e.get("_elenco") else () if e["testo"] and e["_pagine"] else (e["file"], e["riga"])
         chiave = (tuple(e["_pagine"]), e["tipo"], e["_testo"], e["_nome"], e["metodo"], e["in_uso"], luogo, e.get("_ramo"))
         gemella = next((x for x in per_chiave[chiave] if stessa_richiesta(x, e)), None) if e["in_uso"] == "si" and e["destinazione"] else None
         if gemella:
@@ -2994,14 +3201,18 @@ class Prove:
 
     def __init__(self, sorgenti: dict[str, str]):
         self.funzioni, self.costanti, self.contenitore = defaultdict(list), defaultdict(list), defaultdict(list)
+        self.scritte_li = {}  # with -> costanti di testo del suo file
         for testo in sorgenti.values():
             albero = ast.parse(testo)
+            del_file = {n.targets[0].id: n.value.value for n in albero.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)
+                        and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)}
             for nodo in cammina(albero):
                 if isinstance(nodo, ast.FunctionDef):
                     self.funzioni[nodo.name].append(nodo)
                     for x in cammina(nodo):
                         if isinstance(x, ast.With):
                             self.contenitore[id(x)].append(nodo)
+                            self.scritte_li[id(x)] = del_file
             for nodo in albero.body:
                 if isinstance(nodo, ast.Assign) and isinstance(nodo.targets[0], ast.Name):
                     self.costanti[nodo.targets[0].id].append(nodo.value)
@@ -3143,6 +3354,52 @@ class Prove:
         self._clic[chiave] = max(righe, default=0)
         return self._clic[chiave]
 
+    def chiede_da_sola(self, nodi, giri=0):
+        """La prova, anche tramite un aiuto, manda lei la richiesta o sposta lei la pagina con uno script: allora non e' l'app a farlo."""
+        for x in (n for istruzione in nodi for n in ast.walk(istruzione)):
+            if isinstance(x, ast.Attribute) and x.attr == "request":
+                return True
+            if not isinstance(x, ast.Call):
+                continue
+            if getattr(x.func, "attr", "").startswith(("evaluate", "eval_on")) and any(
+                    isinstance(y, ast.Constant) and isinstance(y.value, str) and re.search(r"fetch|submit|location|XMLHttp|sendBeacon|\.click", y.value) for y in ast.walk(x)):
+                return True
+            if giri < 3 and any(self.chiede_da_sola(f.body, giri + 1) for f in self.chiamate(x)):
+                return True
+        return False
+
+    SPOSTA = {"goto", "reload", "go_back", "go_forward", "set_content"}
+
+    def _sposta(self, nodo, nomi, giri=0):
+        """Righe dei comandi con questi nomi, anche dentro le funzioni di aiuto."""
+        righe = []
+        for x in ast.walk(nodo):
+            if isinstance(x, ast.Call) and (getattr(x.func, "attr", "") in nomi or giri < 3 and any(self._sposta(f, nomi, giri + 1) for f in self.chiamate(x))):
+                righe.append(x.lineno)
+        return righe
+
+    def dopo_il_clic_non_sposta(self, blocco):
+        """Il blocco preme qualcosa, e da li' in poi la pagina cambia solo se la cambia l'app. Prima apre al massimo una pagina."""
+        premuto, spostata = self.ultimo_clic(blocco.body), [n for y in blocco.body for n in self._sposta(y, self.SPOSTA)]
+        return premuto > 0 and len(spostata) <= 1 and all(n < premuto for n in spostata)
+
+    def partenza(self, blocco):
+        """L'indirizzo aperto con goto subito prima del blocco, se da allora la prova non ha premuto altro; "" se non e' certo."""
+        for f in self.contenitore.get(id(blocco), ())[:1]:
+            for x in self.nodi(f):
+                for nome in ("body", "orelse", "finalbody"):
+                    fratelli = getattr(x, nome, None)
+                    if not isinstance(fratelli, list) or not any(y is blocco for y in fratelli):
+                        continue
+                    for y in reversed(list(itertools.takewhile(lambda z: z is not blocco, fratelli))):
+                        if isinstance(y, ast.Expr) and isinstance(y.value, ast.Call) and getattr(y.value.func, "attr", "") == "goto" and len(y.value.args) == 1:
+                            dove = y.value.args[0]
+                            testo = dove.value if isinstance(dove, ast.Constant) else self.scritte_li[id(blocco)].get(dove.id, "") if isinstance(dove, ast.Name) else ""
+                            return testo.partition("?")[0] if isinstance(testo, str) else ""
+                        if self.ultimo_clic([y]) or self._sposta(y, self.SPOSTA) or self.chiede_da_sola([y]):
+                            return ""
+        return ""
+
     def chiamate(self, x):
         nome = getattr(x.func, "attr", "") or getattr(x.func, "id", "")
         metodo = isinstance(x.func, ast.Attribute)
@@ -3279,24 +3536,103 @@ def abbina(dati, risultati, prove, richieste, giro, errori=None, memoria=None):
     """(esiti per ID, non abbinati). Ogni dubbio lascia la voce "da provare"."""
     sha, sito = risultati["commit"], Sito(dati, richieste, errori, memoria)
     esiti, scarti = {}, []
+
+    def segna(v, riga, pulsante, esito="provato"):
+        r = esiti.setdefault(v["id"], {"pagina": riga["pagina"], "elemento": v["testo"], "file": v["file"],
+                                       "destinazione": f"{v['metodo']} {v['destinazione']}", "ruoli": {}})
+        r = r["ruoli"].setdefault(riga["ruolo"], {}).setdefault(sha, {"esito": esito, "sha": sha, "giro": giro, "controlli": []})
+        r["esito"] = "fallito" if riga["esito"] != "riuscita" else peggiore(r["esito"], esito)
+        r["controlli"].append({"prova": riga["prova"], "vista": riga["vista"], "atteso": riga["atteso"], "esito": riga["esito"], "pulsante": pulsante,
+                               "ottenuto": " ".join(riga["ottenuto"].split())[:300]})
+
     for riga in risultati["controlli"]:
+        chiamata = chiamata_osservata(riga, sito, prove)
+        if chiamata:
+            segna(chiamata, riga, "")
         try:
+            if riga.get("spento"):
+                segna(voce_spenta(riga, sito, prove), riga, riga["spento"]["pulsante"], SPENTO)
+                continue
             voce = (_voce_osservata if "premuti" in riga else _voce_premuta)(riga, sito, prove)
             pulsante = _clic_della_prova(riga)["pulsante"] if riga.get("premuti") else riga["elemento"]
         except LookupError as motivo:
+            if chiamata:
+                continue
             scarti.append({k: riga[k] for k in ("pagina", "elemento", "ruolo", "vista", "prova", "atteso", "esito")} | {"motivo": str(motivo), "sha": sha})
             continue
         # Premere il pulsante e' anche l'unico modo di provare il modulo che lo contiene.
-        modulo = modulo_inviato(riga, sito, voce) if riga.get("premuti") else None
+        modulo = modulo_inviato(riga, sito, voce, prove) if riga.get("premuti") else None
         for v in filter(None, (voce, modulo)):
-            r = esiti.setdefault(v["id"], {"pagina": riga["pagina"], "elemento": v["testo"], "file": v["file"],
-                                           "destinazione": f"{v['metodo']} {v['destinazione']}", "ruoli": {}})
-            r = r["ruoli"].setdefault(riga["ruolo"], {}).setdefault(sha, {"esito": "provato", "sha": sha, "giro": giro, "controlli": []})
-            if riga["esito"] != "riuscita":
-                r["esito"] = "fallito"
-            r["controlli"].append({"prova": riga["prova"], "vista": riga["vista"], "atteso": riga["atteso"], "esito": riga["esito"], "pulsante": pulsante,
-                                   "ottenuto": " ".join(riga["ottenuto"].split())[:300]})
+            segna(v, riga, pulsante)
     return esiti, scarti
+
+
+SPENTO = "spento apposta"
+
+
+def peggiore(*esiti):
+    """L'esito di piu' controlli insieme: uno fallito conta sempre; "spento apposta" vale solo se nessuno l'ha premuto."""
+    return next((x for x in ("fallito", "provato", SPENTO) if x in esiti), "")
+
+
+def chiamata_osservata(riga, sito, prove):
+    """La chiamata JavaScript che questo controllo ha fatto partire dalla sua pagina, oppure None.
+
+    Non si preme: si prova l'azione che la fa partire. La prova dichiara quale chiamata guarda ("destinazione") e controlla l'effetto; il
+    browser deve aver registrato la richiesta, riuscita, dopo l'apertura della pagina che contiene lo script. Non vale se
+    la richiesta la manda la prova, o se porta li' il link o il pulsante premuto. Per una "location" la pagina puo' anche essere quella
+    che la prova apre subito prima del controllo, senza premere altro in mezzo.
+    """
+    if riga["esito"] != "riuscita" or not riga.get("destinazione") or "risposte" not in riga:
+        return None
+    voci = [e for e in sito.elementi if e["tipo"] == "chiamata JavaScript" and e["destinazione"] == riga["destinazione"] and e["rotta"]]
+    blocchi = prove.blocchi(riga) if len(voci) == 1 else []
+    if not blocchi or any(map(prove.servita_dalla_prova, blocchi)) or not all(map(prove.con_effetto, blocchi)) or any(prove.chiede_da_sola(b.body) for b in blocchi):
+        return None
+    voce, naviga = voci[0], voci[0]["testo"] != "fetch"
+    metodo, percorso = voce["rotta"].split(" ", 1)
+
+    def arriva(r, m, percorsi, massimo):
+        chiesto, _, via = r["richiesta"].partition(" ")
+        viste = sito.rotte_viste(via, m) if chiesto == m and r["stato"] < massimo and not RIFIUTATA.match(r["verso"]) else set()
+        return len(viste) == 1 and viste <= percorsi
+
+    risposte, pagine = riga["risposte"], set(voce["_pagine"])
+    if any(c["destinazione"] == r["richiesta"] for c in riga["premuti"] for r in risposte if arriva(r, metodo, {percorso}, 400)):
+        return None
+    aperta = max((i for i, r in enumerate(risposte) if arriva(r, "GET", pagine, 300)), default=None)
+    if naviga and not all(map(prove.dopo_il_clic_non_sposta, blocchi)):
+        return None
+    if aperta is None:
+        partenze = {prove.partenza(b) for b in blocchi}
+        if not naviga or riga["premuti"] or partenze != {riga["pagina"]} or not partenze <= pagine or ("GET", riga["pagina"]) not in sito.registro:
+            return None
+    dopo = risposte[0 if aperta is None else aperta + 1:]
+    if not any(arriva(r, metodo, {percorso}, 400) for r in (dopo[:1] if naviga else dopo)):
+        return None
+    try:
+        return _voce_unica(riga, [voce])
+    except LookupError:
+        return None
+
+
+def voce_spenta(riga, sito, prove):
+    """La voce di un pulsante che il browser ha visto spento e che il server rifiuta anche se la richiesta parte lo stesso."""
+    clic = riga["spento"]
+    _prova_valida(riga)
+    if riga["esito"] != "riuscita" or riga["premuti"] or clic.get("disabilitato") is not True:
+        raise LookupError("il pulsante non e' spento, o la prova non e' riuscita")
+    blocchi = prove.blocchi(riga)
+    if not blocchi or any(map(prove.servita_dalla_prova, blocchi)):
+        raise LookupError("controllo non ritrovato nel codice della prova, o pagina servita dalla prova")
+    metodo, _, via = clic["destinazione"].partition(" ")
+    voce, _ = _voce_certa(riga, clic, sito, {(metodo, p) for p in sito.rotte_viste(via, metodo)})
+    if voce["tipo"] not in ("pulsante", "pulsante di invio") or sito.pagina(clic["pagina"]) not in voce["_pagine"]:
+        raise LookupError("pagina della voce non ricavabile dal codice")
+    avute = [r["stato"] for r in riga["risposte"] if r["richiesta"] == clic["destinazione"]]
+    if not avute or not all(400 <= s < 500 for s in avute):
+        raise LookupError("manca il rifiuto del server")
+    return _voce_unica(riga, [voce], sito.ruoli_pagina(sito.pagina(clic["pagina"])))
 
 
 def compatta(testo):
@@ -3574,7 +3910,19 @@ def riconosciuta(simili, riga, clic, viste, sito):
     return voce if contenitori and (destinazione == CERTO or testo == POSSIBILE) else None
 
 
-def modulo_inviato(riga, sito, voce):
+def inviato_dallo_script(riga, sito, modulo, via, prove):
+    """Il modulo senza method, premuto il suo pulsante, l'ha spedito lo script della pagina: il browser ha registrato una sola richiesta
+    a quell'indirizzo, riuscita, con il metodo che la rotta accetta e che il modulo da solo non userebbe."""
+    avute = [r for r in riga.get("risposte", ()) if r["richiesta"].partition(" ")[2] == via]
+    if len(avute) != 1 or avute[0]["stato"] >= 300 or len(riga["premuti"]) != 1 or prove is None:
+        return False
+    metodo = avute[0]["richiesta"].partition(" ")[0]
+    rotte = {(metodo, p) for p in sito.rotte_viste(via, metodo)}
+    blocchi = prove.blocchi(riga)
+    return metodo != modulo["metodo"] and len(rotte) == 1 and rotte <= sito.chieste and bool(blocchi) and not any(prove.chiede_da_sola(b.body) for b in blocchi)
+
+
+def modulo_inviato(riga, sito, voce, prove=None):
     """Il modulo inviato dal clic: la voce "modulo" con quella destinazione, in quel posto, in quella pagina. Nel dubbio nessuna."""
     clic = _clic_della_prova(riga)
     metodo, _, via = clic["destinazione"].partition(" ")
@@ -3600,7 +3948,8 @@ def modulo_inviato(riga, sito, voce):
         return None
     if not voce["_modulo"] and confronta_posto(modulo, qui, set()) != CERTO:
         return None
-    if not (viste & sito.chieste) or not nella_pagina(modulo, riga, clic, pagina):
+    da_script = modulo["inviato_da_script"] and modulo["stato_destinazione"] == "metodo errato" and voce["_modulo"]
+    if not (inviato_dallo_script(riga, sito, modulo, via, prove) if da_script else viste & sito.chieste) or not nella_pagina(modulo, riga, clic, pagina):
         return None
     try:
         return _voce_unica(riga, [modulo], sito.ruoli_pagina(pagina), pagina in modulo["_pagine"])
@@ -3953,7 +4302,7 @@ def somma_esiti(totale, esiti):
             for sha, r in per_sha.items():
                 prima = ruoli.setdefault(ruolo, {}).get(sha)
                 if prima:
-                    r = {**r, "controlli": prima["controlli"] + r["controlli"], "esito": "fallito" if "fallito" in (prima["esito"], r["esito"]) else "provato"}
+                    r = {**r, "controlli": prima["controlli"] + r["controlli"], "esito": peggiore(prima["esito"], r["esito"])}
                 ruoli[ruolo][sha] = r
 
 
@@ -4011,7 +4360,7 @@ def applica_esiti(dati, archivio, identica=lambda sha: False):
         altri = [r for r in scelti.values() if r["sha"] != dati["sha_codice"]]
 
         def riassunto(gruppo):
-            return "" if not gruppo else "fallito" if any(r["esito"] == "fallito" for r in gruppo) else "provato"
+            return peggiore(*(r["esito"] for r in gruppo))
 
         e["esito"], e["esito_altro_sha"] = riassunto(attuali) or ESITO, riassunto(altri)
         e["sha_provato"] = ", ".join(sorted({r["sha"] for r in scelti.values()}))
@@ -4032,6 +4381,7 @@ def applica_esiti(dati, archivio, identica=lambda sha: False):
         "di questi, falliti su un altro SHA": sum(e["esito"] == ESITO and e["esito_altro_sha"] == "fallito" for e in usate),
         "provati su un altro SHA con gli stessi file dell'app": sum(identico(e) == "provato" for e in usate),
         "falliti su un altro SHA con gli stessi file dell'app": sum(identico(e) == "fallito" for e in usate),
+        "spenti apposta, non contati fra i provati: il browser li ha visti spenti e il server rifiuta la richiesta": sum(identico(e) == SPENTO for e in usate),
         "elementi doppi uniti a un'altra voce": sum(len(e["doppioni"]) for e in usate),
         "provati per tutti i ruoli previsti": sum(premuta_da_tutti(e) and not e["ruoli_non_previsti"] for e in usate),
         "ruoli previsti da rivedere: premuti con successo anche da un ruolo non previsto": sum(bool(e["ruoli_non_previsti"]) for e in usate),
@@ -4071,8 +4421,7 @@ def da_rivedere(dati):
 
 def identico(voce):
     """Esito delle sole prove fatte con gli stessi file dell'app, attuali o di un altro SHA."""
-    esiti = {r["esito"] for r in voce["esiti_per_ruolo"].values() if r["attuale"] or r["app_identica"]}
-    return "fallito" if "fallito" in esiti else "provato" if esiti else ""
+    return peggiore(*(r["esito"] for r in voce["esiti_per_ruolo"].values() if r["attuale"] or r["app_identica"]))
 
 
 def solo_varianti(voce, r):
@@ -4271,7 +4620,8 @@ def in_da_provare(dati):
     fatte = [e for e in usate if identico(e) == "provato"]
     fallite = [e for e in usate if identico(e) == "fallito"]
     irraggiungibili = [e for e in dati["elementi"] if e["in_uso"] == IRRAGGIUNGIBILE]
-    chiuse = {e["id"] for e in fatte + fallite}
+    spente = [e for e in usate if identico(e) == SPENTO]
+    chiuse = {e["id"] for e in fatte + fallite + spente}
     aperte = [e for e in usate if e["id"] not in chiuse]
     # Il modulo si prova premendo il suo pulsante: si elenca con lui, non come lavoro a parte.
     pulsanti = defaultdict(list)
@@ -4298,7 +4648,8 @@ def in_da_provare(dati):
              f"| moduli da provare insieme al loro pulsante, non elencati | {len(con_pulsante)} |",
              f"| voci da provare elencate qui sotto | {len(lavoro)} |",
              f"| voci irraggiungibili, tolte dagli elementi in uso (elenco in fondo) | {len(irraggiungibili)} |",
-             f"| voci provate con i ruoli previsti da rivedere (elenco in fondo) | {len(da_rivedere(dati))} |", "", "## Prima di tutto: voci fallite da riprovare", ""]
+             f"| voci provate con i ruoli previsti da rivedere (elenco in fondo) | {len(da_rivedere(dati))} |",
+             f"| voci spente apposta: in uso, non contate fra le provate (elenco in fondo) | {len(spente)} |", "", "## Prima di tutto: voci fallite da riprovare", ""]
     for e in fallite:
         errori = sorted({c["ottenuto"][:140] for r in e["esiti_per_ruolo"].values() for c in r["controlli"] if c["esito"] == "fallita"})
         fuori.append(f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · {cella(' / '.join(errori))}")
@@ -4329,6 +4680,12 @@ def in_da_provare(dati):
                          + (f" · provata {cella(varianti)}" if varianti else ""))
     fuori += ["", f"## Ruoli previsti da rivedere ({len(da_rivedere(dati))})", "",
               "Un ruolo non previsto le ha premute con successo: non contano fra le provate per tutti i ruoli.", "", *da_rivedere(dati)]
+    fuori += ["", f"## Voci spente apposta ({len(spente)})", "",
+              "Restano fra gli elementi in uso ma non contano come provate: una prova ha visto nel browser il pulsante spento e il server rifiutare la stessa richiesta.", ""]
+    for e in spente:
+        ruoli = [r for r in ORDINE_RUOLI if e["esiti_per_ruolo"].get(r, {}).get("esito") == SPENTO]
+        mancano = [r for r in ORDINE_RUOLI if r in e["ruoli"] and r not in ruoli]
+        fuori.append(f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · visto spento da: {', '.join(ruoli)} · mancano: {', '.join(mancano) or 'nessun ruolo'}")
     fuori += ["", f"## Voci irraggiungibili, tolte dagli elementi in uso ({len(irraggiungibili)})", "",
               "Nessuna prova le ha premute e non contano come provate. Il test indicato fallisce se una di loro diventa visibile.", ""]
     fuori += [f"- {e['id']} · {cella(e['file'])}:{e['riga']} · «{cella(e['testo'])}» → {cella(e['destinazione'])} · {cella(e['prova_non_uso'])}" for e in irraggiungibili]

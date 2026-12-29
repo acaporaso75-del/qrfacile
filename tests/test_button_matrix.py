@@ -2336,3 +2336,444 @@ def test_l_effetto_puo_controllarlo_una_funzione_della_prova(matrice, officina):
     assert _con_clic(matrice, officina, clic, risposte, prova="prova_con_aiuto")[0]
     voci, (motivo,) = _con_clic(matrice, officina, clic, risposte, prova="prova_con_aiuto_vuoto")
     assert not voci and "senza un controllo dell'effetto" in motivo
+
+
+# --- condizioni sul ruolo, elenchi della testata, chiamate JavaScript, moduli spediti da uno script, pulsanti spenti ---------
+CANCELLO = '''
+from fastapi import APIRouter, Request
+
+router = APIRouter()
+CASE = {"vino": "/app/vini", "link": "/app/link"}
+
+
+def require_any_role(request, ruoli): ...
+def esc(x): return x
+def logout_form(testo): return f\'<form method="post" action="/logout"><button>{testo}</button></form>\'
+def top_actions(*voci): return "".join(f\'<a class="btn" href="{h}">{t}</a>\' for h, t in voci)
+def puo_scrivere(riga, ruolo): return ruolo != "studio" or bool(riga.get("scrive"))
+
+
+def scheda(riga, ruolo):
+    if not puo_scrivere(riga, ruolo):
+        return \'<a href="/app/vini">Guarda</a>\'
+    return \'<a href="/app/vini">Scrivi</a>\'
+
+
+def solo_cantina(riga):
+    return \'<a href="/app/vini">Affida</a>\'
+
+
+def ruolo_da_fuori(ruolo):
+    return \'<a href="/app/vini">Incerto</a>\' if ruolo == "admin" else ""
+
+
+@router.get("/app/vini")
+def vini(request: Request, chi: str = ""):
+    utente = require_any_role(request, ("winery", "studio", "admin"))
+    ruolo = (utente.get("role") or "").lower().strip()
+    crea = True
+    if ruolo == "studio":
+        crea = conta(utente) > 0
+    altri = {"role": chi}
+    def riga(r): return scheda(r, ruolo)
+    pezzi = [riga(r) for r in leggi()] + [ruolo_da_fuori(chi)]
+    if ruolo in ("winery", "admin"):
+        pezzi.append(solo_cantina(1))
+    if not crea:
+        pezzi.append(\'<a href="/app/vini">Chiedi</a>\')
+    if altri["role"] == "admin":
+        pezzi.append(\'<a href="/app/vini">Di un altro</a>\')
+    if ruolo == "collaborator":
+        pezzi.append(\'<a href="/app/vini">Mai letto</a>\')
+    nuovi = (("/app/nuovo", "Nuovo vino"),) if crea else ()
+    alto = top_actions(("/app/vini", "Vini"), *nuovi, *([("/app/link", "Miei QR")] if ruolo == "admin" else []), *leggi())
+    if ruolo == "admin":
+        return alto
+    pezzi.append(\'<a href="/app/vini">Non admin</a>\')
+    return alto + f\'<div class="card"><a class="btn" href="/app/nuovo">Nuovo vino</a><a href="{CASE[chi]}">La tua area</a></div>\' + "".join(pezzi)
+
+
+@router.get("/app/nuovo")
+def nuovo(request: Request): require_any_role(request, ("winery", "studio", "admin"))
+
+
+@router.get("/app/link")
+def link(request: Request): require_any_role(request, ("winery", "studio", "admin"))
+'''
+
+
+def _progetto_finto(matrice, tmp_path_factory, nome, testo):
+    radice = tmp_path_factory.mktemp(nome)
+    (radice / f"finto_{nome}").mkdir()
+    (radice / "tests").mkdir()
+    (radice / f"finto_{nome}/__init__.py").write_text("", encoding="utf-8")
+    (radice / f"finto_{nome}/pagine.py").write_text(testo, encoding="utf-8")
+    sys.path.insert(0, str(radice))
+    try:
+        modulo = __import__(f"finto_{nome}.pagine", fromlist=["router"])
+        app = FastAPI()
+        app.include_router(modulo.router)
+        return matrice.costruisci(radice, matrice.Progetto.da_cartella(radice, f"finto_{nome}"), matrice.rotte_app(app), sha="abc")
+    finally:
+        sys.path.remove(str(radice))
+
+
+@pytest.fixture(scope="module")
+def cancello(matrice, tmp_path_factory):
+    return _progetto_finto(matrice, tmp_path_factory, "cancello", CANCELLO)
+
+
+@pytest.mark.parametrize("testo, ruoli", [
+    ("Guarda", ["studio", "collaboratore"]),  # puo_scrivere() e' sempre vero per cantina e admin
+    ("Scrivi", CON_ACCESSO),  # lo studio puo' avere il permesso
+    ("Affida", ["cantina", "admin"]),  # la condizione sta in chi chiama la funzione
+    ("Chiedi", ["studio", "collaboratore"]),  # crea resta True finche' il ruolo non e' studio
+    ("Non admin", ["cantina", "studio", "collaboratore"]),  # l'admin e' uscito prima
+    # nel dubbio non si toglie nessuno: ruolo arrivato dall'indirizzo, ruolo di un'altra persona, nome che require_any_role non da' mai
+    ("Incerto", CON_ACCESSO), ("Di un altro", ["cantina", "studio", "collaboratore"]), ("Mai letto", ["cantina", "studio", "collaboratore"]),
+])
+def test_le_condizioni_sul_ruolo_restringono_i_ruoli(cancello, testo, ruoli):
+    if testo in ("Di un altro", "Mai letto"):  # scritti prima del return dell'admin
+        ruoli = CON_ACCESSO
+    (voce,) = elementi(cancello, testo)
+    assert voce["ruoli"] == ruoli
+
+
+def test_i_pulsanti_in_alto_scritti_in_un_elenco(cancello):
+    voci = elementi(cancello, "Nuovo vino")
+    assert len(voci) == 2 and not any(v["doppioni"] for v in voci), "quello in alto e quello nel riquadro si provano uno per uno"
+    assert {v["destinazione"] for v in voci} == {"/app/nuovo"}
+    (miei,) = elementi(cancello, "Miei QR")
+    assert (miei["destinazione"], miei["ruoli"]) == ("/app/link", ["admin"])
+    # un elenco che il codice non scrive resta segnalato, non indovinato
+    assert [f["motivo"] for f in cancello["frammenti_non_letti"]] == ["top_actions con argomento non letterale"]
+
+
+def test_l_area_scelta_da_un_dizionario_ha_tutti_gli_indirizzi(cancello):
+    assert {e["destinazione"] for e in elementi(cancello, "La tua area")} == {"/app/vini", "/app/link"}
+
+
+def test_le_voci_nuove_dell_app_vera(vera):
+    in_uso = [e for e in vera["elementi"] if e["in_uso"] == "si"]
+    alto = {(e["testo"], e["destinazione"]) for e in in_uso if (e["file"], e["riga"]) == ("qrfacile_app/dashboard_ui.py", next(
+        e["riga"] for e in in_uso if e["file"].endswith("dashboard_ui.py") and e["testo"] == "Nuovo lotto" and e["id"].endswith("-3")))}
+    assert alto == {("Nuova etichetta", "/app/new-wine-master"), ("Nuovo lotto", "/app/new-wine")}
+    for file, testo in (("landing_routes.py", "La tua area"), ("email_verification_ui.py", "Vai alla tua area")):
+        (link,) = [e for e in in_uso if e["file"].endswith(file) and (e["testo"], e["destinazione"]) == (testo, "/app/link")]
+        assert link["ruoli"] == TUTTI_DENTRO
+
+
+@pytest.mark.parametrize("file, testo, ruoli", [
+    ("dashboard_ui.py", "Vai su Admin", ["admin"]), ("dashboard_ui.py", "Vai ad Area Studio", ["studio", "collaboratore"]),
+    ("dashboard_ui.py", "Guarda i dati", ["studio", "collaboratore"]), ("dashboard_ui.py", "Completa i dati obbligatori", CON_ACCESSO),
+    ("dashboard_ui.py", "Pubblica pagina ufficiale", ["cantina", "admin"]), ("label_acl_ui.py", "Centro inviti", ["cantina"]),
+    ("label_hub_ui.py", "Studio o collaboratore", ["cantina", "admin"]), ("labels_search.py", "Cambia gestione", ["cantina", "admin"]),
+    ("gs1_ui.py", "Assistenza", ["cantina"]), ("billing_ui.py", "Dati fattura", ["business"]), ("billing_ui.py", "Dashboard", CON_ACCESSO),
+    ("studio_area.py", "Salva suggerimento", ["studio", "collaboratore"]), ("wine_compliance_ui.py", "Invia richiesta all’assistenza", ["cantina"]),
+])
+def test_ruoli_dalle_condizioni_dell_app_vera(vera, file, testo, ruoli):
+    voci = [e for e in vera["elementi"] if e["file"].endswith(f"/{file}") and e["testo"] == testo and e["in_uso"] == "si"]
+    assert voci and all(e["ruoli"] == ruoli for e in voci)
+
+
+def test_testi_di_chi_guarda_soltanto_e_di_chi_pubblica(monkeypatch):
+    """Le righe di TOLTE_A sul permesso di modifica e di pubblicazione."""
+    from qrfacile_app import labels_search, publish_routes, wine_flow_ui, wine_hub_ui, wine_images_ui
+
+    assert wine_hub_ui._can_edit is wine_flow_ui._can_edit  # per cantina e admin e' sempre vero: lo prova il test qui sopra
+    for ruolo in ("winery", "admin"):
+        monkeypatch.setattr(wine_images_ui, "require_any_role", lambda *_a, r=ruolo, **_k: {"id": 7, "role": r})
+        assert wine_images_ui._can_edit(None, 11, 71)
+    assert publish_routes._can_publish({"id": 7, "role": "studio"}, {"owner_user_id": 7, "winery_id": 11}, None) is False
+    # la spiegazione «Cantina non attiva» la leggono solo admin e studio
+    assert labels_search._had_access(_Finto({"x": 1}), {"id": 7}, "winery", 11) is False
+    assert labels_search._had_access(_Finto({"x": 1}), {"id": 7}, "studio", 11) and labels_search._had_access(_Finto({"x": 1}), {"id": 7}, "admin", 11)
+
+
+def test_cio_che_all_admin_non_si_offre(monkeypatch):
+    """Le righe di TOLTE_A su inviti, condizioni di Link, attivazione di Wine e biglietti condivisi."""
+    import ast
+
+    from fastapi import HTTPException
+
+    from qrfacile_app import business_card_ui, checkout_ui, paypal_ui, winery_settings_ui
+    from qrfacile_app.modules import account, switches
+    from qrfacile_app.modules.link import app_ui
+
+    def codice(nome):
+        return ast.parse((SCRIPT.parents[1] / "qrfacile_app" / nome).read_text(encoding="utf-8-sig"))
+
+    assert winery_settings_ui._load_invites(None, 11, "admin") == []
+    (invito,) = [x for x in ast.walk(codice("winery_settings_ui.py")) if isinstance(x, ast.If) and ast.unparse(x.test) == "role == 'admin' and (not rows)"]
+    assert ast.unparse(invito.body[0]).startswith("primary_cta = ") and "href" not in ast.unparse(invito.body[0])
+    inviti = codice("invitations_ui.py")
+    assert "manage = sent and str(user.get('role')) != 'admin'" in ast.unparse(inviti)
+    usi = [x for x in ast.walk(inviti) if isinstance(x, ast.If) and any(isinstance(y, ast.Name) and y.id == "resend_form" for b in x.body for y in ast.walk(b))]
+    assert {ast.unparse(x.test) for x in usi if "status" in ast.unparse(x.test)} == {"manage and status == 'expired'", "manage and status == 'pending'"}
+
+    def rifiuta(*_a):
+        raise HTTPException(403, "Accetta prima le condizioni di QRFacile Link")
+
+    monkeypatch.setattr(paypal_ui, "_live_checkout_gate", rifiuta)
+    monkeypatch.setattr(switches, "is_enabled", lambda _k: True)
+    assert "/app/link" not in checkout_ui.live_refusal(None, "generic_10", 7, "admin")
+    assert 'href="/app/link"' in checkout_ui.live_refusal(None, "generic_10", 7, "winery")
+    assert app_ui._accepted(None, {"id": 7, "role": "admin"}) is True
+
+    monkeypatch.setattr(account, "has_link_acceptance", lambda *_a: False)
+    for ruolo in ("winery", "studio", "admin", "business"):
+        assert account.user_modules(_Finto(), {"id": 7, "role": ruolo})["wine"] is (ruolo != "business")
+    # una cantina nasce solo con il suo account o quando un'azienda attiva Wine, e in quel momento l'azienda diventa cantina
+    dove = [f.name for f in sorted((SCRIPT.parents[1] / "qrfacile_app").rglob("*.py")) if "INSERT INTO wineries" in f.read_text(encoding="utf-8-sig")]
+    assert dove == ["account.py", "winery_register_routes.py"]
+    assert "UPDATE users SET role='winery' WHERE id=%s AND role='business'" in Path(account.__file__).read_text(encoding="utf-8")
+
+    monkeypatch.setattr(business_card_ui, "customers", lambda: True)
+    assert "admin" not in business_card_ui.colleague_roles() and "collaborator" in business_card_ui.colleague_roles()
+
+
+def test_indirizzi_della_sola_pagina_riservata(monkeypatch, vera):
+    """Le righe di TOLTE_A sulle funzioni che scrivono sia la pagina pubblica sia quella riservata."""
+    import ast
+
+    from fastapi import HTTPException, Request
+
+    from qrfacile_app import retro_ui, ui_shell
+
+    monkeypatch.setattr(ui_shell, "_studio_menu", lambda _e, saldi: (saldi, True))
+    monkeypatch.setattr(ui_shell, "_cards_nav", lambda _r: ())
+    for ruolo, casa in (("winery", "/app/start"), ("studio", "/app/start"), ("admin", "/app/start"), ("business", "/app/link")):
+        barra = ui_shell._sidebar(ruolo, "a@example.invalid", {"wine": 1, "generic": 1})
+        assert f'<a class="btn" href="{casa}">Menu</a>' in barra and f'<a href="{casa}" style=' in barra
+
+    def nessuno(_r):
+        raise HTTPException(303)
+
+    monkeypatch.setattr(retro_ui, "is_business", lambda _r: False)
+    guida = retro_ui.guide_preview(Request({"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b""})).body.decode()
+    assert 'action="/guide/retroetichetta"' in guida and 'href="/app/dashboard"' not in guida and "Menu</a>" not in guida
+
+    def chi_vede(percorso):
+        return set(rotta(vera, "GET", percorso)["ruoli"])
+
+    for percorso in ("/app/wine/{wine_id}/preview", "/preview/{slug}", "/app/wine/{wine_id}/retro", "/app/wine-formats"):
+        assert chi_vede(percorso) == set(CON_ACCESSO), percorso
+    assert chi_vede("/app/business-cards/{slug}/preview") == set(TUTTI_DENTRO)
+    # l'anteprima riservata nasce solo da quelle due rotte
+    albero = ast.parse((SCRIPT.parents[1] / "qrfacile_app/public.py").read_text(encoding="utf-8-sig"))
+    con_anteprima = {f.name for f in albero.body if isinstance(f, ast.FunctionDef) for x in ast.walk(f)
+                     if isinstance(x, ast.Call) and any(k.arg == "preview" and not (isinstance(k.value, ast.Constant) and k.value.value is False) for k in x.keywords)
+                     and getattr(x.func, "id", "") == "_render_label_page"}
+    assert con_anteprima == {"preview_label", "preview_wine"}
+    # gli errori di /paypal con «Vai ai tuoi ordini» arrivano solo a chi e' entrato: al webhook si risponde in JSON
+    assert [r["percorso"] for r in vera["rotte"] if r["percorso"].startswith("/paypal/") and "visitatore" in r["ruoli"]] == ["/paypal/webhook"]
+    # l'editor dei moduli si apre solo con owner(), che chiede un ruolo
+    editor = [r for r in vera["rotte"] if re.match(r"/app/(events|menu|quiz|warehouse)(/|$)", r["percorso"])]
+    assert len(editor) > 20 and not [r["percorso"] for r in editor if "visitatore" in r["ruoli"]]
+
+
+BANCO = '''
+import re
+
+from fastapi import APIRouter, Request
+from starlette.middleware.base import BaseHTTPMiddleware
+
+router = APIRouter()
+PAGINA_COSA = re.compile(r"^/app/cosa/(?P<n>\\d+)$")
+
+
+def require_any_role(request, ruoli): ...
+
+
+@router.get("/app/cose")
+def cose(request: Request):
+    require_any_role(request, ("winery",))
+    return "".join(f"""<article onclick="window.location=\'/app/cosa/{n}\'"><h2>{n}</h2></article><a class="vai" href="/app/cosa/{n}">Apri</a>""" for n in leggi())
+
+
+@router.get("/app/cosa/{n}")
+def cosa(request: Request, n: int):
+    require_any_role(request, ("winery",))
+    return f"""<div class="invio" id="invio"><form action="/app/cosa/{n}/spedisci" class="modulo" data-invio><button class="btn" type="submit">Spedisci</button></form></div>
+      <form method="post" action="/app/cosa/{n}/compra"><button class="fermo" type="submit" disabled>Non in vendita</button></form>
+      <script>document.querySelector("[data-invio]").addEventListener("submit", invia);</script>"""
+
+
+@router.post("/app/cosa/{n}/spedisci")
+def spedisci(request: Request, n: int): require_any_role(request, ("winery",))
+
+
+@router.post("/app/cosa/{n}/compra")
+def compra(request: Request, n: int): require_any_role(request, ("winery",))
+
+
+@router.get("/api/cose/{n}")
+def api_cosa(request: Request, n: int): require_any_role(request, ("winery",))
+
+
+class Riquadro(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        trovata = PAGINA_COSA.match(request.url.path)
+        if request.method != "GET" or not trovata:
+            return response
+        return riquadro(int(trovata.group("n")))
+
+
+def riquadro(n): return f"<script>fetch(\'/api/cose/{n}\').then(mostra)</script>"
+'''
+PROVE_BANCO = '''
+CASA = "/app/cose"
+
+def spedisce(p):
+    return p.evaluate("e => fetch(e.form.action)")
+
+def prova_scheda(nav, page):
+    page.goto(CASA)
+    expect(page.locator("h2")).to_have_count(1)
+    with nav.controllo("/app/cose", "location", "si apre la cosa", "cantina", "/app/cosa/{n}"):
+        page.locator("h2").click()
+        expect(page).to_have_url("x")
+
+def prova_scheda_dopo_altro(nav, page):
+    page.goto(CASA)
+    page.get_by_role("link", name="Altro").click()
+    with nav.controllo("/app/cose", "location", "si apre la cosa", "cantina", "/app/cosa/{n}"):
+        page.locator("h2").click()
+        expect(page).to_have_url("x")
+
+def prova_scheda_aperta_dalla_prova(nav, page):
+    page.goto(CASA)
+    with nav.controllo("/app/cose", "location", "si apre la cosa", "cantina", "/app/cosa/{n}"):
+        page.locator("h2").click()
+        page.goto("/app/cosa/7")
+        expect(page).to_have_url("x")
+
+def prova_scheda_senza_effetto(nav, page):
+    page.goto(CASA)
+    with nav.controllo("/app/cose", "location", "si apre la cosa", "cantina", "/app/cosa/{n}"):
+        page.locator("h2").click()
+
+def prova_rapporto(nav, page):
+    with nav.controllo("/app/cose", "Apri", "la pagina chiede i dati", "cantina", "/api/cose/{n}"):
+        page.get_by_role("link", name="Apri").click()
+        expect(page.locator("#dati")).to_have_text("x")
+
+def prova_rapporto_chiesto_dalla_prova(nav, page):
+    with nav.controllo("/app/cose", "Apri", "la pagina chiede i dati", "cantina", "/api/cose/{n}"):
+        page.get_by_role("link", name="Apri").click()
+        page.request.get("/api/cose/7")
+        expect(page.locator("#dati")).to_have_text("x")
+
+def prova_invio(nav, page):
+    with nav.controllo("/app/cosa/…", "Spedisci", "messaggio partito"):
+        page.get_by_role("button", name="Spedisci").click()
+        expect(page.locator("p")).to_have_text("x")
+
+def prova_invio_della_prova(nav, page):
+    with nav.controllo("/app/cosa/…", "Spedisci", "messaggio partito"):
+        page.get_by_role("button", name="Spedisci").click()
+        spedisce(page)
+        expect(page.locator("p")).to_have_text("x")
+
+def prova_spento(nav, page):
+    with nav.controllo("/app/cosa/…", "Non in vendita", "spento e rifiutato") as riga:
+        guarda(riga, page)
+        spedisce(page)
+        assert ordini() == 0
+'''
+
+
+@pytest.fixture(scope="module")
+def banco(matrice, tmp_path_factory):
+    dati = _progetto_finto(matrice, tmp_path_factory, "banco", BANCO)
+    registro = "\n".join(f'INFO: "{r} HTTP/1.1" 200 OK' for r in ("GET /app/cose", "GET /app/cosa/7", "GET /api/cose/7", "POST /app/cosa/7/spedisci"))
+
+    def abbina(prova, elemento, atteso, risposte, *, pagina="/app/cose", premuti=(), dichiarata="", ruolo="cantina", **altro):
+        riga = {**_riga(prova, elemento, atteso, pagina=pagina, ruolo=ruolo), "destinazione": dichiarata, "premuti": list(premuti),
+                "risposte": [{"richiesta": r, "stato": s, "verso": ""} for r, s in risposte], **altro}
+        esiti, scarti = matrice.abbina(dati, {"commit": SHA_PROVA, "controlli": [riga]}, matrice.Prove({"p": PROVE_BANCO}),
+                                       matrice.richieste_da_log(registro), GIRO, matrice.errori_da_log(registro))
+        voci = {e["id"]: e for e in dati["elementi"]}
+        return {(voci[i]["tipo"], voci[i]["testo"]): r["ruoli"][ruolo][SHA_PROVA]["esito"] for i, r in esiti.items()}, [s["motivo"] for s in scarti]
+    return dati, abbina
+
+
+COSE, UNA, DATI_COSA = "GET /app/cose", "GET /app/cosa/…", "GET /api/cose/…"
+SCHEDA_JS, RAPPORTO_JS = ("chiamata JavaScript", "location"), ("chiamata JavaScript", "fetch")
+
+
+def test_una_scheda_premuta_prova_la_navigazione_dello_script(banco):
+    _, abbina = banco
+    base = {"elemento": "location", "atteso": "si apre la cosa", "dichiarata": "/app/cosa/{n}"}
+    assert abbina("prova_scheda", risposte=[(UNA, 200)], **base)[0] == {SCHEDA_JS: "provato"}
+    assert abbina("prova_scheda_dopo_altro", risposte=[(COSE, 200), (UNA, 200)], **base)[0] == {SCHEDA_JS: "provato"}, "pagina aperta nel controllo"
+    link = _clic("/app/cose", "Apri", UNA)
+    for prova, risposte, altro in (
+            ("prova_scheda", [], {}),  # il browser non ha registrato nulla
+            ("prova_scheda", [(UNA, 404)], {}), ("prova_scheda", [(DATI_COSA, 200), (UNA, 200)], {}),
+            ("prova_scheda", [(UNA, 200)], {"premuti": [link]}),  # c'e' andato il link
+            ("prova_scheda", [(UNA, 200)], {"dichiarata": ""}),  # la prova non dice che guarda lo script
+            ("prova_scheda", [(UNA, 200)], {"esito": "fallita"}), ("prova_scheda", [(UNA, 200)], {"ruolo": "admin"}),
+            ("prova_scheda_dopo_altro", [(UNA, 200)], {}),  # da quale pagina?
+            ("prova_scheda_aperta_dalla_prova", [(UNA, 200)], {}), ("prova_scheda_senza_effetto", [(UNA, 200)], {})):
+        assert SCHEDA_JS not in abbina(prova, risposte=risposte, **{**base, **altro})[0], (prova, risposte, altro)
+
+
+def test_la_richiesta_dello_script_conta_dopo_l_apertura_della_sua_pagina(banco):
+    _, abbina = banco
+    base = {"elemento": "Apri", "atteso": "la pagina chiede i dati", "dichiarata": "/api/cose/{n}", "premuti": [_clic("/app/cose", "Apri", UNA)]}
+    esiti, _ = abbina("prova_rapporto", risposte=[(UNA, 200), (DATI_COSA, 200)], **base)
+    assert esiti == {RAPPORTO_JS: "provato", ("link", "Apri"): "provato"}, "la stessa azione prova il link e la chiamata"
+    for prova, risposte in (("prova_rapporto", [(DATI_COSA, 200)]), ("prova_rapporto", [(DATI_COSA, 200), (UNA, 200)]),
+                            ("prova_rapporto", [(UNA, 200), (DATI_COSA, 500)]), ("prova_rapporto", [(UNA, 200)]),
+                            ("prova_rapporto_chiesto_dalla_prova", [(UNA, 200), (DATI_COSA, 200)])):
+        assert RAPPORTO_JS not in abbina(prova, risposte=risposte, **base)[0], (prova, risposte)
+
+
+POSTO_INVIO = (("div", ["invio"]), ("form", ["modulo"]), ("button", ["btn"]))
+
+
+def test_il_modulo_spedito_da_uno_script_e_quello_del_pulsante_premuto(banco):
+    """Il modulo non ha method: conta solo se il browser ha registrato la richiesta che lo script manda al suo indirizzo."""
+    _, abbina = banco
+    def clic(posto=POSTO_INVIO):
+        c = _clic("/app/cosa/…", "Spedisci", "GET /app/cosa/…/spedisci", posto)
+        c["posizione"][0]["id"] = "invio"
+        return c
+    invio, modulo = "POST /app/cosa/…/spedisci", ("modulo", "")
+    base = {"elemento": "Spedisci", "atteso": "messaggio partito", "pagina": "/app/cosa/…", "premuti": [clic()]}
+    assert abbina("prova_invio", risposte=[(invio, 200)], **base)[0] == {modulo: "provato", ("pulsante di invio", "Spedisci"): "provato"}
+    altrove = (("div", ["altro"]), ("form", ["cerca"]), ("button", ["btn"]))
+    for prova, risposte, altro in (
+            ("prova_invio", [], {}), ("prova_invio", [(invio, 409)], {}), ("prova_invio", [("GET /app/cosa/…/spedisci", 200)], {}),
+            ("prova_invio", [(invio, 200), (invio, 200)], {}), ("prova_invio_della_prova", [(invio, 200)], {}),
+            ("prova_invio", [(invio, 200)], {"premuti": [clic(altrove)]})):
+        assert modulo not in abbina(prova, risposte=risposte, **{**base, **altro})[0], (prova, risposte, altro)
+
+
+def test_un_pulsante_spento_si_conta_a_parte_e_mai_come_provato(banco, matrice):
+    dati, abbina = banco
+    compra, voce = "POST /app/cosa/…/compra", ("pulsante di invio", "Non in vendita")
+    spento = {**_clic("/app/cosa/…", "Non in vendita", compra, (("form", []), ("button", ["fermo"]))), "disabilitato": True}
+    base = {"elemento": "Non in vendita", "atteso": "spento e rifiutato", "pagina": "/app/cosa/…", "spento": spento}
+    assert abbina("prova_spento", risposte=[(compra, 400)], **base)[0] == {voce: matrice.SPENTO}
+    for risposte, altro in (([], {}), ([(compra, 200)], {}), ([(compra, 400), (compra, 303)], {}), ([(compra, 500)], {}),
+                            ([(compra, 400)], {"spento": {**spento, "disabilitato": False}}), ([(compra, 400)], {"premuti": [spento]}),
+                            ([(compra, 400)], {"esito": "fallita"}), ([(compra, 400)], {"ruolo": "admin"})):
+        esiti, scarti = abbina("prova_spento", risposte=risposte, **{**base, **altro})
+        assert not esiti and scarti, (risposte, altro)
+
+    copia = json.loads(json.dumps(dati))
+    (e,) = [x for x in copia["elementi"] if (x["tipo"], x["testo"]) == voce]
+    record = {"esito": matrice.SPENTO, "sha": SHA_PROVA, "giro": GIRO, "controlli": []}
+    archivio = {"voci": {e["id"]: {"pagina": "", "elemento": "", "destinazione": "", "ruoli": {"cantina": {SHA_PROVA: record}}}}, "non_abbinati": {}}
+    copia["sha_codice"] = "b" * 40
+    matrice.applica_esiti(copia, archivio, lambda sha: True)
+    conteggi = copia["conteggi_esiti"]
+    assert conteggi["provati su un altro SHA con gli stessi file dell'app"] == 0 and e["in_uso"] == "si"
+    assert [n for k, n in conteggi.items() if k.startswith("spenti apposta")] == [1]
+    testo = matrice.in_da_provare(copia)
+    assert "## Voci spente apposta (1)" in testo and f"- {e['id']} · /app/cosa/{{n}} · «Non in vendita» · visto spento da: cantina" in testo
+    assert f"| {e['id']} |" not in testo and f"| elementi in uso | {conteggi['elementi in uso']} |" in testo
+    assert matrice.peggiore(matrice.SPENTO, "provato") == "provato" and matrice.peggiore(matrice.SPENTO, "fallito") == "fallito"
