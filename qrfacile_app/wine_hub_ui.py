@@ -15,6 +15,7 @@ from qrfacile_app.g6_parole import (
     ADD_LABEL_HINT, LABEL_ASSIGNED, MANAGED_BY_WINERY, NOT_ASSIGNED, label_type_name, language_words,
 )
 from qrfacile_app.guided_flow import (
+    NAME_LABEL,
     STEPS,
     completion_from_missing,
     publication_problems,
@@ -179,12 +180,12 @@ def _workflow_snapshot(wine: dict, assets: dict, published: bool, missing_fields
         published=published,
     )
     completed = without_problems(completed, problems)
-    missing = [label for key, label in (("wine", "dati vino"), ("images", "immagine fronte")) if key not in completed]
+    missing = [label for key, label in (("wine", NAME_LABEL), ("images", "immagine fronte")) if key not in completed]
     missing += [problem["label"] for problem in problems if problem["step"] != "wine"]
     publishable = not missing
     percent = round(len(completed) / len(STEPS) * 100)
     state = "Pubblicata" if published else ("Pronta per la pubblicazione" if publishable else ("In compilazione" if completed else "Bozza"))
-    # The lot data have no page of their own: the final check says what to do.
+    # The name of the wine has no page of its own: the final check says what to do.
     next_step = next((key for key, _label in STEPS if key != "wine" and key not in completed), "review")
     return {"completed": completed, "missing": missing, "publishable": publishable, "percent": percent, "state": state, "next_step": next_step}
 
@@ -960,7 +961,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
         <div class="wineHubCardHead"><div><div class="wineHubSmallLabel">Stato etichetta</div><div class="h2">{esc(workflow['state'])}</div></div><span class="pill {'pill-green' if workflow['publishable'] else 'pill-muted'}">{workflow['percent']}% completo</span></div>
         <div style="height:10px;border-radius:999px;background:#e2e8f0;overflow:hidden;margin:14px 0"><div style="height:100%;width:{workflow['percent']}%;background:#14b8a6"></div></div>
         {('<div class="note note-ok"><b>Etichetta pronta per la pubblicazione</b></div>' if workflow['publishable'] and not is_published else '')}
-        {('<div class="note"><b>Dati mancanti:</b> ' + esc(', '.join(workflow['missing'])) + ('' if can_edit else '. Li completa chi ha il permesso di modifica.') + '</div>' if workflow['missing'] else '')}
+        {('<div class="note"><b>Dati mancanti:</b> ' + esc(', '.join(workflow['missing'])) + ('' if can_edit or workflow['missing'] == [NAME_LABEL] else '. Li completa chi ha il permesso di modifica.') + '</div>' if workflow['missing'] else '')}
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
           {main_action}
           {('<a class="btn" target="_blank" rel="noopener" href="/preview/' + esc(slug) + '">Apri anteprima</a>' if slug else '')}

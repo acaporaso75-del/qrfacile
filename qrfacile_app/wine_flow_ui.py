@@ -9,6 +9,7 @@ from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.db import pg
 from qrfacile_app.guided_flow import (
     completed_steps,
+    only_name_missing,
     problems_sentence,
     publication_problems,
     publication_warnings,
@@ -114,12 +115,19 @@ def _check_rows(wine_id: int, items: list[dict], can_edit: bool = True) -> str:
     if not can_edit:
         # The links lead to the correction and the details say how to make it: neither is for who can only view.
         return _list([item["label"][:1].upper() + item["label"][1:] for item in items], "", bold=True)
-    links = step_links(wine_id)
+    # The page of the lot cannot change the name: that row opens the support page.
+    links = {**step_links(wine_id), "wine": "/support"}
     return "<ul>" + "".join(
         f'<li><a href="{links[item["step"]]}"><b>{esc(item["label"][:1].upper() + item["label"][1:])}</b>'
         f'{" — " + esc(item["detail"]) if item["detail"] else ""}</a></li>'
         for item in items
     ) + "</ul>"
+
+
+def _view_only_text(problems: list[dict]) -> str:
+    if only_name_missing(problems):
+        return "Manca il nome del vino. Avvisa la cantina: può chiedere all’assistenza di aggiungerlo."
+    return "Mancano: " + ", ".join(p["label"] for p in problems) + ". Per completare serve il permesso di modifica: chiedilo alla cantina."
 
 
 @router.get("/app/wine/{wine_id}/review", response_class=HTMLResponse)
@@ -137,8 +145,12 @@ def review(request: Request, wine_id: int, err: str = ""):
     if not published and not payload.get("wine", {}).get("wine_name"):
         status_label = "Bozza"
     if problems and not can_edit:
-        summary = "Mancano: " + ", ".join(p["label"] for p in problems) + ". Per completare serve il permesso di modifica: chiedilo alla cantina."
+        summary = _view_only_text(problems)
         primary = ""
+    elif only_name_missing(problems):
+        summary = "Il vino è pubblicato, ma manca il suo nome. " if published else "Manca il nome del vino. "
+        summary += f"Da queste pagine non si può scrivere: chiedi all’assistenza di aggiungerlo e indica il codice pagina {qr.get('slug') or '-'}."
+        primary = '<a class="btn btn-primary" href="/support">Scrivi all’assistenza</a>'
     elif problems:
         summary = problems_sentence(problems)
         if published:
@@ -198,6 +210,8 @@ def complete(request: Request, wine_id: int, msg: str = ""):
         content = f'<div class="note"><b>Etichetta non ancora pubblicata.</b> Completa il controllo finale; l’anteprima rimane disponibile.</div><a class="btn btn-primary" href="/app/wine/{wine_id}/review">Vai al controllo finale</a>'
     elif problems:
         todo = f"Completa: {names}." if can_edit else f"Mancano: {names}. Per aggiungerli serve il permesso di modifica: chiedilo alla cantina."
+        if only_name_missing(problems):
+            todo = "Manca il nome del vino: nel controllo finale leggi come farlo aggiungere."
         content = f'<div class="note"><b>Il vino è pubblicato, ma mancano dati obbligatori.</b> {todo}</div><a class="btn btn-primary" href="/app/wine/{wine_id}/review">Vai al controllo finale</a>'
     else:
         send = f'<a class="btn" href="/app/wine/{wine_id}/export">Invialo per email</a>' if ctx.get("can_publish") else ""

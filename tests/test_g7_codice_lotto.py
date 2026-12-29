@@ -89,6 +89,8 @@ def test_without_name_the_page_says_who_can_add_it(ready, role, status):
     assert re.search(r'btn-primary" href="/support">Scrivi all’assistenza<', card)
     assert 'href="/app/wine/71"' not in card and "Completa i dati" not in card and PUBLISH not in review
     assert ("Il vino è pubblicato, ma" in card) is (status == "attiva")
+    if status == "attiva":
+        assert "Manca il nome del vino: nel controllo finale leggi come farlo aggiungere." in words(site.get("/app/wine/71/complete"))
 
 
 @pytest.mark.integration
