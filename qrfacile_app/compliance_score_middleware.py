@@ -84,27 +84,35 @@ def _score_widget(wine_id: int) -> str:
   box.id='qrf-score-widget';
   box.className='qrfScoreWidget';
   box.setAttribute('aria-live','polite');
-  box.innerHTML='<div class="qrfScoreTitle">Stato dei dati obbligatori</div><div class="qrfScoreState">Controllo in corso…</div>';
   target.prepend(box);
+
+  function draw(report){{
+    // The server lists the data to complete with the same checks of the publication: here they are only counted.
+    if(!Array.isArray(report.mandatory_missing)) throw new Error('mandatory_missing');
+    const missing=report.mandatory_missing.length, warnings=Number(report.suggestions)||0, blocked=missing>0;
+    // Plain language for wineries: no score, no PASS/WARNING/ERROR codes.
+    box.innerHTML=''
+      +'<div class="qrfScoreTitle">Stato dei dati obbligatori</div>'
+      +'<div class="qrfScoreBig '+(blocked?'blocked':'ready')+'">'
+      +(blocked?(missing===1?'Manca 1 dato obbligatorio':'Mancano '+missing+' dati obbligatori'):'✓ Tutti i dati obbligatori sono presenti')
+      +'</div>'
+      +(warnings?'<div class="qrfScoreHint">'+warnings+' '+(warnings===1?'suggerimento facoltativo':'suggerimenti facoltativi')+' da controllare</div>':'')
+      +'<div class="qrfScoreState '+(blocked?'blocked':'ready')+'">'
+      +(blocked?'Sono presenti errori bloccanti: '+(report.can_publish?'completali per pubblicare.':'la cantina può pubblicare solo quando sono completi.')
+        :'Nessun errore bloccante rilevato: '+(report.can_publish?'puoi pubblicare.':'la pubblicazione spetta alla cantina.'))
+      +' Revisione umana obbligatoria: la verifica finale resta alla cantina.</div>'
+      +'<a class="qrfScoreLink" href="/app/wine/{wine_id}/compliance-report">Vedi il dettaglio dei controlli →</a>';
+  }}
+  // Reserve now the room of the longest answer: when it arrives nothing below moves. In WebKit a button
+  // pressed in that instant lost the click, even if the page then went back in place by itself.
+  draw({{mandatory_missing:Array(10),suggestions:10,can_publish:false}});
+  box.style.minHeight=Math.ceil(box.getBoundingClientRect().height)+'px';
+  box.innerHTML='<div class="qrfScoreTitle">Stato dei dati obbligatori</div><div class="qrfScoreState">Controllo in corso…</div>';
 
   fetch('/api/wines/{wine_id}/compliance-report',{{headers:{{'Accept':'application/json'}},credentials:'same-origin'}})
     .then(function(response){{if(!response.ok) throw new Error('HTTP '+response.status);return response.json();}})
     .then(function(report){{
-      // The server lists the data to complete with the same checks of the publication: here they are only counted.
-      if(!Array.isArray(report.mandatory_missing)) throw new Error('mandatory_missing');
-      const missing=report.mandatory_missing.length, warnings=Number(report.suggestions)||0, blocked=missing>0;
-      // Plain language for wineries: no score, no PASS/WARNING/ERROR codes.
-      box.innerHTML=''
-        +'<div class="qrfScoreTitle">Stato dei dati obbligatori</div>'
-        +'<div class="qrfScoreBig '+(blocked?'blocked':'ready')+'">'
-        +(blocked?(missing===1?'Manca 1 dato obbligatorio':'Mancano '+missing+' dati obbligatori'):'✓ Tutti i dati obbligatori sono presenti')
-        +'</div>'
-        +(warnings?'<div class="qrfScoreHint">'+warnings+' '+(warnings===1?'suggerimento facoltativo':'suggerimenti facoltativi')+' da controllare</div>':'')
-        +'<div class="qrfScoreState '+(blocked?'blocked':'ready')+'">'
-        +(blocked?'Sono presenti errori bloccanti: '+(report.can_publish?'completali per pubblicare.':'la cantina può pubblicare solo quando sono completi.')
-          :'Nessun errore bloccante rilevato: '+(report.can_publish?'puoi pubblicare.':'la pubblicazione spetta alla cantina.'))
-        +' Revisione umana obbligatoria: la verifica finale resta alla cantina.</div>'
-        +'<a class="qrfScoreLink" href="/app/wine/{wine_id}/compliance-report">Vedi il dettaglio dei controlli →</a>';
+      draw(report);
     }})
     .catch(function(){{
       box.innerHTML='<div class="qrfScoreTitle">Stato dei dati obbligatori</div><div class="qrfScoreState blocked">Controllo non disponibile in questo momento: riprova tra poco.</div><a class="qrfScoreLink" href="/app/wine/{wine_id}/compliance-report">Vedi il dettaglio dei controlli →</a>';

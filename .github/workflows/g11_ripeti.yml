@@ -13,47 +13,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  installazione:
-    name: installazione ${{ matrix.caso }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 14
-    strategy:
-      fail-fast: false
-      matrix:
-        caso: [vicino_fermo, tutti_fermi]
-    env:
-      MOTORE: webkit
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - env:
-          CASO: ${{ matrix.caso }}
-        run: |
-          cat -A /etc/apt/apt-mirrors.txt
-          python -m pip install -q pyyaml
-          python -c "import yaml; print(yaml.safe_load(open('.github/workflows/autopilot-browser.yml'))['jobs']['area']['steps'][2]['run'])" > "$RUNNER_TEMP/installa.sh"
-          # Un indirizzo che non risponde al posto dell'archivio; il nome "azure" resta perche' il passo lo cerca.
-          echo "192.0.2.1 azure.archive.ubuntu.com" | sudo tee -a /etc/hosts
-          if [ "$CASO" = tutti_fermi ]; then echo "192.0.2.1 archive.ubuntu.com security.ubuntu.com" | sudo tee -a /etc/hosts; fi
-          inizio=$SECONDS; esito=0
-          bash -e "$RUNNER_TEMP/installa.sh" || esito=$?
-          echo "ESITO $CASO: $esito dopo $((SECONDS - inizio)) s"; cat /etc/apt/apt-mirrors.txt
-          if [ "$CASO" = tutti_fermi ]; then test "$esito" != 0; else test "$esito" = 0; fi
-
   ripeti:
-    name: ripeti ${{ matrix.cosa }} ${{ matrix.giro }}
+    name: ripeti ${{ matrix.cosa }} ${{ matrix.giro }} ${{ matrix.carico && 'con il disco occupato' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       max-parallel: 10
       matrix:
-        cosa: [accesso_disco, accesso_memoria, rimuovi]
+        cosa: [accesso_disco, rimuovi]
         giro: [1, 2, 3, 4, 5, 6]
+        include:
+          - {cosa: accesso_disco, giro: 11, carico: si}
+          - {cosa: accesso_disco, giro: 12, carico: si}
+          - {cosa: accesso_disco, giro: 13, carico: si}
+          - {cosa: accesso_memoria, giro: 11, carico: si}
+          - {cosa: accesso_memoria, giro: 12, carico: si}
+          - {cosa: accesso_memoria, giro: 13, carico: si}
     services:
       postgres:
         image: postgres:16
@@ -94,12 +70,18 @@ jobs:
       - name: Installa
         run: |
           python -m pip install -q pyyaml
-          python -c "import yaml; print(yaml.safe_load(open('.github/workflows/autopilot-browser.yml'))['jobs']['area']['steps'][2]['run'])" > "$RUNNER_TEMP/installa.sh"
+          python -c "import yaml; print(yaml.safe_load(open('.github/workflows/autopilot-browser.yml'))['jobs']['area']['steps'][3]['run'])" > "$RUNNER_TEMP/installa.sh"
           bash -e "$RUNNER_TEMP/installa.sh"
       - run: sudo groupadd "$PROVE_GRUPPO_SENZA_RETE"
       # Qui si ripete per contare: ogni fallimento resta nel conto e rende rosso il lavoro.
       - name: Ripeti
+        env:
+          CARICO: ${{ matrix.carico }}
         run: |
+          # Con il disco occupato apposta: se il salvataggio aspetta il disco, l'accesso rallenta solo con il database su disco.
+          if [ -n "$CARICO" ]; then
+            nohup bash -c 'while :; do dd if=/dev/zero of="$RUNNER_TEMP/peso" bs=1M count=4000 conv=fsync; done' > /dev/null 2>&1 &
+          fi
           if [ "$COSA" = rimuovi ]; then
             volte=30; export PROVE_MOTORE=webkit AREA=primo_qr; prove=(tests/browser/prova_primo_qr.py -k "rimuovere or spostare")
           else

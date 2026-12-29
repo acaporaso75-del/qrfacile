@@ -96,6 +96,13 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      - &lentezze
+        name: Write slow queries and lock waits in the database log
+        run: |
+          for voce in "log_min_duration_statement='500ms'" "log_lock_waits=on"; do
+            psql "$PROVE_DATABASE_URL" -qc "ALTER SYSTEM SET $voce"
+          done
+          psql "$PROVE_DATABASE_URL" -qtc "SELECT pg_reload_conf()"
       # Il 29/12/2026 l'archivio di Ubuntu piu' vicino e' sceso a 20-90 kB al secondo: nessun comando era fermo, ma i
       # pacchetti non finivano prima del limite del lavoro. Ogni comando ha quindi un tempo massimo e tre tentativi;
       # il secondo usa un altro archivio e riprende i file a meta'. Se non basta il lavoro resta rosso. Si ripete
@@ -204,7 +211,7 @@ jobs:
           - g6_voci_salto # menu dal telefono a 390 px
           - g8_motori
           - g9_prove_stabili
-          - g11_clic_fermo # Safari non corregge da solo la posizione quando la pagina si allunga
+          - g11_clic_fermo # in WebKit il clic si perdeva se la pagina si allungava in quell'istante
         # In WebKit su Linux, dopo un clic del mouse su un pulsante, Maiusc+Tab resta fermo su quel pulsante: succede
         # anche in una pagina senza codice nostro. Per WebKit g8_motori ripete le altre prove di g6_voci_salto e
         # rifa' quella con la sezione scelta da tastiera. Chromium e Firefox le eseguono tutte come sono.
@@ -216,6 +223,7 @@ jobs:
     steps:
       - *codice
       - *python
+      - *lentezze
       - *installa
       - *senza_rete
       # Chromium riceve una regola DNS per il sito finto; gli altri motori no, quindi ci pensa il sistema.
