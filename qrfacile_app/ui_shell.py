@@ -1,6 +1,7 @@
 # /opt/qrfacile/qrfacile_app/ui_shell.py
 import html
 import json
+from contextlib import contextmanager
 
 
 def esc(s: str) -> str:
@@ -203,17 +204,31 @@ def _role_label(role: str) -> str:
     return role or "-"
 
 
-def _credits_for_email(user_email: str) -> dict | None:
+@contextmanager
+def _menu_reading(conn=None):
+    """Una connessione propria, oppure quella già aperta: lì una lettura fallita non deve guastare la successiva."""
+    if conn is None:
+        from qrfacile_app.db import pg
+
+        with pg() as own:
+            yield own
+        return
+    try:
+        yield conn
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def _credits_for_email(user_email: str, conn=None) -> dict | None:
     """Real balances for pages that did not load them; None when unavailable."""
     if not (user_email or "").strip():
         return None
     try:
         from psycopg.rows import dict_row
 
-        from qrfacile_app.db import pg
-
-        with pg() as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
+        with _menu_reading(conn) as db:
+            with db.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """
                     SELECT l.credit_type, COALESCE(SUM(l.delta),0) AS bal
@@ -232,15 +247,13 @@ def _credits_for_email(user_email: str) -> dict | None:
         return None
 
 
-def _studio_can_create(user_email: str) -> bool:
+def _studio_can_create(user_email: str, conn=None) -> bool:
     """Se lo studio può creare in almeno una cantina. In dubbio dice di sì: le pagine controllano comunque il permesso."""
     if not (user_email or "").strip():
         return True
     try:
-        from qrfacile_app.db import pg
-
-        with pg() as conn:
-            with conn.cursor() as cur:
+        with _menu_reading(conn) as db:
+            with db.cursor() as cur:
                 cur.execute(
                     """
                     SELECT EXISTS (
@@ -257,6 +270,21 @@ def _studio_can_create(user_email: str) -> bool:
         return bool(row["allowed"]) if row else True
     except Exception:
         return True
+
+
+def _studio_menu(user_email: str, credits: dict | None) -> tuple[dict | None, bool]:
+    """Saldi (se la pagina non li ha già) e permesso di creare, letti con una sola connessione."""
+    can_create = True
+    if not (user_email or "").strip():
+        return credits, can_create
+    try:
+        with _menu_reading() as conn:
+            if not credits:
+                credits = _credits_for_email(user_email, conn)
+            can_create = _studio_can_create(user_email, conn)
+    except Exception:
+        pass
+    return credits, can_create
 
 
 def _credit_value(credits: dict | None, key: str) -> str:
@@ -292,7 +320,10 @@ def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = 
     role = (role or "").lower().strip()
     # Several pages pass None or {} instead of the balance: showing 0 made
     # customers think their QR credits were gone. Load the real value instead.
-    if not credits:
+    can_create = True
+    if role == "studio":
+        credits, can_create = _studio_menu(user_email, credits)
+    elif not credits:
         credits = _credits_for_email(user_email)
 
     nav = [
@@ -304,17 +335,18 @@ def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = 
         ("/app/billing", "💳", "Crediti", "Pacchetti"),
     ]
 
-    if role == "studio" and not _studio_can_create(user_email):
+    if not can_create:
         nav = [item for item in nav if item[0] not in ("/app/new-wine-master", "/app/new-wine")]
 
     if role == "business":
+        link_on = link_page != "/app/start"
         # QRFacile Link customers: no wine entries at all.
         nav = [
             ("/app/start", "🧭", "I miei moduli", "Scegli o attiva un modulo"),
             # Con Link spento link_page è il Centro moduli, che è già la voce qui sopra.
-            *(((link_page, "🔗", "I miei QR", "Link, PDF, mini-pagine"),) if link_page != "/app/start" else ()),
+            *(((link_page, "🔗", "I miei QR", "Link, PDF, mini-pagine"),) if link_on else ()),
             *_cards_nav(role),
-            ("/app/billing", "💳", "Crediti", "Pacchetti QR Link"),
+            ("/app/billing", "💳", "Crediti", "Pacchetti QR Link" if link_on else "Saldo, ordini e movimenti"),
             ("/app/billing-profile", "🧾", "Dati di fatturazione", "Per la fattura"),
         ]
 
