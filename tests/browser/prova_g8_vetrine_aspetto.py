@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 from area_g8_contrasto import contrasti
-from strumenti_moduli import larghezza_in_piu
 
 pytestmark = pytest.mark.area("g8_vetrine_aspetto")
 LARGHEZZE = {"telefono-390": (360, 390, 768), "desktop": (1024, 1100, 1280, 1920)}
@@ -18,4 +17,5 @@ def prova_g8_testo_della_vetrina_wine(nav):
             misure = contrasti(page, ".wineHero")
             assert len(misure) >= 10
             assert [m for m in misure if m[1] < 4.5] == []
-            assert larghezza_in_piu(nav, page) == 0
+            # larghezza_in_piu confronta con la vista di partenza, che qui cambia
+            assert page.evaluate("document.documentElement.scrollWidth") <= larghezza
