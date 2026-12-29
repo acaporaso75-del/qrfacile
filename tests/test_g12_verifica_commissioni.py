@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import random
 import subprocess
+import sys
 import threading
 import time
-import warnings
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from itertools import combinations
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -28,6 +29,11 @@ MIGRAZIONE = (RADICE / "sql" / "2026_payout_commission_link.sql").read_text(enco
 PRECEDENTE = "6da3a42"  # l'ultima versione dell'app senza la colonna
 CHIUSA = {"err": "Stato non valido"}
 ESITI = {"mark-paid": PAGATA, "reject": RIFIUTATA}
+
+
+def misura(testo):
+    """Si legge nel registro della CI anche quando la prova riesce."""
+    print(f"MISURA {testo}", file=sys.__stderr__, flush=True)
 
 
 def versione_precedente(nome):
@@ -168,7 +174,7 @@ def test_everything_at_the_same_time_keeps_the_accounts(banco, seme):
                 pool.submit(lavora, parte, numero)
     assert errori == []
     assert min(fatte.values()) > 0
-    warnings.warn(f"insieme: {fatte}", stacklevel=1)
+    misura(f"insieme: {fatte}")
     conti_a_posto(banco)
 
 
@@ -207,8 +213,8 @@ def passi_precedenti(b, caso, quanti, una_alla_volta):
 
 @pytest.mark.parametrize("una_alla_volta", [True, False])
 def test_from_one_version_to_the_other(banco, una_alla_volta):
-    ferme_per_sempre = totali = 0
-    for seme in range(12):
+    ferme_ora = collegabili = totali = 0
+    for seme in range(30):
         banco.db.execute("TRUNCATE commission_ledger, payout_requests")
         indietro(banco.pages)
         caso = random.Random(seme)
@@ -231,15 +237,18 @@ def test_from_one_version_to_the_other(banco, una_alla_volta):
             sue = {n for n, v in voci.items() if v[3] == numero and v[2] == "requested"}
             torna = sum(voci[n][1] for n in sue) == richieste(banco)[numero][1]
             totali += 1
-            ferme_per_sempre += not torna
+            ferme_ora += not torna
+            if not torna:
+                libere = [v[1] for v in voci.values() if v[2] == "requested" and v[3] is None]
+                collegabili += any(sum(g) == richieste(banco)[numero][1] for k in range(1, len(libere) + 1) for g in combinations(libere, k))
             assert decidi(banco.nuova, numero, azione) == (ESITI[azione] if torna else NON_TORNA)
             dopo = commissioni(banco)
             assert {n for n in voci if voci[n] != dopo[n]} == (sue if torna else set())
             assert torna or not (avvisi == [])
             pagati += richieste(banco)[numero][1] if torna and azione == "mark-paid" else 0
         assert gia_pagate + pagati == sum(v[1] for v in commissioni(banco).values() if v[2] == "paid")
-    assert totali and not (una_alla_volta and ferme_per_sempre)
-    warnings.warn(f"una alla volta={una_alla_volta}: {ferme_per_sempre} richieste su {totali} da sistemare a mano", stacklevel=1)
+    assert totali and not (una_alla_volta and ferme_ora)
+    misura(f"una alla volta={una_alla_volta}: {totali} richieste aperte, {ferme_ora} ferme, {collegabili} con commissioni libere che danno il loro importo")
 
 
 def test_previous_version_works_with_the_column_and_after_the_rollback(banco):
@@ -324,7 +333,7 @@ def test_an_open_reader_stops_the_first_run_but_not_the_second(banco):
             pagina = banco.nuova.get("/studio/commissions", headers={"x-prova-id": "3", "x-prova-ruolo": "studio"})
             attesa = time.monotonic() - inizio
             esito, durata = migrazione.result(timeout=60)
-    warnings.warn(f"migrazione ferma: {esito} dopo {durata:.1f} s; pagina dello studio in attesa {attesa:.1f} s", stacklevel=1)
+    misura(f"migrazione ferma: {esito} dopo {durata:.1f} s; pagina dello studio in attesa {attesa:.1f} s")
     assert esito == "LockNotAvailable" and 9 < durata < 15
     assert pagina.status_code == 200 and attesa < 15
     assert not colonna(banco.pages)
@@ -352,7 +361,7 @@ def test_a_request_in_progress_and_the_first_run_never_lose_money(banco):
                 studio.rollback()
                 inviata = False
         esito, _ = migrazione.result(timeout=60)
-    warnings.warn(f"incrocio con una richiesta in corso: migrazione {esito or 'riuscita'}, richiesta inviata={inviata}", stacklevel=1)
+    misura(f"incrocio con una richiesta in corso: migrazione {esito or 'riuscita'}, richiesta inviata={inviata}")
     assert (esito, inviata) in (("DeadlockDetected", True), (None, False))
     assert colonna(banco.pages) is (esito is None)
     assert esegui(banco.pages) == []
@@ -372,6 +381,6 @@ def test_time_with_many_rows(banco):
         esito, durata = migra_altrove(banco)
         assert esito is None
         tempi.append(round(durata, 2))
-    warnings.warn(f"400.000 commissioni e 20.000 richieste: {tempi} s", stacklevel=1)
+    misura(f"400.000 commissioni e 20.000 richieste: {tempi} s")
     assert banco.db.execute("SELECT count(*) FROM commission_ledger WHERE payout_request_id IS NOT NULL").fetchone() == (200000,)
     assert max(tempi) < 60
