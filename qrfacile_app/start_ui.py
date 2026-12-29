@@ -18,6 +18,7 @@ from qrfacile_app.modules.account import modules_for, remember_module
 from qrfacile_app.start_examples import CSS as EXAMPLE_CSS, example
 
 from qrfacile_app.ai_design import SAMPLES, enabled as ai_enabled
+from qrfacile_app.g5_persona import is_collaborator
 
 router = APIRouter()
 from qrfacile_app.module_plans import enabled as plans_enabled
@@ -343,7 +344,7 @@ def start(request: Request, msg: str = "", err: str = ""):
         profile_tiles.append(_tile(
             "studio_area",
             "Area Studio",
-            "Invita cantine, gestisci clienti collegati e accedi al lavoro operativo dello studio grafico.",
+            "Invita cantine, gestisci clienti collegati e apri le etichette che ti hanno affidato.",
             "🎨",
             "studio",
         ))
@@ -368,7 +369,7 @@ def start(request: Request, msg: str = "", err: str = ""):
         profile_tiles.append(_tile(
             "admin_payouts",
             "Admin · Payout",
-            "Approva e gestisci i payout richiesti dagli studi grafici.",
+            "Approva e gestisci i payout richiesti da studi e collaboratori.",
             "🛠️",
             "admin",
         ))
@@ -402,7 +403,7 @@ def start(request: Request, msg: str = "", err: str = ""):
 
     role_label = {
         "winery": "Cantina",
-        "studio": "Studio grafico",
+        "studio": "Collaboratore" if role == "studio" and is_collaborator(request) else "Studio grafico",
         "admin": "Amministratore",
         "business": "Azienda",
     }.get(role, role or "-")
@@ -527,7 +528,7 @@ def select_mode(request: Request, mode: str = Form(...)):
     if mode == "vcard":
         if cards_available(role):
             return RedirectResponse("/app/business-cards", status_code=303)
-        return RedirectResponse("/app/start?err=Modulo%20non%20disponibile", status_code=303)
+        return RedirectResponse("/app/start?err=Modulo%20non%20disponibile%3A%20scegline%20un%20altro%20da%20questa%20pagina", status_code=303)
 
     if mode == "marketing" and marketing_enabled():
         return RedirectResponse("/app/marketing", status_code=303)
@@ -545,7 +546,7 @@ def select_mode(request: Request, mode: str = Form(...)):
         return RedirectResponse("/app/start", status_code=303)
 
     if mode in ("admin_stats", "admin_payouts") and role != "admin":
-        return RedirectResponse("/app/start?err=Accesso%20admin%20richiesto", status_code=303)
+        return RedirectResponse("/app/start?err=Questa%20parte%20%C3%A8%20riservata%20all%27amministratore", status_code=303)
 
     if mode == "dashboard":
         remember_module(int(u["id"]), "wine")

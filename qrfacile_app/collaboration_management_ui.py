@@ -60,7 +60,7 @@ def safe_label_assign(
             "new_studio": result["new_studio"],
         },
     )
-    return _return(f"/app/wine/{result['label']['wine_id']}/access-center", msg="Studio assegnato all'etichetta")
+    return _return(f"/app/wine/{result['label']['wine_id']}/access-center", msg="Etichetta assegnata")
 
 
 @router.post("/app/label/{label_id}/acl/clear")
@@ -112,7 +112,7 @@ def safe_label_management_set(
         try:
             studio_user_id = int(value.split(":", 1)[1])
         except ValueError as exc:
-            raise HTTPException(422, "Studio non valido") from exc
+            raise HTTPException(422, "Scelta non valida. Torna indietro e scegli uno studio o un collaboratore dall'elenco.") from exc
         result = assign_studio_to_label(actor=actor, label_id=label_id, studio_user_id=studio_user_id, profile="graphic")
         write_audit_event(
             action="label_collaborator_assigned",
@@ -128,7 +128,7 @@ def safe_label_management_set(
             },
         )
         return _return(return_to or f"/app/wine/{result['label']['wine_id']}/access-center", msg="Studio assegnato")
-    raise HTTPException(422, "Scelta gestione non valida")
+    raise HTTPException(422, "Scelta non valida. Torna indietro e scegli dall'elenco chi lavora sull'etichetta.")
 
 
 @router.post("/app/settings/studios/set")

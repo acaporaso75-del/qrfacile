@@ -7,6 +7,7 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.g5_persona import is_collaborator
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
 router = APIRouter()
@@ -147,6 +148,7 @@ def label_hub(request: Request, label_id: int):
     user = require_any_role(request, ("winery", "studio", "admin"))
     role = (user.get("role") or "").lower().strip()
     uid = int(user["id"])
+    collaborator = is_collaborator(request)
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -162,9 +164,9 @@ def label_hub(request: Request, label_id: int):
             elif role == "admin":
                 active_wid = _admin_active_winery_id(cur, uid)
                 if not active_wid:
-                    raise HTTPException(403, "Admin senza contesto cantina attivo")
+                    raise HTTPException(403, "Prima scegli dal menu la cantina su cui lavorare.")
                 if int(active_wid) != int(label["winery_id"]):
-                    raise HTTPException(403, "Contesto cantina non corrisponde all'etichetta")
+                    raise HTTPException(403, "Questa etichetta è di un'altra cantina. Scegli dal menu la cantina giusta e riprova.")
 
             elif role == "studio":
                 if not _studio_can_access_label(cur, uid, int(label_id), int(label["winery_id"])):
@@ -193,7 +195,7 @@ def label_hub(request: Request, label_id: int):
     if assigned_studios:
         cards = []
         for srow in assigned_studios:
-            studio_name = (srow.get("company_name") or "").strip() or (srow.get("email") or "Studio")
+            studio_name = (srow.get("company_name") or "").strip() or (srow.get("email") or "Senza nome")
             perms = []
             if srow.get("can_view"):
                 perms.append("view")
@@ -216,21 +218,21 @@ def label_hub(request: Request, label_id: int):
             """)
 
         box_title = "Chi lavora su questa etichetta?"
-        box_text = "Questa etichetta è assegnata agli studi grafici operativi indicati sotto."
+        box_text = "Questa etichetta è assegnata a chi è indicato qui sotto."
         if role == "studio":
             box_title = "Il tuo accesso"
-            box_text = "Questa etichetta è assegnata al tuo studio."
+            box_text = "Questa etichetta è assegnata a te." if collaborator else "Questa etichetta è assegnata al tuo studio."
 
         studio_box = f"""
         <div class="card" style="margin-top:14px;border-left:4px solid rgba(34,197,94,.55)">
           <div class="h2">{box_title}</div>
           <div class="p">
-            <span class="pill pill-green">Studio assegnato</span><br>
+            <span class="pill pill-green">Etichetta assegnata</span><br>
             {box_text}
             La pubblicazione resta sotto controllo della cantina o dell’admin.
           </div>
           {''.join(cards)}
-          {f"<div style='margin-top:12px'><a class='btn' href='/app/label/{int(label_id)}/acl'>Cambia Studio</a></div>" if role in ('winery', 'admin') else ""}
+          {f"<div style='margin-top:12px'><a class='btn' href='/app/label/{int(label_id)}/acl'>Cambia studio o collaboratore</a></div>" if role in ('winery', 'admin') else ""}
         </div>
         """
     elif pending_invites > 0 and role in ("winery", "admin"):
@@ -242,8 +244,8 @@ def label_hub(request: Request, label_id: int):
             Hai invitato uno Studio Grafico per questa etichetta. Lo studio apparirà qui dopo l'accettazione.
           </div>
           <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
-            <a class="btn" href="/app/label/{int(label_id)}/acl">Cambia Studio</a>
-            <a class="btn" href="/app/winery/settings">Inviti e studi</a>
+            <a class="btn" href="/app/label/{int(label_id)}/acl">Assegna a studio o collaboratore</a>
+            <a class="btn" href="/app/winery/settings">Inviti, studi e collaboratori</a>
           </div>
         </div>
         """
@@ -253,12 +255,12 @@ def label_hub(request: Request, label_id: int):
           <div class="h2">Chi lavora su questa etichetta?</div>
           <div class="p">
             <span class="pill pill-muted">Gestisco io</span><br>
-            Nessuno studio grafico è ancora assegnato a questa etichetta.
-            Puoi scegliere uno studio collegato alla cantina per seguirla operativamente.
+            Nessuno studio o collaboratore è ancora assegnato a questa etichetta.
+            Puoi sceglierne uno fra quelli collegati alla cantina.
           </div>
           <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
-            <a class="btn btn-primary" href="/app/label/{int(label_id)}/acl">Assegna Studio</a>
-            <a class="btn" href="/app/winery/settings">Studi grafici autorizzati</a>
+            <a class="btn btn-primary" href="/app/label/{int(label_id)}/acl">Assegna a studio o collaboratore</a>
+            <a class="btn" href="/app/winery/settings">Studi e collaboratori</a>
           </div>
         </div>
         """
@@ -282,9 +284,9 @@ def label_hub(request: Request, label_id: int):
     if role == "studio":
         studio_context_banner = f"""
         <div class="card" style="margin-top:14px;border-left:4px solid rgba(59,130,246,.55);background:linear-gradient(135deg,rgba(239,246,255,.92),rgba(236,253,245,.88))">
-          <div class="h2">Accesso Studio Grafico</div>
+          <div class="h2">{"Accesso collaboratore" if collaborator else "Accesso Studio Grafico"}</div>
           <div class="p" style="margin-top:8px">
-            Stai lavorando come <b>studio grafico</b> per la cantina:
+            Stai lavorando come <b>{"collaboratore" if collaborator else "studio grafico"}</b> per la cantina:
             <b>{winery_name}</b>.<br>
             La pubblicazione e la gestione proprietaria restano alla cantina.
           </div>
@@ -311,7 +313,7 @@ def label_hub(request: Request, label_id: int):
         <a class="btn" href="/app/wine/{int(label['wine_id'])}/images">Immagini</a>
         <a class="btn" href="/app/wine/{int(label['wine_id'])}/compliance">Dati obbligatori</a>
         <a class="btn" href="/app/label/{int(label_id)}/history">Storico</a>
-        {'' if role == 'studio' else f'<a class="btn" href="/app/label/{int(label_id)}/acl">Studio assegnato</a>'}
+        {'' if role == 'studio' else f'<a class="btn" href="/app/label/{int(label_id)}/acl">Studio o collaboratore</a>'}
         {open_public_btn}
       </div>
 

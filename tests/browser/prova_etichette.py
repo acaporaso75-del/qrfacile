@@ -32,14 +32,14 @@ CASI = {
     "scheda": ("bozza", L, "/app/label/…", [
         ("← Vino", S, SCHEDA), ("Dashboard", "/app/dashboard", PRIMO_VINO), ("Ricerca", "/app/labels/search", RICERCA),
         ("Immagini", S + "/images", FOTO), ("Dati obbligatori", S + "/compliance", DATI), ("Storico", L + "/history", STORICO),
-        ("Studio assegnato", L + "/acl", ASSEGNA), ("Assegna Studio", L + "/acl", ASSEGNA),
-        ("Studi grafici autorizzati", "/app/winery/settings", STUDI),
+        ("Studio o collaboratore", L + "/acl", ASSEGNA), ("Assegna a studio o collaboratore", L + "/acl", ASSEGNA),
+        ("Studi e collaboratori", "/app/winery/settings", STUDI),
     ]),
     "scheda-pubblicata": ("pubblicato", L, "/app/label/…", [("Apri pubblica", "/e/{slug}", VINO)]),
-    "scheda-assegnata": ("assegnata", L, "/app/label/…", [("Cambia Studio", L + "/acl", ASSEGNA)]),
+    "scheda-assegnata": ("assegnata", L, "/app/label/…", [("Cambia studio o collaboratore", L + "/acl", ASSEGNA)]),
     "studio-senza-studi": ("bozza", L + "/acl", "/app/label/…/acl", [
         ("← Etichetta", L, ETICHETTA), ("Dashboard", "/app/dashboard", PRIMO_VINO),
-        ("Gestisci studi grafici autorizzati", "/app/winery/settings", STUDI),
+        ("Gestisci studi e collaboratori", "/app/winery/settings", STUDI),
     ]),
     "studio-con-studi": ("assegnata", L + "/acl", "/app/label/…/acl", [("Torna etichetta", L, ETICHETTA)]),
     "dati": ("bozza", L + "/compliance", "/app/label/…/compliance", [
@@ -53,7 +53,7 @@ CASI = {
         ("Torna etichetta", L, ETICHETTA),
     ]),
     "accessi": ("bozza", S + "/access-center", "/app/wine/…/access-center", [
-        ("1. Studi autorizzati", "/app/winery/settings", STUDI), ("Torna al vino", S, SCHEDA),
+        ("1. Studi e collaboratori", "/app/winery/settings", STUDI), ("Torna al vino", S, SCHEDA),
         ("Invita prima uno studio", "/app/winery/settings#invite-studio", STUDI),
     ]),
     "logo": ("vuoto", "/app/winery/logo", "/app/winery/logo", [
@@ -123,15 +123,15 @@ def prova_assegnazione_dalla_pagina_dello_studio(nav, db, cantina, nuovo_studio,
     collega(db, cantina, studio)
     entra(nav, cantina)
     page.goto(f"/app/label/{dati['l']}/acl")
-    with nav.controllo("/app/label/…/acl", "Assegna a questo studio", "senza scegliere lo studio il browser ferma l'invio"):
-        page.get_by_role("button", name="Assegna a questo studio").click()
-        assert page.get_by_label("Studio", exact=True).evaluate("e => e.validity.valueMissing")
+    with nav.controllo("/app/label/…/acl", "Assegna l’etichetta", "senza scegliere lo studio il browser ferma l'invio"):
+        page.get_by_role("button", name="Assegna l’etichetta").click()
+        assert page.get_by_label("Studio o collaboratore", exact=True).evaluate("e => e.validity.valueMissing")
         assert assegnato(db, dati["l"]) is None
-    with nav.controllo("/app/label/…/acl", "Assegna a questo studio", "studio assegnato con i permessi scritti nella pagina, mai la pubblicazione"):
-        page.get_by_label("Studio", exact=True).select_option(str(studio["id"]))
-        page.get_by_role("button", name="Assegna a questo studio").click()
+    with nav.controllo("/app/label/…/acl", "Assegna l’etichetta", "studio assegnato con i permessi scritti nella pagina, mai la pubblicazione"):
+        page.get_by_label("Studio o collaboratore", exact=True).select_option(str(studio["id"]))
+        page.get_by_role("button", name="Assegna l’etichetta").click()
         expect(page).to_have_url(re.compile(f"/app/wine/{dati['w']}/access-center"))
-        expect(page.locator(".accessWho")).to_contain_text(f"Studio assegnato: {studio['nome']}")
+        expect(page.locator(".accessWho")).to_contain_text(f"Assegnata a: {studio['nome']}")
         assert assegnato(db, dati["l"]) == (studio["id"], True, True)
         assert db.execute("SELECT can_publish FROM label_collaborators WHERE wine_label_id=%s AND active", (dati["l"],)).fetchone()["can_publish"] is False
     page.goto(f"/app/label/{dati['l']}/acl")
@@ -149,20 +149,20 @@ def prova_centro_accessi(nav, db, cantina, nuovo_studio, prepara):  # noqa: F811
     collega(db, cantina, secondo)
     entra(nav, cantina)
     page.goto(f"/app/wine/{dati['w']}/access-center")
-    with nav.controllo("/app/wine/…/access-center", "Assegna uno studio", "«Può soltanto vedere»: assegnato senza modifica né export"):
-        page.get_by_label("Assegna uno studio", exact=True).select_option(str(primo["id"]))
-        page.get_by_label("Permessi dello studio").select_option("view")
-        page.get_by_role("button", name="Assegna uno studio").click()
-        expect(page.locator(".accessWho")).to_contain_text(f"Studio assegnato: {primo['nome']}")
+    with nav.controllo("/app/wine/…/access-center", "Assegna a studio o collaboratore", "«Può soltanto vedere»: assegnato senza modifica né export"):
+        page.get_by_label("Assegna a studio o collaboratore", exact=True).select_option(str(primo["id"]))
+        page.get_by_label("Permessi sull'etichetta").select_option("view")
+        page.get_by_role("button", name="Assegna a studio o collaboratore").click()
+        expect(page.locator(".accessWho")).to_contain_text(f"Assegnata a: {primo['nome']}")
         assert assegnato(db, dati["l"]) == (primo["id"], False, False)
-    with nav.controllo("/app/wine/…/access-center", "Cambia studio", "l'altro studio prende il posto del primo"):
-        page.get_by_label("Cambia studio", exact=True).select_option(str(secondo["id"]))
-        page.get_by_role("button", name="Cambia studio").click()
-        expect(page.locator(".accessWho")).to_contain_text(f"Studio assegnato: {secondo['nome']}")
+    with nav.controllo("/app/wine/…/access-center", "Cambia studio o collaboratore", "l'altro studio prende il posto del primo"):
+        page.get_by_label("Cambia studio o collaboratore", exact=True).select_option(str(secondo["id"]))
+        page.get_by_role("button", name="Cambia studio o collaboratore").click()
+        expect(page.locator(".accessWho")).to_contain_text(f"Assegnata a: {secondo['nome']}")
         assert assegnato(db, dati["l"]) == (secondo["id"], True, True)
-    with nav.controllo("/app/wine/…/access-center", "Rimuovi studio assegnato · Gestisco io", "chiede conferma e toglie l'assegnazione, non il collegamento"):
+    with nav.controllo("/app/wine/…/access-center", "Rimuovi assegnazione · Gestisco io", "chiede conferma e toglie l'assegnazione, non il collegamento"):
         nav.finestre.clear()
-        page.get_by_role("button", name="Rimuovi studio assegnato · Gestisco io").click()
+        page.get_by_role("button", name="Rimuovi assegnazione · Gestisco io").click()
         expect(page.locator(".accessWho")).to_contain_text("Gestione diretta della cantina")
         assert [f[0] for f in nav.finestre] == ["confirm"] and assegnato(db, dati["l"]) is None
         assert db.execute("SELECT count(*) AS n FROM studio_clients WHERE winery_id=%s", (cantina["cantina_id"],)).fetchone()["n"] == 2
@@ -275,10 +275,10 @@ def prova_invito_in_attesa_si_vede(nav, db, cantina, nuovo_studio, prepara):  # 
     page.get_by_role("button", name="Crea invito").click()
     expect(page.get_by_label("Link di invito")).to_be_visible()
     with Errori() as errori:
-        with errori.voce("etichetta"), nav.controllo("/app/label/…", "Inviti e studi", "la pagina dice che l'invito è in attesa e porta agli studi"):
+        with errori.voce("etichetta"), nav.controllo("/app/label/…", "Inviti, studi e collaboratori", "la pagina dice che l'invito è in attesa e porta agli studi"):
             page.goto(f"/app/label/{dati['l']}")
             expect(page.get_by_text("Invito in attesa")).to_be_visible()
-            collegamento_a(page, "Inviti e studi", "/app/winery/settings").click()
+            collegamento_a(page, "Inviti, studi e collaboratori", "/app/winery/settings").click()
             expect(testo_pagina(page)).to_contain_text(STUDI)
         with errori.voce("cruscotto"), nav.controllo("/app/dashboard", "Cerca", "il filtro «Invito in attesa» trova il vino"):
             page.goto("/app/dashboard?view=full")
@@ -293,8 +293,8 @@ def prova_invito_in_attesa_si_vede(nav, db, cantina, nuovo_studio, prepara):  # 
             page.get_by_role("button", name="Cerca", exact=True).click()
             expect(page).to_have_url(re.compile("work=pending"))
             expect(page.locator(".labelManagement-pending")).to_contain_text("Invito in attesa")
-        with errori.voce("scaduto"), nav.controllo("/app/label/…", "Assegna Studio", "un invito scaduto non è più in attesa"):
+        with errori.voce("scaduto"), nav.controllo("/app/label/…", "Assegna a studio o collaboratore", "un invito scaduto non è più in attesa"):
             db.execute("UPDATE invites SET expires_at=now()-interval '1 day' WHERE label_id=%s", (dati["l"],))
             page.goto(f"/app/label/{dati['l']}")
-            collegamento_a(page, "Assegna Studio", f"/app/label/{dati['l']}/acl").click()
+            collegamento_a(page, "Assegna a studio o collaboratore", f"/app/label/{dati['l']}/acl").click()
             expect(testo_pagina(page)).to_contain_text(ASSEGNA)

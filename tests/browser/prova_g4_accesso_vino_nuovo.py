@@ -78,11 +78,11 @@ def prova_la_cantina_affida_a_un_collaboratore(nav, db, cantina, collaboratore, 
             assert assegnato(db, etichetta) == (collaboratore["id"], True, False)
         db.execute("UPDATE label_collaborators SET active=FALSE WHERE wine_label_id=%s", (etichetta,))
     page.goto(f"/app/label/{etichetta}/acl")
-    with nav.controllo("/app/label/…/acl", "Assegna a questo studio", "anche dalla singola etichetta"):
-        scelta = page.get_by_label("Studio", exact=True)
+    with nav.controllo("/app/label/…/acl", "Assegna l’etichetta", "anche dalla singola etichetta"):
+        scelta = page.get_by_label("Studio o collaboratore", exact=True)
         expect(scelta.locator("option", has_text=estraneo["email"])).to_have_count(0)
         scelta.select_option(label=collaboratore["email"])
-        page.get_by_role("button", name="Assegna a questo studio").click()
+        page.get_by_role("button", name="Assegna l’etichetta").click()
         expect(testo_pagina(page)).to_contain_text(collaboratore["email"])
         assert assegnato(db, etichetta)[:2] == (collaboratore["id"], True)
     page.goto(f"/app/new-label?wine_id={w}")

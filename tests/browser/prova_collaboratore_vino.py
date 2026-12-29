@@ -140,9 +140,9 @@ def prova_nessun_link_verso_pagine_negate(nav, incarico, collaboratore):  # noqa
     dati, page = incarico("bozza"), nav.page
     entra(nav, collaboratore)
     page.goto(f"/app/wine/{dati['w']}/access-center")
-    with nav.controllo("/app/wine/…/access-center", "1. Studi autorizzati", "non si offre un link che poi viene negato", RUOLO):
+    with nav.controllo("/app/wine/…/access-center", "1. Studi e collaboratori", "non si offre un link che poi viene negato", RUOLO):
         expect(page.locator("main").get_by_role("link", name="Torna al vino", exact=True)).to_be_visible()
-        expect(page.locator("main").get_by_role("link", name="1. Studi autorizzati", exact=True)).to_have_count(0)
+        expect(page.locator("main").get_by_role("link", name="1. Studi e collaboratori", exact=True)).to_have_count(0)
 
 
 # ------------------------------------------------------------------ vino nuovo, ancora senza etichette

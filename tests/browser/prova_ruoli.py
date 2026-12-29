@@ -202,7 +202,7 @@ def prova_studio_accetta_l_invito(nav, dsn, db, cantina, nuovo_studio):
         page.goto("/studio")
         expect(page.get_by_text(cantina["nome"])).to_be_visible()
         page.get_by_role("link", name="Apri cantina").click()
-        expect(page.get_by_text("Nessuna etichetta assegnata a questo studio per questa cantina.")).to_be_visible()
+        expect(page.get_by_text("Nessuna etichetta assegnata. Per lavorarci chiedi alla cantina di assegnartene una.")).to_be_visible()
     with nav.controllo("/app/invite/studio/accept/…", "collegamento già usato", "dice che l'invito è già accettato", "studio"):
         page.goto(link)
         expect(page.get_by_text("Invito già accettato")).to_be_visible()
@@ -271,7 +271,7 @@ def prova_assegnazione_e_lavoro_dello_studio(nav, db, cantina, collegati, nuovo_
         expect(lavoro.get_by_text(VINO)).to_be_visible()
         lavoro.get_by_role("link", name="Apri etichetta", exact=True).click()
         expect(lavoro).to_have_url(re.compile(f"/app/label/{etichetta}$"))
-        expect(lavoro.get_by_role("link", name="Studio assegnato")).to_have_count(0)
+        expect(lavoro.get_by_role("link", name="Studio o collaboratore")).to_have_count(0)
 
     with nav.controllo("/app/wine/…/compliance", "Aggiungi allergene", "lo studio modifica i dati del vino assegnato", "studio"):
         lavoro.goto(f"/app/wine/{vino_completo}/compliance")

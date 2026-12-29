@@ -22,7 +22,7 @@ CONTROLLO, FINE, EXPORT = "Controllo finale dell’etichetta", "Etichetta pubbli
 AREA_STUDIO = "Le cantine con cui lavori, le etichette che ti hanno assegnato e i tuoi inviti"
 PIANO, STORICO_VERIFICHE, REPORT = "Piano operativo ordinato", "Storico verifiche di conformità", "Report di conformità"
 ANTEPRIMA, STUDI = "QR definitivo", "Invita uno studio"
-ETICHETTA, ASSEGNA, STORICO = "Chi lavora su questa etichetta?", "Studio grafico assegnato", "Storico etichetta"
+ETICHETTA, ASSEGNA, STORICO = "Chi lavora su questa etichetta?", "Studio o collaboratore assegnato", "Storico etichetta"
 
 
 class Errori:

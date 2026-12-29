@@ -36,7 +36,7 @@ def _fmt_ts(ts: int | None) -> str:
 
 def _preset_name(can_view: bool, can_edit: bool, can_create: bool) -> str:
     if can_view and can_edit and can_create:
-        return "Collaboratore completo"
+        return "Accesso completo"
     if can_view and can_edit and not can_create:
         return "Solo grafica"
     if can_view and (not can_edit) and (not can_create):
@@ -121,8 +121,8 @@ def _load_invites(cur, winery_id: int | None, role: str) -> list[dict]:
 def _workflow_state(rows: list[dict], invites: list[dict]) -> tuple[str, str, int]:
     if not rows and not invites:
         return (
-            "Nessuno studio collegato",
-            "Invita uno studio quando vuoi aprire una collaborazione.",
+            "Nessuno studio o collaboratore collegato",
+            "Invita qualcuno quando vuoi aprire una collaborazione.",
             0,
         )
     if not rows:
@@ -133,18 +133,18 @@ def _workflow_state(rows: list[dict], invites: list[dict]) -> tuple[str, str, in
         )
     if any(bool(r.get("can_edit")) or bool(r.get("can_create")) for r in rows):
         return (
-            "Studio operativo",
-            "Almeno uno studio collegato può lavorare sulle etichette.",
+            "Collaborazione operativa",
+            "Almeno uno studio o collaboratore collegato può lavorare sulle etichette.",
             4,
         )
     if any(bool(r.get("can_view")) for r in rows):
         return (
             "Permessi attivi",
-            "Lo studio collegato può vedere le informazioni consentite.",
+            "Chi è collegato può vedere le informazioni consentite.",
             3,
         )
     return (
-        "Studio collegato",
+        "Collegamento creato",
         "Il collegamento esiste, ma i permessi operativi non sono attivi.",
         2,
     )
@@ -152,11 +152,11 @@ def _workflow_state(rows: list[dict], invites: list[dict]) -> tuple[str, str, in
 
 def _workflow_timeline(active_idx: int) -> str:
     steps = [
-        ("Nessuno studio collegato", "Punto di partenza"),
-        ("Invito inviato", "Email allo studio"),
-        ("Studio collegato", "Invito accettato"),
+        ("Nessun collegamento", "Punto di partenza"),
+        ("Invito inviato", "Email a chi hai invitato"),
+        ("Collegamento creato", "Invito accettato"),
         ("Permessi attivi", "Vista, modifica o creazione"),
-        ("Studio operativo", "Pronto sulle etichette"),
+        ("Collaborazione operativa", "Pronto sulle etichette"),
     ]
     items = ""
     for idx, (label, detail) in enumerate(steps):
@@ -205,6 +205,12 @@ def _load_rows(cur, winery_id: int | None, role: str) -> list[dict]:
               w.name AS winery_name,
               sc.studio_user_id,
               u.email AS studio_email,
+              (lower(u.role)='collaborator' OR (
+                SELECT i.invite_type FROM invites i
+                WHERE i.winery_id=sc.winery_id AND i.accepted_by_user_id=sc.studio_user_id
+                  AND i.invite_type IN ('studio','collaborator') AND i.status='accepted'
+                ORDER BY i.accepted_at DESC, i.id DESC LIMIT 1
+              )='collaborator') AS is_collaborator,
               COALESCE(s.company_name,'') AS company_name,
               sc.can_view,
               sc.can_edit,
@@ -228,6 +234,12 @@ def _load_rows(cur, winery_id: int | None, role: str) -> list[dict]:
           w.name AS winery_name,
           sc.studio_user_id,
           u.email AS studio_email,
+          (lower(u.role)='collaborator' OR (
+            SELECT i.invite_type FROM invites i
+            WHERE i.winery_id=sc.winery_id AND i.accepted_by_user_id=sc.studio_user_id
+              AND i.invite_type IN ('studio','collaborator') AND i.status='accepted'
+            ORDER BY i.accepted_at DESC, i.id DESC LIMIT 1
+          )='collaborator') AS is_collaborator,
           COALESCE(s.company_name,'') AS company_name,
           sc.can_view,
           sc.can_edit,
@@ -245,7 +257,19 @@ def _load_rows(cur, winery_id: int | None, role: str) -> list[dict]:
     return cur.fetchall() or []
 
 
+def _linked_title(rows: list[dict]) -> str:
+    kinds = {bool(r.get("is_collaborator")) for r in rows}
+    if not kinds:
+        return "Nessuno studio o collaboratore collegato"
+    if len(kinds) == 2:
+        return "Studi e collaboratori collegati"
+    if len(rows) == 1:
+        return "Collaboratore collegato" if True in kinds else "Studio collegato"
+    return "Collaboratori collegati" if True in kinds else "Studi collegati"
+
+
 def _row_card(r: dict, csrf_html: str) -> str:
+    collaborator = bool(r.get("is_collaborator"))
     preset = _preset_name(bool(r["can_view"]), bool(r["can_edit"]), bool(r["can_create"]))
     access_mode = _access_mode(bool(r["can_view"]), bool(r["can_edit"]), bool(r["can_create"]))
     created = _fmt_ts(int(r.get("created_at") or 0))
@@ -278,9 +302,9 @@ def _row_card(r: dict, csrf_html: str) -> str:
     <article class="card wineryStudioCard">
       <div class="wineryStudioTop">
         <div class="wineryStudioIdentity">
-          <div class="wineryStudioAvatar">SG</div>
+          <div class="wineryStudioAvatar">{'CO' if collaborator else 'SG'}</div>
           <div style="min-width:0;flex:1">
-            <div class="wineryStudioKicker">Studio collegato</div>
+            <div class="wineryStudioKicker">{'Collaboratore collegato' if collaborator else 'Studio collegato'}</div>
             <div class="h2">{esc(display_name)}</div>
             {f'<div class="p wineryStudioEmail">{esc(subline)}</div>' if subline else ''}
           </div>
@@ -309,7 +333,7 @@ def _row_card(r: dict, csrf_html: str) -> str:
         </div>
 
         <div class="wineryPermBox">
-          <div class="wineryBoxTitle">Cosa può fare lo studio</div>
+          <div class="wineryBoxTitle">Cosa può fare {'il collaboratore' if collaborator else 'lo studio'}</div>
           <div class="wineryPermGrid">
             {perms_html}
           </div>
@@ -326,13 +350,13 @@ def _row_card(r: dict, csrf_html: str) -> str:
           <label>Gestisci permessi</label>
           <select aria-label="Gestisci permessi" name="preset">
             <option value="graphic">Solo grafica</option>
-            <option value="full">Collaboratore completo</option>
+            <option value="full">Accesso completo</option>
             <option value="view">Solo vista</option>
           </select>
           <button class="btn" type="submit">Salva permessi</button>
         </form>
 
-        <form method="post" action="/app/settings/studios/revoke" onsubmit="return confirm('Revocare il collegamento operativo a questo studio?');">
+        <form method="post" action="/app/settings/studios/revoke" onsubmit="return confirm('Revocare il collegamento operativo a {'questo collaboratore' if collaborator else 'questo studio'}?');">
           {csrf_html}
           <input type="hidden" name="sc_id" value="{sc_id}">
           <button class="btn wineryRevokeBtn" type="submit">Revoca accesso</button>
@@ -376,30 +400,28 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
 
     workflow_title, workflow_copy, workflow_idx = _workflow_state(rows, invites)
     timeline_html = _workflow_timeline(workflow_idx)
-    primary_cta_label = "Gestisci studio collegato" if rows else "Invita studio"
+    primary_cta_label = "Gestisci collegamenti" if rows else "Invita studio"
     primary_cta_href = "#studios-collegati" if rows else "#invite-studio"
-    linked_section_title = "Nessuno studio collegato"
-    if rows:
-        linked_section_title = "Studio collegato" if len(rows) == 1 else "Studi collegati"
+    linked_section_title = _linked_title(rows)
 
     if role == "admin":
-        page_heading = "Studi grafici autorizzati"
-        title = "QRFACILE · Studi grafici autorizzati"
-        subtitle = "Admin · Studi grafici autorizzati"
+        page_heading = "Studi e collaboratori autorizzati"
+        title = "QRFACILE · Studi e collaboratori autorizzati"
+        subtitle = "Admin · Studi e collaboratori autorizzati"
         intro = """
         <div class="p">
-          Vista admin dei collegamenti tra cantine e studi. Ogni riquadro mostra chi è collegato,
+          Vista admin dei collegamenti tra cantine, studi e collaboratori. Ogni riquadro mostra chi è collegato,
           da quando e con quali permessi.
         </div>
         """
     else:
         page_heading = "Impostazioni cantina"
         title = "QRFACILE · Impostazioni cantina"
-        subtitle = "Dati, fatturazione e studi grafici"
+        subtitle = "Dati, fatturazione, studi e collaboratori"
         intro = f"""
         <div class="p">
           La cantina <b>{esc(winery_name or '-')}</b> decide chi entra, cosa può fare e può
-          revocare sempre l'accesso. Lo studio collabora, la cantina mantiene il controllo finale.
+          revocare sempre l'accesso. Studi e collaboratori lavorano, la cantina mantiene il controllo finale.
         </div>
         """
 
@@ -408,9 +430,9 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
     else:
         cards = """
         <div class="card wineryEmptyCard">
-          <div class="h2">Nessuno studio collegato</div>
+          <div class="h2">Nessuno studio o collaboratore collegato</div>
           <div class="p">
-            Qui compariranno nome studio, data collegamento, permessi e revoca accesso.
+            Qui compariranno nome, data collegamento, permessi e revoca accesso.
           </div>
         </div>
         """
@@ -445,7 +467,7 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
               <select aria-label="Permessi iniziali" name="preset">
                 <option value="view">Solo vista</option>
                 <option value="graphic" selected>Solo grafica</option>
-                <option value="full">Collaboratore completo</option>
+                <option value="full">Accesso completo</option>
               </select>
             </div>
             <button class="{invite_btn_class}" type="submit">{invite_btn_label}</button>
@@ -459,7 +481,7 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
         fiscal_box = f"""
         <nav class="wineryJump" aria-label="In questa pagina">
           <a class="btn" href="#profilo-fiscale">Dati e fatturazione</a>
-          <a class="btn" href="#studi-grafici">Studi grafici</a>
+          <a class="btn" href="#studi-grafici">Studi e collaboratori</a>
         </nav>
         <div class="card" id="profilo-fiscale" style="margin-top:14px">
           <div class="wineryStudioKicker">Dati e fatturazione</div>
@@ -484,7 +506,7 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
 
       <div class="card wineryStudioHero" id="studi-grafici">
         <div>
-          <div class="wineryStudioKicker">Collaborazione con gli studi grafici</div>
+          <div class="wineryStudioKicker">Collaborazione con studi e collaboratori</div>
           <h2 class="h2">{esc(workflow_title)}</h2>
           <div class="p wineryWorkflowCopy">{esc(workflow_copy)}</div>
           {intro}
@@ -494,7 +516,7 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
         </div>
 
         <div class="wineryHeroPanel">
-          <div><span>Studi collegati</span><b>{len(rows)}</b></div>
+          <div><span>Studi e collaboratori</span><b>{len(rows)}</b></div>
           <div><span>Inviti in attesa</span><b>{len(invites)}</b></div>
           <div><span>Controllo finale</span><b>Cantina</b></div>
         </div>
@@ -508,7 +530,7 @@ def _page_impl(request: Request, msg: str = "", err: str = "", *, fiscal_values:
       <div class="wineryControlGrid">
         <div class="note">
           <b>Chi è collegato</b><br>
-          Nome dello studio, email e data sono sempre visibili nel riquadro del collegamento.
+          Nome, email e data sono sempre visibili nel riquadro del collegamento.
         </div>
         <div class="note">
           <b>Cosa può fare</b><br>

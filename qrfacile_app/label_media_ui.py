@@ -185,7 +185,7 @@ def label_image_upload(request: Request, label_id: int, image: UploadFile = File
             except OSError as exc:
                 if exc.errno != errno.ENOSPC:
                     raise
-                query = urlencode({"err": "Spazio insufficiente per salvare la nuova immagine."})
+                query = urlencode({"err": "Spazio insufficiente per salvare la nuova immagine. Riprova più tardi o chiedi aiuto dalla pagina Assistenza."})
                 return RedirectResponse(f"/app/label/{int(label_id)}/image?{query}", status_code=303)
 
             ts = int(time.time())
