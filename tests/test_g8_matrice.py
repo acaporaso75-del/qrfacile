@@ -535,3 +535,30 @@ def test_registrati_come_cantina_nella_testata_dell_accesso(vera):  # noqa: F811
     assert sorted((e["funzione"], e["id"][-2:] == "-2") for e in voci) == [("_login_page", False), ("_login_page", True)]
     predefinita = [e for e in vera["elementi"] if e["funzione"] == "_public_actions" and e["testo"] == "Registrati come Cantina"]
     assert len(predefinita) == 1 and "/login" not in predefinita[0]["pagine"]
+
+
+# --- voci irraggiungibili e varianti -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dichiarate, restano", [
+    ((), ["/verifica?dopo={x}"]),  # varianti della stessa voce: si uniscono
+    (("/verifica?dopo={x}",), ["/verifica?dopo=/a", "/verifica?dopo={x}"]),  # quella dichiarata non porta via le altre
+    (("/verifica?dopo={x}", "/verifica?dopo="), ["/verifica?dopo=", "/verifica?dopo=/a", "/verifica?dopo={x}"]),  # una riga, una voce
+])
+def test_una_voce_irraggiungibile_non_assorbe_le_varianti_vere(matrice, dichiarate, restano):  # noqa: F811
+    def voce(n, via):
+        return {"id": f"E-{n}", "file": "a.py", "riga": 1, "funzione": "f", "tipo": "link", "testo": "Area", "_testo": "Area", "_nome": "", "metodo": "GET", "destinazione": via,
+                "in_uso": "si", "_pagine": ["/p"], "_posti": [], "ruoli": ["cantina"], "doppioni": [], "_dichiarata": dichiarate.index(via) if via in dichiarate else None}
+
+    unite = matrice.unisci_doppioni([voce(n, via) for n, via in enumerate(("/verifica?dopo={x}", "/verifica?dopo=", "/verifica?dopo=/a", "/verifica?dopo=/b"))])
+    vive = sorted(e["destinazione"] for e in unite)
+    # senza la voce generica restano una per ogni indirizzo scritto
+    assert set(restano) <= set(vive) and len(vive) == (1 if not dichiarate else 4)
+
+
+def test_la_mia_area_verso_la_verifica_resta_provabile(vera):  # noqa: F811
+    voci = {e["destinazione"]: (e["in_uso"] == "si", e["id"]) for e in vera["elementi"] if (e["funzione"], e["testo"]) == ("_public_actions", "La tua area")}
+    vive = {via for via, (uso, _) in voci.items() if uso}
+    case = {"/app/start", "/app/dashboard", "/app/link"}
+    assert vive == case | {f"/verify-email-required?next={via}" for via in case} and voci["/app/link"][1] == "E-1de85c6c"
+    assert not [a for a in vera["avvisi"] if "irraggiungibile" in a]
