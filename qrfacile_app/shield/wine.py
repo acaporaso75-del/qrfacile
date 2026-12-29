@@ -15,6 +15,11 @@ from psycopg.types.json import Jsonb
 from . import flag, mode
 from .events import emit
 
+ALREADY_APPROVED = (
+    "Nel frattempo hai già approvato questa etichetta da un’altra pagina. Questa seconda approvazione "
+    "non è stata salvata. Se hai cambiato qualcosa, riapri il riesame e approva di nuovo."
+)
+
 
 def enabled():
     return mode() == "ENFORCE" and flag("WINE_ENABLED")
@@ -148,5 +153,10 @@ def approve(db, slug, actor, expected):
         VALUES(%s,%s,%s,%s,%s,%s)""",
         (revision, tenant, qr, actor, Jsonb(data), seal(data, actor, revision)),
     )
-    emit(cur, "ADMIN_REVIEW", "WINE_APPROVED", "PINNED", tenant, qr, actor=actor)
+    try:
+        emit(cur, "ADMIN_REVIEW", "WINE_APPROVED", "PINNED", tenant, qr, actor=actor)
+    except SerializationFailure as exc:
+        # The same admin approved this label while we waited for the locks: the event is the same row.
+        # The caller's transaction is rolled back, so the version inserted above is not kept.
+        raise HTTPException(409, ALREADY_APPROVED) from exc
     return revision
