@@ -77,7 +77,7 @@ jobs:
         timeout-minutes: 15
         env:
           AREA: ${{ matrix.area }}
-          RIPETI: "4"
+          RIPETI: "1"
           PYTHONPATH: "tests/browser:."
           PROVE_USCITA: ${{ runner.temp }}/prove
         run: pytest -c tests/browser/pytest.ini --rootdir . -p ambiente -p g9_ripeti -p no:cacheprovider -v -o faulthandler_timeout=90 -ra --durations=5 "tests/browser/prova_${AREA}.py"
@@ -90,19 +90,65 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  clic:
-    name: clic persi ${{ matrix.variante }} ${{ matrix.giro }}
+  motori:
+    name: ripeti ${{ matrix.motore }} ${{ matrix.area }} ${{ matrix.giro }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        variante: [adesso, riposo, riposo_dopo_campi, una_finestra, due_contesti, senza_primo_clic, senza_traccia, senza_campi, formhistory]
-        giro: [1, 2]
+        motore: [firefox]
+        area: [studio]
+        giro: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        ripeti: [1]
+        scelta: [""]
+        include:
+          - {motore: firefox, area: studio, giro: 11, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
+          - {motore: firefox, area: studio, giro: 12, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
+          - {motore: firefox, area: studio, giro: 13, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
+          - {motore: firefox, area: studio, giro: 14, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
+          - {motore: firefox, area: studio, giro: 15, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
+          - {motore: firefox, area: studio, giro: 16, ripeti: 25, scelta: "-k richiesta_di_pagamento"}
+          - {motore: firefox, area: g9_prove_stabili, giro: 1, ripeti: 5, scelta: ""}
+          - {motore: webkit, area: g9_prove_stabili, giro: 1, ripeti: 5, scelta: ""}
+    services: *servizi
+    env: *variabili
     steps:
       - *codice
       - *python
-      - run: |
-          python -m pip install -q playwright
-          python -m playwright install --with-deps firefox
-          python tests/browser/g9_clic_persi.py "${{ matrix.variante }}" 420
+      - name: Install dependencies
+        env:
+          MOTORE: ${{ matrix.motore }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
+          python -m pip install -q -r requirements.txt pytest playwright
+          python -m playwright install --with-deps "$MOTORE"
+      - *senza_rete
+      # Chromium riceve una regola DNS per il sito finto; gli altri motori no, quindi ci pensa il sistema.
+      - name: Send the fake external site to this computer
+        run: |
+          echo "127.0.0.2 listino.example.test" | sudo tee -a /etc/hosts
+          sudo iptables -t nat -I OUTPUT 1 -d 127.0.0.2 -p tcp --dport 80 -j REDIRECT --to-ports 8100
+      # Qui tutto pytest, e quindi anche il browser, gira nel gruppo senza uscita di rete.
+      - name: Run the browser checks for this area with this engine
+        timeout-minutes: 15
+        env:
+          AREA: ${{ matrix.area }}
+          RIPETI: "${{ matrix.ripeti }}"
+          PROVE_MOTORE: ${{ matrix.motore }}
+          PYTHONPATH: "tests/browser:."
+          PROVE_USCITA: ${{ runner.temp }}/prove
+        run: >-
+          sudo -E setpriv --reuid="$(id -u)" --regid="$PROVE_GRUPPO_SENZA_RETE" --clear-groups
+          env "PATH=$PATH" "HOME=$HOME" "PYTHONPATH=$PYTHONPATH"
+          python -m pytest -c tests/browser/pytest.ini --rootdir . -p ambiente -p g9_ripeti ${{ matrix.scelta }} -p no:cacheprovider -v -o faulthandler_timeout=90 -ra --durations=5 "tests/browser/prova_${AREA}.py"
+      - name: Save the results and the evidence of failures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ripeti-${{ matrix.motore }}-${{ matrix.area }}-${{ matrix.giro }}
+          path: ${{ runner.temp }}/prove
+          if-no-files-found: warn
+          retention-days: 14
+

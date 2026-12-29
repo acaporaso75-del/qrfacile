@@ -31,7 +31,11 @@ def avvia(playwright, motore: str, regole: str):
         return playwright.chromium.launch(args=[f"--host-resolver-rules={regole}"])
     # Solo Chromium accetta regole DNS proprie. Per gli altri il workflow porta il sito finto a questo computer e
     # fa girare tutte le prove, browser compreso, nel gruppo di sistema senza uscita di rete.
-    preferenze = {"firefox_user_prefs": {"dom.events.testing.asyncClipboard": True}} if motore == "firefox" else {}
+    # Firefox ricorda i testi scritti nei moduli e li ripropone a tutte le prove seguenti, anche in un altro contesto. Se
+    # il riquadro dei suggerimenti si apre fra la scrittura e il clic, il clic serve solo a chiuderlo e il modulo non
+    # parte. Ogni prova deve cominciare senza i testi delle altre: quella memoria resta spenta.
+    preferenze = {"firefox_user_prefs": {"dom.events.testing.asyncClipboard": True, "browser.formfill.enable": False}
+                  } if motore == "firefox" else {}
     return getattr(playwright, motore).launch(**preferenze)
 
 
