@@ -1,4 +1,4 @@
-"""«Crea subito un lotto» senza una cantina scelta e «Accedi» premuto da chi e' gia' entrato."""
+"""«Crea subito un lotto» senza una cantina scelta e testata predefinita: chi e' entrato trova la sua area, non «Accedi»."""
 from __future__ import annotations
 
 import re
@@ -15,8 +15,11 @@ from playwright.sync_api import expect
 from prova_g5_admin_cantina import nello_schermo
 from prova_g7_matrice_accesso import conferma
 from prova_g7_ruoli_c_inviti import invito_dello_studio
+from prova_g8_accesso import AREA, CRUSCOTTO, QR, entrato, nella_sua_area  # noqa: F401 - entrato e' una fixture
 from prova_inviti import stato_invito
+from prova_link import modulo_link  # noqa: F401 - accende QR Link
 from prova_ruoli import invito_diretto
+from strumenti import pulsante_uscita
 
 pytestmark = pytest.mark.area("g8_ruoli")
 MASTER, LOTTO, DA_VERIFICARE = "/app/new-wine-master", "/app/new-wine", "/verify-email-required"
@@ -45,46 +48,68 @@ def prova_g8_lotto_senza_cantina_scelta(nav, db, cantina, altra_cantina, ruolo):
     expect(page.get_by_label("Cantina", exact=True)).to_have_value(str(altra_cantina["cantina_id"]))
 
 
-@pytest.fixture(params=list(RUOLI))
-def account(request, nav, db):
-    """Una persona di questo ruolo, gia' entrata."""
-    account = persona(db, request.param)
-    if request.param == "cantina":
-        db.execute("INSERT INTO wineries (owner_user_id, name, created_at) VALUES (%s,%s,1)", (account["id"], f"Cantina Sole {account['codice']}"))
-    entra(nav, account)
-    return account
+def in_alto(page):
+    return page.locator(".public-topbar .topbar-actions")
 
 
-def accedi(page):
-    nello_schermo(page)
-    page.locator(".public-topbar .topbar-actions").get_by_role("link", name="Accedi", exact=True).click()
+def pulsanti(page):
+    return [testo.strip() for testo in in_alto(page).get_by_role("link").all_inner_texts()]
 
 
-def gia_collegato(page, db, account):
-    """L'accesso dice con quale account si e' dentro, senza chiedere la password e senza aprire un'altra sessione."""
-    expect(page).to_have_url(f"{BASE}/login")
-    expect(page.get_by_role("heading", level=1)).to_have_text("Sei già collegato")
-    expect(page.locator("main")).to_contain_text(account["email"])
-    expect(page.get_by_role("link", name="Vai alla tua area", exact=True)).to_be_visible()
-    expect(page.get_by_label("Password", exact=True)).to_have_count(0)
-    assert sessioni(db, account) == 1
-    nello_schermo(page)
-
-
-def prova_g8_accedi_dal_link_di_verifica_gia_aperto(nav, db, posta, account):
-    page = nav.page
-    conferma(page, db, posta, account, 1)
+def verifica_non_riuscita(nav, indirizzo):
     nav.ammetti("404")
-    page.goto(page.url)
-    expect(page.get_by_role("heading", level=1)).to_have_text("Verifica non riuscita")
-    with nav.controllo(VERIFICA, "Accedi", "chi è già entrato legge con quale account è collegato", account["ruolo"], destinazione="/login"):
-        accedi(page)
-        gia_collegato(page, db, account)
+    nav.page.goto(indirizzo)
+    expect(nav.page.get_by_role("heading", level=1)).to_have_text("Verifica non riuscita")
+    nello_schermo(nav.page)
 
 
-def prova_g8_accedi_da_un_invito_revocato(nav, dsn, db, cantina, nuovo_studio, account):
+@pytest.mark.parametrize("ruolo", list(RUOLI))
+def prova_g8_dal_link_di_verifica_gia_usato(nav, db, posta, entrato, ruolo):  # noqa: F811
+    page, account = nav.page, entrato(ruolo)
+    conferma(page, db, posta, account, 1)
+    verifica_non_riuscita(nav, page.url)
+    arrivo = CRUSCOTTO if ruolo == "cantina" else "/app/start"
+    with nav.controllo(VERIFICA, AREA, "link già usato: in alto c'è solo la propria area, e si apre", ruolo, destinazione=arrivo):
+        assert pulsanti(page) == [AREA]
+        in_alto(page).get_by_role("link", name=AREA, exact=True).click()
+        nella_sua_area(page, account, arrivo)
+        assert sessioni(db, account) == 1
+
+
+@pytest.mark.parametrize("ruolo", list(RUOLI))
+def prova_g8_dal_link_di_verifica_all_ultimo_modulo(nav, db, entrato, ruolo):  # noqa: F811
+    """Un collegamento che non vale piu', con ogni ultimo modulo usato e con l'email confermata oppure no."""
+    page, account = nav.page, entrato(ruolo)
+    case = [("link", QR)] + ([("wine", CRUSCOTTO)] if ruolo != "business" else []) + ([(None, "/app/start")] if ruolo != "cantina" else [])
+    for verificata in (True, False) if ruolo != "admin" else (True,):  # all'amministratore l'accesso non chiede mai la verifica
+        db.execute("UPDATE users SET email_verified=%s, email_verification_required=TRUE WHERE id=%s", (int(verificata), account["id"]))
+        for modulo, casa in case:
+            db.execute("UPDATE users SET last_module=%s WHERE id=%s", (modulo, account["id"]))
+            verifica_non_riuscita(nav, "/verify-email/" + "x" * 43)
+            arrivo = casa if verificata else f"{DA_VERIFICARE}?next={casa}"
+            with nav.controllo(VERIFICA, AREA, f"si apre {arrivo}", ruolo, destinazione=arrivo):
+                assert pulsanti(page) == [AREA]
+                in_alto(page).get_by_role("link", name=AREA, exact=True).click()
+                expect(page).to_have_url(BASE + arrivo)
+                expect(page.locator("body")).to_contain_text(account["email"])
+    assert sessioni(db, account) == 1
+
+
+@pytest.mark.parametrize("nome, arrivo", [
+    ("Accedi", "/login"), ("Registrati come Cantina", "/register-winery"), ("Registrati come Studio Grafico", "/register-studio")])
+def prova_g8_dal_link_di_verifica_il_visitatore(nav, nome, arrivo):
     page = nav.page
-    if account["ruolo"] == "cantina":
+    verifica_non_riuscita(nav, "/verify-email/" + "x" * 43)
+    with nav.controllo(VERIFICA, nome, "chi non è entrato può accedere o registrarsi", "visitatore", destinazione=arrivo):
+        in_alto(page).get_by_role("link", name=nome, exact=True).click()
+        expect(page).to_have_url(BASE + arrivo)
+        expect(page.get_by_label("Email", exact=True)).to_be_editable()
+
+
+@pytest.mark.parametrize("ruolo", list(RUOLI))
+def prova_g8_da_un_invito_revocato(nav, dsn, db, cantina, nuovo_studio, entrato, ruolo):  # noqa: F811
+    page, account = nav.page, entrato(ruolo)
+    if ruolo == "cantina":
         mittente = {**nuovo_studio(), "role": "studio"}
         numero, link = invito_dello_studio(dsn, mittente, account["email"])
     else:
@@ -98,22 +123,24 @@ def prova_g8_accedi_da_un_invito_revocato(nav, dsn, db, cantina, nuovo_studio, a
     nav.ammetti("410")
     page.goto(link)
     expect(page.locator("main")).to_contain_text("Questo invito è stato revocato")
-    with nav.controllo(INVITO, "Accedi", "chi è già entrato legge con quale account è collegato", account["ruolo"], destinazione="/login"):
-        accedi(page)
-        gia_collegato(page, db, account)
+    arrivo = CRUSCOTTO if ruolo == "cantina" else "/app/start"
+    with nav.controllo(INVITO, AREA, "in alto c'è solo la propria area, e si apre", ruolo, destinazione=arrivo):
+        assert pulsanti(page) == [AREA]
+        nello_schermo(page)
+        in_alto(page).get_by_role("link", name=AREA, exact=True).click()
+        nella_sua_area(page, account, arrivo)
+        assert sessioni(db, account) == 1
 
 
-@pytest.mark.parametrize("ruolo", [r for r in RUOLI if r != "admin"])  # all'amministratore l'accesso non chiede mai la verifica
-def prova_g8_accedi_con_email_da_verificare(nav, db, ruolo):
-    page, account = nav.page, persona(db, ruolo)
-    db.execute("UPDATE users SET email_verified=0, email_verification_required=TRUE WHERE id=%s", (account["id"],))
-    entra(nav, account)
+@pytest.mark.parametrize("ruolo", list(RUOLI))
+def prova_g8_con_email_da_verificare(nav, db, entrato, ruolo):  # noqa: F811
+    page, account = nav.page, entrato(ruolo, verificata=False)
     page.goto(DA_VERIFICARE)
-    with nav.controllo(DA_VERIFICARE, "Accedi", "l'accesso riporta alla verifica dell'email dello stesso account", ruolo, destinazione="/login"):
-        with page.expect_response(lambda r: r.url == f"{BASE}/login") as risposta:
-            accedi(page)
-        assert risposta.value.status == 303
-        expect(page).to_have_url(re.compile(rf"{DA_VERIFICARE}\?next="))
-        expect(page.get_by_role("heading", level=1)).to_have_text("Verifica il tuo indirizzo email")
-        expect(page.locator("main")).to_contain_text(account["email"])
+    with nav.controllo(DA_VERIFICARE, "Home", "niente «Accedi»: si apre la home, con l'accesso ancora aperto", ruolo, destinazione="/"):
+        assert pulsanti(page) == ["Home", "Assistenza"]
+        expect(pulsante_uscita(page, "Esci", "main")).to_be_visible()
+        nello_schermo(page)
+        in_alto(page).get_by_role("link", name="Home", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/")
+        expect(in_alto(page).get_by_role("link", name=AREA, exact=True)).to_be_visible()
         assert sessioni(db, account) == 1
