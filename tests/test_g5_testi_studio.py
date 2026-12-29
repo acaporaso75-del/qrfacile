@@ -9,7 +9,7 @@ from qrfacile_app.collaboration_access_ui import _access_html
 from tests.test_g4_admin_avvisi import pages  # noqa: F401 - fixture condivisa
 from tests.test_studio_privacy import site  # noqa: F401 - fixture condivisa
 
-SOLO_STUDIO = re.compile(r"studio grafico|studi grafici|(?:tuo|questo|uno|lo|allo|dallo|nessuno) studio\b(?! o )", re.I)
+SOLO_STUDIO = re.compile(r"studio grafico|studi grafici|\b(?:tuo|questo|uno|lo|allo|dallo|nessuno) studio\b(?! o )", re.I)
 
 
 def words(html):
