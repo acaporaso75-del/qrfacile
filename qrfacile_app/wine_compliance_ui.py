@@ -522,10 +522,11 @@ _SECTION_TABS_TEMPLATE = """
   if (!nav) return;
   const nodes = tab => tab.ids.map(id => document.getElementById(id)).filter(Boolean);
   const hashTarget = () => document.getElementById(location.hash.replace('#', ''));
-  const keyForHash = () => {
+  const tabForHash = () => {
     const target = hashTarget();
-    return (tabs.find(tab => target && nodes(tab).some(node => node.contains(target))) || tabs[0]).key;
+    return tabs.find(tab => target && nodes(tab).some(node => node.contains(target)));
   };
+  const keyForHash = () => (tabForHash() || tabs[0]).key;
   const saveAndReview = () => document.querySelector('.complianceSaveBtn');
   let nextButtons = [];
   const show = (key, scroll) => {
@@ -573,7 +574,8 @@ _SECTION_TABS_TEMPLATE = """
       nextButtons.push({owner: tab.key, button});
     });
     show(keyForHash(), false);
-    window.addEventListener('hashchange', () => show(keyForHash(), true));
+    // An address outside the sections (skip link, menu) leaves the open one as it is.
+    window.addEventListener('hashchange', () => { if (!location.hash || tabForHash()) show(keyForHash(), true); });
     document.addEventListener('qrf:show-section', event => show(event.detail, false));
     // A required field in a hidden section must become visible to be fixed.
     document.addEventListener('invalid', event => {
