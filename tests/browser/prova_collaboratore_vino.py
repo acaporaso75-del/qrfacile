@@ -72,9 +72,9 @@ CASI = {
     "foto": ("bozza", S + "/images", "/app/wine/…/images", [
         ("Scheda vino", S, SCHEDA, ""), ("Dashboard", "/app/dashboard", CRUSCOTTO, ""), ("Riepilogo", S, SCHEDA, ""),
         ("Immagini", S + "/images", FOTO, ""), ("Dati obbligatori", S + "/compliance", DATI, ""), ("Scarica il QR", S + "/export", EXPORT, ""),
-        ("1 Immagini Carica fronte e retro", S + "/images", FOTO, ""),
-        ("2 Dati obbligatori Compila dati obbligatori", S + "/compliance", DATI, ""),
-        ("3 Scarica il QR File pronti per la stampa", S + "/export", EXPORT, ""), ("Indietro", S, SCHEDA, ""),
+        ("Immagini Carica fronte e retro", S + "/images", FOTO, ""),
+        ("Dati obbligatori Compila dati obbligatori", S + "/compliance", DATI, ""),
+        ("Scarica il QR File pronti per la stampa", S + "/export", EXPORT, ""), ("Indietro", S, SCHEDA, ""),
     ]),
     "piano": ("bozza", S + "/compliance-advisor", "/app/wine/…/compliance-advisor", [
         ("Report di conformità", S + "/compliance-report", REPORT, ""), ("Storico verifiche", S + "/compliance-replays", STORICO_VERIFICHE, ""),

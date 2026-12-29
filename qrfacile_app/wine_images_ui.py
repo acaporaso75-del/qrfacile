@@ -386,7 +386,6 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
         export_href, export_note = f"/app/wine/{int(wine_id)}/export", ""
         export_tab = f'<a class="imagesTab" href="{export_href}">Scarica il QR</a>'
         export_step = f"""<a href="{export_href}">
-          <span>3</span>
           <b>Scarica il QR</b>
           <small>File pronti per la stampa</small>
         </a>"""
@@ -447,13 +446,11 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
 
       <div class="imagesFlow">
         <a class="active" href="/app/wine/{int(wine_id)}/images">
-          <span>1</span>
           <b>Immagini</b>
           <small>{photos_hint}</small>
         </a>
 
         <a href="/app/wine/{int(wine_id)}/compliance">
-          <span>2</span>
           <b>Dati obbligatori</b>
           <small>{data_hint}</small>
         </a>
@@ -673,16 +670,8 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
           border-color:rgba(20,184,166,.18);
         }}
 
-        .imagesFlow span {{
-          width:34px;
-          height:34px;
-          border-radius:13px;
-          display:flex;
-          align-items:center;
-          justify-content:center;
-          background:linear-gradient(135deg,rgba(191,245,230,.92),rgba(207,232,255,.92));
-          font-weight:950;
-          flex:0 0 auto;
+        .imagesUploadForm > div {{
+          width:100%;
         }}
 
         .imagesFlow b {{
@@ -786,10 +775,6 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
           grid-template-columns:minmax(0,1fr);
           gap:12px;
           justify-items:start;
-        }}
-
-        .imagesUploadForm > div {{
-          width:100%;
         }}
 
         .imagesCardActions {{

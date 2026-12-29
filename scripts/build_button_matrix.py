@@ -2009,8 +2009,8 @@ TOLTE_A = {
     ("qrfacile_app/wine_flow_ui.py", "/app/wine/{wine_id}/export", "Invialo per email"): ("studio", "collaboratore"),
     ("qrfacile_app/wine_flow_ui.py", "/app/wine/{wine_id}/compliance", "Guarda i dati"): ("cantina", "admin"),
     ("qrfacile_app/wine_hub_ui.py", "/app/wine/{wine_id}/{look_at}"): ("cantina", "admin"),
-    ("qrfacile_app/wine_images_ui.py", "/app/wine/{wine_id}/images", "1 Immagini Guarda fronte e retro"): ("cantina", "admin"),
-    ("qrfacile_app/wine_images_ui.py", "/app/wine/{wine_id}/compliance", "2 Dati obbligatori Guarda i dati del vino"): ("cantina", "admin"),
+    ("qrfacile_app/wine_images_ui.py", "/app/wine/{wine_id}/images", "Immagini Guarda fronte e retro"): ("cantina", "admin"),
+    ("qrfacile_app/wine_images_ui.py", "/app/wine/{wine_id}/compliance", "Dati obbligatori Guarda i dati del vino"): ("cantina", "admin"),
     # la spiegazione «Cantina non attiva»: la cantina vede solo le proprie, che sono sempre attive
     ("qrfacile_app/labels_search.py", "/app/labels/search", "_inactive_winery_page"): ("cantina",),
     # reinvio, revoca e invito li fanno solo cantina e studio: all'admin la pagina non li offre
