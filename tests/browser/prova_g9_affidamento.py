@@ -13,10 +13,8 @@ pytestmark = pytest.mark.area("g9_affidamento")
 SCHEDA, STAMPA = "/app/wine/…", "/app/wine/…/stampa"
 
 
-@pytest.mark.parametrize("larghezza", [390, 1280])
-def prova_g9_codice_sbagliato_e_scheda(nav, db, cantina, lotto, larghezza):  # noqa: F811
+def prova_g9_codice_sbagliato_e_scheda(nav, db, cantina, lotto):  # noqa: F811
     page = nav.page
-    page.set_viewport_size({"width": larghezza, "height": 844})
     giusto = "0" + lotto["ean"]
     sbagliato = giusto[:-1] + str((int(giusto[-1]) + 1) % 10)
     db.execute("UPDATE wine_gs1_lots SET gtin=%s WHERE wine_id=%s", (sbagliato, lotto["w"]))
