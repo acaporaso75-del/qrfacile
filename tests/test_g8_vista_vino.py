@@ -188,9 +188,11 @@ def test_the_archive_never_says_that_a_wine_can_be_published():
     bad = without_code(wine_compliance_engine_ui._report_html(REPORT, archived=True))
     assert "<span>Pubblicabile</span><b>No</b>" in bad and "<span>Dati da completare</span><b>—</b>" in bad
 
-    items = [{"replay_id": "a", "publishable": True, "integrity_valid": True}, {"replay_id": "b", "publishable": False, "integrity_valid": True}]
+    saved = {"created_at": "2026-08-07T10:00:00+00:00", "score": 70, "integrity_valid": True}
+    items = [{**saved, "replay_id": "a", "publishable": True}, {**saved, "replay_id": "b", "publishable": False}]
     table = without_code(wine_compliance_replay_ui._history_html(71, items))
-    assert "<td>Sì</td>" not in table and table.count("<td>—</td>") == 1 and table.count("<td>No</td>") == 1
+    cells = re.findall(r"<td[^>]*>([^<]*)</td>", table)
+    assert "Sì" not in cells and cells.count("—") == 1 and cells.count("No") == 1
     assert wine_compliance_engine_ui.ARCHIVE_NOTE in table
 
 

@@ -28,12 +28,17 @@ def prova_g7_vai_al_controllo_finale(nav, db, al_lavoro, ruolo):  # noqa: F811
         expect(page.get_by_role("heading", name=TITOLO_CONTROLLO)).to_be_visible()
 
 
-# Stato: comando che lo prepara sul vino completo e sezioni («» e' l'assistenza, per il nome) a cui portano le righe da premere.
+# Stato: comando che lo prepara sul vino completo, sezioni («» e' l'assistenza, per il nome) a cui portano le righe da premere
+# e inizio di ogni riga. Una riga per dato: i due errori dei valori nutrizionali stanno insieme, ma si leggono entrambi.
 SPIEGATI = {
     "nome-e-valori": (("UPDATE qr_wines SET wine_name='' WHERE id=%s",
                        "UPDATE wine_nutrition SET energy_kj=-5, fat=-1 WHERE wine_id=%s",
-                       "UPDATE wine_recycle_items SET code='XYZ 99' WHERE wine_id=%s"), {"", "nutrizione", "riciclabilita"}, 5),
-    "codice-mancante": (("UPDATE wine_recycle_items SET code=NULL WHERE wine_id=%s",), {"riciclabilita"}, 1),
+                       "UPDATE wine_recycle_items SET code='XYZ 99' WHERE wine_id=%s"), {"", "nutrizione", "riciclabilita"}, (
+                           "Valori nutrizionali — Valore energetico negativo: Correggere i valori energetici. "
+                           "Valori nutrizionali negativi: Correggere i campi indicati.",
+                           "Nome del vino — ", "Possibile incoerenza tra kJ e kcal — ", "Codici personalizzati da verificare — ")),
+    "codice-mancante": (("UPDATE wine_recycle_items SET code=NULL WHERE wine_id=%s",), {"riciclabilita"},
+                        ("Riciclabilità — Codici ambientali incompleti: ",)),
 }
 
 
@@ -42,14 +47,16 @@ SPIEGATI = {
 def prova_g7_righe_spiegate_del_controllo(nav, db, al_lavoro, ruolo, stato):  # noqa: F811
     """Ogni riga con la spiegazione porta dove si corregge quel dato."""
     dati, page = al_lavoro(ruolo, "completo"), nav.page
-    comandi, sezioni, quante = SPIEGATI[stato]
+    comandi, sezioni, attese = SPIEGATI[stato]
     for comando in comandi:
         db.execute(comando, (dati["w"],))
     scheda = f"/app/wine/{dati['w']}"
     page.goto(f"{scheda}/review")
     righe = page.locator("main .card ul li > a")
-    expect(righe).to_have_count(quante)
+    expect(righe).to_have_count(len(attese))
     voci = [(" ".join(r.inner_text().split()), r.get_attribute("href")) for r in righe.all()]
+    for (elemento, _), attesa in zip(voci, attese, strict=True):
+        assert elemento.startswith(attesa), (elemento, attesa)
     assert {href.partition("#")[2] for _, href in voci} == sezioni
     assert [href for _, href in voci if "#" not in href] == ["/support"] * ("" in sezioni)
     for numero, (elemento, href) in enumerate(voci):

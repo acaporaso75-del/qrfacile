@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -22,6 +23,17 @@ from qrfacile_app.ui_shell import esc, page
 
 router = APIRouter(tags=["wine-compliance-engine"])
 logger = logging.getLogger("qrfacile.compliance_report")
+
+
+def italian_datetime(value) -> str:
+    """Date and time as read in Italy; «—» when it is not a date. Without a time zone it is UTC, as we save it."""
+    try:
+        moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return "—"
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(ZoneInfo("Europe/Rome")).strftime("%d/%m/%Y alle %H:%M")
 
 
 def _load_payload(wine_id: int, user: dict) -> dict:
@@ -138,8 +150,10 @@ def _report_html(
     """
     if archived:
         missing = None
-    verification_time = (verified_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    verification_label = verification_time.strftime("%d/%m/%Y %H:%M UTC")
+    # An archived report without a readable date is never shown as made now.
+    if verified_at is None and not archived:
+        verified_at = datetime.now(timezone.utc)
+    date_html = f"<div class='p'>Verifica del {esc(italian_datetime(verified_at))}.</div>" if verified_at else ""
     score = esc(str(report.get("score") if report.get("score") is not None else "—"))
     problems = publication_problems(report, list(missing or []))
     todo = mandatory_missing(problems)
@@ -223,7 +237,7 @@ def _report_html(
       </div>
       <div class='p'><b>Stato generale: {esc(general_status)}</b></div>
       {todo_html}
-      <div class='p'>Verifica del {esc(verification_label)}.</div>
+      {date_html}
     </div>
     <div class='card' style='margin-top:14px'>
       <div class='h2'>Esiti motivati</div>
@@ -232,7 +246,7 @@ def _report_html(
         <tbody>{''.join(rows)}</tbody>
       </table>
       <details class='ceTech'><summary>Evidenza e dettagli tecnici (per l’assistenza)</summary>
-        <div class='ceRule'>Punteggio {score}/100 · versione motore {esc(str(report.get('engine_version') or ''))} · catalogo regole {esc(str(report.get('catalog_version') or ''))} · base conoscenza {esc(str(report.get('knowledge_version') or ''))}</div>
+        <div class='ceRule'>Completezza {score}/100 · versione motore {esc(str(report.get('engine_version') or ''))} · catalogo regole {esc(str(report.get('catalog_version') or ''))} · base conoscenza {esc(str(report.get('knowledge_version') or ''))}</div>
         {''.join(proofs)}
       </details>
     </div>

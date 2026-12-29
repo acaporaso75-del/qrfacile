@@ -247,6 +247,8 @@ def _with_server_check(r: dict) -> dict:
     checked = {**r, "nutrition_ok": "Valori nutrizionali" not in missing}
     if "Riciclabilità" in missing:
         checked["recycle_count"] = 0
+    if "Ingredienti" in missing:
+        checked["ingredient_count"] = 0
     return checked
 
 
@@ -1141,6 +1143,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                   wa_front.updated_at AS front_updated_at,
                   wa_back.updated_at AS back_updated_at,
                   COALESCE(ing.ingredient_count, 0) AS ingredient_count,
+                  ing.ingredient_names,
                   COALESCE(allg.allergen_count, 0) AS allergen_count,
                   COALESCE(rec.recycle_count, 0) AS recycle_count,
                   COALESCE(lbl.label_count, 0) AS label_count,
@@ -1164,9 +1167,10 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                  AND wa_back.kind='back'
 
                 LEFT JOIN (
-                  SELECT wine_id, COUNT(*)::int AS ingredient_count
-                  FROM wine_ingredients
-                  GROUP BY wine_id
+                  SELECT wi.wine_id, COUNT(*)::int AS ingredient_count, jsonb_agg(im.name) AS ingredient_names
+                  FROM wine_ingredients wi
+                  LEFT JOIN ingredients_master im ON im.id = wi.ingredient_id
+                  GROUP BY wi.wine_id
                 ) ing ON ing.wine_id = qw.id
 
                 LEFT JOIN (

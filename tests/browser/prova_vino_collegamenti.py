@@ -6,7 +6,7 @@ import re
 import pytest
 from aiuti_etichette import (  # noqa: F401 - prepara e amministratore sono fixture condivise
     ANTEPRIMA, AREA_STUDIO, CONTROLLO, CREDITI, CRUSCOTTO, DATI, EXPORT, FINE, FOTO, MENU, NUOVA_ETICHETTA, NUOVO_LINK, NUOVO_LOTTO,
-    NUOVO_VINO, PIANO, PRIMO_VINO, REPORT, RICERCA, SCHEDA, STORICO_VERIFICHE, Errori, amministratore, arrivo, assegna,
+    NUOVO_VINO, PIANO, PRIMO_VINO, REPORT, RICERCA, RIGA_NUTRIZIONE, SCHEDA, STORICO_VERIFICHE, Errori, amministratore, arrivo, assegna,
     collega, collegamento_a, crea_etichetta, entra, prepara, segui, testo_pagina,
 )
 from ambiente import BASE, VINO
@@ -120,8 +120,8 @@ CASI = {
     "controllo-bozza": ("bozza", S + "/review", "/app/wine/…/review", [
         ("Ingredienti", S + "/compliance#ingredienti", DATI, ""),
         ("Allergeni", S + "/compliance#ingredienti", DATI, ""),
-        ("Energia kJ", S + "/compliance#nutrizione", "Valori riferiti a 100 ml", ""),
-        ("Imballaggi", S + "/compliance#riciclabilita", "Parti dell’imballaggio", ""),
+        (RIGA_NUTRIZIONE, S + "/compliance#nutrizione", "Valori riferiti a 100 ml", ""),
+        ("Riciclabilità", S + "/compliance#riciclabilita", "Parti dell’imballaggio", ""),
         ("Completa i dati", S + "/compliance#ingredienti", DATI, ""),
         ("Torna a correggere", S + "/compliance", DATI, ""),
         ("Anteprima", S + "/preview", ANTEPRIMA, ""),

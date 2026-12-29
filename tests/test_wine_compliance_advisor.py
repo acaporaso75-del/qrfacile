@@ -41,7 +41,7 @@ def test_compliance_advisor_page_uses_ui_shell_keyword_contract(monkeypatch):
 
     assert response.status_code == 200
     body = response.body.decode()
-    assert "Compliance Advisor" in body
+    assert "Piano di correzione" in body and "Compliance Advisor" not in body
     assert "owner@example.test" in body
 
 
