@@ -1,8 +1,10 @@
 # /opt/qrfacile/qrfacile_app/media.py
 import os
 import io
-import time
+from contextlib import ExitStack
+from pathlib import Path
 from typing import Dict
+from uuid import uuid4
 
 from anyio import CapacityLimiter, to_thread
 from anyio.lowlevel import RunVar
@@ -13,7 +15,8 @@ from qrfacile_app.services.storage import get_uploads_dir
 
 UPLOADS_DIR = str(get_uploads_dir())
 
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024          # 5 MB
+MAX_UPLOAD_MB = 5
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000               # anti decompression bomb
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
 ALLOWED_FORMATS = ("JPEG", "PNG", "WEBP")
@@ -22,6 +25,13 @@ _image_queue: RunVar[CapacityLimiter] = RunVar("_image_queue")
 
 ImageFile.LOAD_TRUNCATED_IMAGES = False
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+
+
+class LogoInputError(ValueError):
+    """Messaggio di validazione che la pagina può mostrare alla cantina."""
+
+
+_NOT_A_LOGO = "Logo non valido: serve un'immagine PNG, JPG o WebP integra. Scegli un altro file."
 
 
 async def in_image_thread(func, *args):
@@ -66,7 +76,7 @@ def _validate_image(data: bytes) -> tuple[Image.Image, str]:
     Riapre l'immagine dopo verify() perché PIL invalida l'oggetto verificato.
     """
     if not data or len(data) < 64:
-        raise ValueError("File vuoto o troppo piccolo")
+        raise LogoInputError(_NOT_A_LOGO)
 
     try:
         probe = Image.open(io.BytesIO(data), formats=ALLOWED_FORMATS)
@@ -82,9 +92,11 @@ def _validate_image(data: bytes) -> tuple[Image.Image, str]:
         return img, fmt
 
     except Image.DecompressionBombError:
-        raise ValueError("Immagine troppo grande")
+        raise LogoInputError(
+            "Immagine troppo grande: il massimo è 40 milioni di pixel. Rimpiccioliscila e caricala di nuovo."
+        )
     except Exception as exc:
-        raise ValueError("Immagine non valida") from exc
+        raise LogoInputError(_NOT_A_LOGO) from exc
 
 
 def _normalize_for_logo(img: Image.Image) -> Image.Image:
@@ -127,7 +139,7 @@ def process_logo(upload: UploadFile, winery_id: int) -> Dict[str, str]:
     - ridimensiona;
     - salva file con nome generato;
     - rimuove metadata;
-    - produce logo PNG e thumbnail WebP.
+    - produce logo PNG e thumbnail WebP, tutti e due o nessuno.
 
     Ritorna:
       {"logo_path": "...", "thumb_path": "..."}
@@ -137,15 +149,17 @@ def process_logo(upload: UploadFile, winery_id: int) -> Dict[str, str]:
     ctype = (upload.content_type or "").strip().lower()
 
     if ctype and ctype not in ALLOWED_CONTENT_TYPES:
-        raise ValueError("Content-Type non supportato")
+        raise LogoInputError(_NOT_A_LOGO)
 
     data = _read_limited(upload)
 
     if data is None:
-        raise ValueError("File troppo grande")
+        raise LogoInputError(
+            f"File troppo grande: il massimo è {MAX_UPLOAD_MB} MB. Scegli un file più leggero."
+        )
 
     if not data:
-        raise ValueError("File vuoto")
+        raise LogoInputError("Logo non valido: il file è vuoto. Scegli un altro file.")
 
     img, _fmt = _validate_image(data)
 
@@ -153,27 +167,24 @@ def process_logo(upload: UploadFile, winery_id: int) -> Dict[str, str]:
     img.info.clear()
     thumb = _make_thumb(img)
 
-    ts = int(time.time())
+    stem = f"logo_winery_{int(winery_id)}_{uuid4().hex}"
+    logo_filename = f"{stem}.png"
+    thumb_filename = f"{stem}_thumb.webp"
+    logo_path_abs = Path(UPLOADS_DIR) / logo_filename
+    thumb_path_abs = Path(UPLOADS_DIR) / thumb_filename
 
-    logo_filename = f"logo_winery_{int(winery_id)}_{ts}.png"
-    thumb_filename = f"logo_winery_{int(winery_id)}_{ts}_thumb.webp"
-
-    logo_path_abs = os.path.join(UPLOADS_DIR, logo_filename)
-    thumb_path_abs = os.path.join(UPLOADS_DIR, thumb_filename)
-
-    # Salva logo pulito. PNG mantiene eventuale trasparenza.
-    if img.mode == "RGBA":
-        img.save(logo_path_abs, format="PNG", optimize=True)
-    else:
-        img = img.convert("RGB")
-        img.save(logo_path_abs, format="PNG", optimize=True)
-
-    # Thumbnail WebP.
-    if thumb.mode == "RGBA":
-        thumb.save(thumb_path_abs, format="WEBP", quality=84, method=6)
-    else:
-        thumb = thumb.convert("RGB")
-        thumb.save(thumb_path_abs, format="WEBP", quality=84, method=6)
+    # Come in media_labels: se una scrittura fallisce non resta nessuno dei due file nuovi.
+    with ExitStack() as cleanup:
+        for path, image, fmt, options in (
+            (logo_path_abs, img, "PNG", {"optimize": True}),
+            (thumb_path_abs, thumb, "WEBP", {"quality": 84, "method": 6}),
+        ):
+            with path.open("xb") as handle:
+                cleanup.callback(path.unlink, missing_ok=True)
+                image.save(handle, format=fmt, **options)
+                handle.flush()
+                os.fsync(handle.fileno())
+        cleanup.pop_all()
 
     try:
         os.chmod(logo_path_abs, 0o644)
