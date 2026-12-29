@@ -6,6 +6,7 @@ from qrfacile_app.auth import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
 from qrfacile_app.modules.admin_ui import readable_time
+from qrfacile_app.studio_payout_ui import _euro
 from qrfacile_app.ui_shell import page, top_actions, esc
 from qrfacile_app.ui_layout import pill
 
@@ -105,10 +106,9 @@ def admin_payouts(request: Request, status: str = "requested", msg: str = "", er
     for r in rows:
         pid = int(r["id"])
         st = (r.get("status") or "")
-        amount = float(r.get("amount_eur") or 0)
         admin_note = r.get("admin_note") or ""
         facts = [
-            ("Importo", f"<b>{amount:.2f}€</b>"),
+            ("Importo", f"<b>{_euro(r.get('amount_eur') or 0)}</b>"),
             ("IBAN", f"<span class='mono'>{esc(r.get('iban') or '-')}</span>"),
             ("Beneficiario", esc(r.get("beneficiary") or "-")),
             ("Richiesta il", esc(readable_time(r.get("requested_at")))),
