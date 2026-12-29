@@ -95,7 +95,7 @@ CASI = {
     "scheda-pubblicata": ("pubblicato", S, "/app/wine/…", [
         ("Scarica QR", S + "/export", EXPORT, ""),
         ("Apri pagina pubblica", BASE + "/e/{slug}", VINO, ""),
-        ("Apri pubblica", "/e/{slug}", VINO, ""),
+        ("Apri pagina pubblica", "/e/{slug}", VINO, ""),
     ]),
     "dati": ("bozza", S + "/compliance", "/app/wine/…/compliance", [
         ("Scheda vino", S, SCHEDA, ""),

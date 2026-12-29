@@ -250,7 +250,7 @@ def test_admin_pages_send_the_token(context):
 
 
 def test_wine_page_knows_the_assignment_message():
-    assert wine_hub_ui._known_text(wine_hub_ui._NOTICES, "Studio assegnato") == "Studio assegnato"
+    assert wine_hub_ui._known_text(wine_hub_ui._NOTICES, "Studio assegnato") == "Studio o collaboratore assegnato all'etichetta"
 
 
 def shown(code, detail):
