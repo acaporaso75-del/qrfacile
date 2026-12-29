@@ -160,6 +160,8 @@ from fastapi.testclient import TestClient
 import qrfacile_app
 from qrfacile_app import auth_core
 from qrfacile_app.main import app
+from qrfacile_app.gs1_ui import router
+app.include_router(router)  # fuori dallo staging l'indirizzo GS1 è spento: qui si prova lo stesso
 assert qrfacile_app.__file__.startswith(sys.argv[1]), qrfacile_app.__file__
 chi, client = {}, TestClient(app, follow_redirects=False, raise_server_exceptions=False)
 vero = auth_core.get_current_user
