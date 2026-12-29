@@ -30,8 +30,8 @@ SLUG = "PROVA0003"
 # ---------------------------------------------------------------- la pagina dei visitatori
 
 PARTI = ("testa e stile", "intestazione", "dati", "piede", "catalogo degli imballaggi")
-CORNICE = {"it": (1197141762, 1906469633, 1317494068, 1452091581, 147633465),
-           "en": (3369453030, 383300844, 1891301635, 210471949, 147633465)}
+CORNICE = {"it": (1197141762, 3587238085, 1317494068, 1452091581, 147633465),
+           "en": (3369453030, 826114683, 1891301635, 210471949, 147633465)}
 CODA_NON_PUBBLICATA = 2676388112  # il numero di ciò che segue in quella pagina
 CATALOGO = "\n<style>\n.qrfPublicRecycleMeta{"  # aggiunto in fondo a ogni pagina /e/, anche a quella non pubblicata
 NON_PUBBLICATA = (

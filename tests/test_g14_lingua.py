@@ -8,7 +8,9 @@ from fastapi.testclient import TestClient
 from test_g4_accesso_vino_nuovo import mondo  # noqa: F401 - fixture condivisa
 
 from qrfacile_app import auth_core
-from qrfacile_app.public_recycling_catalog_middleware import PublicRecyclingCatalogMiddleware
+from qrfacile_app.public_recycling_catalog_middleware import (
+    PublicRecyclingCatalogMiddleware,
+)
 from qrfacile_app.shield import wine as copie
 
 NOMI = {"it": "Lingua", "en": "Language"}
