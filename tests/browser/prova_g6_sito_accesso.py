@@ -5,6 +5,7 @@ import re
 
 import pytest
 from ambiente import BASE
+from area_g7_testata import avviso_account
 from passi_admin_studio import scade_la_sessione
 from passi_comuni2 import RUOLI, persona, rientra, sessioni
 from playwright.sync_api import expect
@@ -60,16 +61,16 @@ def prova_pagina_di_accesso_gia_entrati(nav, db, account):
     page, ruolo = nav.page, account["ruolo"]
     entra(nav, account)
     for indirizzo in ("/login", "/login?expired=1", "/login?next=https://altrove.example.test/", "/login?next=/login"):
-        with nav.controllo("/login", "indirizzo diretto", f"{indirizzo}: si apre la sua area, non il modulo", ruolo):
+        with nav.controllo("/login", "indirizzo diretto", f"{indirizzo}: dice quale account e' aperto, senza il modulo", ruolo):
             page.goto(indirizzo)
-            nella_sua_area(page, account)
+            avviso_account(page, account["email"])
     with nav.controllo("/login", "pagina chiesta", "si apre la pagina interna chiesta", ruolo):
         page.goto("/login?next=/app/billing")
         expect(page).to_have_url(f"{BASE}/app/billing")
     with nav.controllo("/login", "tasto Indietro", "si torna alla pagina di prima, senza girare in tondo", ruolo):
         page.goto("/pricing")
         page.goto("/login")
-        nella_sua_area(page, account)
+        avviso_account(page, account["email"])
         page.go_back()
         expect(page).to_have_url(f"{BASE}/pricing")
     assert sessioni(db, account) == 1

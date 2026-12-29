@@ -1,4 +1,5 @@
 """Chi è già entrato: nel sito trova il pulsante verso la sua area e la pagina di accesso ve lo porta."""
+import re
 from contextlib import nullcontext
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -51,6 +52,14 @@ def browser(sessione=""):
     return client
 
 
+def area_proposta(risposta):
+    """/login senza una pagina chiesta: dice quale account è aperto e propone la sua area, senza rimandare altrove."""
+    assert risposta.status_code == 200 and 'action="/login"' not in risposta.text
+    assert "no-store" in risposta.headers["cache-control"] and "Sei già collegato" in risposta.text
+    (area,) = re.findall(r'href="([^"]*)">Vai alla tua area</a>', risposta.text)
+    return area
+
+
 def arrivo(risposta):
     assert risposta.status_code == 303, risposta.status_code
     assert "no-store" in risposta.headers["cache-control"]
@@ -61,17 +70,17 @@ def arrivo(risposta):
 
 
 @pytest.mark.parametrize("ruolo, area", AREE.items())
-def test_l_accesso_porta_chi_e_entrato_alla_sua_area(stato, ruolo, area):
+def test_l_accesso_propone_a_chi_e_entrato_la_sua_area(stato, ruolo, area):
     stato.utente = utente(ruolo)
-    assert arrivo(browser("buona").get("/login")) == area
-    assert arrivo(browser("buona").get("/login?expired=1")) == area
+    assert area_proposta(browser("buona").get("/login")) == area
+    assert area_proposta(browser("buona").get("/login?expired=1")) == area
 
 
 @pytest.mark.parametrize("ruolo, acceso, area", [
     ("winery", True, "/app/link"), ("winery", False, "/app/dashboard"), ("business", False, "/app/start"), ("admin", False, "/app/link")])
 def test_vale_l_ultimo_modulo_usato_se_e_acceso(stato, ruolo, acceso, area):
     stato.utente, stato.ultimo, stato.accesi = utente(ruolo), "link", {"link"} if acceso else set()
-    assert arrivo(browser("buona").get("/login")) == area
+    assert area_proposta(browser("buona").get("/login")) == area
 
 
 def test_la_pagina_chiesta_vale_solo_se_e_di_questo_sito(stato):
@@ -79,13 +88,13 @@ def test_la_pagina_chiesta_vale_solo_se_e_di_questo_sito(stato):
     assert arrivo(browser("buona").get("/login", params={"next": "/app/billing?da=1"})) == "/app/billing?da=1"
     for esterna in ("https://altrove.example.test/", "//altrove.example.test", "/\\altrove.example.test", "javascript:alert(1)",
                     "/%2faltrove.example.test", "app/billing"):
-        assert arrivo(browser("buona").get("/login", params={"next": esterna})) == "/app/dashboard", esterna
+        assert area_proposta(browser("buona").get("/login", params={"next": esterna})) == "/app/dashboard", esterna
 
 
 @pytest.mark.parametrize("prossima", ["/login", "/login/", "/login?expired=1", "/login?next=/login", "/login#x"])
 def test_la_pagina_di_accesso_non_rimanda_a_se_stessa(stato, prossima):
     stato.utente = utente()
-    assert arrivo(browser("buona").get("/login", params={"next": prossima})) == "/app/dashboard"
+    assert area_proposta(browser("buona").get("/login", params={"next": prossima})) == "/app/dashboard"
 
 
 @pytest.mark.parametrize("ruolo", AREE)
