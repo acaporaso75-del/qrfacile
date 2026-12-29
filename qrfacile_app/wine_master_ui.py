@@ -29,6 +29,10 @@ def _allowed_winery_ids(user: dict, need: str = "view") -> list[int]:
             cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s ORDER BY id", (int(user["id"]),))
             return [int(r["id"]) for r in (cur.fetchall() or [])]
 
+# The one way described to who has no winery yet, here and in the dashboard: Area Studio sends this invitation.
+CONNECT_A_WINERY = "Invita la cantina da Area Studio: si collega a te quando accetta l’invito."
+
+
 def _wineries(cur, ids: list[int]) -> list[dict]:
     cur.execute(
         """
@@ -52,7 +56,7 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
         # Whoever works for a winery is not doing anything wrong: a winery must connect them first.
         helper = role == "studio"
         how_to = """
-          <div class="p">Per creare un'etichetta devi essere collegato a una cantina. Chiedi alla cantina di invitarti.</div>
+          <div class="p">Per creare un'etichetta devi essere collegato a una cantina. """ + CONNECT_A_WINERY + """</div>
           <a class="btn btn-primary" href="/studio" style="margin-top:14px">Vai ad Area Studio</a>""" if helper else ""
         return HTMLResponse(page(
             title="QRFACILE · Nuova etichetta",

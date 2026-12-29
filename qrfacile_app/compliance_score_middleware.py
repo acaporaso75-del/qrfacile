@@ -101,7 +101,8 @@ def _score_widget(wine_id: int) -> str:
         +'</div>'
         +(warnings?'<div class="qrfScoreHint">'+warnings+' '+(warnings===1?'suggerimento facoltativo':'suggerimenti facoltativi')+' da controllare</div>':'')
         +'<div class="qrfScoreState '+(blocked?'blocked':'ready')+'">'
-        +(blocked?'Sono presenti errori bloccanti: completali per pubblicare.':'Nessun errore bloccante rilevato: puoi pubblicare.')
+        +(blocked?'Sono presenti errori bloccanti: '+(report.can_publish?'completali per pubblicare.':'la cantina può pubblicare solo quando sono completi.')
+          :'Nessun errore bloccante rilevato: '+(report.can_publish?'puoi pubblicare.':'la pubblicazione spetta alla cantina.'))
         +' Revisione umana obbligatoria: la verifica finale resta alla cantina.</div>'
         +'<a class="qrfScoreLink" href="/app/wine/{wine_id}/compliance-report">Vedi il dettaglio dei controlli →</a>';
     }})

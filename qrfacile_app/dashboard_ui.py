@@ -10,10 +10,12 @@ from qrfacile_app.ai_design import design_link
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
 from qrfacile_app.g5_persona import is_collaborator
+from qrfacile_app.guided_flow import mandatory_missing, row_problems
 from qrfacile_app.ui_shell import page, top_actions, esc
 from qrfacile_app.ui_layout import pill
 from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
 from qrfacile_app.services.storage import versioned_upload_url
+from qrfacile_app.wine_master_ui import CONNECT_A_WINERY
 
 router = APIRouter()
 
@@ -236,6 +238,18 @@ def _status_badge(status: str) -> str:
     return pill("Bozza", "warn")
 
 
+def _with_server_check(r: dict) -> dict:
+    """The row as the publish route judges it: data that the server would refuse is not there."""
+    problems = row_problems(r)
+    if problems is None:
+        return {**r, "check_failed": True}
+    missing = mandatory_missing(problems)
+    checked = {**r, "nutrition_ok": "Valori nutrizionali" not in missing}
+    if "Riciclabilità" in missing:
+        checked["recycle_count"] = 0
+    return checked
+
+
 def _compliance_state(r: dict) -> tuple[str, list[str], list[str]]:
     """
     Semaforo leggero da dashboard.
@@ -281,6 +295,9 @@ def _compliance_state(r: dict) -> tuple[str, list[str], list[str]]:
 
     if recycle_count <= 0:
         missing.append("riciclabilità")
+
+    if r.get("check_failed"):
+        missing.append("controllo dei dati non riuscito, riprova tra poco")
 
     if not front_thumb:
         warnings.append("fronte etichetta")
@@ -408,13 +425,12 @@ def _dashboard_counts(rows: list[dict]) -> dict:
         if (r.get("status") or "").strip().lower() == "attiva":
             published += 1
 
-        # A published lot passed the publication gate; otherwise a lot is
-        # complete when no mandatory data is missing and the front image
-        # exists. The back image is optional and never makes a lot
-        # "incomplete" (it showed "0 complete / 0%" for a published wine).
+        # A lot is complete when no mandatory data is missing and it is
+        # published or has the front image. The back image is optional and never
+        # makes a lot "incomplete" (it showed "0 complete / 0%" for a published wine).
         is_published = (r.get("status") or "").strip().lower() == "attiva"
         front_ok = bool((r.get("front_thumb") or "").strip())
-        if is_published or (not missing and front_ok):
+        if not missing and (is_published or front_ok):
             complete += 1
         else:
             incomplete += 1
@@ -939,8 +955,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                           <div class="h1">Inizia collegando una cantina</div>
                           <div class="p">
                             Questo account{"" if collaborator else " Studio"} non ha ancora cantine collegate.
-                            Vai nell’Area Studio, crea un invito e invialo alla cantina.
-                            Quando la cantina si registra dal link, verrà collegata automaticamente {"a te" if collaborator else "al tuo studio"}.
+                            {CONNECT_A_WINERY}
                           </div>
                         </div>
                       </div>
@@ -962,8 +977,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                       <div class="card" style="margin-top:14px">
                         <div class="h2">Come funziona l’invito</div>
                         <div class="p" style="margin-top:8px;line-height:1.6">
-                          1. Crei un invito per la cantina.<br>
-                          2. La cantina apre il link e completa la registrazione.<br>
+                          1. In Area Studio crei un invito per la cantina.<br>
+                          2. La cantina apre il link, accede o si registra, e accetta l’invito.<br>
                           3. QRFACILE crea automaticamente il collegamento tra {"te e la cantina" if collaborator else "Studio e Cantina"}.<br>
                           4. Da quel momento potrai lavorare sui QR e sulle etichette autorizzate.
                         </div>
@@ -1134,11 +1149,8 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                   COALESCE(lca.assigned_studio_names, '') AS assigned_studio_names,
                   {pending_select},
                   COALESCE(wm.extra_ingredients, '') AS extra_ingredients,
-                  CASE
-                    WHEN wn.energy_kj IS NOT NULL AND wn.energy_kcal IS NOT NULL
-                    THEN TRUE
-                    ELSE FALSE
-                  END AS nutrition_ok
+                  to_jsonb(wn) AS nutrition,
+                  rec.recycle_items
                 FROM qr_wines qw
                 JOIN qr_items qi ON qi.id = qw.qr_item_id
                 JOIN wineries w ON w.id = qw.winery_id
@@ -1164,12 +1176,10 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 ) allg ON allg.wine_id = qw.id
 
                 LEFT JOIN (
-                  SELECT wine_id, COUNT(*)::int AS recycle_count
+                  SELECT wine_id, COUNT(*)::int AS recycle_count,
+                    jsonb_agg(jsonb_build_object('component', component, 'product', product, 'code', code,
+                                                 'extra_code', extra_code, 'note', note)) AS recycle_items
                   FROM wine_recycle_items
-                  WHERE COALESCE(BTRIM(product), '') <> ''
-                     OR COALESCE(BTRIM(code), '') NOT IN ('', '-')
-                     OR COALESCE(BTRIM(extra_code), '') <> ''
-                     OR COALESCE(BTRIM(note), '') <> ''
                   GROUP BY wine_id
                 ) rec ON rec.wine_id = qw.id
 
@@ -1210,7 +1220,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
 
             rows = cur.fetchall() or []
             more = len(rows) > _MAX_LOTS
-            rows = rows[:_MAX_LOTS]
+            rows = [_with_server_check(r) for r in rows[:_MAX_LOTS]]
 
             if role in ("winery", "admin"):
                 wine_ids = [int(r["wine_id"]) for r in rows]

@@ -6,7 +6,7 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
-from qrfacile_app.guided_flow import other_results, publication_problems
+from qrfacile_app.guided_flow import other_results, problems_by_data, publication_problems, publication_warnings
 from qrfacile_app.publish_routes import _can_publish, _load_wine, _publication_missing_fields
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 from qrfacile_app.ui_shell import esc
@@ -16,17 +16,23 @@ from qrfacile_app.wine_hub_ui import wine_hub
 router = APIRouter(tags=["wine-compliance-center"])
 
 
+def _data_line(name: str, found: list[dict]) -> dict:
+    if len(found) == 1:
+        label = found[0]["label"]
+        return {"status": "error", "title": label[:1].upper() + label[1:],
+                "explanation": found[0]["detail"] or "Dato obbligatorio non ancora inserito."}
+    return {"status": "error", "title": name, "explanation": "Da completare: " + ", ".join(p["label"] for p in found) + "."}
+
+
 def _compact_compliance_html(
     report: dict, wine_id: int, missing: list[str] | None = None, can_publish: bool = True
 ) -> str:
     """``missing`` comes from the publish gate: the box must never contradict it."""
-    problems = publication_problems({}, missing or [])
-    blocking = [
-        {"status": "error", "title": p["label"][:1].upper() + p["label"][1:],
-         "explanation": "Dato obbligatorio non ancora inserito."}
-        for p in problems
-    ] + [{**item, "status": "error"} for item in other_results(report, problems, "ERROR")]
-    advice = [{**item, "status": "warning"} for item in other_results(report, problems, "WARNING")]
+    problems = publication_problems(report, missing or [])
+    # Counted as in the page of the data and in the report: one line for each data to complete.
+    blocking = [_data_line(name, found) for name, found in problems_by_data(problems).items()]
+    blocking += [{**item, "status": "error"} for item in other_results(report, problems, "ERROR") if not item.get("blocking")]
+    advice = [{"status": "warning", "title": w["label"], "explanation": w["detail"]} for w in publication_warnings(report, problems)]
 
     publishable = bool(report.get("publishable")) and not problems
     score = int(report.get("score") or 0)

@@ -9,6 +9,7 @@ from tests.test_g6_sito_accesso import AREA, browser, stato, utente  # noqa: F40
 
 from qrfacile_app import dashboard_ui, ui_shell
 from qrfacile_app.services.invitations import create_invitation
+from qrfacile_app.wine_master_ui import CONNECT_A_WINERY
 
 COMPLETE = {
     "wine_id": 3, "wine_name": "Falanghina", "winery_name": "Cantina", "slug": "S1", "status": "bozza", "ingredient_count": 1,
@@ -92,6 +93,9 @@ def test_the_menu_and_the_empty_dashboard_name_the_real_role(mondo, role):  # no
     assert side_role(html) == NAME[role]
     page = words(html[html.index("<main"):])
     assert "Inizia collegando una cantina" in page and NAME[role] in page
+    # Same instruction of the page of the new label, and the invitation it speaks of is really there.
+    assert CONNECT_A_WINERY in page and "invitarti" not in page
+    assert 'action="/studio/invite"' in whole(mondo, person, "/studio")
     if role == "collaborator":
         assert not re.search("Studio grafico|account Studio|tuo studio|tra Studio e", page)
     for path in ("/studio", "/app/start", "/app/new-wine-master"):
@@ -115,7 +119,7 @@ def test_without_a_winery_the_new_label_page_says_what_to_do(mondo, role):  # no
     person = mondo.persona(role)
     html = whole(mondo, person, "/app/new-wine-master")
     main = html[html.index("<main"):]
-    assert "Nessuna cantina disponibile" in main and "Chiedi alla cantina di invitarti." in main
+    assert "Nessuna cantina disponibile" in main and CONNECT_A_WINERY in main
     assert '<a class="btn btn-primary" href="/studio"' in main and "Vai ad Area Studio" in main
     assert "Errore" not in main and "<form" not in main.replace('<form class="logoutForm"', "")
     assert mondo.apre(person, "/studio").status_code == 200

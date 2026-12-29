@@ -4,9 +4,11 @@ from __future__ import annotations
 import re
 
 import pytest
-from aiuti_etichette import CONTROLLO, DATI, EXPORT, FINE, FOTO, SCHEDA, Errori, entra, prepara, testo_pagina  # noqa: F401
+from aiuti_collaboratore import affida
+from aiuti_etichette import CONTROLLO, DATI, EXPORT, FINE, FOTO, SCHEDA, Errori, collega, entra, prepara, testo_pagina  # noqa: F401
 from ambiente import BASE
 from area_g8_aspetto_scatti import LARGHEZZE, scatta
+from passi_comuni2 import persona
 from playwright.sync_api import expect
 
 pytestmark = pytest.mark.area("g8_vista_vino")
@@ -135,3 +137,48 @@ def prova_g8_campo_della_foto(nav, vino_pronto):
     with Errori() as errori:
         scatta(nav, errori, RUOLO, "immagini-file-scelto")
     campo.set_input_files([])
+
+
+@pytest.mark.parametrize("ruolo", ["cantina", "studio", "collaboratore"])
+def prova_g8_pubblicare_solo_chi_puo(nav, db, cantina, prepara, ruolo):  # noqa: F811
+    page, dati = nav.page, prepara("completo")
+    account = cantina if ruolo == "cantina" else persona(db, ruolo)
+    if ruolo != "cantina":
+        collega(db, cantina, account, modifica=True)
+        affida(db, dati["l"], account, modifica=True)
+    entra(nav, account)
+    detto = "puoi pubblicare." if ruolo == "cantina" else "la pubblicazione spetta alla cantina."
+    with nav.controllo("/app/wine/…/compliance", "Stato dei dati obbligatori", f"dati completi: «{detto}»", ruolo):
+        page.goto(f"/app/wine/{dati['w']}/compliance")
+        expect(page.locator(".qrfScoreState")).to_contain_text(detto)
+        expect(page.locator(".qrfScoreState").get_by_text("puoi pubblicare")).to_have_count(0 if ruolo != "cantina" else 1)
+
+
+def prova_g8_storico_senza_promesse(nav, db, vino_pronto):
+    page, vino = nav.page, vino_pronto("completo")
+    db.execute("DELETE FROM wine_allergens WHERE wine_id=%s", (int(vino.rsplit('/', 1)[1]),))
+    page.goto(f"{vino}/compliance-replays")
+    with nav.controllo("/app/wine/…/compliance-replays", "Salva verifica corrente nello storico", "l'elenco non dice che si può pubblicare", RUOLO):
+        page.get_by_role("button", name="Salva verifica corrente nello storico").click()
+        expect(page.locator(".rpTable tbody td").nth(2)).to_have_text("—")
+    with nav.controllo("/app/wine/…/compliance-replays", "Apri dettaglio", "dove il dato non è conservato c'è «—» e si spiega perché", RUOLO):
+        page.get_by_role("link", name="Apri dettaglio").click()
+        expect(page.locator(".ceMetric").nth(0)).to_have_text(re.compile(r"Pubblicabile\s*—"))
+        expect(page.locator(".ceMetric").nth(1)).to_have_text(re.compile(r"Dati da completare\s*—"))
+        expect(page.get_by_text("Lo storico non conserva il controllo fatto al momento di pubblicare")).to_be_visible()
+    with Errori() as errori:
+        scatta(nav, errori, RUOLO, "storico-dettaglio")
+
+
+def prova_g8_cruscotto_come_il_server(nav, db, vino_pronto):
+    page, vino = nav.page, vino_pronto("foto")
+    db.execute("UPDATE wine_recycle_items SET code='' WHERE wine_id=%s", (int(vino.rsplit('/', 1)[1]),))
+    with nav.controllo("/app/dashboard", "Completa i dati obbligatori", "imballaggio senza codice: niente Pubblica, si aprono i dati", RUOLO):
+        page.goto("/app/dashboard?view=full")
+        expect(page.get_by_text("Dati obbligatori completi")).to_have_count(0)
+        expect(page.get_by_text("Pubblica pagina ufficiale")).to_have_count(0)
+        page.get_by_role("link", name="Completa i dati obbligatori", exact=True).first.click()
+        expect(page.locator(".qrfScoreBig")).to_have_text("Manca 1 dato obbligatorio")
+    with nav.controllo("/app/wine/…", "Dati obbligatori", "la scheda conta un dato come la pagina dati", RUOLO):
+        page.goto(vino)
+        expect(page.locator(".wineComplianceDecision")).to_contain_text("1 errori")
