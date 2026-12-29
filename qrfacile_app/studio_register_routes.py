@@ -12,6 +12,7 @@ from passlib.hash import pbkdf2_sha256
 from qrfacile_app.auth_routes import (
     ACCOUNT_NOT_CREATED,
     EMAIL_TAKEN,
+    INVITE_RESUME,
     EmailTaken,
     SHOW_HIDE_SCRIPT,
     asked_invite,
@@ -186,6 +187,9 @@ def register_studio_get(
     form = registration_form(request, "/register-studio", FORM_FIELDS, err=err, field=field)
     form.private = bool(invite or invited)  # l'indirizzo può contenere il codice dell'invito
     form.login_next = next or (f"/app/invite/studio/accept/{quote(invite, safe='')}" if invite else "")
+    opened = asked_invite(request, form.login_next)
+    if opened and opened.resume:
+        form.login_next = INVITE_RESUME  # questo browser ritrova l'invito da solo: il codice non serve nell'indirizzo
     terms_invalid, terms_error = field_error(form, "terms_accepted")
     privacy_invalid, privacy_error = field_error(form, "privacy_acknowledged")
     invite_note = ""

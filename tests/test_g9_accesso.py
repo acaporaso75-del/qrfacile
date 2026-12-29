@@ -106,14 +106,12 @@ def invia_piano(monkeypatch, origine, pezzi, tipo=MODULO):
 
     async def prova():
         async with asyncio.timeout(5):
-            await app.router(ambito, receive, send)
+            await app(ambito, receive, send)
 
     try:
         asyncio.run(prova())
     except TimeoutError:
         pytest.fail("/logout non risponde a un modulo che non finisce")
-    except Exception as errore:  # il solo router non traduce il rifiuto in una pagina
-        return getattr(errore, "status_code", None), {}, chiuse, letti
     return spedite[0]["status"], dict(spedite[0]["headers"]), chiuse, letti
 
 

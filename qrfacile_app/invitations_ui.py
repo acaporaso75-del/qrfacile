@@ -12,7 +12,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from qrfacile_app.auth_core import get_current_user, require_any_role
-from qrfacile_app.auth_routes import page_after_login
+from qrfacile_app.auth_routes import page_after_login, signed_in_user
 from qrfacile_app.csrf_core import csrf_input, require_csrf
 from qrfacile_app.services.invitations import create_invitation, get_invitation, record_delivery, revoke_invitation_access, revoke_or_resend, token_hash
 from qrfacile_app.services.transactional_email import send_text_email
@@ -93,6 +93,12 @@ def opened_invite_type(request: Request, token: str = "") -> str:
     return str(invite["invite_type"]) if current_status(invite) == "pending" else ""
 
 
+def keep_opened_invite(request: Request, response, *, max_age: int) -> None:
+    """Fa durare ancora ``max_age`` secondi il riferimento che questo browser ha già."""
+    invite_id = _resume_id(request)
+    if invite_id: response.set_cookie(RESUME_COOKIE,_resume_value(invite_id),httponly=True,samesite="lax",secure=request.url.scheme=="https",max_age=max_age,path="/")
+
+
 def current_status(invite: dict) -> str:
     """Un invito in attesa oltre la scadenza è scaduto anche se nessuno l'ha ancora aperto."""
     status = str(invite.get("status") or "pending")
@@ -105,7 +111,8 @@ def format_date(value) -> str:
 
 
 def _current_user_or_none(request: Request):
-    try: return get_current_user(request)
+    # signed_in_user aggiunge l'ultimo modulo usato: serve a «La tua area».
+    try: return {**get_current_user(request), **(signed_in_user(request) or {})}
     except HTTPException as exc:
         if exc.status_code == 303: return None
         raise
@@ -302,7 +309,8 @@ def invitation_center(request:Request,msg:str=""):
         if exc.status_code!=403 or str(get_current_user(request).get("role") or "").lower()!="business": raise
         # Il rifiuto resta: cambia solo la spiegazione, senza mostrare alcun invito.
         note=_company_note("studio o collaboratore","Il Centro inviti")
-        return HTMLResponse(page_public(title="QRFACILE · Inviti",subtitle="Inviti",body_html=f"<div class='card'><h1 class='h1'>Inviti</h1>{note}</div>",robots="noindex,nofollow",area=page_after_login(get_current_user(request))),status_code=403,headers={"Vary":"Cookie"})
+        user=signed_in_user(request) or get_current_user(request)  # con l'ultimo modulo usato
+        return HTMLResponse(page_public(title="QRFACILE · Inviti",subtitle="Inviti",body_html=f"<div class='card'><h1 class='h1'>Inviti</h1>{note}</div>",robots="noindex,nofollow",area=page_after_login(user) if user else ""),status_code=403,headers={"Vary":"Cookie"})
     uid=int(user["id"])
     from qrfacile_app.db import pg
     from psycopg.rows import dict_row
