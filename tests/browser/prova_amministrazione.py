@@ -439,7 +439,7 @@ def prova_crediti_con_dati_sbagliati_e_doppio_clic(nav, dsn, db, admin, cantina)
         premi("-2")
         expect(page.get_by_text("Movimento salvato")).to_be_visible()
         assert movimenti() == [5, -2]
-        expect(page.locator(".note", has_text="Saldo attuale")).to_contain_text("wine: 6")
+        expect(page.locator(".note", has_text="Saldo attuale")).to_contain_text("QR vino: 6")
     with nav.controllo(pagina, "Salva movimento", "più crediti di quelli disponibili: dice quanti sono e non salva", "admin"):
         premi("-7")
         expect(page.get_by_role("alert")).to_contain_text("disponibili: 6")

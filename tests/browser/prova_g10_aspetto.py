@@ -1,0 +1,142 @@
+"""Ritocchi del giro 10: caselle, titoli dei campi, riquadri staccati, parole semplici e tabelle leggibili a 390 e 1280 px."""
+from __future__ import annotations
+
+import re
+
+import pytest
+from aiuti_etichette import Errori, entra, prepara  # noqa: F401 - prepara e' una fixture
+from area_g9_aspetto_scatti import CAMPI, casella_accanto, foto
+from passi_comuni2 import persona, tabella_commissioni
+from playwright.sync_api import expect
+from prova_amministrazione import sblocco  # noqa: F401 - e' una fixture
+from prova_link import azienda, modulo_link  # noqa: F401 - sono fixture
+
+pytestmark = pytest.mark.area("g10_aspetto")
+# Righe di testo dentro un elemento: una sola se tutte le parti stanno alla stessa altezza.
+RIGHE = """e => { const r = document.createRange(); r.selectNodeContents(e);
+  return new Set([...r.getClientRects()].filter(q => q.width > 1).map(q => Math.round(q.top))).size; }"""
+# Spazio che avanza in un campo dopo aver scritto il testo piu' lungo con lo stesso carattere (20 px alla freccia).
+AVANZA = """(campo, testo) => { const s = getComputedStyle(campo), prova = document.createElement('span');
+  prova.textContent = testo;
+  Object.assign(prova.style, {font: s.font, letterSpacing: s.letterSpacing, whiteSpace: 'pre', position: 'absolute'});
+  document.body.append(prova); const largo = prova.getBoundingClientRect().width; prova.remove();
+  return campo.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - (campo.localName === 'select' ? 20 : 0) - largo; }"""
+
+
+@pytest.fixture(scope="session", autouse=True)
+def commissioni(dsn):
+    tabella_commissioni(dsn)
+
+
+def distanza(sopra, sotto) -> float:
+    a, b = sopra.bounding_box(), sotto.bounding_box()
+    return b["y"] - a["y"] - a["height"]
+
+
+def prova_g10_casella_di_qr_link(nav, azienda):  # noqa: F811
+    page = nav.page
+    entra(nav, azienda)
+    with Errori() as errori:
+        foto(nav, errori, "business", "g10-link-condizioni", "/app/link")
+    casella = page.locator("#link-accept")
+    casella_accanto(casella)
+    with nav.controllo("/app/link", "Accetto le condizioni", "la frase spunta la casella e il modulo si apre", "business"):
+        page.get_by_text("Accetto le condizioni d'uso di QRFacile Link").click()
+        expect(casella).to_be_checked()
+        page.get_by_role("button", name="Accetto e continuo").click()
+        expect(page.get_by_text("Condizioni accettate")).to_be_visible()
+
+
+def prova_g10_invito_dello_studio(nav, db):
+    page = nav.page
+    entra(nav, persona(db, "studio"))
+    with Errori() as errori:
+        foto(nav, errori, "studio", "g10-area", "/studio")
+        modulo = page.locator('form[action="/studio/invite"]')
+        with errori.voce("titoli dei campi"):
+            assert modulo.evaluate(CAMPI) == {"senza_titolo": [], "attaccati": 0}
+        with errori.voce("pulsante su una riga"):
+            assert modulo.get_by_role("button", name="Invita una cantina").evaluate(RIGHE) == 1
+        with errori.voce("esempio dell'email intero"):
+            campo = modulo.locator("[name=winery_email]")
+            assert campo.evaluate(AVANZA, campo.get_attribute("placeholder")) >= 0
+        for nome in ("mode", "recommended_pack"):
+            with errori.voce(f"scelta {nome} intera"):
+                scelta = modulo.locator(f"[name={nome}]")
+                assert scelta.evaluate(AVANZA, scelta.evaluate("e => e.selectedOptions[0].text")) >= 0
+
+
+def prova_g10_storico_e_tipografia(nav, cantina, prepara):  # noqa: F811
+    page, dati = nav.page, prepara("completo")
+    entra(nav, cantina)
+    with Errori() as errori:
+        page.goto(f"/app/wine/{dati['w']}/compliance-replays")
+        page.get_by_role("button", name="Salva verifica corrente nello storico").click()
+        page.get_by_role("link", name="Apri dettaglio").first.click()
+        foto(nav, errori, "cantina", "g10-storico-dettaglio", aperti=True)
+        riquadri = page.locator("main .card:has(> .h1)")
+        with errori.voce("data italiana"):
+            expect(riquadri.first).to_contain_text(re.compile(r"Data: \d\d/\d\d/\d{4} alle \d\d:\d\d"))
+        with errori.voce("riquadri dello storico staccati"):
+            assert distanza(riquadri.nth(0), riquadri.nth(1)) >= 10
+        with errori.voce("Esporta JSON si riconosce"):
+            expect(page.get_by_role("link", name="Esporta JSON", exact=True)).to_have_class("btn")
+        foto(nav, errori, "cantina", "g10-tipografia-inviata", f"/app/print/send?slug={dati['slug']}&sent=1")
+        with errori.voce("conferma della tipografia staccata"):
+            assert distanza(page.locator(".note-ok"), page.locator("main .card:has(> .h1)")) >= 10
+
+
+def prova_g10_dati_fattura(nav, cantina):
+    entra(nav, cantina)
+    with Errori() as errori:
+        foto(nav, errori, "cantina", "g10-dati-fattura", "/app/billing-profile")
+        with errori.voce("«Partita IVA» intera nella scelta"):
+            assert nav.page.locator("#bp-customer_type").evaluate(AVANZA, "Azienda o professionista con Partita IVA") >= 0
+
+
+def prova_g10_pagine_dell_admin(nav, db, cantina, sblocco):  # noqa: F811
+    page = nav.page
+    entra(nav, persona(db, "admin"))
+    with Errori() as errori:
+        foto(nav, errori, "admin", "g10-sblocchi", "/admin/override-requests")
+        with errori.voce("parole degli sblocchi"):
+            testo = page.locator("main").inner_text()
+            assert "QR vino: 0" in testo and "QR link: 0" in testo
+            assert not re.search(r"wine:|generic:|Compliance", testo)
+        foto(nav, errori, "admin", "g10-paypal", "/admin/paypal-webhooks")
+        with errori.voce("riquadri di PayPal staccati"):
+            assert distanza(page.locator("main .note"), page.locator("main .card").first) >= 10
+        page.goto(f"/admin/credits?q={cantina['id']}")
+        with nav.controllo("/admin/credits", "Tipo credito", "si sceglie «QR link» e si salva quel tipo", "admin"):
+            page.locator("select[name=credit_type]").select_option(label="QR link")
+            page.locator("input[name=delta]").fill("2")
+            page.locator("input[name=note]").fill("regalo per la fiera di primavera")
+            page.get_by_role("button", name="Salva movimento").click()
+            expect(page.locator(".note", has_text="Saldo attuale")).to_contain_text("QR link: 2")
+            riga = db.execute("SELECT credit_type, delta FROM credit_ledger WHERE user_id=%s ORDER BY id DESC LIMIT 1", (cantina["id"],)).fetchone()
+            assert (riga["credit_type"], riga["delta"]) == ("generic", 2)
+        foto(nav, errori, "admin", "g10-crediti")
+        with errori.voce("tabella dei crediti tutta visibile"):
+            tabella = page.get_by_role("table")
+            assert tabella.evaluate("t => t.parentElement.scrollWidth - t.parentElement.clientWidth") <= 1
+            movimento = tabella.get_by_role("row").filter(has_text=cantina["email"])
+            for parola in ("QR link", "+2", "regalo per la fiera di primavera"):
+                expect(movimento).to_contain_text(parola)
+            for cella in movimento.get_by_role("cell").all():
+                area = cella.bounding_box()
+                assert area["x"] >= 0 and area["x"] + area["width"] <= page.viewport_size["width"], cella.inner_text()
+
+
+def prova_g10_demo_e_pagina_wine(nav):
+    page = nav.page
+    with Errori() as errori:
+        foto(nav, errori, "visitatore", "g10-demo", "/demo/public-label")
+        with errori.voce("pulsanti della demo staccati"):
+            assert distanza(page.locator(".heroActions"), page.locator(".heroMedia")) >= 10
+            aree = [b.bounding_box() for b in page.locator(".heroActions a").all()]
+            for a, b in zip(aree, aree[1:]):
+                stessa_riga = abs(a["y"] - b["y"]) < 2
+                assert (b["x"] - a["x"] - a["width"] if stessa_riga else b["y"] - a["y"] - a["height"]) >= 8
+        foto(nav, errori, "visitatore", "g10-wine", "/wine")
+        with errori.voce("parole semplici in /wine"):
+            assert "compliance" not in page.locator("main").inner_text().lower()
