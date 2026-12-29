@@ -52,9 +52,10 @@ def action(request, sku, text, module=""):
 
 def refusal(conn, uid, sku, role=""):
     """Why /paypal/start would refuse this plan, empty when it would not. Missing invoice data are asked there."""
+    pack = f"pass_{sku}"
     with conn.cursor(row_factory=dict_row) as cur:
         if os.getenv("PAYPAL_MODE") == "live":
-            reason = live_refusal(cur, f"pass_{sku}", uid, role)
+            reason = live_refusal(cur, pack, uid, role)
             if reason:
                 return reason
         profile = load_billing_profile(cur, uid)
@@ -74,7 +75,7 @@ def refusal(conn, uid, sku, role=""):
         return ""
     return (
         "I piani si acquistano online solo da imprese con sede in Italia. "
-        f'<a href="{billing_link(sku)}">Controlla i dati di fatturazione</a> o <a href="/support?subject=pass_{sku}">scrivi all’assistenza</a>.'
+        f'<a href="{billing_link(sku)}">Controlla i dati di fatturazione</a> o <a href="/support?subject={pack}">scrivi all’assistenza</a>.'
     )
 
 
