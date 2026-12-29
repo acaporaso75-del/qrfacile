@@ -69,7 +69,7 @@ require_rollback_source() {
   if [[ "$cwd" != "$root" ]]; then
     if [[ ! -d "$cwd" || -d "$cwd/qrfacile_app" ]]; then
       refuse_rollback_source "$service lavora in $cwd e non in $root" \
-        "Controlla 'systemctl show -p WorkingDirectory,DropInPaths $service' e riporta il servizio su $root"
+        "Controlla 'systemctl show -p WorkingDirectory,DropInPaths $service'. Prima porta $root alla versione in uso, per non rimettere codice vecchio; poi togli il drop-in che cambia cartella o QRFACILE_RELEASE_SHA, esegui 'systemctl daemon-reload' e riavvia il servizio"
     fi
     # The unit is not in this repository and may use absolute paths instead.
     printf 'DEPLOY_AVVISO %s lavora in %s: vale solo la versione dichiarata da /healthz\n' "$service" "$cwd" >&2
