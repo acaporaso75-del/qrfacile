@@ -1984,7 +1984,8 @@ TOLTE_A = {
     ("qrfacile_app/winery_settings_ui.py", "/app/invitations/{inv['id']}/revoke"): ("admin",),
     ("qrfacile_app/winery_settings_ui.py", "#invite-studio", "Invita studio"): ("admin",),
     # Link non chiede mai le condizioni all'admin; Wine si attiva solo da un account azienda
-    ("qrfacile_app/checkout_ui.py", "/app/link", "live_refusal"): ("admin",),
+    ("qrfacile_app/checkout_ui.py", "/app/link", "live_refusal"): ("visitatore", "admin"),
+    ("qrfacile_app/checkout_ui.py", "/support", "scrivi all’assistenza"): ("visitatore",),
     **{("qrfacile_app/modules/link/app_ui.py", via, "_acceptance_form"): ("admin",) for via in ("/terms", "/privacy", "/app/link/accept")},
     ("qrfacile_app/modules/account.py", "/app/modules/wine/activate"): ("cantina", "studio", "collaboratore", "admin"),
     # quando un'azienda attiva Wine il suo account diventa cantina: un'azienda con i vini non esiste
@@ -2036,6 +2037,8 @@ def chiavi_di_tolte_a(file, destinazione, testo, funzione):
 TOLTE_SOLO_CON = {
     # nei prezzi chi e' entrato e non e' una cantina trova l'assistenza al posto di «Acquista»
     ("qrfacile_app/checkout_ui.py", "/paypal/start", "Acquista"): (("studio", "collaboratore", "admin", "business"), "qrfacile_app/pricing_ui.py", "_instead_of_buying"),
+    ("qrfacile_app/pricing_ui.py", "/support", "Chiedi all’assistenza"): (("studio", "collaboratore", "admin"), "qrfacile_app/pricing_ui.py", "_instead_of_buying"),
+    ("qrfacile_app/pricing_ui.py", "/support", "Chiedi un preventivo all’assistenza"): (("visitatore", "cantina", "business"), "qrfacile_app/pricing_ui.py", "_instead_of_buying"),
 }
 AREE_PRIVATE = ("/app", "/admin", "/api", "/studio", "/internal", "/paypal")
 
@@ -2156,6 +2159,12 @@ def sostituiti(progetto):
             if len(elementi) == 1 and elementi[0]["tipo"] == "link" and chi_vede(progetto, x) == "dentro":
                 esito.append(((m.nome, nome), funzione, elementi[0]))
     return esito
+
+
+def testo_cercato(nodo):
+    """Vero per il testo scritto dentro html.replace("...", altro): serve a trovarlo, non a mostrarlo."""
+    chiamata = getattr(nodo, "genitore", None)
+    return isinstance(chiamata, ast.Call) and isinstance(chiamata.func, ast.Attribute) and chiamata.func.attr == "replace" and len(chiamata.args) == 2 and chiamata.args[0] is nodo
 
 
 def solo_cercata(progetto, costante):
@@ -3052,6 +3061,8 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             vivo, prova = "no: codice scritto dopo la fine della funzione", f"{v['file']}:{ritorno} esce sempre prima"
         if vivo == "si" and funzione is None and costante in cercate:
             vivo, prova = "no: testo che la pagina cerca e sostituisce", "nessuna pagina lo scrive da questa costante"
+        if vivo == "si" and v.get("nodo") is not None and testo_cercato(v["nodo"]):
+            vivo, prova = "no: testo che la pagina cerca e sostituisce", "e' il primo argomento di replace(): nessuna pagina lo scrive da qui"
         if rotta and vivo == "si":
             collegate[rotta["id"]] += 1
         if v["file"].startswith("static/scopri/") or v["file"].startswith("static/") and dove:

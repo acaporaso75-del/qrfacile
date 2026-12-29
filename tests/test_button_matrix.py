@@ -2621,20 +2621,52 @@ def test_inviti_acquisti_e_cruscotto_per_ruolo(monkeypatch):
     assert "resume if listed(conn, 'wine', uid, slug) else ''" in ast.unparse(ast.parse((SCRIPT.parents[1] / "qrfacile_app/export_qr_ui.py").read_text(encoding="utf-8-sig")))
 
 
-def test_acquista_nei_prezzi_e_solo_della_cantina_quando_la_pagina_lo_dice(monkeypatch, matrice, vera):
-    """TOLTE_SOLO_CON: la riga vale solo con la funzione che mette l'assistenza al posto del pulsante."""
+def test_nei_prezzi_ogni_ruolo_trova_il_suo_pulsante(monkeypatch, matrice, vera):
+    """TOLTE_SOLO_CON: le righe valgono solo con la funzione che mette l'assistenza al posto di «Acquista»."""
+    import ast
+
     from qrfacile_app import pricing_ui
 
-    ((chiave, (tolti, file, nome)),) = matrice.TOLTE_SOLO_CON.items()
-    (voce,) = [e for e in vera["elementi"] if (e["file"], e["destinazione"], e["testo"], e["metodo"]) == (*chiave, "POST")]
-    if not hasattr(pricing_ui, nome):
-        assert set(tolti) <= set(voce["ruoli"])
+    assert {(file, nome) for _, file, nome in matrice.TOLTE_SOLO_CON.values()} == {("qrfacile_app/pricing_ui.py", "_instead_of_buying")}
+    voci = {k: [e for e in vera["elementi"] if e["file"] == k[0] and (e["destinazione"] or "").split("?")[0] == k[1] and e["testo"] == k[2] and e["in_uso"] == "si"]
+            for k in matrice.TOLTE_SOLO_CON}
+    invece = getattr(pricing_ui, "_instead_of_buying", None)
+    if invece is None:
+        assert [len(v) for v in voci.values()] == [1, 0, 0]
+        assert set(TUTTI_DENTRO) <= set(next(iter(voci.values()))[0]["ruoli"]), "qui «Acquista» lo vedono ancora tutti"
         return
-    assert not set(tolti) & set(voce["ruoli"]) and "cantina" in voce["ruoli"]
-    monkeypatch.setenv("PAYPAL_MODE", "sandbox")
-    for ruolo in ("studio", "collaborator", "admin", "business"):
-        assert "/support" in getattr(pricing_ui, nome)("start", ruolo)
-    assert getattr(pricing_ui, nome)("start", "winery") == ""
+    for chiave, trovate in voci.items():
+        assert trovate and not any(set(matrice.TOLTE_SOLO_CON[chiave][0]) & set(e["ruoli"]) for e in trovate), chiave
+    for modalita in ("sandbox", "live"):
+        monkeypatch.setenv("PAYPAL_MODE", modalita)
+        monkeypatch.setattr(pricing_ui, "live_refusal", lambda *_a: "chiuso")
+        for ruolo in ("studio", "collaborator", "admin"):
+            assert ">Chiedi un preventivo all’assistenza</a>" in invece("start", ruolo)
+        assert ">Chiedi all’assistenza</a>" in invece("start", "business")
+        for ruolo in ("winery", ""):  # vendono in prova; in vendita reale chiusa rimandano all'assistenza
+            assert (">Chiedi all’assistenza</a>" in invece("start", ruolo)) is (modalita == "live") and "preventivo" not in invece("start", ruolo)
+    # del rifiuto del pagamento qui conta solo se c'e': il suo testo, con i collegamenti, non si mostra al visitatore
+    albero = ast.parse(Path(pricing_ui.__file__).read_text(encoding="utf-8-sig"))
+    prove = {id(y) for x in ast.walk(albero) if isinstance(x, ast.If) for y in ast.walk(x.test)}
+    chiamate = [x for x in ast.walk(albero) if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "live_refusal"]
+    assert chiamate and all(id(x) in prove for x in chiamate)
+
+
+def test_il_testo_da_sostituire_non_e_un_pulsante(matrice, tmp_path_factory):
+    dati = _progetto_finto(matrice, tmp_path_factory, "cerca", '''
+from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/")
+def casa(): return base().replace("<a class='x' href='/'>Vecchio</a>", '<a class="x" href="/">Nuovo</a>')
+
+
+def base(): return leggi()
+''')
+    assert [e["in_uso"] for e in elementi(dati, "Nuovo")] == ["si"]
+    assert elementi(dati, "Vecchio")[0]["in_uso"].startswith("no: testo che la pagina cerca")
 
 
 PREZZI = '''
