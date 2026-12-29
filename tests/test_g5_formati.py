@@ -33,6 +33,8 @@ def sito(mondo):  # noqa: F811
             gettone = f"prova-{persona['id']}"
             mondo.db.execute("INSERT INTO sessions VALUES (%s,%s,extract(epoch FROM now())::bigint) ON CONFLICT DO NOTHING",
                              (gettone, persona["id"]))
+            # Un trigger azzera la verifica dei nuovi studi: qui si simula la verifica già fatta, come nelle prove con il browser.
+            mondo.db.execute("UPDATE users SET email_verified=1 WHERE id=%s", (persona["id"],))
             client.cookies.set("session_token", gettone)
         return client.get(indirizzo)
     mondo.sito = apre
