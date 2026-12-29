@@ -53,7 +53,7 @@ def _load_label(cur, label_id: int) -> dict:
 @router.get("/app/label/{label_id}/history", response_class=HTMLResponse)
 def label_history_page(request: Request, label_id: int, msg: str = ""):
     user = require_any_role(request, ("winery", "studio", "admin"))
-    require_label_permission(user, int(label_id), "view")
+    can_edit = require_label_permission(user, int(label_id), "view").can_edit
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -89,23 +89,30 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
             au = actor_map.get(int(r["actor_user_id"]))
             if au:
                 actor = f'{au.get("email","-")} ({_ROLE_NAMES.get(str(au.get("role") or "").lower(), "-")})'
-        return f"""
-        <div class="rowCard">
-          <div class="left">
-            <div class="title">Snapshot #{hid}</div>
-            <div class="meta">{ui.esc(ts)} · {ui.esc(actor)}</div>
-          </div>
+        # Stesso permesso chiesto da label_rollback: chi può solo guardare non trova il pulsante.
+        restore = f"""
           <div class="actions">
             <form method="post" action="/app/label/{int(label_id)}/rollback/{hid}">
               {csrf_input(request)}
               <button class="btn" type="submit">Rollback</button>
             </form>
-          </div>
+          </div>""" if can_edit else ""
+        return f"""
+        <div class="rowCard">
+          <div class="left">
+            <div class="title">Snapshot #{hid}</div>
+            <div class="meta">{ui.esc(ts)} · {ui.esc(actor)}</div>
+          </div>{restore}
         </div>
         """
 
     rows_html = "".join(row_html(r) for r in rows) if rows else (
         "<div class='card'><b>Nessuno storico</b><div class='muted'>Ancora nessun salvataggio registrato.</div></div>"
+    )
+
+    restore_note = (
+        "Rollback: ripristina lo snapshot sul record etichetta (funzione base)." if can_edit
+        else "Qui puoi solo guardare: per ripristinare una versione chiedi alla cantina il permesso di modifica."
     )
 
     html = f"""<!doctype html>
@@ -151,7 +158,7 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
   </div>
 
   <div class="note" style="margin-top:16px">
-    Rollback: ripristina lo snapshot sul record etichetta (funzione base).
+    {restore_note}
   </div>
 </div>
 </body>

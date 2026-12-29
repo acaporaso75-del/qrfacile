@@ -311,7 +311,7 @@ def prova_assegnazione_dalla_scheda_vino(nav, db, cantina, collegati, etichetta,
         page.locator("#altre-opzioni > summary").click()
         page.get_by_label("Gestione grafica").select_option(f"studio:{collegati['id']}")
         page.get_by_role("button", name="Salva", exact=True).click()
-        expect(page.get_by_text(f"Studio assegnato: {collegati['nome']}")).to_be_visible()
+        expect(page.get_by_text(f"Assegnato a: {collegati['nome']}")).to_be_visible()
     # L'assegnazione dalla scheda vino non dà il permesso di scaricare: chi può darlo lo decide la cantina.
     lavoro = nav.altro_accesso(collegati)
     with nav.controllo("/studio/winery/…", "Export QR", "senza permesso il pulsante non c'è e la pagina dice a chi chiederlo", "studio"):

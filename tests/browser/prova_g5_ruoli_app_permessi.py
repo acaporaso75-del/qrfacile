@@ -303,12 +303,11 @@ def prova_g5_preventivo_dai_crediti(nav, cantina):  # noqa: F811
         expect(page.get_by_role("heading", level=1)).to_have_text("Supporto e assistenza")
 
 
-# ------------------------------------------------------------------ difetti ancora aperti
+# ------------------------------------------------------------------ comandi tolti a chi riceveva sempre un rifiuto
 
 
 @pytest.mark.parametrize("chi", ["studio", "collaboratore"])
-@difetto("labels_search.py: «Studi» porta alle impostazioni della cantina, chiuse a chi collabora")
-def prova_g5_difetto_studi_nella_ricerca(nav, cantina, prepara, chi):  # noqa: F811
+def prova_g5_studi_nella_ricerca(nav, cantina, prepara, chi):  # noqa: F811
     prepara("bozza")
     page = nav.page
     entra(nav, cantina)
@@ -318,8 +317,7 @@ def prova_g5_difetto_studi_nella_ricerca(nav, cantina, prepara, chi):  # noqa: F
 
 
 @pytest.mark.parametrize("chi", ["studio", "collaboratore"])
-@difetto("label_history_ui.py: «Rollback» compare anche a chi puo' solo guardare")
-def prova_g5_difetto_rollback_in_sola_vista(nav, db, cantina, prepara, persona, chi):  # noqa: F811
+def prova_g5_rollback_in_sola_vista(nav, db, cantina, prepara, persona, chi):  # noqa: F811
     dati, page = prepara("bozza"), nav.page
     db.execute("UPDATE studio_clients SET can_edit=FALSE, can_create=FALSE WHERE studio_user_id=%s", (persona["id"],))
     db.execute("""INSERT INTO wine_label_history (wine_label_id, actor_user_id, action, snapshot, created_at)
@@ -327,7 +325,36 @@ def prova_g5_difetto_rollback_in_sola_vista(nav, db, cantina, prepara, persona, 
     entra(nav, cantina)
     aperta(page.goto(f"/app/label/{dati['l']}/history"))
     with nav.controllo("/app/label/…/history", "Rollback in sola vista", "nessun pulsante che il server rifiuta"):
+        expect(page.get_by_text("per ripristinare una versione chiedi alla cantina il permesso di modifica.")).to_be_visible()
         expect(page.locator('form[action*="/rollback/"] button')).to_have_count(0, timeout=2_000)
+
+
+@pytest.mark.parametrize("chi", ["admin"])
+@pytest.mark.parametrize("da", ["accessi", "cruscotto", "scheda", "impostazioni"])
+def prova_g5_admin_senza_inviti_a_uno_studio(nav, db, cantina, prepara, chi, da):  # noqa: F811
+    """L'invito lo manda la cantina: solo lei trova il comando, senza studi collegati, cioe' quando serve."""
+    dati, page = prepara("bozza"), nav.page
+    db.execute("DELETE FROM studio_clients")
+    pagina, indirizzo, comando, spiegazione = {
+        "accessi": ("/app/wine/…/access-center", S + "/access-center", 'a[href$="#invite-studio"]', True),
+        "cruscotto": ("/app/dashboard", "/app/dashboard", GESTISCI + ' option[value="invite"]', False),
+        "scheda": ("/app/wine/…", S, GESTISCI + ' option[value="invite"]', False),
+        "impostazioni": (IMPOSTAZIONI, IMPOSTAZIONI, 'a[href="#invite-studio"]', True)}[da]
+    indirizzo = indirizzo.format(**dati)
+    altra = nav.altro_accesso(cantina["titolare"])
+    entra(nav, cantina)
+    aperta(page.goto(indirizzo))
+    aperta(altra.goto(indirizzo))
+    with nav.controllo(pagina, "inviti a uno studio", "li trova solo la cantina, che e' l'unica a poterli mandare"):
+        expect(altra.locator("main").locator(comando), "riscontro mancante, la prova non direbbe nulla").not_to_have_count(0)
+        expect(page.locator("main").locator(comando)).to_have_count(0, timeout=2_000)
+        if spiegazione:
+            expect(page.locator("main").get_by_text("’invito lo manda la cantina")).to_be_visible()
+        else:  # la scelta di chi lavora sulla grafica resta
+            expect(page.locator(GESTISCI + ' option[value="self"]')).to_have_count(1)
+
+
+# ------------------------------------------------------------------ difetti ancora aperti
 
 
 @pytest.mark.parametrize("chi", ["studio", "collaboratore"])
@@ -341,28 +368,6 @@ def prova_g5_difetto_crea_senza_permesso(nav, db, cantina, prepara, persona, chi
     aperta(page.goto(pagina))
     with nav.controllo(pagina, "Crea etichetta senza permesso", "pulsante assente o spento, come nel nuovo lotto"):
         expect(page.locator('main form:is([action="/app/new-wine-master"], [action="/app/new-label/create"]) button[type=submit]:enabled')).to_have_count(0, timeout=2_000)
-
-
-@pytest.mark.parametrize("chi", ["admin"])
-@pytest.mark.parametrize("da", ["accessi", "cruscotto", "impostazioni"])
-@difetto("per l'amministratore gli inviti a uno studio portano a un modulo che nella pagina non c'e'")
-def prova_g5_difetto_admin_invita_uno_studio(nav, db, cantina, prepara, chi, da):  # noqa: F811
-    dati, page = prepara("bozza"), nav.page
-    db.execute("DELETE FROM studio_clients")  # senza studi collegati: e' lo stato in cui compaiono questi pulsanti
-    pagina, partenza, elemento, dove = {
-        "accessi": ("/app/wine/…/access-center", f"/app/wine/{dati['w']}/access-center", "Invita prima uno studio", 'a[href$="#invite-studio"]'),
-        "cruscotto": ("/app/dashboard", "/app/dashboard", "Salva", GESTISCI + " button"),
-        "impostazioni": (IMPOSTAZIONI, IMPOSTAZIONI, "Invita studio", 'a[href="#invite-studio"]')}[da]
-    entra(nav, cantina)
-    page.goto(partenza)
-    if da == "cruscotto":
-        page.locator(GESTISCI + " select").select_option("invite")
-    pulsante = page.locator("main").locator(dove)
-    pulsante.wait_for()
-    with nav.controllo(pagina, elemento, "si arriva al modulo per invitare lo studio"):
-        pulsante.click()
-        expect(page).to_have_url(re.compile("#invite-studio$"))
-        expect(page.locator("#invite-studio")).to_be_visible(timeout=2_000)
 
 
 @pytest.mark.parametrize("chi", ["admin"])

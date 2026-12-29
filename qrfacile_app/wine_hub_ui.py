@@ -336,14 +336,15 @@ def _label_type_name(label_type: str) -> str:
     return (label_type or "Altro").strip().capitalize()
 
 
-def _management_picker(wine_id: int, active_studio_user_id: int, studios: list[dict], return_to: str) -> str:
+def _management_picker(wine_id: int, active_studio_user_id: int, studios: list[dict], return_to: str, can_invite: bool) -> str:
     options = [f"<option value='self' {'selected' if active_studio_user_id <= 0 else ''}>Gestisco io</option>"]
     for studio in studios:
         sid = int(studio["studio_user_id"])
         studio_name = (studio.get("company_name") or studio.get("email") or f"Studio {sid}").strip()
         selected = "selected" if sid == active_studio_user_id else ""
         options.append(f"<option value='studio:{sid}' {selected}>{esc(studio_name)}</option>")
-    options.append("<option value='invite'>+ Invita nuovo Studio</option>")
+    if can_invite:
+        options.append("<option value='invite'>+ Invita nuovo Studio</option>")
 
     return f"""
     <form method="post" action="/app/wine/{int(wine_id)}/management/set" class="wineHubManagementPicker">
@@ -362,7 +363,7 @@ def _management_section(labels: list[dict], management: dict[int, dict], role: s
     active_id = _wine_management_active_id(management)
     assigned_names = sorted({str(info.get("assigned") or "").strip() for info in management.values() if info.get("assigned")})
     if active_id > 0 and len(assigned_names) == 1:
-        current_status = f"🏢 Studio assegnato: {esc(assigned_names[0])}"
+        current_status = f"🏢 Assegnato a: {esc(assigned_names[0])}"
     elif assigned_names:
         current_status = "🏢 Studi diversi assegnati alle etichette del lotto"
     else:
@@ -373,6 +374,7 @@ def _management_section(labels: list[dict], management: dict[int, dict], role: s
             active_id,
             studios,
             f"/app/wine/{int(wine_id)}#gestione-grafica",
+            role == "winery",
         )
 
     if not labels:
@@ -504,12 +506,12 @@ _NOTICES = {
     "pubblicazione_tolta": "Il vino non è più pubblicato. I dati restano salvati.",
     "dati_completi": "I dati sono completi: puoi pubblicare normalmente.",
     "gestione_interna": "Gestione interna attivata",
-    "studio_assegnato": "Studio assegnato al lotto",
+    "studio_assegnato": "Studio o collaboratore assegnato al lotto",
     "etichetta_assegnata": "Studio assegnato",
     "invito_accettato": "Invito accettato",
 }
 _ERRORS = {
-    "studio_non_valido": "Studio non valido",
+    "studio_non_valido": "Studio o collaboratore non valido",
     "studio_non_collegato": "Studio non collegato alla cantina",
     "scelta_non_valida": "Scelta gestione non valida",
 }
@@ -683,7 +685,7 @@ def wine_management_set(
                 if studio_user_id <= 0:
                     conn.rollback()
                     return RedirectResponse(
-                        _with_notice(redirect_to, "err", "Studio non valido"),
+                        _with_notice(redirect_to, "err", "Studio o collaboratore non valido"),
                         status_code=303,
                     )
 
@@ -716,7 +718,7 @@ def wine_management_set(
                     metadata={"old_studio_ids": old_studio_ids, "new_studio_id": studio_user_id, "label_ids": label_ids},
                 )
                 return RedirectResponse(
-                    _with_notice(redirect_to, "msg", "Studio assegnato al lotto"),
+                    _with_notice(redirect_to, "msg", "Studio o collaboratore assegnato al lotto"),
                     status_code=303,
                 )
 

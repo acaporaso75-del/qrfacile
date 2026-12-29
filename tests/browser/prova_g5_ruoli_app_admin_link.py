@@ -23,7 +23,7 @@ from prova_vino_collegamenti import (  # noqa: F401
 pytestmark = pytest.mark.area("g5_ruoli_app_admin_link")
 chi = ruoli("admin")
 VISTA_ADMIN = "Ogni riquadro mostra chi è collegato"
-# Il primo non e' previsto per l'amministratore, il secondo e' un difetto: tutti e due in prova_g5_ruoli_app_permessi.
+# Non previsti per l'amministratore: che manchino lo verifica prova_g5_ruoli_app_permessi.
 ALTROVE = ("/app/dashboard?view=full", "/app/winery/settings#invite-studio")
 
 prova_link_della_tipografia = solo(prova_tipografia.prova_link_della_tipografia, "caso", ["ricerca", "export"])

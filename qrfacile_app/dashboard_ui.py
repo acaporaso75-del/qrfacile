@@ -178,7 +178,7 @@ def _wine_management_active_id(labels: list[dict]) -> int:
     return 0
 
 
-def _management_picker(wine_id: int, labels: list[dict], studios: list[dict], return_to: str) -> str:
+def _management_picker(wine_id: int, labels: list[dict], studios: list[dict], return_to: str, can_invite: bool) -> str:
     active_id = _wine_management_active_id(labels)
     options = [f"<option value='self' {'selected' if active_id <= 0 else ''}>Gestisco io</option>"]
     for studio in studios:
@@ -186,7 +186,8 @@ def _management_picker(wine_id: int, labels: list[dict], studios: list[dict], re
         studio_name = (studio.get("company_name") or studio.get("email") or f"Studio {sid}").strip()
         selected = "selected" if sid == active_id else ""
         options.append(f"<option value='studio:{sid}' {selected}>{_h(studio_name)}</option>")
-    options.append("<option value='invite'>+ Invita nuovo Studio</option>")
+    if can_invite:
+        options.append("<option value='invite'>+ Invita nuovo Studio</option>")
 
     return f"""
     <form method="post" action="/app/wine/{int(wine_id)}/management/set" class="dashboardManagementPicker">
@@ -214,7 +215,7 @@ def _inline_management_controls(r: dict, role: str, labels_by_wine: dict[int, li
     return_to = f"/app/dashboard#wine-{wine_id}"
     return f"""
     <div class="dashboardManagementPickers" onclick="event.stopPropagation()">
-      {_management_picker(wine_id, labels, studios, return_to)}
+      {_management_picker(wine_id, labels, studios, return_to, role == "winery")}
     </div>
     """
 
@@ -773,7 +774,7 @@ def _worker_summary_html(r: dict, role: str = "") -> str:
     if role == "studio":
         # Niente gestione mista o inviti: rivelerebbero il lavoro di altri studi.
         tone = "assigned"
-        status = "Studio assegnato" if label_count else "Ancora senza etichette"
+        status = "Studio o collaboratore" if label_count else "Ancora senza etichette"
         detail = names
     elif label_count > 1 and states > 1:
         tone = "mixed"
@@ -785,7 +786,7 @@ def _worker_summary_html(r: dict, role: str = "") -> str:
         detail = ""
     elif assigned_count > 0:
         tone = "assigned"
-        status = "Studio assegnato"
+        status = "Studio o collaboratore"
         detail = names
     else:
         tone = "self"
@@ -1314,7 +1315,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             <select id="dash-work" name="work">
               <option value="all" {'selected' if work == 'all' else ''}>Tutte</option>
               <option value="self" {'selected' if work == 'self' else ''}>Gestisco io</option>
-              <option value="assigned" {'selected' if work == 'assigned' else ''}>Studio assegnato</option>
+              <option value="assigned" {'selected' if work == 'assigned' else ''}>Studio o collaboratore</option>
               <option value="pending" {'selected' if work == 'pending' else ''}>Invito in attesa</option>
             </select>
           </div>
