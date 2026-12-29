@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import pytest
 from aiuti_etichette import CONTROLLO as TITOLO_CONTROLLO
-from aiuti_etichette import SCHEDA as TESTO_SCHEDA
-from aiuti_etichette import collegamento_a, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
+from aiuti_etichette import collegamento_a, prepara  # noqa: F401 - prepara e' una fixture
 from ambiente import BASE
 from area_g7_ruoli_b_comuni import DEL_VINO, al_lavoro  # noqa: F401 - al_lavoro e' una fixture
 from playwright.sync_api import expect
@@ -18,9 +17,9 @@ MOSTO, SOLFOROSA = "Mosto concentrato rettificato", "Anidride solforosa"
 
 @pytest.mark.parametrize("ruolo", ["cantina", "admin"])
 def prova_g7_vai_al_controllo_finale(nav, db, al_lavoro, ruolo):  # noqa: F811
-    """Chi puo' pubblicare lo trova quando del vino manca solo il lotto: prima di «Pubblica» c'e' il controllo."""
+    """Chi puo' pubblicare lo trova quando del vino manca solo il nome: prima di «Pubblica» c'e' il controllo."""
     dati, page = al_lavoro(ruolo, "foto"), nav.page
-    db.execute("UPDATE qr_wines SET lot='' WHERE id=%s", (dati["w"],))
+    db.execute("UPDATE qr_wines SET wine_name='' WHERE id=%s", (dati["w"],))
     page.goto(f"/app/wine/{dati['w']}")
     expect(page.locator("main").get_by_role("button", name="Pubblica", exact=True)).to_have_count(0)
     with nav.controllo(SCHEDA, "Vai al controllo finale", "si apre il controllo finale di questo vino", ruolo):
@@ -29,7 +28,7 @@ def prova_g7_vai_al_controllo_finale(nav, db, al_lavoro, ruolo):  # noqa: F811
         expect(page.get_by_role("heading", name=TITOLO_CONTROLLO)).to_be_visible()
 
 
-# Stato: comando che lo prepara sul vino completo e sezioni («» e' la scheda del vino) a cui portano le righe da premere.
+# Stato: comando che lo prepara sul vino completo e sezioni («» e' l'assistenza, per il nome) a cui portano le righe da premere.
 SPIEGATI = {
     "nome-e-valori": (("UPDATE qr_wines SET wine_name='' WHERE id=%s",
                        "UPDATE wine_nutrition SET energy_kj=-5, fat=-1 WHERE wine_id=%s",
@@ -52,14 +51,15 @@ def prova_g7_righe_spiegate_del_controllo(nav, db, al_lavoro, ruolo, stato):  # 
     expect(righe).to_have_count(quante)
     voci = [(" ".join(r.inner_text().split()), r.get_attribute("href")) for r in righe.all()]
     assert {href.partition("#")[2] for _, href in voci} == sezioni
+    assert [href for _, href in voci if "#" not in href] == ["/support"] * ("" in sezioni)
     for numero, (elemento, href) in enumerate(voci):
         assert all(elemento.partition(" — ")), elemento
         with nav.controllo(CONTROLLO, elemento, f"si apre {href}", ruolo):
             page.goto(f"{scheda}/review")
             righe.nth(numero).click()
-            if href == scheda:
-                expect(page).to_have_url(BASE + scheda)
-                expect(testo_pagina(page)).to_contain_text(TESTO_SCHEDA)
+            if href == "/support":
+                expect(page).to_have_url(f"{BASE}/support")
+                expect(page.get_by_role("heading", name="Supporto e assistenza", level=1)).to_be_visible()
             else:
                 corregge(page, dati, href)
 
