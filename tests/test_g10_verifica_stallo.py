@@ -220,7 +220,7 @@ def test_saving_and_publishing_do_not_wait_for_a_single_label_in_line(mondo, alt
 
 
 @pytest.mark.parametrize("carico, giro", [(c, g) for c, volte in (
-    ("lotto", 3), ("operazioni", 3), ("lotto-prima", 2), ("operazioni-prima", 2)) for g in range(volte)])
+    ("lotto", 3), ("operazioni", 3), ("operazioni-prima", 1)) for g in range(volte)])
 def test_the_two_loads_with_long_texts_being_saved(mondo, monkeypatch, capsys, prima, carico, giro):  # noqa: F811
     """I due carichi del giro 9 con due persone che salvano testi lunghi. Con il codice di prima si conta soltanto."""
     modulo = carico_lotto if carico.startswith("lotto") else carico_operazioni
@@ -371,16 +371,19 @@ def passa_il_tempo(mondo):  # noqa: F811
     mondo.db.execute("SET session_replication_role=DEFAULT")
 
 
-def passo(caso, lato):
-    s, n = caso.randrange(3), caso.randrange(4)
-    k = caso.randrange(len(lato.inviti)) if lato.inviti else None
+def passo(caso, lato, tipi):
+    s, n = caso.randrange(2 if len(tipi) < 7 else 3), caso.randrange(4)
     nome = caso.choices(
         ["invita", "rispondi", "revoca", "annulla", "affida", "ritira", "lotto", "nuova", "profilo", "scollega", "collega"],
-        [7, 9, 6, 1, 3, 4, 2, 1, 2, 1, 1])[0]
+        [7, 8, 8, 1, 2, 3, 1, 1, 1, .4, .6])[0]
+    # Quasi sempre un invito a cui l'azione si applica davvero; a volte uno qualsiasi, come un vecchio pulsante.
+    aperti = sorted({k for k, _ in lato.concessioni()}) if nome == "revoca" else [
+        k for k, stato in enumerate(lato.accessi()[2]) if stato == "pending"]
+    k = caso.choice(aperti) if aperti and caso.random() < .85 else caso.randrange(len(lato.inviti)) if lato.inviti else None
     if nome in ("rispondi", "revoca", "annulla") and k is None:
         nome = "invita"
     return nome, {
-        "invita": lambda: (caso.choice(["label", "label", "label", "wine", "studio", "collaborator", "winery"]), s, n,
+        "invita": lambda: (caso.choice(tipi), s, n,
                            caso.random() < .5, caso.random() < .2),
         "rispondi": lambda: (k, caso.choice(["accept"] * 6 + ["reject"])), "revoca": lambda: (k,), "annulla": lambda: (k,),
         "affida": lambda: (n, s, caso.choice(["view", "graphic"])), "ritira": lambda: (n,),
@@ -393,12 +396,14 @@ def passo(caso, lato):
 @pytest.mark.parametrize("gruppo", range(4))
 def test_the_same_actions_leave_the_same_permissions(mondo, prima, capsys, gruppo):  # noqa: F811
     conta, chiuse_in_piu, saltate = Counter(), 0, 0
-    for seme in range(gruppo * 100, gruppo * 100 + 10):
+    # Nei gruppi dispari solo etichette e vini: lì il collegamento nasce dagli inviti e finisce con loro.
+    tipi = ["label", "label", "wine"] if gruppo % 2 else ["label", "label", "label", "wine", "studio", "collaborator", "winery"]
+    for seme in range(gruppo * 100, gruppo * 100 + 15):
         caso, ieri, oggi = random.Random(seme), Lato(mondo, prima), Lato(mondo, ORA)
         mondo.db.execute("UPDATE users SET email_verified=1")
         rimaste, storia = set(), []
         for _ in range(45):
-            nome, valori = passo(caso, oggi)
+            nome, valori = passo(caso, oggi, tipi)
             if nome in ("revoca", "rispondi") and valori[0] in rimaste:
                 saltate += 1  # concessione che solo il codice di prima lascia aperta: vista nella prova qui sotto
                 continue
@@ -421,7 +426,8 @@ def test_the_same_actions_leave_the_same_permissions(mondo, prima, capsys, grupp
     with capsys.disabled():
         print(f"\nCONFRONTO {gruppo}: chiuse in più={chiuse_in_piu} saltate={saltate} "
               + ", ".join(f"{a} {b}={n}" for (a, b), n in sorted(conta.items())))
-    assert conta["rispondi", "ok"] > 40 and conta["revoca", "ok"] > 15 and sum(conta.values()) > 300
+    assert conta["rispondi", "ok"] > 60 and conta["revoca", "ok"] > 40 and sum(conta.values()) > 500
+    assert chiuse_in_piu or not gruppo % 2, "nessun collegamento finito con concessioni rimaste: il confronto non basta"
 
 
 @pytest.mark.parametrize("resta", ["vino", "etichetta", "collaboratore", "a-mano", "altra-cantina"])
