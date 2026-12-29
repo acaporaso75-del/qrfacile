@@ -6,7 +6,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf
 from qrfacile_app.db import pg
-from qrfacile_app.invitations_ui import format_date
+from qrfacile_app.modules.admin_ui import readable_time
 from qrfacile_app.services.invitations import SAME_MOMENT_SECONDS
 from qrfacile_app.fiscal_profile import normalized_italian_fiscal_profile
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
@@ -26,13 +26,9 @@ def _get_winery_id_for_user(cur, user_id: int) -> int:
     return int(r["id"])
 
 
-def _fmt_ts(ts: int | None) -> str:
-    if not ts:
-        return "-"
-    try:
-        return time.strftime("%d/%m/%Y", time.localtime(int(ts)))
-    except Exception:
-        return "-"
+def _italian_day(value) -> str:
+    """Solo il giorno, letto in Italia: a ridosso della mezzanotte può essere quello dopo."""
+    return readable_time(value)[:10]
 
 
 def _preset_name(can_view: bool, can_edit: bool, can_create: bool) -> str:
@@ -181,7 +177,7 @@ def _invite_card(inv: dict, token_html: str) -> str:
       <div class="wineryInvitePendingMain">
         <div class="wineryStudioKicker">Invito in attesa</div>
         <div class="h2">{esc(inv.get("invitee_email") or "-")}</div>
-        <div class="p">Creato il {format_date(inv.get("created_at"))} · valido fino al {format_date(inv.get("expires_at"))}</div>
+        <div class="p">Creato il {_italian_day(inv.get("created_at"))} · valido fino al {_italian_day(inv.get("expires_at"))}</div>
         <div class="p wineryPendingExplain">Lo studio potrà lavorare solo dopo aver accettato. Se ha perso il link, premi Reinvia: ne riceverà uno nuovo.</div>
       </div>
       <div class="wineryInvitePendingMeta">
@@ -291,7 +287,7 @@ def _row_card(r: dict, csrf_html: str) -> str:
     linked_title, subject, target, initials = _KIND_WORDS.get(r.get("kind"), _KIND_UNSURE)
     preset = _preset_name(bool(r["can_view"]), bool(r["can_edit"]), bool(r["can_create"]))
     access_mode = _access_mode(bool(r["can_view"]), bool(r["can_edit"]), bool(r["can_create"]))
-    created = _fmt_ts(int(r.get("created_at") or 0))
+    created = _italian_day(r.get("created_at"))
     sc_id = int(r["id"])
     studio_email = (r.get("studio_email") or "").strip() or "-"
     company_name = (r.get("company_name") or "").strip()

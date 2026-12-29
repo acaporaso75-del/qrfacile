@@ -34,6 +34,10 @@ con gli stessi sei eventi usati in Sandbox:
 5. `CHECKOUT.PAYMENT-APPROVAL.REVERSED`;
 6. `CUSTOMER.DISPUTE.CREATED`.
 
+A questi sei va aggiunto, in Live e in Sandbox, `PAYMENT.CAPTURE.REVERSED`:
+senza, PayPal non avvisa QRFacile quando riprende un pagamento già incassato e
+il caso non compare fra quelli da verificare.
+
 L'identificativo del webhook Live viene inserito dal titolare come
 `PAYPAL_WEBHOOK_ID` nello stesso `.env` protetto, senza comunicarne il valore.
 La registrazione e la presenza delle chiavi vanno provate al GO; non si creano

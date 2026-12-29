@@ -507,8 +507,8 @@ def prova_pagine_storiche(nav, db, admin):
         expect(page.locator(".legacyHeroBox b")).to_have_text("1")
         cerca("nessuna-con-questo-nome")
         expect(page.get_by_text("Nessun risultato")).to_be_visible()
-    with nav.controllo(pagina, "Reset", "torna l'elenco completo", "admin"):
-        page.locator(".legacySearch").get_by_role("link", name="Reset").click()
+    with nav.controllo(pagina, "Svuota ricerca", "torna l'elenco completo", "admin"):
+        page.locator(".legacySearch").get_by_role("link", name="Svuota ricerca").click()
         expect(page).to_have_url(re.compile("/admin/legacy$"))
         expect(riga).to_be_visible()
         expect(page.locator("input[name=q]")).to_have_value("")

@@ -17,15 +17,6 @@ from qrfacile_app.ui_shell import logout_form, winery_word
 router = APIRouter()
 
 
-def _fmt_ts(ts: int | None) -> str:
-    if not ts:
-        return "-"
-    try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
-    except Exception:
-        return "-"
-
-
 def _load_label(cur, permission: EffectiveLabelPermission) -> dict:
     cur.execute(
         """
