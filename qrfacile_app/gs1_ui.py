@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
-from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries, winery_id_for_owner
+from qrfacile_app.auth_core import require_any_role, winery_id_for_owner
 from qrfacile_app.csrf_core import csrf_input, csrf_token_for_request, require_csrf
 from qrfacile_app.db import pg
 from qrfacile_app.export_qr_ui import _admin_active_winery_id, _require_export_access, _wine
@@ -78,8 +78,13 @@ def _choose_winery(user):
         choice = '<a class="btn btn-primary" href="/admin">Scegli la cantina attiva</a>'
     elif user["role"] == "studio":
         with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT id, name FROM wineries WHERE id=ANY(%s) ORDER BY lower(name)",
-                        (studio_allowed_wineries(int(user["id"]), need="create"),))
+            # Stessa regola di studio_allowed_wineries(need="create"), senza aprire una seconda connessione.
+            cur.execute("""
+                SELECT id, name FROM wineries WHERE id IN (
+                  SELECT winery_id FROM studio_clients /* security-review: selection-only */
+                  WHERE studio_user_id=%s AND can_create=TRUE
+                ) ORDER BY lower(name)
+            """, (int(user["id"]),))
             wineries = cur.fetchall()
         text = ("Ogni cantina ha i suoi formati. Apri quelli della cantina su cui vuoi lavorare." if wineries else
                 "Nessuna cantina ti permette ancora di gestire i formati. Chiedi alla cantina il permesso di creare lotti.")
