@@ -1,5 +1,6 @@
 import json
 import time
+from datetime import datetime
 from fastapi import APIRouter, Form, Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -9,6 +10,7 @@ from qrfacile_app.auth import require_any_role
 from qrfacile_app import ui
 from qrfacile_app.csrf_core import csrf_input, require_csrf
 from qrfacile_app.g5_persona import ACCOUNT_NAMES
+from qrfacile_app.module_plans import ROME
 from qrfacile_app.services.collaboration_access import require_label_permission
 from qrfacile_app.ui_shell import logout_form
 
@@ -20,7 +22,7 @@ def _fmt_ts(ts: int | None) -> str:
     if not ts:
         return "-"
     try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
+        return datetime.fromtimestamp(int(ts), ROME).strftime("%d/%m/%Y alle %H:%M")
     except Exception:
         return "-"
 
@@ -94,13 +96,13 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
           <div class="actions">
             <form method="post" action="/app/label/{int(label_id)}/rollback/{hid}">
               {csrf_input(request)}
-              <button class="btn" type="submit">Rollback</button>
+              <button class="btn" type="submit">Ripristina</button>
             </form>
           </div>""" if can_edit else ""
         return f"""
         <div class="rowCard">
           <div class="left">
-            <div class="title">Snapshot #{hid}</div>
+            <div class="title">Versione #{hid}</div>
             <div class="meta">{ui.esc(ts)} · {ui.esc(actor)}</div>
           </div>{restore}
         </div>
@@ -111,7 +113,7 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
     )
 
     restore_note = (
-        "Rollback: ripristina lo snapshot sul record etichetta (funzione base)." if can_edit
+        "Ripristina rimette il titolo e il lotto di quella versione. Se puoi pubblicare, torna anche lo stato, pubblico o no, di allora." if can_edit
         else "Qui puoi solo guardare: per ripristinare una versione chiedi alla cantina il permesso di modifica."
     )
 
@@ -212,4 +214,4 @@ def label_rollback(request: Request, label_id: int, history_id: int, csrf_token:
             ))
             conn.commit()
 
-    return RedirectResponse(f"/app/label/{int(label_id)}/history?msg=Rollback%20eseguito", status_code=303)
+    return RedirectResponse(f"/app/label/{int(label_id)}/history?msg=Versione%20ripristinata", status_code=303)

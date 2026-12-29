@@ -177,11 +177,11 @@ def prova_ritorno_a_una_versione_precedente(nav, db, cantina, prepara):  # noqa:
         (dati["l"], cantina["id"])).fetchone()["id"]
     entra(nav, cantina)
     page.goto(f"/app/label/{dati['l']}/history")
-    expect(testo_pagina(page)).to_contain_text(f"Snapshot #{numero}")
+    expect(testo_pagina(page)).to_contain_text(f"Versione #{numero}")
     expect(testo_pagina(page)).to_contain_text(cantina["email"])
-    with nav.controllo("/app/label/…/history", "Rollback", "titolo e lotto tornano quelli dello storico, con conferma"):
-        page.get_by_role("button", name="Rollback").click()
-        expect(page.get_by_text("Rollback eseguito")).to_be_visible()
+    with nav.controllo("/app/label/…/history", "Ripristina", "titolo e lotto tornano quelli dello storico, con conferma"):
+        page.get_by_role("button", name="Ripristina").click()
+        expect(page.get_by_text("Versione ripristinata")).to_be_visible()
         riga = db.execute("SELECT title_override, lot_override, public_enabled FROM wine_labels WHERE id=%s", (dati["l"],)).fetchone()
         assert tuple(riga.values()) == ("Titolo storico", "L-STORICO", False)
 

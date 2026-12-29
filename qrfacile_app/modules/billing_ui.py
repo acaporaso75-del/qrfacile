@@ -71,6 +71,10 @@ def billing_profile_get(request: Request, msg: str = "", err: str = "", next: st
         state = {True: "verificata su VIES", False: "non risulta valida su VIES"}.get(profile.get("vies_valid"), "non ancora verificata")
         vies = f'<p class="note" role="note">Partita IVA UE {esc(state)}.</p>'
     body = f"""
+    <style>
+      /* Sul telefono la scelta più lunga deve stare tutta nel campo. */
+      @media(max-width:480px){{#bp-customer_type{{padding-left:10px;padding-right:6px;font-size:14px;letter-spacing:-.3px}}}}
+    </style>
     <section class="card">
       <h2 class="h2">Dati per la fattura</h2>
       <p class="p">Servono una volta sola. Il prezzo è IVA inclusa; ricevi la fattura elettronica dopo il pagamento.</p>

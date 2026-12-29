@@ -87,7 +87,6 @@ def test_data_already_on_the_label_stay_visible(old, kind):
 
 
 @pytest.mark.parametrize("kind", ["valori", "ingredienti", "riciclo"])
-@pytest.mark.xfail(strict=True, reason="Con dati solo parziali sull'etichetta la pagina scrive ancora «Nessun allergene» e non rimanda al lotto")
 def test_partial_data_on_the_label_do_not_deny_the_lot(old, kind):
     client, db = old
     db.execute(ROWS[kind][0])

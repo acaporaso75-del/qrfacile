@@ -317,7 +317,7 @@ def prova_g5_rollback_in_sola_vista(nav, db, cantina, prepara, persona, chi):  #
                   VALUES (%s,%s,'update','{"title_override": "Titolo storico"}',1)""", (dati["l"], cantina["id"]))
     entra(nav, cantina)
     aperta(page.goto(f"/app/label/{dati['l']}/history"))
-    with nav.controllo("/app/label/…/history", "Rollback in sola vista", "nessun pulsante che il server rifiuta"):
+    with nav.controllo("/app/label/…/history", "Ripristina in sola vista", "nessun pulsante che il server rifiuta"):
         expect(page.get_by_text("per ripristinare una versione chiedi alla cantina il permesso di modifica.")).to_be_visible()
         expect(page.locator('form[action*="/rollback/"] button')).to_have_count(0, timeout=2_000)
 

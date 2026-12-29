@@ -14,7 +14,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc
 from qrfacile_app.guided_flow import (
-    MANDATORY_DATA, completed_steps, mandatory_missing, render_guided_stepper, saved_problems, without_problems,
+    MANDATORY_DATA, STEPS, completed_steps, mandatory_missing, render_guided_stepper, saved_problems, without_problems,
 )
 from qrfacile_app.publish_routes import _publication_missing_fields
 from qrfacile_app.services import wine_ingredients
@@ -444,7 +444,7 @@ def _recycle_rows(recycle: dict) -> str:
               <div class="complianceSmallLabel">Componente</div>
               <div class="h2">{esc(label)}</div>
             </div>
-            <span class="pill pill-muted">Codice obbligatorio</span>
+            <span class="pill pill-muted recycleCodeNeeded">Codice obbligatorio</span>
           </div>
 
           <div class="complianceRecycleGrid">
@@ -490,6 +490,8 @@ def _recycle_rows(recycle: dict) -> str:
 # one very long page (about 10,000 px on a phone). With JavaScript the
 # sections are shown one at a time; every field stays in the same form, so
 # "Salva" still saves everything. Without JavaScript the page is unchanged.
+# The last section ends with the final check: the guided steps have no step of its own.
+_SECTION_STEPS = {"more": "review"}
 _SECTION_TABS = (
     ("ingredients", "Ingredienti e allergeni", ("ingredienti", "ingredienti-testo")),
     ("nutrition", "Valori nutrizionali", ("nutrizione",)),
@@ -522,7 +524,22 @@ _SECTION_TABS_TEMPLATE = """
   const keyForHash = () => (tabForHash() || tabs[0]).key;
   const saveAndReview = () => document.querySelector('.complianceSaveBtn');
   let nextButtons = [];
+  // The guided steps at the top follow the open section.
+  const showStep = number => {
+    const steps = Array.from(document.querySelectorAll('.qrfWizardStep'));
+    const now = document.querySelector('.qrfWizardNow');
+    if (!now || !steps[number - 1]) return;
+    steps.forEach((step, index) => {
+      const active = index === number - 1;
+      step.classList.toggle('active', active);
+      if (active) step.setAttribute('aria-current', 'step'); else step.removeAttribute('aria-current');
+      step.querySelector('small').textContent = active ? 'Passaggio attuale'
+        : step.classList.contains('complete') ? 'Completato' : 'Da completare';
+    });
+    now.textContent = `Passo ${number} di ${steps.length}: ${steps[number - 1].querySelector('b').textContent}`;
+  };
   const show = (key, scroll) => {
+    showStep(tabs.find(tab => tab.key === key).step);
     tabs.forEach(tab => {
       nodes(tab).forEach(node => node.classList.toggle('qrfSectionHidden', tab.key !== key));
       const button = nav.querySelector(`[data-tab="${tab.key}"]`);
@@ -601,7 +618,11 @@ def _section_tabs_html(completed: set[str]) -> str:
         f'<span>{"✓" if key in completed else index}</span>{esc(label)}</button>'
         for index, (key, label, ids) in enumerate(_SECTION_TABS, 1)
     )
-    tabs = [{"key": key, "label": label, "ids": list(ids)} for key, label, ids in _SECTION_TABS]
+    steps = [key for key, _label in STEPS]
+    tabs = [
+        {"key": key, "label": label, "ids": list(ids), "step": steps.index(_SECTION_STEPS.get(key, key)) + 1}
+        for key, label, ids in _SECTION_TABS
+    ]
     return (
         _SECTION_TABS_TEMPLATE
         .replace("__BUTTONS__", buttons)
@@ -1016,8 +1037,8 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
             </div>
 
             <div>
-              <label for="public-theme-note">Nota</label>
-              <input class="input" id="public-theme-note" value="Lo stile modifica solo la presentazione. La pagina resta senza pubblicità." disabled>
+              <div class="complianceSmallLabel">Nota</div>
+              <p class="p" id="public-theme-note">Lo stile modifica solo la presentazione. La pagina resta senza pubblicità.</p>
             </div>
           </div>
 
@@ -1616,6 +1637,15 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
           gap:14px;
           align-items:flex-start;
           margin-bottom:12px;
+        }}
+
+        /* The server asks for the code only for the parts that are filled in ("-" is an old empty row). */
+        .pill.recycleCodeNeeded {{
+          display:none;
+        }}
+
+        .complianceRecycleCard:has(input:not(:placeholder-shown):not([name$="_code"][value="-"])) .pill.recycleCodeNeeded {{
+          display:inline-flex;
         }}
 
         .complianceRecycleGrid {{

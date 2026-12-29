@@ -23,8 +23,8 @@ body{{margin:0;background:#f4f6f8;font-family:Arial}}
 .card{{background:#fff;border-radius:18px;padding:16px;box-shadow:0 8px 20px rgba(0,0,0,.06);margin-top:12px}}
 .h2{{margin:0;font-size:18px;font-weight:900}}
 .muted{{color:#6b7280;font-size:13px;line-height:1.35}}
-.btn{{display:inline-block;background:#065f46;color:#fff;padding:10px 14px;border-radius:12px;font-weight:900;text-decoration:none}}
-.btnG{{display:inline-block;border:1px solid #e5e7eb;color:#111827;padding:10px 14px;border-radius:12px;font-weight:900;text-decoration:none}}
+.btn{{display:inline-block;border:1px solid #e5e7eb;color:#111827;padding:10px 14px;border-radius:12px;font-weight:900;text-decoration:none}}
+.btn-primary{{background:#065f46;border-color:#065f46;color:#fff}}
 </style>
 </head><body>
 <div class="wrap">
@@ -37,8 +37,9 @@ body{{margin:0;background:#f4f6f8;font-family:Arial}}
       Scrivici cosa ti serve e ti attiviamo l’accesso.
     </div>
     <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
+      <a class="btn btn-primary" href="/support">Scrivi all’assistenza</a>
       <a class="btn" href="/login">Accedi</a>
-      <a class="btnG" href="/">Torna alla home</a>
+      <a class="btn" href="/">Torna alla home</a>
     </div>
   </div>
 </div>

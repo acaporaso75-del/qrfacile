@@ -158,7 +158,8 @@ def panel(request, uid):
     if order:
         return unfinished_panel(request, order)
     title = "PayPal Sandbox" if os.getenv("PAYPAL_MODE") == "sandbox" else "PayPal"
-    html = f"""<p>Hai {count} biglietti pubblicati. Scegli 12 mesi senza rinnovo automatico.
+    published = "1 biglietto pubblicato" if count == 1 else f"{count} biglietti pubblicati"
+    html = f"""<p>Hai {published}. Scegli 12 mesi senza rinnovo automatico.
         Nessun addebito finché non confermi su {title}.</p>
         <a href="/app/billing-profile?next=%2Fapp%2Fbusiness-cards">Controlla i dati di fatturazione</a>"""
     for sku, plan in PLANS.items():

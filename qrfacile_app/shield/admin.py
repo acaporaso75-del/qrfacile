@@ -17,6 +17,7 @@ from .urls import normalize, recheck, restore
 
 router = APIRouter()
 PRIVATE = {"Cache-Control": "no-store"}
+WRONG_CODE = "Codice sbagliato, scaduto o già usato. Torna indietro e scrivi quello che vedi ora nell’app dei codici."
 
 
 def admin(request):
@@ -164,7 +165,7 @@ def action(
     actor = admin(request)
     require_csrf(request, csrf_token)
     if not admin_otp.accept(actor, otp):
-        raise HTTPException(403)
+        raise HTTPException(403, WRONG_CODE)
     with pg() as db:
         cur = db.cursor()
         e = db.execute(
@@ -244,7 +245,7 @@ def wine_review(
     if not wine.enabled():
         raise HTTPException(404)
     if fingerprint and not admin_otp.accept(actor, otp):
-        raise HTTPException(403)
+        raise HTTPException(403, WRONG_CODE)
     with pg() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         if fingerprint:
@@ -259,8 +260,8 @@ def wine_review(
     body += f"""<form method="post" action="/admin/shield/wine">{csrf_input(request)}
       <input type="hidden" name="slug" value="{escape(slug)}">
       <input type="hidden" name="fingerprint" value="{fp}">
-      <input class="input" type="password" name="otp" required autocomplete="one-time-code" placeholder="Codice OTP">
-      <button class="btn">Approva e fissa le due versioni per questo lotto</button></form></section>"""
+      <label>Codice del secondo fattore<input class="input" type="password" name="otp" required autocomplete="one-time-code" placeholder="Codice OTP"></label>
+      <button class="btn" style="margin-top:12px">Approva e fissa le due versioni per questo lotto</button></form></section>"""
     return HTMLResponse(
         page(
             "Etichette vino",

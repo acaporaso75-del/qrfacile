@@ -9,6 +9,7 @@ from qrfacile_app.db import pg
 from qrfacile_app.auth import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app import ui
+from qrfacile_app.g6_parole import label_type_name, language_words
 from qrfacile_app.media_labels import LabelImageInputError, process_label_image
 from qrfacile_app.services.collaboration_access import EffectiveLabelPermission, require_label_permission
 from qrfacile_app.ui_shell import logout_form
@@ -71,8 +72,8 @@ def label_image_page(request: Request, label_id: int, msg: str = "", err: str = 
     wine_id = int(label["wine_id"])
     winery_name = label.get("winery_name") or "-"
     wine_name = label.get("wine_name") or "-"
-    lt = (label.get("label_type") or "").strip()
-    lang = (label.get("language") or "").strip()
+    details = " · ".join(ui.esc(text) for text in (
+        winery_name, label_type_name(label.get("label_type")), language_words(label.get("language"))) if text)
 
     thumb = (label.get("label_img_thumb") or "").strip()
     opt = (label.get("label_img_optimized") or "").strip()
@@ -102,7 +103,7 @@ def label_image_page(request: Request, label_id: int, msg: str = "", err: str = 
         upload_form = f"""
         <form class="card" method="post" action="/app/label/{int(label_id)}/image" enctype="multipart/form-data" style="max-width:860px">
           <div class="section-title">Carica immagine etichetta</div>
-          <div class="p">Carica un file JPG, PNG o WEBP. Verranno generate versioni ottimizzate e thumbnail.</div>
+          <div class="p">Carica un file JPG, PNG o WEBP. Prepariamo noi una versione più leggera e una miniatura.</div>
           <input type="file" name="image" aria-label="Immagine dell'etichetta" accept="image/jpeg,image/png,image/webp" required>
           <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
             <button class="btn btn-primary" type="submit">Carica</button>
@@ -132,7 +133,7 @@ def label_image_page(request: Request, label_id: int, msg: str = "", err: str = 
       <div class="brand-dot"></div>
       <div>
         <div class="brand-title">QRFACILE</div>
-        <div class="brand-sub">Etichetta · Media</div>
+        <div class="brand-sub">Etichetta · Immagine</div>
       </div>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
@@ -144,7 +145,7 @@ def label_image_page(request: Request, label_id: int, msg: str = "", err: str = 
   </div>
 
   <div class="h1">Etichetta #{int(label_id)} · {ui.esc(wine_name)}</div>
-  <div class="p">{ui.esc(winery_name)} · tipo {ui.esc(lt)} · lang {ui.esc(lang)}</div>
+  <div class="p">{details}</div>
 
   {msg_html}
 
@@ -153,7 +154,7 @@ def label_image_page(request: Request, label_id: int, msg: str = "", err: str = 
   <div class="section" style="margin-top:16px">
     <div class="section-title">Anteprime</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px">
-      {img_block(thumb, "Thumbnail")}
+      {img_block(thumb, "Miniatura")}
       {img_block(opt, "Ottimizzata")}
     </div>
     <div style="margin-top:12px">

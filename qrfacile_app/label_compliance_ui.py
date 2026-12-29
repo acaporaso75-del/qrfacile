@@ -1,4 +1,4 @@
-import time
+from datetime import datetime
 from typing import Set
 
 from fastapi import APIRouter, Request, HTTPException
@@ -8,6 +8,8 @@ from psycopg.rows import dict_row
 from qrfacile_app.db import pg
 from qrfacile_app.auth import require_any_role
 from qrfacile_app import ui
+from qrfacile_app.g6_parole import label_type_name, language_words
+from qrfacile_app.module_plans import ROME
 from qrfacile_app.services.collaboration_access import require_label_permission
 from qrfacile_app.ui_shell import logout_form
 
@@ -18,7 +20,7 @@ def _fmt_ts(ts: int | None) -> str:
     if not ts:
         return "-"
     try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
+        return datetime.fromtimestamp(int(ts), ROME).strftime("%d/%m/%Y alle %H:%M")
     except Exception:
         return "-"
 
@@ -164,79 +166,75 @@ def label_compliance_page(request: Request, label_id: int):
 
     winery_name = label.get("winery_name") or "-"
     wine_name = label.get("wine_name") or "-"
-    lt = (label.get("label_type") or "").strip()
-    lang = (label.get("language") or "").strip()
-    upd = _fmt_ts(int(label.get("updated_at") or 0))
+    updated = int(label.get("updated_at") or 0)
+    details = " · ".join(ui.esc(text) for text in (
+        winery_name, wine_name, label_type_name(label.get("label_type")), language_words(label.get("language")),
+        f"aggiornata il {_fmt_ts(updated)}" if updated else "") if text)
 
-    ing_html = ", ".join(ui.esc(x) for x in ingredients) if ingredients else "<span class='muted'>Nessun ingrediente</span>"
-    all_html = ", ".join(ui.esc(x) for x in allergens) if allergens else "<span class='muted'>Nessun allergene</span>"
+    def section(title: str, content: str) -> str:
+        return f"""
+  <div class="card" style="margin-top:14px">
+    <div class="section-title">{title}</div>
+    {content}
+  </div>"""
 
-    rec_rows = ""
-    for r in recycle:
-        rec_rows += f"""
+    # Only what is really written on the label: a missing value says nothing, because the mandatory data belong to the lot.
+    values = [
+        (name, f"{cell(nut[key])} {unit}")
+        for key, name, unit in (
+            ("energy_kj", "Energia", "kJ"), ("energy_kcal", "Energia", "kcal"), ("fat", "Grassi", "g"), ("saturates", "Saturi", "g"),
+            ("carbs", "Carboidrati", "g"), ("sugars", "Zuccheri", "g"), ("protein", "Proteine", "g"), ("salt", "Sale", "g"),
+        )
+        if nut.get(key) is not None
+    ]
+    if nut.get("energy_kj") is not None and nut.get("energy_kcal") is not None:
+        values[:2] = [("Energia", " / ".join(text for _name, text in values[:2]))]
+    if values and nut.get("updated_at"):
+        values.append(("Aggiornato", cell(_fmt_ts(int(nut["updated_at"])))))
+
+    old_html = ""
+    if values:
+        boxes = "".join(f'<div class="card"><b>{name}</b><div class="muted">{text}</div></div>' for name, text in values)
+        old_html += section("Valori nutrizionali", f'<div class="grid" style="margin-top:10px">{boxes}</div>')
+    if ingredients:
+        old_html += section("Ingredienti", f'<div class="p">{", ".join(ui.esc(x) for x in ingredients)}</div>')
+    if allergens:
+        old_html += section("Allergeni", f'<div class="p">{", ".join(ui.esc(x) for x in allergens)}</div>')
+    if recycle:
+        rec_rows = "".join(f"""
         <tr>
           <td>{cell(r.get("component"))}</td>
           <td>{cell(r.get("product"))}</td>
           <td><b>{cell(r.get("code"))}</b></td>
           <td>{cell(r.get("extra_code"))}</td>
           <td>{cell(r.get("note"))}</td>
-        </tr>
-        """
-    if not rec_rows:
-        rec_rows = "<tr><td colspan='5' class='muted'>Nessun dato riciclo</td></tr>"
-
-    if nut or ingredients or allergens or recycle:
-        data_html = f"""
-  <div class="card" style="margin-top:14px">
-    <div class="section-title">Valori nutrizionali (label)</div>
-    <div class="grid" style="margin-top:10px">
-      <div class="card"><b>Energia</b><div class="muted">{cell(nut.get("energy_kj"))} kJ / {cell(nut.get("energy_kcal"))} kcal</div></div>
-      <div class="card"><b>Grassi</b><div class="muted">{cell(nut.get("fat"))} g</div></div>
-      <div class="card"><b>Saturi</b><div class="muted">{cell(nut.get("saturates"))} g</div></div>
-      <div class="card"><b>Carboidrati</b><div class="muted">{cell(nut.get("carbs"))} g</div></div>
-      <div class="card"><b>Zuccheri</b><div class="muted">{cell(nut.get("sugars"))} g</div></div>
-      <div class="card"><b>Proteine</b><div class="muted">{cell(nut.get("protein"))} g</div></div>
-      <div class="card"><b>Sale</b><div class="muted">{cell(nut.get("salt"))} g</div></div>
-      <div class="card"><b>Aggiornato</b><div class="muted">{cell(_fmt_ts(int(nut.get("updated_at") or 0)))}</div></div>
-    </div>
-  </div>
-
-  <div class="card" style="margin-top:14px">
-    <div class="section-title">Ingredienti</div>
-    <div class="p">{ing_html}</div>
-  </div>
-
-  <div class="card" style="margin-top:14px">
-    <div class="section-title">Allergeni</div>
-    <div class="p">{all_html}</div>
-  </div>
-
-  <div class="card" style="margin-top:14px">
-    <div class="section-title">Riciclabilità (label)</div>
-    <div style="overflow-x:auto"><table>
+        </tr>""" for r in recycle)
+        old_html += section("Riciclabilità", f"""<div style="overflow-x:auto"><table>
       <thead>
         <tr>
           <th>Componente</th><th>Prodotto</th><th>Codice</th><th>Extra</th><th>Note</th>
         </tr>
       </thead>
-      <tbody>
-        {rec_rows}
+      <tbody>{rec_rows}
       </tbody>
-    </table></div>
-  </div>"""
-    else:
-        # Nothing is written on the label itself: the mandatory data belong to the lot, so an empty box here would be untrue.
-        data_html = f"""<div class="card" style="margin-top:14px">
+    </table></div>""")
+
+    old_note = (
+        '<div class="p">Qui sotto trovi solo i dati salvati in passato su questa etichetta: potrebbero non essere tutti.</div>'
+        if old_html else ""
+    )
+    data_html = f"""<div class="card" style="margin-top:14px">
     <div class="p">I dati obbligatori si scrivono una volta sola, nel lotto, e valgono per tutte le sue etichette.</div>
+    {old_note}
     <a class="btn btn-primary" style="margin-top:14px" href="/app/wine/{int(label['wine_id'])}/compliance">Apri i dati obbligatori</a>
-  </div>"""
+  </div>{old_html}"""
 
     html_out = f"""<!doctype html>
 <html lang="it">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Compliance etichetta #{int(label_id)}</title>
+<title>Dati dell’etichetta #{int(label_id)}</title>
 <link rel="stylesheet" href="/static/app.css">
 <style>
 table{{width:100%;border-collapse:separate;border-spacing:0 10px}}
@@ -256,7 +254,7 @@ td:last-child{{border-top-right-radius:12px;border-bottom-right-radius:12px}}
       <div class="brand-dot"></div>
       <div>
         <div class="brand-title">QRFACILE</div>
-        <div class="brand-sub">Etichetta · Compliance</div>
+        <div class="brand-sub">Etichetta · Dati</div>
       </div>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
@@ -266,8 +264,8 @@ td:last-child{{border-top-right-radius:12px;border-bottom-right-radius:12px}}
     </div>
   </div>
 
-  <div class="h1">Compliance etichetta #{int(label_id)}</div>
-  <div class="p">{ui.esc(winery_name)} · {ui.esc(wine_name)} · tipo {ui.esc(lt)} · lang {ui.esc(lang)} · agg. {ui.esc(upd)}</div>
+  <div class="h1">Dati dell’etichetta #{int(label_id)}</div>
+  <div class="p">{details}</div>
 
   {data_html}
 

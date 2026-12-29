@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from qrfacile_app.ai_registry_ui import RISK_NAMES
 from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.csrf_core import csrf_input
+from qrfacile_app.module_plans import ROME
 from qrfacile_app.services.ai_review_service import (
     VALID_REVIEW_DECISIONS,
     list_pending_ai_reviews,
@@ -18,6 +21,10 @@ from qrfacile_app.ui_shell import esc
 
 router = APIRouter(prefix="/admin/compliance", tags=["ai-review"])
 logger = logging.getLogger("qrfacile.ai_review")
+
+
+def _date(value) -> str:
+    return value.astimezone(ROME).strftime("%d/%m/%Y alle %H:%M") if isinstance(value, datetime) else str(value or "")
 
 
 @router.get("/ai-review", response_class=HTMLResponse)
@@ -41,8 +48,8 @@ def ai_review_queue(request: Request):
         )
         rows.append(f"""
         <tr role="row">
-          <td role="cell" data-label="ID">{record_id}</td><td role="cell" data-label="Data">{esc(str(item.get('created_at') or ''))}</td><td role="cell" data-label="Caso d’uso">{esc(str(item.get('use_case') or ''))}</td>
-          <td role="cell" data-label="Modello">{esc(str(item.get('provider') or ''))} / {esc(str(item.get('model') or ''))}</td><td role="cell" data-label="Rischio">{esc(risk)}</td>
+          <td role="cell" data-label="ID">{record_id}</td><td role="cell" data-label="Data">{esc(_date(item.get('created_at')))}</td><td role="cell" data-label="Caso d’uso">{esc(str(item.get('use_case') or ''))}</td>
+          <td role="cell" data-label="Modello">{esc(str(item.get('provider') or ''))} / {esc(str(item.get('model') or ''))}</td><td role="cell" data-label="Rischio">{esc(RISK_NAMES.get(risk, risk))}</td>
           <td role="cell" data-label="Dati personali">{personal}</td>
           <td role="cell" data-label="Azione">
             <form method="post" action="/admin/compliance/ai-review/{record_id}" style="display:flex;flex-wrap:wrap;gap:8px">

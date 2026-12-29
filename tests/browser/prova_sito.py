@@ -27,7 +27,7 @@ VOCI = {
     "/wine": {**PIEDE, "Vai al contenuto principale": "#main-content", "QRFACILE": "/", "Demo Wine": "/demo/public-label",
               "Vedi demo": "/demo/public-label", "Apri QRFacile Wine": APRI_WINE, "Studi Grafici": "/register-studio",
               "Registrati come Cantina": "/register-winery", "Registrati come Studio": "/register-studio",
-              "Vedi pricing Wine": "/pricing"},
+              "Vedi i prezzi di Wine": "/pricing"},
     "/pricing": {**CORNICE, **ACCOUNT, "Inizia gratis": "/register-winery", "condizioni di acquisto": "/terms",
                  "richiedi preventivo": "/support", "richiedi un preventivo": "/support", "Scopri di più": "/register-winery"},
     "/link": VETRINA, "/menu": VETRINA, "/quiz": VETRINA, "/warehouse": VETRINA, "/events": VETRINA,
@@ -36,7 +36,7 @@ VOCI = {
     "/demo/public-label": {"QRFACILE Demo pagina QR": "/", "← Torna alla home": "/", "Inizia gratis": "/register-winery",
                            "Sono una Cantina": "/register-winery", "Sono uno Studio Grafico": "/register-studio",
                            "Prezzi": "/pricing"},
-    "/register-interest": {"Accedi": "/login", "Torna alla home": "/"},
+    "/register-interest": {"Scrivi all’assistenza": "/support", "Accedi": "/login", "Torna alla home": "/"},
 }
 
 
