@@ -12,16 +12,24 @@ from qrfacile_app.wine_compliance_engine_ui import _load_payload
 router = APIRouter(tags=["wine-compliance-advisor"])
 
 
-def _advisor_html(wine_id: int, advice: dict) -> str:
-    rows = []
+# Words for the codes of the advisor: a code without words is shown only among the technical details.
+_PRIORITIES = {"BLOCKING": "Da correggere", "HIGH": "Importante", "MEDIUM": "Da controllare", "INFO": "Facoltativo"}
+_FIELDS = {"wine": "Nome del vino", "ingredients": "Ingredienti", "allergens": "Allergeni",
+           "nutrition": "Valori nutrizionali", "recycle": "Riciclabilità"}
+
+
+def _advisor_html(wine_id: int, advice: dict, wine_name: str = "") -> str:
+    rows, codes = [], []
     for item in advice.get("actions") or []:
+        priority, field = str(item.get("priority") or ""), str(item.get("field") or "")
+        codes.append(f"<li>{esc(str(item.get('title') or ''))}: {esc(str(item.get('rule_id') or '—'))} · {esc(priority or '—')} · {esc(field or '—')}</li>")
         rows.append(f"""
         <tr>
-          <td><span class='caPriority {esc(str(item.get('priority') or '').lower())}'>{esc(str(item.get('priority') or ''))}</span></td>
-          <td><b>{esc(str(item.get('title') or ''))}</b><div class='caRule'>{esc(str(item.get('rule_id') or ''))}</div></td>
+          <td><span class='caPriority {esc(priority.lower())}'>{esc(_PRIORITIES.get(priority, "Da controllare"))}</span></td>
+          <td><b>{esc(str(item.get('title') or ''))}</b></td>
           <td>{esc(str(item.get('reason') or ''))}</td>
           <td>{esc(str(item.get('action') or ''))}</td>
-          <td>{esc(str(item.get('field') or '—'))}</td>
+          <td>{esc(_FIELDS.get(field.split(".")[0], "—"))}</td>
           <td>{esc(str(item.get('estimated_minutes') or 0))} min</td>
         </tr>
         """)
@@ -32,9 +40,13 @@ def _advisor_html(wine_id: int, advice: dict) -> str:
     next_html = (
         f"<b>{esc(str(next_action.get('title') or ''))}</b><span>{esc(str(next_action.get('action') or ''))}</span>"
         if next_action else
-        "<b>Nessuna criticità</b><span>Il piano operativo non contiene correzioni pendenti.</span>"
+        "<b>Niente da correggere</b><span>I controlli automatici non chiedono altro.</span>"
     )
 
+    wine_html = f"nel vino <b>{esc(wine_name)}</b>" if wine_name else "in questo vino"
+    codes_html = (
+        f"<details class='caTech'><summary>Dettagli tecnici (per l’assistenza)</summary><ul>{''.join(codes)}</ul></details>" if codes else ""
+    )
     return f"""
     <style>
       .caGrid{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}}
@@ -47,16 +59,16 @@ def _advisor_html(wine_id: int, advice: dict) -> str:
       .caPriority{{display:inline-flex;padding:5px 8px;border-radius:999px;font-size:11px;font-weight:900}}
       .caPriority.blocking{{background:#fee2e2;color:#991b1b}}.caPriority.high{{background:#ffedd5;color:#9a3412}}
       .caPriority.medium{{background:#fef3c7;color:#92400e}}.caPriority.info{{background:#e0f2fe;color:#075985}}
-      .caRule{{font-size:12px;color:var(--muted);margin-top:3px}}
+      .caTech{{margin-top:14px;font-size:13px;overflow-wrap:anywhere}}.caTech summary{{cursor:pointer;font-weight:800}}
       @media(max-width:900px){{.caGrid{{grid-template-columns:repeat(2,1fr)}}.caTable{{display:block;overflow:auto}}}}
     </style>
     <div class='card'>
-      <div class='h1'>Compliance Advisor</div>
-      <div class='p'>Piano deterministico di correzione per il vino {int(wine_id)}. Le priorità derivano dagli esiti del motore e non sostituiscono la revisione professionale.</div>
+      <div class='h1'>Piano di correzione</div>
+      <div class='p'>Che cosa sistemare {wine_html}, in ordine di importanza. Le priorità derivano dai controlli automatici e non sostituiscono la revisione professionale.</div>
       <div class='caGrid'>
-        <div class='caMetric'><span>Completamento</span><b>{int(advice.get('completion_percent') or 0)}%</b></div>
-        <div class='caMetric'><span>Azioni</span><b>{int(advice.get('total_actions') or 0)}</b></div>
-        <div class='caMetric'><span>Bloccanti</span><b>{int((advice.get('priority_counts') or {}).get('BLOCKING') or 0)}</b></div>
+        <div class='caMetric'><span>Controlli superati</span><b>{int(advice.get('completion_percent') or 0)}%</b></div>
+        <div class='caMetric'><span>Cose da fare</span><b>{int(advice.get('total_actions') or 0)}</b></div>
+        <div class='caMetric'><span>Da correggere</span><b>{int((advice.get('priority_counts') or {}).get('BLOCKING') or 0)}</b></div>
         <div class='caMetric'><span>Tempo stimato</span><b>{int(advice.get('estimated_total_minutes') or 0)} min</b></div>
       </div>
       <div class='caNext'>{next_html}</div>
@@ -71,6 +83,7 @@ def _advisor_html(wine_id: int, advice: dict) -> str:
         <thead><tr><th>Priorità</th><th>Controllo</th><th>Motivo</th><th>Azione</th><th>Campo</th><th>Stima</th></tr></thead>
         <tbody>{''.join(rows)}</tbody>
       </table>
+      {codes_html}
     </div>
     """
 
@@ -90,9 +103,9 @@ def compliance_advisor_page(request: Request, wine_id: int):
     advice = build_compliance_advice(run_explainable_wine_compliance(payload))
     return HTMLResponse(
         page(
-            title="Compliance Advisor",
-            subtitle="Piano operativo di correzione e conformità",
-            body_html=_advisor_html(wine_id, advice),
+            title="Piano di correzione",
+            subtitle="Che cosa sistemare, in ordine di importanza",
+            body_html=_advisor_html(wine_id, advice, str((payload.get("wine") or {}).get("wine_name") or "").strip()),
             user_email=str(user.get("email") or ""),
             role=str(user.get("role") or ""),
             credits=user.get("credits") if isinstance(user.get("credits"), dict) else None,

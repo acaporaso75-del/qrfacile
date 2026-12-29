@@ -18,6 +18,7 @@ from qrfacile_app.guided_flow import (
     NAME_LABEL,
     STEPS,
     completion_from_missing,
+    mandatory_missing,
     publication_problems,
     render_guided_stepper,
     step_links,
@@ -181,7 +182,7 @@ def _workflow_snapshot(wine: dict, assets: dict, published: bool, missing_fields
     )
     completed = without_problems(completed, problems)
     missing = [label for key, label in (("wine", NAME_LABEL), ("images", "immagine fronte")) if key not in completed]
-    missing += [problem["label"] for problem in problems if problem["step"] != "wine"]
+    missing += [name.lower() for name in mandatory_missing([p for p in problems if p["step"] != "wine"])]
     publishable = not missing
     percent = round(len(completed) / len(STEPS) * 100)
     state = "Pubblicata" if published else ("Pronta per la pubblicazione" if publishable else ("In compilazione" if completed else "Bozza"))

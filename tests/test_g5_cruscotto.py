@@ -170,7 +170,8 @@ def test_final_check_rows_are_links_only_for_who_can_correct(mondo, role):  # no
     seen = whole(mondo, viewer, f"{base}/review")
     assert not rows.search(seen) and not INVITES.search(seen)
     for _, label, detail in links:
-        assert f"<li><b>{label}</b></li>" in seen
+        # Who can only look may read what is wrong, in brackets, but not how to correct it.
+        assert re.search(rf"<li><b>{label}</b>( \([^<)]+\))?</li>", seen)
         assert not detail or detail not in seen
 
 
