@@ -71,7 +71,8 @@ def test_the_race_ends_as_the_two_actions_in_a_row(mondo, altra, a_chi, caso):  
     assert "msg=" in richiesta.fine().headers["location"]
     assert seconda.fine()["status"] == "accepted"
     assert foto(lotto) == in_fila
-    assert subito is caso.startswith("nuovo")  # gli altri aspettano la fine dell'affidamento
+    # Aspetta la fine dell'affidamento solo chi ne fa parte: ha già un'etichetta, è la persona scelta, o l'invito è per il vino.
+    assert subito is (caso.startswith("nuovo") or (caso, a_chi) == ("scelto", "cantina"))
 
 
 def test_the_winery_reads_who_is_really_on_the_lot(mondo, altra):  # noqa: F811
