@@ -455,7 +455,7 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
     actions = top_actions(
         (f"/app/wine/{int(wine_id)}", "Torna al lotto"),
         ("/app/dashboard", "Dashboard"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     preset_options = "".join([

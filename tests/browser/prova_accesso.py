@@ -254,7 +254,7 @@ def prova_uscita(nav, db, cantina):
     nav.entra(cantina["email"], cantina["parola"])
     expect(page).to_have_url(FATTO)
     vecchi = nav.contesto.cookies()
-    with nav.controllo("/app/dashboard", "Logout / Esci", "sessione cancellata e ritorno al login"):
+    with nav.controllo("/app/dashboard", "Esci", "sessione cancellata e ritorno al login"):
         page.locator('form[method="post"][action="/logout"] button:visible').first.click()
         expect(page).to_have_url(re.compile("/login"))
         assert sessioni(db, cantina["id"]) == 0
@@ -293,13 +293,13 @@ def prova_uscita_con_sessione_scaduta(nav, db, cantina):
     nav.entra(cantina["email"], cantina["parola"])
     expect(page).to_have_url(FATTO)
     page.goto("/app/dashboard?view=full")
-    stesso_aspetto(pulsante_uscita(page, "Logout", ".topbar"), page.locator('.topbar-actions a[href="/app/billing"]'))
+    stesso_aspetto(pulsante_uscita(page, "Esci", ".topbar"), page.locator('.topbar-actions a[href="/app/billing"]'))
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.screenshot(path=USCITA / f"uscita-dashboard-{nav.vista}.png")
     page.locator(".sidebarFooter").screenshot(path=USCITA / f"uscita-menu-{nav.vista}.png")
     db.execute("DELETE FROM sessions WHERE user_id=%s", (cantina["id"],))
-    with nav.controllo("/app/dashboard", "Logout", "a sessione gia' scaduta esce senza errori"):
-        pulsante_uscita(page, "Logout", ".topbar").click()
+    with nav.controllo("/app/dashboard", "Esci", "a sessione gia' scaduta esce senza errori"):
+        pulsante_uscita(page, "Esci", ".topbar").click()
         expect(page).to_have_url(re.compile("/login$"))
         assert not [c for c in nav.contesto.cookies() if c["name"] == "session_token"]
 

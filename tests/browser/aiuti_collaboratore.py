@@ -8,6 +8,7 @@ import pytest
 from aiuti_etichette import crea_etichetta
 from ambiente import crea_account
 from playwright.sync_api import expect
+from strumenti import USCITA
 
 RUOLO = "collaboratore"
 VINO_ALTRUI = "Greco Riservato"
@@ -82,9 +83,9 @@ def scade(db, persona: dict) -> None:
 
 
 def comando_logout(page, zona: str = "main"):
-    """«Logout» nella zona scelta, sia che la pagina usi un link sia che usi un modulo."""
+    """«Esci» nella zona scelta, sia che la pagina usi un link sia che usi un modulo."""
     dove = page.locator(zona)
-    return dove.get_by_role("link", name="Logout", exact=True).or_(dove.get_by_role("button", name="Logout", exact=True)).first
+    return dove.get_by_role("link", name=USCITA).or_(dove.get_by_role("button", name=USCITA)).first
 
 
 def aperta(risposta) -> None:

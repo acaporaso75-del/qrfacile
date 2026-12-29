@@ -127,7 +127,7 @@ def winery_logo_page(request: Request, msg: str = "", err: str = ""):
         top_actions(
             ("/app/dashboard", "Dashboard"),
             ("/app/start", "Menu"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 

@@ -93,7 +93,7 @@ def prova_l_azienda_non_gestisce_vini(nav, db, prepara):  # noqa: F811
     expect(page.get_by_role("link", name=ESPORTA, exact=True)).to_have_count(0)
     for pagina, indirizzo, comando in (
         ("/app/dashboard", "/app/dashboard", PROVA), ("/app/wine/…/export", f"/app/wine/{dati['w']}/export", RIPRENDI),
-        ("/app/new-wine", "/app/new-wine", "Crea il lotto Wine →"), ("/app/new-wine-master", "/app/new-wine-master", "Crea la prima etichetta"),
+        ("/app/new-wine", "/app/new-wine", "Crea il lotto Wine →"), ("/app/new-wine-master", "/app/new-wine-master", "Crea il primo vino"),
     ):
         with nav.controllo(pagina, "apertura della pagina", f"accesso negato: «{comando}» non e' per questo ruolo", ruolo):
             assert page.goto(indirizzo).status == 403

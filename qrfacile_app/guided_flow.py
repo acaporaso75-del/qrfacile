@@ -24,7 +24,7 @@ STEPS = (
 _MISSING_FIELDS = {
     "ingredienti": ("ingredients", "ingredienti"),
     "allergeni": ("ingredients", "allergeni"),
-    "riciclabilità": ("recycling", "imballaggi"),
+    "riciclabilità": ("recycling", "riciclabilità"),
 }
 # Engine rules that only repeat a field already reported as missing: (step, words shown).
 # None stands for any field of the step.

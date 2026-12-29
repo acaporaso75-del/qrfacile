@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import re
 
 import pypdfium2
 import zxingcpp
@@ -62,9 +63,13 @@ def menu_dal_telefono(page):
     return page.locator("#menu .sidebarButtons").get_by_role("link", name="Menu", exact=True)
 
 
+# Finche' i rami del giro 11 non sono uniti alcune pagine dicono ancora «Logout»; poi restera' solo «Esci».
+USCITA = re.compile("^(Esci|Logout)$")
+
+
 def pulsante_uscita(page, testo: str, dove: str = "body"):
     """Il pulsante che chiude la sessione: sta in un modulo inviato in POST, non e' un link."""
-    return page.locator(f'{dove} form[method="post"][action="/logout"]').get_by_role("button", name=testo, exact=True).first
+    return page.locator(f'{dove} form[method="post"][action="/logout"]').get_by_role("button", name=USCITA if testo == "Esci" else testo, exact=True).first
 
 
 ASPETTO = """e => {

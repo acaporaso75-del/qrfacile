@@ -35,7 +35,7 @@ def prova_menu(nav, db, persona, ruolo):  # noqa: F811
     page.goto(PARTENZA)
     raggiunti = fermate(page, prima + len(trovati) + 1)
     assert raggiunti[0] == "Vai al contenuto principale"
-    assert raggiunti[prima:] == [*trovati, "Logout"]
+    assert raggiunti[prima:] == [*trovati, "Esci"]
     for indice, nome in enumerate(trovati):
         arrivo, testo = voci[nome]
         with nav.controllo(PARTENZA, nome, f"da sola tastiera: apre {arrivo}", ruolo, arrivo):
@@ -58,9 +58,9 @@ def prova_menu(nav, db, persona, ruolo):  # noqa: F811
             page.keyboard.press("Enter")
             expect(page.locator("#menu")).to_be_focused()
             expect(page.locator("#menu .navItem").first).to_be_in_viewport()
-    with nav.controllo(PARTENZA, "Logout", "da sola tastiera: sessione chiusa e pagina di accesso", ruolo):
+    with nav.controllo(PARTENZA, "Esci", "da sola tastiera: sessione chiusa e pagina di accesso", ruolo):
         page.goto(PARTENZA)
-        con_tab(page, page.locator(".sidebar").get_by_role("button", name="Logout", exact=True), prima + len(trovati) + 1)
+        con_tab(page, page.locator(".sidebar").get_by_role("button", name="Esci", exact=True), prima + len(trovati) + 1)
         page.keyboard.press("Enter")
         expect(page).to_have_url(f"{BASE}/login")
         controlla_contenuto(page, "/login")

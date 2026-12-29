@@ -40,8 +40,8 @@ def prova_g7_testata_della_copia(nav, db, chi, ruolo):
         menu_in_alto(page).click()
         assert arrivato(page, "menu")
     page.goto(COPIA)
-    with nav.controllo(COPIA, "Logout", "sessione chiusa: la pagina non si riapre nemmeno con Indietro", ruolo):
-        pulsante_uscita(page, "Logout", ".topbar-actions").click()
+    with nav.controllo(COPIA, "Esci", "sessione chiusa: la pagina non si riapre nemmeno con Indietro", ruolo):
+        pulsante_uscita(page, "Esci", ".topbar-actions").click()
         assert uscito(page, db, account)
 
 

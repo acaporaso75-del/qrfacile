@@ -88,7 +88,7 @@ def admin_legacy_pages(request: Request, q: str = ""):
     actions = top_actions(
         ("/admin", "Admin"),
         ("/app/start", "Menu"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     body = f"""

@@ -14,7 +14,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
-from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc
+from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc, winery_word
 from qrfacile_app.media import in_image_thread
 from qrfacile_app.guided_flow import completed_steps, render_guided_stepper, saved_problems, without_problems
 from qrfacile_app.services.collaboration_access import EXPORT_NOTE, require_studio_wine_assignment, studio_exportable_wines
@@ -368,7 +368,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
         top_actions(
             (f"/app/wine/{int(wine_id)}", "Scheda vino"),
             ("/app/dashboard", "Dashboard"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 
@@ -398,7 +398,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
       </div>"""
         continue_help = """<div class="note" data-images-plain>«Continua» non salva le foto: caricale prima con il pulsante accanto a ogni foto.</div>"""
     else:
-        view_note = f'<div class="note" style="margin-top:14px">Qui puoi solo guardare: se vuoi modificare, chiedi alla cantina {winery_name} il permesso di modifica.</div>'
+        view_note = f'<div class="note" style="margin-top:14px">Qui puoi solo guardare: se vuoi modificare, chiedi alla {winery_word(winery_name)}{winery_name} il permesso di modifica.</div>'
         continue_mark = photo_help = continue_help = ""
         intro, photos_hint, data_hint = "Qui trovi le immagini", "Guarda fronte e retro", "Guarda i dati del vino"
 
@@ -412,7 +412,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
 
           <div class="p">
             {intro} dell’etichetta per il lotto <b>{wine_name}</b>
-            della cantina <b>{winery_name}</b>.
+            della {winery_word(winery_name)}<b>{winery_name}</b>.
           </div>
 
           <div class="imagesMeta">

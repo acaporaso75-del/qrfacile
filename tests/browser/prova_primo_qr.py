@@ -68,10 +68,10 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
         nav.entra(cantina["email"], cantina["parola"])
         expect(page).to_have_url(re.compile("/app/dashboard"))
 
-    with nav.controllo("/app/new-wine-master", "Crea etichetta", "vino salvato e già scelto nel nuovo lotto"):
+    with nav.controllo("/app/new-wine-master", "Crea il vino", "vino salvato e già scelto nel nuovo lotto"):
         page.locator('a[href="/app/new-wine-master"]:visible').first.click()
-        page.get_by_label("Nome etichetta/prodotto", exact=True).fill(VINO)
-        page.get_by_role("button", name="Crea etichetta", exact=True).click()
+        page.get_by_label("Nome del vino", exact=True).fill(VINO)
+        page.get_by_role("button", name="Crea il vino", exact=True).click()
         expect(page).to_have_url(re.compile("/app/new-wine\\?"))
         master = db.execute("SELECT id, name FROM wines_master WHERE winery_id=%s", (cantina["cantina_id"],)).fetchall()
         assert [m["name"] for m in master] == [VINO]

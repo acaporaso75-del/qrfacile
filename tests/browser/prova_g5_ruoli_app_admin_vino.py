@@ -59,13 +59,13 @@ def prova_g5_admin_crea_il_vino(nav, db, cantina):  # noqa: F811
 
     entra(nav, cantina)
     page.goto(MASTER)
-    with nav.controllo(MASTER, "Crea etichetta", "senza nome il browser ferma l'invio"):
-        page.get_by_role("button", name="Crea etichetta", exact=True).click()
-        assert page.get_by_label("Nome etichetta/prodotto", exact=True).evaluate("e => e.validity.valueMissing") and vini() == []
-    with nav.controllo(MASTER, "Crea etichetta", "vino salvato per la cantina indicata e già scelto nel nuovo lotto"):
+    with nav.controllo(MASTER, "Crea il vino", "senza nome il browser ferma l'invio"):
+        page.get_by_role("button", name="Crea il vino", exact=True).click()
+        assert page.get_by_label("Nome del vino", exact=True).evaluate("e => e.validity.valueMissing") and vini() == []
+    with nav.controllo(MASTER, "Crea il vino", "vino salvato per la cantina indicata e già scelto nel nuovo lotto"):
         page.get_by_label("Cantina", exact=True).select_option(str(cantina["cantina_id"]))
-        page.get_by_label("Nome etichetta/prodotto", exact=True).fill(VINO)
-        page.get_by_role("button", name="Crea etichetta", exact=True).click()
+        page.get_by_label("Nome del vino", exact=True).fill(VINO)
+        page.get_by_role("button", name="Crea il vino", exact=True).click()
         expect(page).to_have_url(re.compile(rf"/app/new-wine\?winery_id={cantina['cantina_id']}&"))
         expect(page.locator("#wine-master-id option:checked")).to_have_text(VINO)
         assert vini() == [VINO]

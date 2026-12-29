@@ -52,10 +52,10 @@ def prova_uscita_dalle_pagine_di_export(nav, db, cantina, prepara):  # noqa: F81
     dati, page = prepara("bozza"), nav.page
     with Errori() as errori:
         for pagina, partenza in (("/app/labels/search", "/app/labels/search"), ("/app/wine/…/export", f"/app/wine/{dati['w']}/export")):
-            with errori.voce(partenza), nav.controllo(pagina, "Logout", "sessione chiusa: la pagina torna a chiedere l'accesso"):
+            with errori.voce(partenza), nav.controllo(pagina, "Esci", "sessione chiusa: la pagina torna a chiedere l'accesso"):
                 entra(nav, cantina)
                 page.goto(partenza)
-                collegamento_a(page, "Logout", "/logout").click()
+                collegamento_a(page, "Esci", "/logout").click()
                 expect(page).to_have_url(re.compile("/login$"))
                 assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (cantina["id"],)).fetchone()["n"] == 0
                 page.goto(partenza)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 from aiuti_etichette import crea_vino, foto, prepara  # noqa: F401 - prepara e' una fixture condivisa
 from playwright.sync_api import expect
+from strumenti import USCITA
 
 # Righe da togliere al vino completo perche' manchi proprio quel dato.
 MANCA = {
@@ -41,9 +42,9 @@ def contenuto(page):
 
 
 def pulsante_di_uscita(page):
-    """«Logout» della pagina, che sia un collegamento o il pulsante di un modulo."""
+    """«Esci» della pagina, che sia un collegamento o il pulsante di un modulo."""
     dove = contenuto(page)
-    return dove.get_by_role("link", name="Logout", exact=True).or_(dove.get_by_role("button", name="Logout", exact=True)).first
+    return dove.get_by_role("link", name=USCITA).or_(dove.get_by_role("button", name=USCITA)).first
 
 
 def sessioni(db, account: dict) -> int:

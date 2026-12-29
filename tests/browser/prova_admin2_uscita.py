@@ -1,4 +1,4 @@
-"""Pagine di amministrazione: Menu e Logout della testata nei casi difficili, doppio clic, altra scheda e sessione scaduta."""
+"""Pagine di amministrazione: Menu ed Esci della testata nei casi difficili, doppio clic, altra scheda e sessione scaduta."""
 from __future__ import annotations
 
 import re
@@ -29,7 +29,7 @@ def prova_uscita_con_due_clic(nav, db, cantina, admin, pagina):
     page.goto(via)
     altra = page.context.new_page()
     altra.goto("/admin")
-    with nav.controllo(pagina, "Logout", "due clic: sessione chiusa e nessuna pagina di amministrazione si riapre", "admin"):
+    with nav.controllo(pagina, "Esci", "due clic: sessione chiusa e nessuna pagina di amministrazione si riapre", "admin"):
         uscita(page, ".topbar-actions").dblclick()
         expect(page).to_have_url(ACCESSO)
         assert sessioni(db, admin) == 0

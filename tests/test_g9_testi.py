@@ -40,7 +40,7 @@ def quiet_menu(monkeypatch):
 
 @pytest.mark.parametrize("role,entries", [
     ("admin", ['href="/admin/payouts"', "Pagamenti studi Approva o rifiuta", "QR storici Vecchie pagine"]),
-    ("studio", ['href="/studio/commissions"', "Bonus Maturazione e pagamenti"]),
+    ("studio", ['href="/studio/commissions"', "Commissioni Maturazione e pagamenti"]),
 ])
 def test_side_menu_is_in_italian(role, entries):
     html = ui_shell._sidebar(role, "a@example.test", {"wine": 1, "generic": 1})

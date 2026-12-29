@@ -47,8 +47,8 @@ def prova_link_in_alto(nav, db, admin, pagina):
         with nav.controllo(pagina, elemento, f"apre la pagina giusta: {nome(arrivo)}", "admin"):
             assert arrivato(segui(nav.page, pagina, elemento, IN_ALTO), arrivo)
     if pagina in CON_USCITA:
-        with nav.controllo(pagina, "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
-            assert uscito(segui(nav.page, pagina, "Logout", ".topbar-actions"), db, admin)
+        with nav.controllo(pagina, "Esci", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
+            assert uscito(segui(nav.page, pagina, "Esci", ".topbar-actions"), db, admin)
 
 
 def prova_link_della_scheda_cliente(nav, db, admin, cantina):
@@ -58,8 +58,8 @@ def prova_link_della_scheda_cliente(nav, db, admin, cantina):
                                    ("Crediti", "crediti-admin", IN_ALTO), ("Torna ad Admin", "admin", "section")):
         with nav.controllo(pagina, elemento, f"apre la pagina giusta: {nome(arrivo)}", "admin"):
             assert arrivato(segui(nav.page, da, elemento, zona), arrivo)
-    with nav.controllo(pagina, "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
-        assert uscito(segui(nav.page, da, "Logout", ".topbar-actions"), db, admin)
+    with nav.controllo(pagina, "Esci", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
+        assert uscito(segui(nav.page, da, "Esci", ".topbar-actions"), db, admin)
 
 
 def prova_link_dello_stato_del_sistema(nav, admin):

@@ -230,7 +230,7 @@ def start(request: Request, msg: str = "", err: str = ""):
     actions += top_actions(
         ("/app/billing", "Crediti"),
         *((("/app/dashboard", "Dashboard"),) if owned["wine"] else ()),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     tiles = []

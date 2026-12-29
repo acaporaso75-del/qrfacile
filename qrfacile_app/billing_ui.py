@@ -388,7 +388,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
         my_qr = "/app/start#link-spento" if home == "/app/start" else home
         actions = (
             pill(f"QR Link disponibili: {balances.get('generic', 0)}", "green") + " " +
-            top_actions((my_qr, "I miei QR"), ("/app/billing-profile", "Dati fattura"), ("/logout", "Logout"))
+            top_actions((my_qr, "I miei QR"), ("/app/billing-profile", "Dati fattura"), ("/logout", "Esci"))
         )
     else:
         actions = (
@@ -397,7 +397,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
                 ("/app/start", "Menu"),
                 ("/app/dashboard", "Dashboard"),
                 ("/pricing", "Prezzi pubblici"),
-                ("/logout", "Logout"),
+                ("/logout", "Esci"),
             )
         )
 

@@ -32,7 +32,7 @@ def prova_g8_admin_sceglie_prima_la_cantina(nav, db, cantina, bozza):
     entra(nav, admin)
     page.goto(f"{ETICHETTA}?wine_id={bozza}")
     with nav.controllo(ETICHETTA, "Crea etichetta", "senza la cantina il pulsante è spento e la pagina dice cosa fare", "admin"):
-        expect(page.get_by_text(f"Prima scegli la cantina {cantina['nome']}")).to_be_visible()
+        expect(page.get_by_text(f"Prima scegli la {cantina['nome']}")).to_be_visible()
         expect(crea(page)).to_be_disabled()
         nello_schermo(page)
     scegli_la_cantina(page, cantina)
@@ -54,7 +54,7 @@ def prova_g8_admin_cambia_cantina_a_modulo_aperto(nav, db, cantina, bozza):
         page.get_by_label("Nome interno opzionale").fill("Retro export")
         page.get_by_label("Tipo etichetta").select_option("back")
         crea(page).click()
-        expect(page.get_by_role("alert")).to_contain_text(f"Prima scegli la cantina {cantina['nome']}")
+        expect(page.get_by_role("alert")).to_contain_text(f"Prima scegli la {cantina['nome']}")
         expect(page.get_by_label("Nome interno opzionale")).to_have_value("Retro export")
         expect(page.get_by_label("Tipo etichetta")).to_have_value("back")
         assert etichette(db, bozza) == []

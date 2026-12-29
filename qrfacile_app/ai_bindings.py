@@ -206,7 +206,7 @@ def steps(request, conn, key, uid):
     if wine_closed(request, key):
         return result, "<p>I vini si creano con un account cantina, studio o collaboratore.</p>"
     # The first item hides «Applica grafica»: only a missing or expired plan belongs there.
-    first = '<a class="btn" href="/app/new-wine-master">Crea la prima etichetta</a> ' if key == "wine" else ""
+    first = '<a class="btn" href="/app/new-wine-master">Crea il primo vino</a> ' if key == "wine" else ""
     return result, f"""<p>{tip}</p>{first}<a class="btn primary" href="{path}">{label} →</a>
         <p>Dopo la pubblicazione, tocca «Riprendi la grafica AI» accanto al QR e conferma lo stile.</p>
         <a class="btn" href="{escape(refresh_url(request, key))}">Aggiorna elenco QR</a>"""

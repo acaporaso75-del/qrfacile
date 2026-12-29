@@ -52,10 +52,10 @@ def prova_crea_la_prima_etichetta(nav, db, cantina, ruolo):
         collega_persona(db, cantina, account, crea=True)
     scegli_grafica(db, account, "wine")
     page.goto(pagina)
-    with nav.controllo(pagina, "Crea la prima etichetta", "si apre la nuova etichetta, gia' sulla cantina con cui lavora", ruolo):
-        page.get_by_role("link", name="Crea la prima etichetta", exact=True).click()
+    with nav.controllo(pagina, "Crea il primo vino", "si apre il nuovo vino, gia' sulla cantina con cui lavora", ruolo):
+        page.get_by_role("link", name="Crea il primo vino", exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/new-wine-master")
-        expect(page).to_have_title("QRFACILE · Nuova etichetta")
+        expect(page).to_have_title("QRFACILE · Nuovo vino")
         expect(page.locator('select[name="winery_id"]')).to_have_value(str(cantina["cantina_id"]))
 
 

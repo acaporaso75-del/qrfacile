@@ -24,7 +24,7 @@ S, L = "/app/wine/{w}", "/app/label/{l}"
 MIO = "Il tuo accesso"
 # Chi può solo guardare: titoli delle due pagine e spiegazione.
 DATI_VISTA, FOTO_VISTA = "Qui trovi ingredienti, allergeni", "Qui trovi le immagini dell’etichetta"
-SOLO_GUARDARE = "Qui puoi solo guardare: se vuoi modificare, chiedi alla cantina {nome} il permesso di modifica."
+SOLO_GUARDARE = "Qui puoi solo guardare: se vuoi modificare, chiedi alla {nome} il permesso di modifica."
 
 # caso: (stato, indirizzo, pagina nel registro, [(testo del link, destinazione, testo atteso, arrivo se diverso)])
 CASI = {
@@ -465,7 +465,7 @@ def prova_sola_vista(nav, db, cantina, incarico, collaboratore):  # noqa: F811
         assert salvato() == prima
     with nav.controllo("/app/label/…/image", "Carica", "sola vista: nessun modulo, solo la spiegazione", RUOLO):
         page.goto(f"/app/label/{etichetta}/image")
-        expect(page.get_by_text("Per caricare immagini serve il permesso sui media.")).to_be_visible()
+        expect(page.get_by_text("Per caricare immagini serve il permesso sulle immagini.")).to_be_visible()
         expect(page.get_by_role("button", name="Carica", exact=True)).to_have_count(0)
     with nav.controllo("/app/label/…/acl", "Il tuo accesso", "vede solo il suo accesso, senza pulsanti", RUOLO):
         page.goto(f"/app/label/{etichetta}/acl")

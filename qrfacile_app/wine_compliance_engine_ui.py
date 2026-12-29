@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -110,13 +109,51 @@ def _read_payload(wine_id: int) -> dict:
     }
 
 
+# What the engine measured, in words. A name that is not here is shown as it is.
+_PROOF_NAMES = {
+    "wine_name": "Nome del vino", "master_count": "Ingredienti dall’elenco", "extra_present": "Ingredienti a testo libero",
+    "count": "Quanti", "energy_kj": "Energia (kJ)", "energy_kcal": "Energia (kcal)",
+    "expected_kcal_technical": "Energia attesa (kcal)", "tolerance": "Tolleranza",
+    "invalid_fields": "Valori negativi", "missing_fields": "Valori mancanti",
+    "catalog_version": "Versione del catalogo", "source": "Fonte", "component_count": "Componenti",
+    "known_codes": "Codici riconosciuti", "missing_codes": "Senza codice", "custom_codes": "Codici personalizzati",
+    "mismatches": "Incongruenze", "all_known_and_consistent": "Tutti riconosciuti e coerenti",
+    "component": "Componente", "code": "Codice", "material": "Materiale",
+    "expected_code": "Codice atteso", "expected_components": "Componenti previsti",
+}
+_PROOF_WORDS = {
+    "fat": "grassi", "saturates": "acidi grassi saturi", "carbs": "carboidrati", "sugars": "zuccheri", "protein": "proteine",
+    "salt": "sale", "bottle": "bottiglia", "closure": "tappo", "capsule": "capsula", "label": "etichetta", "other": "altro",
+}
+# Only these hold the engine's own words: what the winery wrote is never translated.
+_PROOF_LISTS = ("invalid_fields", "missing_fields", "missing_codes", "component", "expected_components")
+
+
+def _proof_name(key) -> str:
+    return _PROOF_NAMES.get(str(key)) or str(key).replace("_", " ").capitalize()
+
+
+def _proof_text(key, value) -> str:
+    if value is None or value == "" or value == [] or value == {}:
+        return "Nessuno"
+    if isinstance(value, bool):
+        return "Sì" if value else "No"
+    if isinstance(value, dict):
+        return ", ".join(f"{_proof_name(name)}: {_proof_text(name, item)}" for name, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return ("; " if any(isinstance(item, dict) for item in value) else ", ").join(_proof_text(key, item) for item in value)
+    if key in _PROOF_LISTS:
+        return ", ".join(_PROOF_WORDS.get(word, word) for word in str(value).split(", "))
+    return str(value)
+
+
 def _evidence_html(value) -> str:
     if not value:
         return "—"
     if isinstance(value, dict):
         return "<dl class='ceEvidence'>" + "".join(
-            f"<dt>{esc(str(key).replace('_', ' ').capitalize())}</dt>"
-            f"<dd>{esc(json.dumps(item, ensure_ascii=False, default=str) if isinstance(item, (dict, list)) else str(item))}</dd>"
+            f"<dt>{esc(_proof_name(key))}</dt>"
+            f"<dd>{esc(_proof_text(key, item))}</dd>"
             for key, item in value.items()
         ) + "</dl>"
     return esc(str(value))

@@ -8,7 +8,7 @@ from aiuti_etichette import assegna, collega
 from ambiente import RADICE, crea_account
 from passi_admin_studio import COMMISSIONI
 from playwright.sync_api import expect
-from strumenti import menu_dal_telefono
+from strumenti import USCITA, menu_dal_telefono
 
 RUOLI = {"studio": "studio", "collaboratore": "collaborator", "admin": "admin", "cantina": "winery", "business": "business"}
 INTERNI = ("studio", "collaboratore", "admin")
@@ -56,8 +56,8 @@ def sessioni(db, account):
 
 
 def uscita(page, zona):
-    """«Logout» per come lo legge una persona, che sia un link o un pulsante."""
-    return page.locator(zona).get_by_text("Logout", exact=True)
+    """«Esci» per come lo legge una persona, che sia un link o un pulsante."""
+    return page.locator(zona).get_by_text(USCITA)
 
 
 def menu_in_alto(page):

@@ -57,7 +57,7 @@ def segui(page, da, elemento, zona="main", scheda=False):
     link = page.locator(zona).get_by_role("link", name=elemento, exact=True)
     if elemento == "Menu":
         link = menu_dal_telefono(page) or link
-    if elemento == "Logout":
+    if elemento == "Esci":
         link = pulsante_uscita(page, elemento, zona)
     if not scheda:
         link.click()

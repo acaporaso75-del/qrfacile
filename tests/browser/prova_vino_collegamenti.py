@@ -162,11 +162,11 @@ def prova_uscita_da_ogni_pagina(nav, db, cantina, prepara):  # noqa: F811
     dati, page = prepara("bozza"), nav.page
     with Errori() as errori:
         for pagina, partenza, elemento in (
-            ("/app/dashboard", "/app/dashboard", "Esci"), ("/app/dashboard", "/app/dashboard?view=full", "Logout"),
-            ("/app/new-label", "/app/new-label", "Logout"), ("/app/new-wine", "/app/new-wine", "Logout"),
-            ("/app/new-wine-master", "/app/new-wine-master", "Logout"), ("/app/start", "/app/start", "Logout"),
-            ("/app/wine/…", S, "Logout"), ("/app/wine/…/compliance", S + "/compliance", "Logout"),
-            ("/app/wine/…/images", S + "/images", "Logout"),
+            ("/app/dashboard", "/app/dashboard", "Esci"), ("/app/dashboard", "/app/dashboard?view=full", "Esci"),
+            ("/app/new-label", "/app/new-label", "Esci"), ("/app/new-wine", "/app/new-wine", "Esci"),
+            ("/app/new-wine-master", "/app/new-wine-master", "Esci"), ("/app/start", "/app/start", "Esci"),
+            ("/app/wine/…", S, "Esci"), ("/app/wine/…/compliance", S + "/compliance", "Esci"),
+            ("/app/wine/…/images", S + "/images", "Esci"),
         ):
             with errori.voce(f"{elemento} su {partenza}"), nav.controllo(pagina, elemento, "sessione chiusa: la pagina torna a chiedere l'accesso"):
                 entra(nav, cantina)

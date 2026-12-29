@@ -313,7 +313,7 @@ def test_new_label_explains_when_no_winery_lets_create(mondo, role):  # noqa: F8
     for winery in (mondo.mia, mondo.altra):
         mondo.collega(person, winery, crea=False)
     html = main_part(whole(mondo, person, NEW))
-    assert ASK in html and choices(html) is None and "Crea etichetta" not in html and "Crea subito un lotto" not in html
+    assert ASK in html and choices(html) is None and "Crea il vino" not in html and "Crea subito un lotto" not in html
     assert mondo.invia(person, NEW, winery_id=mondo.mia["id"], name="Vino Nuovo").status_code == 403
     assert masters(mondo) == []
 

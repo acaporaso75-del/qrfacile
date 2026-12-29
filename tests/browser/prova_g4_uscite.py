@@ -1,4 +1,4 @@
-"""«Logout» ed «Esci» di cantina e amministratore: rimesso il cookie di prima, nessuna pagina riservata si riapre."""
+"""«Esci» di cantina e amministratore: rimesso il cookie di prima, nessuna pagina riservata si riapre."""
 from __future__ import annotations
 
 import re
@@ -43,7 +43,7 @@ def prova_uscita_della_cantina(nav, db, cantina, prepara, pagina):  # noqa: F811
     partenza, page = CON_USCITA[pagina].format(**prepara("bozza")), nav.page
     entra(nav, cantina)
     page.goto(partenza)
-    with nav.controllo(pagina, "Logout", EFFETTO):
+    with nav.controllo(pagina, "Esci", EFFETTO):
         prima = cookie_di_accesso(page)
         pulsante_di_uscita(page).click()
         expect(page).to_have_url(ACCESSO)
@@ -52,7 +52,7 @@ def prova_uscita_della_cantina(nav, db, cantina, prepara, pagina):  # noqa: F811
 
 
 def prova_esci_dal_primo_vino(nav, db, cantina, prepara):  # noqa: F811
-    """Finche' nessun vino e' pubblicato, il cruscotto ha «Esci» al posto di «Logout»."""
+    """Finche' nessun vino e' pubblicato, il cruscotto ha solo «Esci»."""
     prepara("bozza")
     page = nav.page
     entra(nav, cantina)
@@ -70,9 +70,9 @@ def prova_uscita_dell_amministratore(nav, db, cantina, pagina):
     page, admin, partenza = nav.page, persona(db, "admin"), pagina.replace("…", str(cantina["cantina_id"]))
     entra(nav, admin)
     page.goto(partenza)
-    with nav.controllo(pagina, "Logout", EFFETTO, "admin"):
+    with nav.controllo(pagina, "Esci", EFFETTO, "admin"):
         prima = cookie_di_accesso(page)
-        pulsante_uscita(page, "Logout", ".topbar-actions").click()
+        pulsante_uscita(page, "Esci", ".topbar-actions").click()
         expect(page).to_have_url(ACCESSO)
         assert sessioni(db, admin) == 0
         chiusa(page, admin, prima, partenza)

@@ -14,7 +14,7 @@ PARTENZA = "/app/start"
 SALTO = "Vai al contenuto principale"
 DOVE = """() => { const e = document.activeElement;
   return e.closest('#menu') ? 'menu' : e.closest('#main-content') ? 'contenuto' : e.matches('.skipLink') ? 'salto' : 'altro'; }"""
-CREARE = {"/app/new-wine-master": ("🍷 Nuova etichetta Prodotto", "Nuova etichetta"),
+CREARE = {"/app/new-wine-master": ("🍷 Nuovo vino Prodotto", "Nuovo vino"),
           "/app/new-wine": ("🍾 Nuovo lotto Usa 1 QR vino", "Nuovo lotto")}
 
 

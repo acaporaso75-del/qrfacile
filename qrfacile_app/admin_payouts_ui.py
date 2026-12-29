@@ -84,7 +84,7 @@ def admin_payouts(request: Request, status: str = "requested", msg: str = "", er
         + " "
         + pill(f"QR link: {balances.get('generic',0)}")
         + " "
-        + top_actions(("/admin", "Admin"), ("/app/dashboard", "Dashboard"), ("/logout", "Logout"))
+        + top_actions(("/admin", "Admin"), ("/app/dashboard", "Dashboard"), ("/logout", "Esci"))
     )
 
     filters = f"""

@@ -184,7 +184,7 @@ def _inactive_winery_page(cur, user: dict, role: str, allowed: list[int]) -> HTM
               <div style="margin-top:14px"><a class="btn" href="/app/labels/search">Torna all'elenco etichette</a></div>
             </div>
             """,
-            actions_html=top_actions(("/app/dashboard", "Dashboard"), ("/logout", "Logout")),
+            actions_html=top_actions(("/app/dashboard", "Dashboard"), ("/logout", "Esci")),
             user_email=user.get("email", ""),
             role=role,
             credits=None,
@@ -305,7 +305,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                           </div>
                         </div>
                         """,
-                        actions_html=top_actions(("/admin", "Admin"), ("/logout", "Logout")),
+                        actions_html=top_actions(("/admin", "Admin"), ("/logout", "Esci")),
                         user_email=user.get("email", ""),
                         role=role,
                         credits=None,
@@ -319,7 +319,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                       <div class="p">Non risultano cantine accessibili con il tuo account.</div>
                     </div>
                     """,
-                    actions_html=top_actions(("/app/dashboard", "Dashboard"), ("/logout", "Logout")),
+                    actions_html=top_actions(("/app/dashboard", "Dashboard"), ("/logout", "Esci")),
                     user_email=user.get("email", ""),
                     role=role,
                     credits=None,
@@ -501,7 +501,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
     actions = top_actions(
         ("/app/dashboard", "Dashboard"),
         *studios_link,
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     if role == "studio":

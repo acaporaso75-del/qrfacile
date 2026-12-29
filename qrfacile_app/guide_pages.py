@@ -244,16 +244,16 @@ def guide(request: Request):
           <div class="guideIcon">2</div>
           <h2>Manuale Studio Grafico</h2>
           <p>
-            Guida per usare QRFACILE come console partner, collaborare con le cantine
+            Guida per usare QRFACILE nel tuo studio, collaborare con le cantine
             e preparare materiali pronti per la produzione.
           </p>
           <ul>
             <li>Inviti alle cantine e collegamento cliente.</li>
-            <li>Workspace cantina e gestione operativa.</li>
+            <li>Area di lavoro di ogni cantina e gestione operativa.</li>
             <li>Permessi di vista, modifica e creazione.</li>
             <li>Preparazione immagini ed etichette.</li>
             <li>File del QR pronti per la tipografia.</li>
-            <li>Supporto cliente durante il workflow.</li>
+            <li>Supporto al cliente durante il lavoro.</li>
           </ul>
           <div class="guideCardAction">
             <a class="btn btn-primary" href="/static/manuali/manuale_studio.pdf" target="_blank">Scarica PDF</a>
@@ -270,7 +270,7 @@ def guide(request: Request):
           <ul>
             <li>Formati PNG, SVG, PDF e ZIP.</li>
             <li>Dimensione minima consigliata.</li>
-            <li>Quiet zone libera intorno al QR.</li>
+            <li>Margine bianco libero intorno al QR.</li>
             <li>Contrasto e leggibilità in stampa.</li>
             <li>Test scansione prima della produzione.</li>
             <li>Uso corretto in tipografia.</li>

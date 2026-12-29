@@ -130,12 +130,12 @@ def prova_g6_titolare_con_due_cantine(nav, db, cantina):
                          (cantina["id"],)).fetchone()["id"]
     entra(nav, cantina)
     page.goto(MASTER)
-    with nav.controllo(MASTER, "Crea etichetta", "chi ha due cantine sceglie, e il vino va a quella scelta"):
+    with nav.controllo(MASTER, "Crea il vino", "chi ha due cantine sceglie, e il vino va a quella scelta"):
         scelta = page.get_by_label("Cantina", exact=True)
         expect(scelta).to_have_value("")
         scelta.select_option(str(seconda))
-        page.get_by_label("Nome etichetta/prodotto", exact=True).fill("Fiano di Prova")
-        crea(page).click()
+        page.get_by_label("Nome del vino", exact=True).fill("Fiano di Prova")
+        page.get_by_role("button", name="Crea il vino", exact=True).click()
         expect(page).to_have_url(re.compile(rf"{LOTTO}\?winery_id={seconda}&"))
         expect(page.locator("#wine-master-id option:checked")).to_have_text("Fiano di Prova")
         nomi = db.execute("SELECT name FROM wines_master WHERE winery_id=%s", (seconda,)).fetchall()
