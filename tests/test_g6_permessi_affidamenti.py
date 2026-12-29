@@ -195,3 +195,28 @@ def test_profilo_cambiato_mentre_il_collegamento_viene_tolto(mondo, persona, loc
     richiesta.join(30)
     assert len(esiti) == 1 and isinstance(esiti[0], HTTPException) and esiti[0].status_code == 404
     assert collegamenti(mondo) == {}
+
+
+def test_chi_affida_aspetta_il_collegamento_prima_di_prendere_l_etichetta(mondo, persona, local_test_database_url):
+    collega(mondo, persona, "full")
+    esiti = []
+
+    def affida_ora():
+        try:
+            esiti.append(servizio.assign_studio_to_label(actor=OWNER, label_id=10, studio_user_id=persona, profile="graphic"))
+        except Exception as errore:  # noqa: BLE001 - controllato sotto
+            esiti.append(errore)
+
+    richiesta = threading.Thread(target=affida_ora)
+    with psycopg.connect(local_test_database_url) as invito:  # l'ordine di chi accetta un invito
+        invito.execute("SELECT 1 FROM studio_clients WHERE studio_user_id=%s FOR UPDATE", (persona,))
+        richiesta.start()
+        fine = time.monotonic() + 10
+        while not mondo.execute("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted) AS attesa").fetchone()["attesa"]:
+            assert time.monotonic() < fine and richiesta.is_alive()
+            time.sleep(0.05)
+        invito.execute("SELECT 1 FROM wine_labels WHERE id=10 FOR UPDATE NOWAIT")
+        invito.commit()
+    richiesta.join(30)
+    assert len(esiti) == 1 and not isinstance(esiti[0], Exception), esiti
+    assert affidamenti(mondo, persona) == {10: TUTTO}

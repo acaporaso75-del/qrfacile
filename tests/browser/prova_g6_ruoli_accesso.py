@@ -59,13 +59,15 @@ def prova_resta_o_esci(nav, db, ruolo):
     expect(page).to_have_url(re.compile(r"/login\?"))
 
 
-def prova_resta_collegato_da_visitatore(nav, db):
-    """Senza una sessione aperta «Resta collegato» porta all'accesso e poi al Centro Moduli."""
+def prova_uscita_da_visitatore(nav, db):
+    """Senza una sessione aperta non c'e' nulla da cui uscire: la pagina lo dice e porta all'accesso."""
     page, account = nav.page, persona(db, "studio")
     page.goto("/logout")
-    with nav.controllo("/logout", RESTA, "si arriva all'accesso e poi al Centro Moduli", "visitatore"):
-        page.get_by_role("link", name=RESTA, exact=True).click()
-        expect(page).to_have_url(f"{BASE}/login?next=/app/start")
+    expect(page.get_by_role("heading", name="Non c’è un accesso attivo")).to_be_visible()
+    expect(page.get_by_role("link", name=RESTA, exact=True)).to_have_count(0)
+    with nav.controllo("/logout", "Accedi", "si arriva all'accesso e poi al Centro Moduli", "visitatore"):
+        page.locator("main").get_by_role("link", name="Accedi", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/login")
         rientra(page, account)
         expect(page).to_have_url(f"{BASE}/app/start")
         expect(page).to_have_title(CENTRO)
@@ -78,14 +80,12 @@ def prova_accedi_con_email_gia_registrata(nav, db, ruolo, pagina):
     entra(nav, account)
     quanti = db.execute("SELECT count(*) AS n FROM users").fetchone()["n"]
     registra(page, pagina, account)
-    with nav.controllo(pagina, "Accedi", "si accede e si torna alla pagina di partenza", ruolo, "/login?next={form.login_next}"):
-        page.locator("#email-error").get_by_role("link", name="Accedi", exact=True).click()
-        expect(page).to_have_url(f"{BASE}/login?next=/app/invitations")
-        assert db.execute("SELECT count(*) AS n FROM users").fetchone()["n"] == quanti
+    with nav.controllo(pagina, "Accedi", "chi e' gia' entrato arriva subito alla pagina di partenza", ruolo, "/login?next={form.login_next}"):
         if ruolo == "business":
             nav.ammetti("403")  # gli inviti restano chiusi all'azienda: la pagina lo spiega
-        rientra(page, account)
+        page.locator("#email-error").get_by_role("link", name="Accedi", exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/invitations")
+        assert db.execute("SELECT count(*) AS n FROM users").fetchone()["n"] == quanti
         if ruolo == "business":
             expect(page.locator("main")).to_contain_text("account studio o collaboratore")
             expect(pulsante_uscita(page, CAMBIA, "main")).to_be_visible()

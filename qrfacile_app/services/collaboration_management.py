@@ -76,19 +76,22 @@ def assign_studio_to_label(
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            label = _load_label_for_owner(cur, label_id, actor)
-            old_studio = _current_studio(cur, label_id)
+            # Prima il collegamento e poi l'etichetta, come negli inviti: nell'ordine opposto due richieste
+            # insieme si fermerebbero a vicenda.
             cur.execute(
                 """
-                SELECT can_view, can_edit, can_create
-                FROM studio_clients /* security-review: selection-only */
-                WHERE winery_id=%s AND studio_user_id=%s AND can_view=TRUE
+                SELECT sc.can_view, sc.can_edit, sc.can_create
+                FROM studio_clients sc /* security-review: selection-only */
+                JOIN wine_labels wl ON wl.winery_id=sc.winery_id
+                WHERE wl.id=%s AND sc.studio_user_id=%s AND sc.can_view=TRUE
                 LIMIT 1
-                FOR SHARE
+                FOR SHARE OF sc
                 """,
-                (int(label["winery_id"]), int(studio_user_id)),
+                (int(label_id), int(studio_user_id)),
             )
             general = cur.fetchone()
+            label = _load_label_for_owner(cur, label_id, actor)
+            old_studio = _current_studio(cur, label_id)
             if not general:
                 raise HTTPException(422, "Lo studio non è collegato alla cantina")
 
