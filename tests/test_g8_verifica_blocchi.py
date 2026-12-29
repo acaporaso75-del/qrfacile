@@ -223,7 +223,5 @@ def test_everything_together(mondo, monkeypatch, capsys):  # noqa: F811
         WHERE lc.active AND (sc.id IS NULL OR (lc.can_edit AND NOT sc.can_edit))""").fetchall()
     assert fuori == []
     assert esiti["nuova", "303"] > 20 and conta(mondo, "wine_labels") == 2 + esiti["nuova", "303"], riepilogo
-    # Nessuno stallo e nessun errore, in nessuna operazione. Unica eccezione, che non è uno stallo e non salva nulla:
-    # tutto il lotto torna alla cantina (wine_hub_ui.py) mentre uno studio accetta un'etichetta, e la pagina si ferma.
-    noto = "ERRORE RuntimeError: Verifica persistenza gestione diretta del lotto fallita"
-    assert not [k for k in esiti if "ERRORE" in k[1] and k != ("affida", noto)], riepilogo
+    # Nessuno stallo e nessun errore, in nessuna operazione.
+    assert not [k for k in esiti if "ERRORE" in k[1]], riepilogo

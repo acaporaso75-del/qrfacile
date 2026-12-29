@@ -6,7 +6,7 @@ import re
 import pytest
 from aiuti_cantina import al_passo, chiudi_sessioni, rientra, sessione_scaduta  # noqa: F401 - al_passo e' una fixture
 from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture condivisa
-    CONTROLLO, CREDITI, CRUSCOTTO, DATI, FOTO, NUOVO_LOTTO, NUOVO_VINO, PRIMO_VINO, SCHEDA, Errori, arrivo, collegamento_a, entra,
+    CONTROLLO, CREDITI, CRUSCOTTO, DATI, FOTO, NUOVO_LOTTO, NUOVO_VINO, PRIMO_VINO, RIGA_NUTRIZIONE, SCHEDA, Errori, arrivo, collegamento_a, entra,
     prepara, segui, testo_pagina,
 )
 from ambiente import BASE, VINO
@@ -202,11 +202,10 @@ def prova_continua_compilazione(nav, cantina, al_passo, passo):  # noqa: F811
 
 # ------------------------------------------------------------------ controllo finale
 
-# Le otto voci della dichiarazione nutrizionale, poi le righe attese per ogni stato con la sezione che le corregge.
+# Una riga per ogni dato da completare, con la sezione che la corregge: quella dei valori nutrizionali dice quali mancano.
 # La prima riga e' quella a cui porta «Completa i dati».
-NUTRIZIONE = [(voce, "nutrizione") for voce in (
-    "Energia kJ", "Energia kcal", "Grassi", "Acidi grassi saturi", "Carboidrati", "Zuccheri", "Proteine", "Sale")]
-IMBALLAGGI = [("Imballaggi", "riciclabilita")]
+NUTRIZIONE = [(RIGA_NUTRIZIONE, "nutrizione")]
+IMBALLAGGI = [("Riciclabilità", "riciclabilita")]
 RIGHE = {
     "ingredienti": [("Ingredienti", "ingredienti"), ("Allergeni", "ingredienti"), *NUTRIZIONE, *IMBALLAGGI],
     "nutrizione": [*NUTRIZIONE, *IMBALLAGGI],
@@ -222,7 +221,7 @@ def prova_righe_del_controllo_finale(nav, cantina, al_passo, stato):  # noqa: F8
     page.goto(casa)
     righe = page.locator("main .card ul a[href*='/compliance']")
     presenti = [" ".join(t.split()) for t in righe.all_inner_texts()]
-    assert [r for r, _ in RIGHE[stato]] == [p for p in presenti if " — " not in p], presenti
+    assert [r for r, _ in RIGHE[stato]] == [p for p in presenti if " — " not in p or p == RIGA_NUTRIZIONE], presenti
     expect(page.get_by_role("button", name="Pubblica etichetta")).to_have_count(0)
     with Errori() as errori:
         for etichetta, sezione in RIGHE[stato]:
@@ -230,7 +229,7 @@ def prova_righe_del_controllo_finale(nav, cantina, al_passo, stato):  # noqa: F8
             with errori.voce(etichetta), nav.controllo("/app/wine/…/review", etichetta, f"si apre la sezione che lo corregge: {sezione}",
                                                        destinazione="{links[item['step']]}"):
                 page.goto(casa)
-                righe.filter(has_text=re.compile(f"^{etichetta}$")).click()
+                righe.filter(has_text=re.compile(f"^{re.escape(etichetta)}$")).click()
                 expect(page).to_have_url(arrivo(href))
                 aperta(page, href, DATI)
         primo = f"/app/wine/{dati['w']}/compliance#{RIGHE[stato][0][1]}"

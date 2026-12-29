@@ -2,21 +2,19 @@
 from __future__ import annotations
 
 import pytest
-from aiuti_etichette import DATI, arrivo, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
+from aiuti_etichette import DATI, RIGA_NUTRIZIONE, arrivo, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
 from area_g7_ruoli_b_comuni import DEL_VINO, al_lavoro  # noqa: F401 - al_lavoro e' una fixture
 from playwright.sync_api import expect
 
 pytestmark = pytest.mark.area("g8_revisione")
 CONTROLLO, COMPILA = "/app/wine/…/review", "/app/wine/…/compliance"
 INGREDIENTE, ALLERGENE, CODICE = "#f-ingredient-name", "#f-allergen-name", "input[name=rec_bottle_code]"
-# riga senza spiegazione: (sezione, campo che scrive quel dato)
+# riga: (sezione, campi che scrivono quel dato)
 MAI_SCRITTI = {
     "Ingredienti": ("ingredienti", INGREDIENTE), "Allergeni": ("ingredienti", ALLERGENE),
-    "Energia kJ": ("nutrizione", "#nutrition-energy-kj"), "Energia kcal": ("nutrizione", "#nutrition-energy-kcal"),
-    "Grassi": ("nutrizione", "#nutrition-fat"), "Acidi grassi saturi": ("nutrizione", "#nutrition-saturates"),
-    "Carboidrati": ("nutrizione", "#nutrition-carbs"), "Zuccheri": ("nutrizione", "#nutrition-sugars"),
-    "Proteine": ("nutrizione", "#nutrition-protein"), "Sale": ("nutrizione", "#nutrition-salt"),
-    "Imballaggi": ("riciclabilita", CODICE),
+    RIGA_NUTRIZIONE: ("nutrizione", "#nutrition-energy-kj", "#nutrition-energy-kcal", "#nutrition-fat", "#nutrition-saturates",
+                      "#nutrition-carbs", "#nutrition-sugars", "#nutrition-protein", "#nutrition-salt"),
+    "Riciclabilità": ("riciclabilita", CODICE),
 }
 
 
@@ -28,12 +26,13 @@ def testi(page):
     return [" ".join(r.inner_text().split()) for r in righe(page).all()]
 
 
-def si_corregge(page, w, sezione, campo):
+def si_corregge(page, w, sezione, *campi):
     expect(page).to_have_url(arrivo(f"/app/wine/{w}/compliance#{sezione}"))
     expect(testo_pagina(page)).to_contain_text(DATI)
     expect(page.locator(f"#{sezione}")).to_be_visible()
-    expect(page.locator(campo)).to_be_visible()
-    expect(page.locator(campo)).to_be_editable()
+    for campo in campi:
+        expect(page.locator(campo)).to_be_visible()
+        expect(page.locator(campo)).to_be_editable()
 
 
 @pytest.mark.parametrize("ruolo", DEL_VINO)
@@ -42,11 +41,11 @@ def prova_g8_ogni_dato_mai_scritto(nav, al_lavoro, ruolo):  # noqa: F811
     revisione = f"/app/wine/{dati['w']}/review"
     page.goto(revisione)
     assert sorted(testi(page)) == sorted(MAI_SCRITTI)
-    for elemento, (sezione, campo) in MAI_SCRITTI.items():
-        with nav.controllo(CONTROLLO, elemento, f"si apre la sezione {sezione} con il campo di quel dato", ruolo):
+    for elemento, (sezione, *campi) in MAI_SCRITTI.items():
+        with nav.controllo(CONTROLLO, elemento, f"si apre la sezione {sezione} con i campi di quel dato", ruolo):
             page.goto(revisione)
             page.locator("main .card ul li").get_by_role("link", name=elemento, exact=True).click()
-            si_corregge(page, dati["w"], sezione, campo)
+            si_corregge(page, dati["w"], sezione, *campi)
 
 
 @pytest.mark.parametrize("ruolo", DEL_VINO)
@@ -59,7 +58,7 @@ def prova_g8_corretto_il_dato_la_riga_sparisce(nav, db, al_lavoro, ruolo):  # no
     db.execute("UPDATE wine_recycle_items SET code=NULL WHERE wine_id=%s", (w,))
     page.goto(revisione)
     prime = testi(page)
-    assert len(prime) == 2 and prime[0] == "Allergeni" and prime[1].startswith("Codici ambientali incompleti — "), prime
+    assert len(prime) == 2 and prime[0] == "Allergeni" and prime[1].startswith("Riciclabilità — Codici ambientali incompleti: "), prime
     with nav.controllo(CONTROLLO, "Allergeni", "si scrive l'allergene e la riga non c'è più", ruolo):
         righe(page).nth(0).click()
         si_corregge(page, w, "ingredienti", ALLERGENE)

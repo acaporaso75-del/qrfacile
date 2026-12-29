@@ -10,7 +10,7 @@ from aiuti_collaboratore import (  # noqa: F401 - fixture comprese
 )
 from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture condivisa
     ANTEPRIMA, AREA_STUDIO, CONTROLLO, CREDITI, CRUSCOTTO, DATI, EXPORT, FINE, FOTO, MENU, NUOVO_LINK,
-    NUOVO_LOTTO, NUOVO_VINO, PIANO, REPORT, RICERCA, SCHEDA, STORICO, STORICO_VERIFICHE, Errori, arrivo, collegamento_a, entra, prepara,
+    NUOVO_LOTTO, NUOVO_VINO, PIANO, REPORT, RICERCA, RIGA_NUTRIZIONE, SCHEDA, STORICO, STORICO_VERIFICHE, Errori, arrivo, collegamento_a, entra, prepara,
     segui, testo_pagina,
 )
 from ambiente import BASE, VINO
@@ -81,8 +81,8 @@ CASI = {
     ]),
     "controllo": ("bozza", S + "/review", "/app/wine/…/review", [
         ("Ingredienti", S + "/compliance#ingredienti", DATI, ""), ("Allergeni", S + "/compliance#ingredienti", DATI, ""),
-        ("Energia kJ", S + "/compliance#nutrizione", "Valori riferiti a 100 ml", ""),
-        ("Imballaggi", S + "/compliance#riciclabilita", "Parti dell’imballaggio", ""), ("Completa i dati", S + "/compliance#ingredienti", DATI, ""),
+        (RIGA_NUTRIZIONE, S + "/compliance#nutrizione", "Valori riferiti a 100 ml", ""),
+        ("Riciclabilità", S + "/compliance#riciclabilita", "Parti dell’imballaggio", ""), ("Completa i dati", S + "/compliance#ingredienti", DATI, ""),
         ("Torna a correggere", S + "/compliance", DATI, ""), ("Anteprima", S + "/preview", ANTEPRIMA, ""),
         ("Apri anteprima in nuova scheda", S + "/preview", ANTEPRIMA, ""),
     ]),

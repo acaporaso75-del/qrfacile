@@ -4,6 +4,8 @@ import logging
 import re
 from html import escape
 
+from qrfacile_app.services import wine_ingredients
+
 logger = logging.getLogger("qrfacile.guided_flow")
 
 
@@ -24,12 +26,13 @@ _MISSING_FIELDS = {
     "allergeni": ("ingredients", "allergeni"),
     "riciclabilità": ("recycling", "imballaggi"),
 }
-# Engine rules that only repeat a field already reported as missing.
+# Engine rules that only repeat a field already reported as missing: (step, words shown).
+# None stands for any field of the step.
 _SAME_AS_MISSING = {
-    "QRF-ELABEL-ING-001": "ingredients",
-    "QRF-ELABEL-ALL-001": "ingredients",
-    "QRF-ELABEL-NUT-001": "nutrition",
-    "QRF-PACK-001": "recycling",
+    "QRF-ELABEL-ING-001": ("ingredients", "ingredienti"),
+    "QRF-ELABEL-ALL-001": ("ingredients", "allergeni"),
+    "QRF-ELABEL-NUT-001": ("nutrition", None),
+    "QRF-PACK-001": ("recycling", None),
 }
 
 
@@ -64,6 +67,10 @@ def publication_problems(report: dict, missing: list[str]) -> list[dict]:
     for item in other_results(report, problems, "ERROR"):
         if item.get("blocking"):
             step = _result_step(item)
+            if item.get("rule_id") == "QRF-ELABEL-ING-001":
+                # The gate counts the rows, the engine reads the names: ingredients without a name are missing data.
+                problems.append({"step": step, "label": "ingredienti", "detail": ""})
+                continue
             if step == "wine":
                 problems.append({"step": step, "label": NAME_LABEL, "detail": _NAME_HELP})
                 continue
@@ -72,8 +79,8 @@ def publication_problems(report: dict, missing: list[str]) -> list[dict]:
                 "label": str(item.get("title") or ""),
                 "detail": str(item.get("remediation") or item.get("explanation") or ""),
             })
-    # What can be corrected in the pages comes first: the main button opens the first one.
-    return sorted(problems, key=lambda problem: problem["step"] == "wine")
+    # In the order of the pages, the name last: the main button opens the first one that can be corrected.
+    return sorted(problems, key=lambda problem: _DATA_ORDER.index(_data_name(problem)))
 
 
 def only_name_missing(problems: list[dict]) -> bool:
@@ -95,26 +102,54 @@ def publication_warnings(report: dict, problems: list[dict]) -> list[dict]:
 def other_results(report: dict, problems: list[dict], status: str) -> list[dict]:
     """Engine results of one status that do not repeat a field already listed."""
     steps = {problem["step"] for problem in problems}
+    known = {(problem["step"], label) for problem in problems for label in (problem["label"], None)}
     return [
         item for item in report.get("results") or []
         if item.get("status") == status
         and not (status == "WARNING" and item.get("rule_id") == "QRF-ELABEL-NUT-004" and "nutrition" in steps)
-        and _SAME_AS_MISSING.get(item.get("rule_id")) not in steps
+        and _SAME_AS_MISSING.get(item.get("rule_id")) not in known
     ]
 
 
 # The data a winery has to fill in, as the pages name and count them.
 MANDATORY_DATA = ("Ingredienti", "Allergeni", "Valori nutrizionali", "Riciclabilità")
 _DATA_OF_STEP = {"nutrition": "Valori nutrizionali", "recycling": "Riciclabilità", "wine": "Nome del vino"}
+_DATA_ORDER = (*MANDATORY_DATA, "Nome del vino")
+
+
+def _data_name(problem: dict) -> str:
+    return _DATA_OF_STEP.get(problem["step"]) or ("Allergeni" if problem["label"] == "allergeni" else "Ingredienti")
 
 
 def problems_by_data(problems: list[dict]) -> dict[str, list[dict]]:
     """The problems under the data they belong to: eight nutrition values are one thing to fill in."""
     found: dict[str, list[dict]] = {}
     for problem in problems:
-        name = _DATA_OF_STEP.get(problem["step"]) or ("Allergeni" if problem["label"] == "allergeni" else "Ingredienti")
-        found.setdefault(name, []).append(problem)
+        found.setdefault(_data_name(problem), []).append(problem)
     return found
+
+
+def data_rows(problems: list[dict]) -> list[dict]:
+    """One row for each data to complete, as ``mandatory_missing`` counts them, still saying which values are missing.
+
+    ``detail`` says what to do, ``what`` only names the values, for who cannot correct them.
+    """
+    rows = []
+    for name, found in problems_by_data(problems).items():
+        wrong = [p for p in found if p["detail"]]
+        absent = [p["label"] for p in found if not p["detail"] and p["step"] == "nutrition"]
+        if found[0]["step"] == "wine":
+            what, detail = [], found[0]["detail"]
+        else:
+            what = absent + [p["label"][:1].lower() + p["label"][1:] for p in wrong]
+            detail = " ".join([f"Da completare: {', '.join(absent)}."] * bool(absent) + [f'{p["label"]}: {p["detail"]}' for p in wrong])
+        rows.append({"step": found[0]["step"], "label": name, "detail": detail, "what": ", ".join(what)})
+    return rows
+
+
+def data_names(problems: list[dict]) -> str:
+    """The data to complete inside a sentence."""
+    return ", ".join(mandatory_missing(problems)).lower()
 
 
 def mandatory_missing(problems: list[dict]) -> list[str]:
@@ -142,7 +177,8 @@ class _RowCursor:
 def row_problems(row: dict) -> list[dict] | None:
     """Same checks of the publish route for one line of a list, without reading the database again.
 
-    ``row`` holds the counts, the allergen flags, ``nutrition`` and ``recycle_items`` of the wine.
+    ``row`` holds the counts, the allergen flags, ``nutrition`` and ``recycle_items`` of the wine, and
+    ``ingredient_names``: with the count alone an ingredient without a name cannot be told apart.
     """
     try:
         from qrfacile_app.publish_routes import _publication_missing_fields
@@ -151,13 +187,14 @@ def row_problems(row: dict) -> list[dict] | None:
 
         ingredients, allergens = int(row.get("ingredient_count") or 0), int(row.get("allergen_count") or 0)
         nutrition, recycle = row.get("nutrition") or {}, row.get("recycle_items") or []
+        names = (row["ingredient_names"] or []) if "ingredient_names" in row else ["voce"] * ingredients
         meta = {"extra_ingredients": row.get("extra_ingredients") or ""}
         missing = _publication_missing_fields(_RowCursor({
             "wine_ingredients": [{"cnt": ingredients}], "wine_meta": [meta], "wine_allergens": [{"cnt": allergens}],
             "qr_wines": [row], "wine_nutrition": [nutrition], "wine_recycle_items": recycle,
         }), int(row["wine_id"]))
         report = run_explainable_wine_compliance({
-            "wine": {"wine_name": row.get("wine_name")}, "ingredients": ["voce"] * ingredients, "allergens": ["voce"] * allergens,
+            "wine": {"wine_name": row.get("wine_name")}, "ingredients": [name for name in names if name], "allergens": ["voce"] * allergens,
             "nutrition": nutrition, "recycle": normalize_recycling_items({item["component"]: item for item in recycle}), "meta": meta,
         })
         return publication_problems(report, missing)
@@ -201,7 +238,7 @@ def saved_problems(wine_id: int) -> list[dict] | None:
 
 
 def problems_sentence(problems: list[dict]) -> str:
-    return "Prima di pubblicare completa: " + ", ".join(p["label"] for p in problems) + "."
+    return f"Prima di pubblicare completa: {data_names(problems)}."
 
 
 def without_problems(completed: set[str], problems: list[dict]) -> set[str]:
@@ -272,6 +309,14 @@ def completion_from_missing(
     )
 
 
+def _ingredients_have_a_name(cur, wine_id: int) -> bool:
+    """As the engine reads them; the gate only counts the rows."""
+    if any(row["name"].strip() for row in wine_ingredients.load(cur, wine_id)):
+        return True
+    cur.execute("SELECT extra_ingredients FROM wine_meta WHERE wine_id=%s LIMIT 1", (wine_id,))
+    return bool(((cur.fetchone() or {}).get("extra_ingredients") or "").strip())
+
+
 def completed_steps(wine_id: int) -> set[str]:
     """Load the real step state of a wine; empty set if it cannot be read."""
     try:
@@ -305,6 +350,8 @@ def completed_steps(wine_id: int) -> set[str]:
                 # one without a code or with a code of another material.
                 if (packaging["missing_codes"] or packaging["mismatches"]) and "riciclabilità" not in missing:
                     missing = [*missing, "riciclabilità"]
+                if "ingredienti" not in missing and not _ingredients_have_a_name(cur, int(wine_id)):
+                    missing = [*missing, "ingredienti"]
     except Exception:
         return set()
     if not row:
