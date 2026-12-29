@@ -252,7 +252,9 @@ def test_another_winery_sees_nothing_of_it(mondo):  # noqa: F811
 # ---------------------------------------------------------------- letture del database
 
 
-def test_reads_do_not_grow_with_the_wines(mondo, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("memoria", ["valida", "scaduta"])
+def test_reads_do_not_grow_with_the_wines(mondo, monkeypatch, memoria):  # noqa: F811
+    """La memoria degli interruttori dura 10 secondi: valida o scaduta fra i due conteggi, il risultato non cambia."""
     lotto, letture, vera = nuovo_lotto(mondo), [], psycopg.Cursor.execute
     manda(lotto, "vino", "in attesa")
 
@@ -264,7 +266,6 @@ def test_reads_do_not_grow_with_the_wines(mondo, monkeypatch):  # noqa: F811
         numeri = []
         for filtro in ("all", "pending", "self"):
             with monkeypatch.context() as finto:
-                switches.clear_cache()  # dura 10 secondi: se scade fra i due conteggi, uno ha una lettura in piu'
                 finto.setattr(psycopg.Cursor, "execute", conta)
                 letture.clear()
                 html = mondo.apre(lotto.titolare, f"/app/dashboard?view=full&work={filtro}&wine={lotto.vino['id']}&msg={quote(FATTO)}").text
@@ -272,12 +273,16 @@ def test_reads_do_not_grow_with_the_wines(mondo, monkeypatch):  # noqa: F811
         return numeri
 
     prima = misura()
+    assert switches._cache, "la pagina non legge più gli interruttori: questa prova non serve più"
     for _ in range(40):
         vino = mondo.vino(mondo.mia)
         mondo.etichetta(vino)
         mondo.db.execute("""INSERT INTO invites (token_hash,invite_type,inviter_user_id,inviter_role,invitee_email,target_role,
                               winery_id,wine_id,expires_at) VALUES (%s,'wine',%s,'winery',%s,'studio',%s,%s,now()+interval '1 day')""",
                          (secrets.token_hex(32), lotto.titolare["id"], lotto.arrivato["email"], mondo.mia["id"], vino["id"]))
+    if memoria == "scaduta":
+        for chiave, (quando, valore) in list(switches._cache.items()):
+            switches._cache[chiave] = (quando - 2 * switches._CACHE_SECONDS, valore)
     dopo = misura()
     assert [n for n, _ in prima] == [n for n, _ in dopo] and all(n for n, _ in prima)
     assert dopo[0][1] > prima[0][1] + 20 and dopo[1][1] > prima[1][1] + 20

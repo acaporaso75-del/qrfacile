@@ -2,18 +2,18 @@
 import itertools
 import random
 import re
-import subprocess
 import threading
 import time
 import types
 from collections import Counter
 from urllib.parse import parse_qs, urlsplit
 
+import g12_inviti_di_prima
 import psycopg
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from test_g4_accesso_vino_nuovo import RADICE, mondo  # noqa: F401 - fixture condivisa
+from test_g4_accesso_vino_nuovo import mondo  # noqa: F401 - fixture condivisa
 from test_g7_permessi_creazione import (  # noqa: F401 - altra e' una fixture condivisa
     Richiesta,
     altra,
@@ -27,18 +27,9 @@ from qrfacile_app.services import collaboration_management as servizio
 from qrfacile_app.services import invitations
 
 pytestmark = pytest.mark.integration
-BASE = "219a0d9"
 
 
 # ================================================================ 1. risposte contemporanee
-
-
-def di_prima():
-    """La sola funzione cambiata, com'era alla base."""
-    letto = subprocess.run(["git", "show", f"{BASE}:qrfacile_app/services/invitations.py"], cwd=RADICE, capture_output=True, check=True)
-    modulo = types.ModuleType("inviti_di_prima")
-    exec(compile(letto.stdout.decode("utf-8"), "inviti_di_prima.py", "exec"), modulo.__dict__)  # noqa: S102 - codice nostro
-    return modulo._link_for_labels
 
 
 class Lato:
@@ -232,7 +223,7 @@ GRUPPI = [("ora", g) for g in range(4)] + [("prima", 0)]
 @pytest.mark.parametrize("quando, gruppo", GRUPPI, ids=[f"{q}-{g}" for q, g in GRUPPI])
 def test_every_meeting_ends_like_some_order_in_line(mondo, monkeypatch, capsys, quando, gruppo):  # noqa: F811
     """Collegamento, etichette, concessioni e revoche successive coincidono con almeno un ordine delle stesse azioni in fila."""
-    funzione = invitations._link_for_labels if quando == "ora" else di_prima()
+    funzione = invitations._link_for_labels if quando == "ora" else g12_inviti_di_prima._link_for_labels
     conta, diverse = Counter(), []
     for seme in range(gruppo * 100, gruppo * 100 + (24 if quando == "ora" else 30)):
         inviti, prima, mezzo, dopo = storia_casuale(random.Random(seme))
