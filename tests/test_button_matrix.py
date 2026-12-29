@@ -1412,3 +1412,180 @@ def test_accesso_facoltativo_solo_se_nessuno_e_respinto(matrice, ruoli_di):
     assert ruoli_di("pagina_invito") == ruoli_di("invito") == ruoli_di("invito_dal_cookie") == list(matrice.RUOLI)
     for dubbio in ("legge_la_sessione", "respinge", "rimanda", "guarda_il_ruolo", "controlla_altrove", "obbligatoria", "nessun_controllo"):
         assert ruoli_di(dubbio) is None, dubbio
+
+
+# --- nomi accessibili, testi di un ciclo, indirizzi tel e mailto, voci irraggiungibili ----------------------------
+CHIOSCO = '''
+from fastapi import APIRouter, Request
+
+router = APIRouter()
+SCHEDE = {"vino": ("Vino", "Cantina", "x"), "menu": ("Menù", "Trattoria", "y")}
+
+
+def require_any_role(request, ruoli): ...
+
+
+def euro(centesimi):
+    if centesimi is None:
+        return "Su richiesta"
+    euro_ = centesimi / 100
+    if euro_.is_integer():
+        return f"{int(euro_)}€"
+    return f"{euro_:.2f}€".replace(".", ",")
+
+
+def paga(prodotto, etichetta="Compra", spento=False):
+    testo = "Non in vendita" if spento else etichetta
+    if prodotto["vero"]:
+        testo = "Ordine con obbligo di pagare · " + euro(prodotto["prezzo"])
+    nome = ""
+    if not spento:
+        dettagli = f"{testo} · {prodotto['nome']}"
+        if prodotto["prezzo"]:
+            dettagli += f" · Totale {prodotto['prezzo']}"
+        nome = f' aria-label="{dettagli}"'
+    return f'<form class="paga" method="post" action="/paga"><button class="btn"{nome}>{testo}</button></form>'
+
+
+def compra_altro(altro):
+    nome = altro()
+    return f'<form class="altro" method="post" action="/paga"><button class="btn"{nome}>Prendi {altro}</button></form>'
+
+
+@router.get("/chiosco/{quale}")
+def chiosco(request: Request, quale: str):
+    require_any_role(request, ("winery",))
+    menu = "".join(
+        f'<a href="/chiosco/{k}"' + (' aria-current="page"' if k == quale else "") + f">{v[0]}</a>" for k, v in SCHEDE.items())
+    pulsante = "Esplora"
+    if pulsante:
+        pulsante = f'<a class="cta" href="/chiosco/altro">Vai · {pulsante}</a>'
+    if quale:
+        dove = indirizzo(quale, leggi())
+        pulsante = f'<a class="cta" href="{dove}">{leggi()} ↗</a>'
+    passi = {"vino": ("/chiosco/nuovo", "Crea il vino", "Nota"), "menu": ("/chiosco/altro", "Crea il menù", "Nota")}
+    percorso, testo, nota = passi[quale]
+    return (f'<main><nav>{menu}</nav><div class="copia">{pulsante}</div><a class="indietro" href="/chiosco/{quale}">← {SCHEDE[quale][0]}</a>'
+            f'<p>{nota}</p><a class="passo" href="{percorso}">{testo} →</a>{paga(leggi())}{compra_altro(leggi)}</main>')
+
+
+def indirizzo(tipo, valore):
+    if tipo == "tel":
+        return "tel:" + valore
+    if tipo == "posta":
+        return "mailto:" + valore
+    return valore
+
+
+@router.post("/paga")
+def pagamento(request: Request):
+    require_any_role(request, ("winery",))
+'''
+REGISTRO_CHIOSCO = "\n".join(f'INFO: "{r} HTTP/1.1" 200 OK' for r in ("GET /chiosco/vino", "GET /chiosco/menu", "GET /chiosco/nuovo", "POST /paga"))
+IRRAGGIUNGIBILI = ("file\tfunzione\ttipo\ttesto\tmetodo\tdestinazione\tmotivo\ttest\n"
+                   "finto_chiosco/pagine.py\tpaga\tpulsante di invio\tOrdine con obbligo di pagare · Su richiesta\tPOST\t/paga\tIl prezzo c'e' sempre\ttest_prezzi.py::test_prezzo\n"
+                   "finto_chiosco/pagine.py\tpaga\tpulsante di invio\tNon in vendita\tPOST\t/paga\tMai spento\ttest_prezzi.py::test_che_non_esiste\n"
+                   "finto_chiosco/pagine.py\tpaga\tpulsante di invio\tSparita\tPOST\t/paga\tNon c'e' piu'\ttest_prezzi.py::test_prezzo\n")
+
+
+@pytest.fixture(scope="module")
+def chiosco(matrice, tmp_path_factory):
+    radice = tmp_path_factory.mktemp("chiosco")
+    for cartella in ("finto_chiosco", "tests"):
+        (radice / cartella).mkdir()
+    (radice / "finto_chiosco/__init__.py").write_text("", encoding="utf-8")
+    (radice / "finto_chiosco/pagine.py").write_text(CHIOSCO, encoding="utf-8")
+    (radice / "tests/g5_voci_irraggiungibili.tsv").write_text(IRRAGGIUNGIBILI, encoding="utf-8")
+    (radice / "tests/test_prezzi.py").write_text("def test_prezzo(): ...\n", encoding="utf-8")
+    sys.path.insert(0, str(radice))
+    try:
+        from finto_chiosco.pagine import router
+
+        app = FastAPI()
+        app.include_router(router)
+        yield matrice.costruisci(radice, matrice.Progetto.da_cartella(radice, "finto_chiosco"), matrice.rotte_app(app), sha="abc")
+    finally:
+        sys.path.remove(str(radice))
+
+
+PAGA = ("main", "form.paga", "button.btn")
+
+
+def _chiosco(matrice, dati, clic, posizione, **altro):
+    voci = {e["id"]: e for e in dati["elementi"]}
+    visto = {"schema": "http", "dominio": "", "sito": "", "query": [], "ancora": "", **altro}
+    riga = {**_riga("prova_clic", clic[1], "fatto", pagina=clic[0]), "destinazione": "",
+            "premuti": [{**visto, **dict(zip(("pagina", "pulsante", "destinazione"), clic)), "posizione": _posto(*posizione)}],
+            "risposte": [{"richiesta": clic[2], "stato": 200, "verso": ""}]}
+    esiti, scarti = matrice.abbina(dati, {"commit": SHA_PROVA, "controlli": [riga]}, matrice.Prove({"p": PROVE_BOTTEGA}),
+                                   matrice.richieste_da_log(REGISTRO_CHIOSCO), GIRO, matrice.errori_da_log(REGISTRO_CHIOSCO))
+    return [(voci[i]["testo"], voci[i]["destinazione"]) for i in esiti if voci[i]["tipo"] != "modulo"], [s["motivo"] for s in scarti]
+
+
+@pytest.mark.parametrize("nome, testo", [
+    ("Compra · Dieci QR · Totale 2900", "Compra"),
+    ("Compra · Dieci QR", "Compra"),
+    ("Ordine con obbligo di pagare · 29€ · Dieci QR · Totale 2900", "Ordine con obbligo di pagare · {centesimi / 100}€"),
+    ("Ordine con obbligo di pagare · 29,50€ · Dieci QR · Totale 2950", None),  # anche "{...}€" senza decimali puo' essere questo
+    ("Non in vendita", "Non in vendita"),
+])
+def test_il_pulsante_si_riconosce_dal_nome_accessibile(matrice, chiosco, nome, testo):
+    voci, scarti = _chiosco(matrice, chiosco, ("/chiosco/vino", nome, "POST /paga"), PAGA)
+    assert voci == ([(testo, "/paga")] if testo else []), scarti
+
+
+def test_un_nome_accessibile_illeggibile_non_da_certezze(matrice, chiosco):
+    (prendi,) = [e for e in chiosco["elementi"] if e["testo"].startswith("Prendi")]
+    assert matrice.confronta_testo(prendi, "Prendi due · 29€ · Dieci QR") == matrice.POSSIBILE, "il resto puo' venire da un'altra etichetta"
+
+
+@pytest.mark.parametrize("clic, posizione, altro, voce", [
+    # ogni giro del ciclo ha il suo testo: "Menù" porta a /chiosco/menu e a nessun'altra
+    (("/chiosco/vino", "Menù", "GET /chiosco/menu"), ("main", "nav", "a"), {}, ("{v[0]}", "/chiosco/menu")),
+    (("/chiosco/vino", "Vino", "GET /chiosco/menu"), ("main", "nav", "a"), {}, None),
+    (("/chiosco/vino", "← Vino", "GET /chiosco/vino"), ("main", "a.indietro"), {}, ("← {SCHEDE[quale][0]}", "/chiosco/{quale}")),
+    (("/chiosco/vino", "← Altro", "GET /chiosco/vino"), ("main", "a.indietro"), {}, None),
+    (("/chiosco/vino", "Crea il vino →", "GET /chiosco/nuovo"), ("main", "a.passo"), {}, ("{testo} →", "{percorso}")),
+    (("/chiosco/vino", "Chiamaci ↗", "GET +390825000001"), ("main", "div.copia", "a.cta"), {"schema": "tel"}, ("{leggi()} ↗", "tel:{leggi()}")),
+    (("/chiosco/vino", "Scrivici ↗", "GET info@example.org"), ("main", "div.copia", "a.cta"), {"schema": "mailto"}, ("{leggi()} ↗", "mailto:{leggi()}")),
+    (("/chiosco/vino", "Scrivici ↗", "GET info@example.org"), ("main", "div.altrove", "a.cta"), {"schema": "mailto"}, None),
+])
+def test_testi_di_un_ciclo_e_indirizzi_scritti(matrice, chiosco, clic, posizione, altro, voce):
+    voci, scarti = _chiosco(matrice, chiosco, clic, posizione, **altro)
+    assert voci == ([voce] if voce else []), scarti
+
+
+def test_le_voci_irraggiungibili_stanno_a_parte(matrice, chiosco):
+    copia = json.loads(json.dumps(chiosco))
+    in_uso = sum(e["in_uso"] == "si" for e in copia["elementi"])
+    (voce,) = [e for e in copia["elementi"] if e["testo"].endswith("Su richiesta")]
+    vuoto = {"voci": {}, "non_abbinati": {}}
+    matrice.applica_esiti(copia, vuoto)
+    matrice.applica_esiti(copia, vuoto)  # rifarlo non toglie altro
+    esiti = copia["conteggi_esiti"]
+    assert voce["in_uso"] == matrice.IRRAGGIUNGIBILE and voce["esito"] == matrice.ESITO
+    assert "Il prezzo c'e' sempre (tests/test_prezzi.py::test_prezzo)" in voce["prova_non_uso"]
+    assert esiti["elementi irraggiungibili, tolti da quelli in uso"] == 1 and esiti["elementi in uso"] == in_uso - 1 == copia["conteggi"]["elementi_in_uso"]
+    # senza un test che la dimostra, o senza una voce sola, la riga non vale e si dice perche'
+    avvisi = " ".join(copia["avvisi"])
+    assert "test_che_non_esiste non esiste" in avvisi and "«Sparita»" in avvisi and "0 voci" in avvisi
+    elenco, tabella = matrice.in_da_provare(copia).split("## Voci irraggiungibili, tolte dagli elementi in uso (1)")
+    assert f"- {voce['id']} ·" in tabella and voce["id"] not in elenco
+    assert "Elementi irraggiungibili, tolti da quelli in uso (1)" in matrice.in_markdown(copia)
+
+
+def test_una_voce_premuta_non_e_irraggiungibile(matrice, chiosco):
+    copia = json.loads(json.dumps(chiosco))
+    (voce,) = [e for e in copia["elementi"] if e["testo"].endswith("Su richiesta")]
+    copia["sha_codice"] = SHA_PROVA
+    riga = {"esito": "provato", "sha": SHA_PROVA, "giro": GIRO, "controlli": []}
+    matrice.applica_esiti(copia, {"voci": {voce["id"]: {"ruoli": {"cantina": {SHA_PROVA: riga}}}}, "non_abbinati": {}})
+    assert voce["in_uso"] == "si" and copia["conteggi_esiti"]["elementi irraggiungibili, tolti da quelli in uso"] == 0
+    assert any("premuta da una prova" in a for a in copia["avvisi"])
+
+
+def test_un_rifiuto_non_prova_un_modulo_get_ne_un_acquisto(matrice):
+    voce = {"tipo": "pulsante di invio", "metodo": "GET"}
+    for atteso in ("senza la conferma obbligatoria non parte nulla", "lo studio viene portato alla richiesta di preventivo"):
+        with pytest.raises(LookupError, match="rifiuto"):
+            matrice._azione_riuscita({"esito": "riuscita", "ruolo": "visitatore", "elemento": "Compra", "atteso": atteso}, voce, None, ())
