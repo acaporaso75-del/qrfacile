@@ -132,8 +132,10 @@ def prova_g5_collegamenti_della_firma(nav, db, cantina):
     db.execute("INSERT INTO smartcard_trials (owner_id) VALUES (%s)", (cantina["id"],))
     accedi(nav, cantina)
     page.goto(f"{ELENCO}/{slug}/social")
-    _, scaricata = scarica(page, page.get_by_role("link", name="Firma HTML", exact=True))
-    indirizzo, pubblico = f"{ELENCO}/{slug}/social/classico/firma.html", f"{DOMINIO}/c/{slug}"
+    firma, pubblico = page.get_by_role("link", name="Firma HTML", exact=True), f"{DOMINIO}/c/{slug}"
+    indirizzo = firma.get_attribute("href")
+    assert indirizzo.startswith(f"{ELENCO}/{slug}/social/classico/firma.html?v=")
+    _, scaricata = scarica(page, firma)
     siti_finti(page)
     page.route(re.compile(re.escape(indirizzo) + "$"), mostra_in_pagina)
 
@@ -143,12 +145,12 @@ def prova_g5_collegamenti_della_firma(nav, db, cantina):
         assert page.locator("img").evaluate("e => e.decode().then(() => e.naturalWidth)") == 960
 
     apri_firma()
-    with nav.controllo(FIRMA, "immagine della firma", f"apre {pubblico}, il biglietto pubblicato"):
+    with nav.controllo(FIRMA, "immagine della firma", f"apre {pubblico} con il biglietto pubblicato"):
         page.locator("a:has(img)").click()
         expect(page).to_have_url(pubblico)
         expect(page.get_by_role("heading", level=1)).to_have_text("Ada Prova")
     apri_firma()
-    with nav.controllo(FIRMA, f"Salva il contatto · {pubblico}", f"apre {pubblico}, il biglietto pubblicato"):
+    with nav.controllo(FIRMA, f"Salva il contatto · {pubblico}", f"apre {pubblico} con il biglietto pubblicato"):
         page.get_by_role("link", name=f"Salva il contatto · {pubblico}", exact=True).click()
         expect(page).to_have_url(pubblico)
         expect(page.get_by_role("heading", level=1)).to_have_text("Ada Prova")

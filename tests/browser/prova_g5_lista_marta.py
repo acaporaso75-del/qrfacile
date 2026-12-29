@@ -27,7 +27,7 @@ def prova_g5_lista_marta(nav, db):
     entra(nav, crea_account(db, "admin"))
     page.context.route(re.compile("^" + re.escape(BASE + COLLEGAMENTO_MARTA) + "$"), inoltra)
     page.goto(PAGINA)
-    with nav.controllo(PAGINA, "Worklist Marta", f"apre {BASE}{COLLEGAMENTO_MARTA}, l'indirizzo configurato", "admin"):
+    with nav.controllo(PAGINA, "Worklist Marta", f"apre {BASE}{COLLEGAMENTO_MARTA} come da configurazione", "admin"):
         page.locator("main").get_by_role("link", name="Worklist Marta", exact=True).click()
         expect(page).to_have_url(f"{BASE}{COLLEGAMENTO_MARTA}")
         expect(page.get_by_role("heading", level=1)).to_have_text(f"Listino {COLLEGAMENTO_MARTA}")
