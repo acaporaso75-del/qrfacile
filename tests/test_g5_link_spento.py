@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
-from qrfacile_app import ai_bindings, auth_routes, landing_routes, module_plan_ui, paypal_ui, smartcard_trial
+from qrfacile_app import (
+    ai_bindings, auth_routes, billing_ui, landing_routes, module_plan_ui, paypal_ui, pricing_config, smartcard_trial,
+)
 from qrfacile_app.modules import switches
 from qrfacile_app.modules.link import register_ui
 
@@ -148,3 +151,47 @@ def test_plan_without_payment_notices(monkeypatch, link):
     with pytest.raises(HTTPException):
         paypal_ui._live_checkout_gate(Cursor(**OPEN), "pass_menu", 5)
     assert module_plan_ui.refusal(Cursor(**OPEN), 5, "menu")
+
+
+@pytest.mark.parametrize("change, sales, hook, expected", [
+    ({}, True, "prova", ""),
+    ({"module_switches": {"n": 1}}, False, "prova", "Vendite Link non attive"),
+    ({"legal_acceptances": {"n": 0}}, True, "prova", 'href="/app/link"'),
+    ({}, True, "", "Acquisto Live non disponibile"),
+])
+@pytest.mark.parametrize("role", ["business", "winery", "studio", "admin"])
+def test_link_pack_says_why_the_checkout_would_refuse(monkeypatch, link, role, change, sales, hook, expected):
+    """The reason comes from the checkout itself, so page and payment cannot disagree."""
+    link(True, sales)
+    monkeypatch.setenv("PAYPAL_MODE", "live")
+    monkeypatch.setattr(paypal_ui, "PAYPAL_WEBHOOK_ID", hook)
+    cur = Cursor(**{**OPEN, **change})
+    reason = billing_ui._link_refusal(cur, 5, role)
+    assert expected in reason and bool(reason) == bool(expected)
+    monkeypatch.setattr(paypal_ui, "_live_checkout_gate", lambda *a: None)
+    assert billing_ui._link_refusal(cur, 5, role) == ""
+
+
+@pytest.mark.parametrize("role, refused", [("business", True), ("winery", False), ("studio", False), ("admin", False)])
+def test_sandbox_refuses_only_companies_while_sales_are_off(monkeypatch, link, role, refused):
+    link(True, sales=False)
+    monkeypatch.setenv("PAYPAL_MODE", "sandbox")
+    assert bool(billing_ui._link_refusal(Cursor(), 5, role)) is refused
+
+
+def test_reason_replaces_only_the_link_form(monkeypatch, link):
+    link(True)
+    monkeypatch.setenv("CSRF_SECRET", "c" * 32)
+    request = Request({"type": "http", "method": "GET", "path": "/app/billing", "query_string": b"",
+                       "headers": [(b"cookie", b"session_token=prova")]})
+    pack = pricing_config.get_purchase_pack("generic_10")
+    assert "<form" in billing_ui._pack_card(request, "generic_10", pack)
+    html = billing_ui._pack_card(request, "generic_10", pack, refusal="Motivo.")
+    assert "Motivo." in html and "<form" not in html and pack["price"] in html
+
+
+def test_example_page_invites_everyone_truthfully():
+    """The page is a plain file: the same words must hold with Link on and off."""
+    html = (Path(__file__).resolve().parents[1] / "static/scopri/vcard.html").read_text(encoding="utf-8")
+    assert '<a href="/register-business">Scopri come registrarti</a>' in html
+    assert "Registrati come azienda" not in html
