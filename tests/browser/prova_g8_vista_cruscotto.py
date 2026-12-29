@@ -28,9 +28,10 @@ def prova_g8_senza_cantine(nav, db, ruolo):
         page.goto(CASA)
         expect(page.locator(".sidebarUserRole")).to_have_text(NOMI[ruolo])
         expect(page.locator(".dashboardEyebrow")).to_have_text(NOMI[ruolo], ignore_case=True)
+        expect(page.get_by_text("Invita la cantina da Area Studio: si collega a te quando accetta l’invito.")).to_be_visible()
     with nav.controllo(NUOVO, "Vai ad Area Studio", "senza cantine: spiega che cosa fare e porta dove si fa", ruolo, "/studio"):
         page.goto(NUOVO)
-        expect(page.get_by_text("Chiedi alla cantina di invitarti.")).to_be_visible()
+        expect(page.get_by_text("Invita la cantina da Area Studio: si collega a te quando accetta l’invito.")).to_be_visible()
         expect(page.get_by_role("alert")).to_have_count(0)
         page.get_by_role("link", name="Vai ad Area Studio", exact=True).click()
         expect(page).to_have_url(re.compile("/studio$"))
