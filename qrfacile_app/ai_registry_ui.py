@@ -52,6 +52,7 @@ body{{background:#f5f7fa}} .wrap{{max-width:1200px;margin:0 auto;padding:28px}}
 table{{width:100%;border-collapse:collapse;background:#fff}} th,td{{padding:10px;border:1px solid #ddd;text-align:left}}
 .grid{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}} label{{display:grid;gap:5px;font-weight:700}}
 input,textarea,select{{padding:10px;border:1px solid #bbb;border-radius:8px}} textarea{{min-height:90px}} .full{{grid-column:1/-1}}
+.grid label:has(input[type=checkbox]){{display:block}} input[type=checkbox]{{display:inline-block;width:20px;height:20px;margin:0 8px 0 0;padding:0;vertical-align:-5px}}
 @media(max-width:800px){{.grid{{grid-template-columns:1fr}}.full{{grid-column:auto}}}}
 </style></head><body><main class="wrap">
 <h1>Registro dei sistemi AI</h1>

@@ -99,6 +99,7 @@ p{margin:8px 0;overflow-wrap:anywhere;white-space:pre-line}.card{background:whit
 a,button{display:inline-block;color:#075c55;overflow-wrap:anywhere}a.action,button{border:1px solid #c9d9d4;background:white;padding:11px 14px;border-radius:10px;text-decoration:none;font:inherit;font-weight:650;margin:4px 3px 4px 0;cursor:pointer}
 a.primary,button.primary{background:#0b665a;color:white;border:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
 label{display:block;font-weight:600}input,textarea{width:100%;padding:10px;border:1px solid #b6c7c6;border-radius:8px;font:inherit}
+input[type=checkbox]{width:20px;height:20px;margin:0 8px 0 0;padding:0;vertical-align:-4px}
 small{color:#53666e}footer{margin:22px 0;text-align:center}img{max-width:100%}
 main>nav{text-align:right;margin-bottom:8px}main>nav a.action{font-size:.875rem;padding:10.5px 12px;min-height:44px}
 .company-logo{display:block;width:min(240px,100%);height:72px;margin:0 0 16px;object-fit:contain;object-position:left;background:white;border-radius:10px;padding:8px}
