@@ -37,7 +37,7 @@ CREATE TEMP TABLE label_collaborators(id serial, wine_label_id int, collaborator
  can_export bool DEFAULT false, active bool DEFAULT true, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
 INSERT INTO label_collaborators(wine_label_id,collaborator_user_id,active) VALUES
  (91,3,true),(91,4,true),(91,6,true),(91,7,false),(92,3,true),(92,4,true),(92,7,true),(93,6,true);
-ALTER TABLE invites ADD winery_id int, ADD invitee_email text, ADD wine_id int, ADD label_id int, ADD status text,
+ALTER TABLE invites ADD invite_type text NOT NULL DEFAULT 'label', ADD winery_id int, ADD invitee_email text, ADD wine_id int, ADD label_id int, ADD status text,
  ADD expires_at timestamptz;
 INSERT INTO invites(winery_id,invitee_email,wine_id,label_id,status,expires_at) VALUES (11,'invitato@example.invalid',null,91,'pending',now()+interval '1 day'),
  (11,'invitato@example.invalid',72,92,'pending',now()-interval '1 day'),(11,'invitato@example.invalid',72,92,'accepted',now()+interval '1 day');
@@ -56,7 +56,7 @@ def site(local_test_database_url, monkeypatch):
             monkeypatch.setattr(mod, "pg", lambda: nullcontext(db))
         # Le tabelle temporanee non compaiono nello schema public.
         for mod in (dashboard_ui, label_hub_ui, labels_search):
-            monkeypatch.setattr(mod, "_columns", lambda *a: {"wine_id", "label_id", "status"})
+            monkeypatch.setattr(mod, "_columns", lambda *a: {"invite_type", "wine_id", "label_id", "status"})
             app.include_router(mod.router)
         app.include_router(label_acl_ui.router)
 
