@@ -36,7 +36,7 @@ def nessun_permesso(mondo):  # noqa: F811
 
 def chiudi(mondo, numero, caso):  # noqa: F811
     cambia = {"annullato": "status='revoked',revoked_at=now()", "rifiutato": "status='rejected',rejected_at=now()",
-              "accettato": "status='accepted',accepted_at=now()", "segnato-scaduto": "status='expired'",
+              "accettato": "status='accepted',accepted_at=now(),accepted_by_user_id=inviter_user_id", "segnato-scaduto": "status='expired'",
               "scaduto": "created_at=now()-interval '2 days',expires_at=now()-interval '1 second'"}[caso]
     mondo.db.execute(f"UPDATE invites SET {cambia} WHERE id=%s", (numero,))
 
