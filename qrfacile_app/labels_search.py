@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.db import pg
 from qrfacile_app.bulk_tools import nothing_to_print, skipped_reasons
 from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries, winery_id_for_owner
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
 # QR
@@ -21,6 +22,7 @@ except Exception:
 
 router = APIRouter()
 ZIP_LIMIT = 100
+SEARCH_LIMIT = 200
 
 
 def _sanitize_filename(s: str) -> str:
@@ -231,6 +233,34 @@ def _worker_badge_html(r: dict, role: str) -> str:
     """
 
 
+def _downloads_html(rows: list[dict]) -> str:
+    """PDF and ZIP of the listed labels. The two routes check every permission again."""
+    ready = [int(r["label_id"]) for r in rows if r["downloadable"] and r["qr_opens"]]
+    if not ready:
+        return ""
+    # The others only fill the free places of the ZIP, so that its note explains why they are missing.
+    others = [int(r["label_id"]) for r in rows if not (r["downloadable"] and r["qr_opens"])]
+    pdf_ids = ",".join(map(str, ready + others))
+    zip_ids = ",".join(map(str, ready + others[:max(0, ZIP_LIMIT - len(ready))]))
+    notes = [f"Etichette scaricabili: {len(ready)} su {len(rows)}."]
+    if any(not r["downloadable"] for r in rows):
+        notes.append(EXPORT_NOTE)
+    if len(ready) > ZIP_LIMIT:
+        notes.append(f"Lo ZIP contiene al massimo {ZIP_LIMIT} etichette: per le altre cerca un vino o un lotto e scaricalo di nuovo.")
+    if len(rows) >= SEARCH_LIMIT:
+        notes.append(f"Qui ci sono al massimo {SEARCH_LIMIT} etichette: se ne mancano, cerca un vino o un lotto.")
+    return f"""
+    <div class="card" style="margin-top:14px">
+      <h2 class="h2">Scarica i QR di questi risultati</h2>
+      <div class="p">{esc(' '.join(notes))}</div>
+      <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
+        <a class="btn btn-primary" href="/app/labels/printpack.pdf?ids={pdf_ids}">Prepara il PDF di stampa</a>
+        <a class="btn" href="/app/labels/export-zip?ids={zip_ids}">Scarica lo ZIP dei QR</a>
+      </div>
+    </div>
+    """
+
+
 @router.get("/app/labels/search", response_class=HTMLResponse)
 def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int = 0, work: str = "all"):
     user = require_any_role(request, ("winery", "studio", "admin"))
@@ -381,12 +411,13 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                     (
                         lower(qw.wine_name) LIKE %s
                         OR lower(COALESCE(qw.lot,'')) LIKE %s
+                        OR lower(COALESCE(wl.lot_override,'')) LIKE %s
                         OR lower(w.name) LIKE %s
                         OR lower(COALESCE(wl.title_override,'')) LIKE %s
                     )
                 """)
                 like = f"%{qq.lower()}%"
-                params.extend([like, like, like, like])
+                params.extend([like] * 5)
 
             sql = f"""
               SELECT
@@ -399,7 +430,17 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                  qw.id AS wine_id,
                  qw.wine_name,
                  qw.vintage,
-                 qw.lot,
+                 COALESCE(NULLIF(wl.lot_override, ''), qw.lot) AS lot,
+                 COALESCE(qi.slug, '') <> '' AND qi.id = qw.qr_item_id AS qr_opens,
+                 (%s::bigint IS NULL OR EXISTS (
+                    SELECT 1
+                    FROM label_collaborators lc_d
+                    WHERE lc_d.wine_label_id = wl.id
+                      AND lc_d.collaborator_user_id = %s::bigint
+                      AND lc_d.active = TRUE
+                      AND lc_d.can_view = TRUE
+                      AND lc_d.can_export = TRUE
+                 )) AS downloadable,
                  w.id AS winery_id,
                  w.name AS winery_name,
                  COALESCE(lca.assigned_count, 0) AS assigned_count,
@@ -408,6 +449,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
               FROM wine_labels wl
               JOIN qr_wines qw ON qw.id = wl.wine_id
               JOIN wineries w ON w.id = wl.winery_id
+              LEFT JOIN qr_items qi ON qi.id = wl.qr_item_id
               LEFT JOIN LATERAL (
                 SELECT
                   COUNT(*)::int AS assigned_count,
@@ -423,9 +465,9 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
               {pending_join}
               WHERE {" AND ".join(where)}
               ORDER BY wl.updated_at DESC, wl.id DESC
-              LIMIT 200
+              LIMIT {SEARCH_LIMIT}
             """
-            cur.execute(sql, (only_studio_id, only_studio_id, *params))
+            cur.execute(sql, ([only_studio_id] * 4 + params))
             rows = cur.fetchall() or []
 
     # dropdown cantine
@@ -553,6 +595,8 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
     <div class="p">{esc(intro)}</div>
 
     {filters}
+
+    {_downloads_html(rows)}
 
     <div style="margin-top:14px;display:flex;flex-direction:column;gap:12px">
       {cards}
@@ -685,6 +729,9 @@ def labels_export_zip(request: Request, ids: str = ""):
     printable = [r for r in rows if (r.get("slug") or "").strip() and r["opens"]]
     reasons = skipped_reasons(len(without_qr), len(not_opening), no_permission=len(no_permission),
                               over_limit=over_limit, limit=ZIP_LIMIT)
+    if over_limit:
+        reasons.append("Per averle, apri la ricerca etichette, scrivi il nome del vino o il lotto e scarica di nuovo lo ZIP: "
+                       "sarà più piccolo. Ripeti per gli altri")
     if not_found:
         reasons.append(f"Etichette non trovate tra quelle che puoi vedere: {not_found}")
     skipped = len(seen) - len(printable) + not_found + over_limit
