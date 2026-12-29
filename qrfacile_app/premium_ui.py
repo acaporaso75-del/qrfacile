@@ -13,14 +13,14 @@ from psycopg.errors import CheckViolation, UniqueViolation
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
-from qrfacile_app.export_qr_ui import _admin_active_winery_id
+from qrfacile_app.export_qr_ui import _admin_active_winery_id, _normalize_email
+from qrfacile_app.g5_persona import ADMIN_CHOOSE
 from qrfacile_app.gs1 import digital_link, enabled as gs1_enabled
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.util import new_slug
 from qrfacile_app.auth_core import (
     require_any_role,
     studio_allowed_wineries,
-    winery_id_for_owner,
 )
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 from qrfacile_app.guided_flow import render_guided_stepper
@@ -32,6 +32,8 @@ router = APIRouter()
 QR_WINES_QR_ITEM_UNIQUE_CONSTRAINT = "uq_qr_wines_qr_item_id"
 MAX_VOLUME_ML = 5000
 VOLUME_ERROR = f"Scrivi il volume in ml, da 1 a {MAX_VOLUME_ML}."
+CHOOSE_LOT = "Scegli il lotto a cui collegare l’etichetta."
+INVITE_EMAIL_ERROR = "Scrivi un’email valida per lo studio da invitare."
 LOT_ALREADY_CREATED = (
     "Questo lotto era già stato creato: non abbiamo usato altri QR. "
     "Per farne un altro uguale apri di nuovo la pagina Nuovo lotto."
@@ -54,8 +56,11 @@ def _allowed_winery_ids(user: dict, need: str = "view") -> list[int]:
     if role == "studio":
         return studio_allowed_wineries(int(user["id"]), need=need)
 
-    wid = winery_id_for_owner(int(user["id"]))
-    return [wid] if wid else []
+    # An owner may have more than one winery: all of them, never the first one found.
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s ORDER BY id", (int(user["id"]),))
+            return [int(r["id"]) for r in (cur.fetchall() or [])]
 
 
 def _balances(cur, user_id: int) -> dict:
@@ -168,7 +173,10 @@ def _studio_assignment_box(
     studios: list[dict],
     invite_enabled: bool,
     context: str,
+    invite_email: str = "",
+    email_error: bool = False,
 ) -> str:
+    """With `email_error` the box opens on the invitation, with the address as it was written."""
     opts = ["<option value='0'>Seleziona studio collegato</option>"]
     for st in studios:
         sid = int(st["studio_user_id"])
@@ -182,9 +190,9 @@ def _studio_assignment_box(
       </div>
     """
     if invite_enabled:
-        invite_html = """
+        invite_html = f"""
           <label class="newWineWorkOption">
-            <input type="radio" name="studio_work_mode" value="invite">
+            <input type="radio" name="studio_work_mode" value="invite"{" checked" if email_error else ""}>
             <span>
               <b>Invita nuovo Studio Grafico</b>
               <small>Prepariamo un invito per questa etichetta. Lo trovi nel Centro inviti: da qui non parte nessuna email.</small>
@@ -192,13 +200,17 @@ def _studio_assignment_box(
           </label>
           <div class="newWineWorkNested">
             <label for="f-invite_studio_email">Email Studio Grafico</label>
-            <input id="f-invite_studio_email" class="input" name="invite_studio_email" type="email" placeholder="studio@example.com">
+            <input id="f-invite_studio_email" class="input" name="invite_studio_email" type="email" placeholder="studio@example.com"
+              value="{esc(invite_email)}"{' aria-invalid="true"' if email_error else ""}>
           </div>
         """
 
     # Most wineries work alone: keep the studio options folded away.
+    details = '<details class="newWineStudioDetails">'
+    if email_error:
+        details = details.replace(">", " open>")
     return f"""
-    <details class="newWineStudioDetails">
+    {details}
     <summary class="newWineSectionTitle" style="margin-top:24px;cursor:pointer">
       <span>{int(section_no)}</span>
       <div>
@@ -209,7 +221,7 @@ def _studio_assignment_box(
 
     <div class="newWineWorkBox">
       <label class="newWineWorkOption">
-        <input type="radio" name="studio_work_mode" value="self" checked>
+        <input type="radio" name="studio_work_mode" value="self"{"" if email_error else " checked"}>
         <span>
           <b>La cantina gestisce direttamente il lavoro</b>
           <small>Solo gli utenti autorizzati della cantina potranno modificare e pubblicare.</small>
@@ -239,6 +251,12 @@ def _studio_assignment_box(
     """
 
 
+def _invite_email(value: str) -> str:
+    """The address as the invitation keeps it, or an empty string when nobody could receive it."""
+    email = "".join((value or "").split()).lower()
+    return email if _normalize_email(email) else ""
+
+
 def _create_studio_invite_for_context(
     cur,
     *,
@@ -247,10 +265,11 @@ def _create_studio_invite_for_context(
     studio_email: str,
     wine_id: int | None = None,
     label_id: int | None = None,
-) -> bool:
-    studio_email = "".join((studio_email or "").split()).strip().lower()
-    if not studio_email or "@" not in studio_email or "." not in studio_email:
-        return False
+) -> None:
+    studio_email = _invite_email(studio_email)
+    if not studio_email:
+        # The pages check it before creating anything: never go on without the invitation.
+        raise HTTPException(422, INVITE_EMAIL_ERROR)
 
     token = secrets.token_urlsafe(32)
     invite_type = "label" if label_id else ("wine" if wine_id else "studio")
@@ -262,7 +281,6 @@ def _create_studio_invite_for_context(
          int(winery_id),int(wine_id) if wine_id else None,int(label_id) if label_id else None,
          json.dumps({"can_view":True,"can_edit":True,"can_create":False,"can_publish":False})),
     )
-    return True
 
 
 def _assign_connected_studio_to_label(cur, label_id: int, winery_id: int, studio_user_id: int) -> bool:
@@ -368,7 +386,7 @@ def _new_lot_page(
 
     allowed_view = _allowed_winery_ids(user, need="view")
 
-    if role == "winery" and allowed_view:
+    if role == "winery" and len(allowed_view) == 1:
         owner_winery_id = int(allowed_view[0])
         if winery_id and int(winery_id) != owner_winery_id:
             raise HTTPException(403, "Forbidden")
@@ -456,7 +474,7 @@ def _new_lot_page(
     opts = []
     sel_wid = int(selected_winery["winery_id"]) if selected_winery else 0
 
-    if role in ("studio", "admin") and not sel_wid:
+    if not sel_wid:
         opts.append("<option value='' selected>— Seleziona cantina —</option>")
 
     for w in wineries:
@@ -497,7 +515,7 @@ def _new_lot_page(
             f"<option value='{mid}' {selected}>{esc(wm.get('name') or '')}</option>"
         )
 
-    if role == "winery" and selected_winery:
+    if role == "winery" and selected_winery and len(allowed_view) == 1:
         winery_field_html = f"""
             <div class="readonlyField">
               <div class="readonlyLabel">Cantina</div>
@@ -1141,6 +1159,8 @@ def new_wine_post(
     vol = int(volume_text) if re.fullmatch(r"[0-9]{1,6}", volume_text) else 0
     if not format_id and not 1 <= vol <= MAX_VOLUME_ML:
         return form_again(VOLUME_ERROR)
+    if invite_studio and not _invite_email(invite_studio_email):
+        return form_again(f"{INVITE_EMAIL_ERROR} Il lotto non è stato creato.")
 
     # Same form and same data = same request sent twice. A page opened again has
     # another key, so two equal lots made on purpose stay two lots.
@@ -1498,7 +1518,20 @@ def _mark_label_creation(cur, wine: dict, creation: str, label_id: int) -> None:
 @router.get("/app/new-label", response_class=HTMLResponse)
 def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
     user = require_any_role(request, ("winery", "studio", "admin"))
+    return _new_label_page(user, wine_id, msg=msg)
 
+
+def _new_label_page(
+    user: dict,
+    wine_id: int = 0,
+    *,
+    msg: str = "",
+    err: str = "",
+    values: dict | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    """The new label form. `values` puts back what was written after an error."""
+    values = values or {}
     role = (user.get("role") or "").lower().strip()
     uid = int(user["id"])
 
@@ -1524,6 +1557,8 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
     # The save asks for the permission to create: list the lots of the wineries that give it.
     # Where nobody does the button is off, and the lots one already works on stay readable.
     allowed_create = [wid for wid in allowed if wid in set(_allowed_winery_ids(user, need="create"))]
+    scope = allowed_create or allowed
+    active_winery = None
     selected_wine = None
     filter_winery = None
     auto_assign_note = ""
@@ -1542,6 +1577,11 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
 
                 _require_label_assignment(cur, user, int(wine_id))
                 filter_winery = int(selected_wine["winery_id"])
+            elif role == "admin":
+                active_id = _admin_active_winery_id(cur, uid)
+                if active_id in allowed:
+                    active_winery = _winery(cur, active_id)
+                    scope = [active_id]
 
             if filter_winery:
                 cur.execute(
@@ -1567,10 +1607,13 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
                     ORDER BY w.name, lower(qw.wine_name), qw.id DESC
                     LIMIT 400
                     """,
-                    (allowed_create or allowed, role, uid, uid, uid),
+                    (scope, role, uid, uid, uid),
                 )
 
             wines = cur.fetchall() or []
+            if selected_wine and all(int(w["wine_id"]) != int(selected_wine["wine_id"]) for w in wines):
+                # The list has a limit: the lot asked for must be there anyway, or another one would be proposed.
+                wines = [selected_wine, *wines]
 
             if filter_winery:
                 studios = _connected_studios(cur, int(filter_winery))
@@ -1598,15 +1641,42 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
                     """
 
     can_create = filter_winery in allowed_create if filter_winery else bool(allowed_create)
-    create_disabled = "" if can_create else " disabled"
+    create_disabled = "" if can_create and wines else " disabled"
     no_create_html = "" if can_create else """
         <div class="note" style="margin-top:16px">
           Per creare un’etichetta chiedi alla cantina il permesso di creare.
         </div>
     """
+    no_lot_html = ""
+    if can_create and not wines:
+        why = (
+            "Qui trovi i lotti ancora senza etichette e quelli affidati a te: ora non ce ne sono. "
+            "Crea un nuovo lotto, oppure chiedi alla cantina di affidartene uno."
+            if role == "studio" else
+            "Non c’è ancora nessun lotto. Crea prima il lotto: poi potrai aggiungere le sue etichette."
+        )
+        # The owner of one winery finds it already chosen in the new lot page.
+        lot_href = "/app/new-wine" + (f"?winery_id={scope[0]}" if len(scope) == 1 and role != "winery" else "")
+        no_lot_html = f"""
+        <div class="note" style="margin-top:10px">
+          {why}
+          <div style="margin-top:12px"><a class="btn btn-primary" href="{lot_href}">Crea un lotto</a></div>
+        </div>
+        """
+    active_winery_html = "" if not active_winery else f"""
+        <div class="note" style="margin-top:10px">
+          Lavori per <b>{esc(active_winery.get("name") or "")}</b>: qui ci sono solo i suoi lotti.
+          Per un’altra cantina: {esc(ADMIN_CHOOSE)}
+        </div>
+    """
 
     options = []
     sel_id = int(selected_wine["wine_id"]) if selected_wine else 0
+    if not wines:
+        options.append("<option value=''>Nessun lotto disponibile</option>")
+    elif not sel_id and len(wines) > 1:
+        # With more lots the label must not land on the first one of the list.
+        options.append("<option value='' selected>— Scegli il lotto —</option>")
 
     for w in wines:
         wid = int(w["wine_id"])
@@ -1643,6 +1713,18 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
           <b>OK:</b> {esc(msg)}
         </div>
         """
+    creation_key = values.get("creation_key") or secrets.token_urlsafe(24)
+    lot_invalid = ' aria-invalid="true"' if err == CHOOSE_LOT else ""
+
+    def choices(field: str, *pairs: tuple[str, str]) -> str:
+        return "".join(
+            f'<option value="{value}"{" selected" if value == values.get(field) else ""}>{text}</option>'
+            for value, text in pairs
+        )
+
+    type_options = choices("label_type", ("front", "Fronte"), ("back", "Retro"))
+    language_options = choices(
+        "language", ("it", "Italiano"), ("en", "English"), ("de", "Deutsch"), ("fr", "Français"), ("es", "Español"))
     studio_select_html = ""
     if role in ("winery", "admin") and filter_winery:
         studio_select_html = _studio_assignment_box(
@@ -1651,6 +1733,8 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
             # An invitation needs its sender: the admin can neither deliver it nor send it again.
             invite_enabled=role == "winery",
             context="Decidi subito chi lavora su questa etichetta. Puoi cambiare studio dalla scheda etichetta.",
+            invite_email=values.get("invite_studio_email") or "",
+            email_error=err.startswith(INVITE_EMAIL_ERROR),
         )
 
     body = f"""
@@ -1677,7 +1761,7 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
       </div>
 
       <form class="card newWineForm" method="post" action="/app/new-label/create">
-        <input type="hidden" name="creation_key" value="{secrets.token_urlsafe(24)}" autocomplete="off">
+        <input type="hidden" name="creation_key" value="{esc(creation_key)}" autocomplete="off">
         <div class="newWineSectionTitle">
           <span>1</span>
           <div>
@@ -1687,9 +1771,11 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
         </div>
 
         <label for="f-wine_id">Lotto</label>
-        <select id="f-wine_id" name="wine_id" required>
-          {''.join(options) if options else "<option value=''>Nessun lotto disponibile</option>"}
+        <select id="f-wine_id" name="wine_id" required{lot_invalid}>
+          {''.join(options)}
         </select>
+        {no_lot_html}
+        {active_winery_html}
 
         <div class="newWineSectionTitle" style="margin-top:24px">
           <span>2</span>
@@ -1703,25 +1789,20 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
           <div>
             <label for="f-label_type">Tipo etichetta</label>
             <select id="f-label_type" name="label_type">
-              <option value="front">Fronte</option>
-              <option value="back">Retro</option>
+              {type_options}
             </select>
           </div>
 
           <div>
             <label for="f-language">Lingua</label>
             <select id="f-language" name="language">
-              <option value="it">Italiano</option>
-              <option value="en">English</option>
-              <option value="de">Deutsch</option>
-              <option value="fr">Français</option>
-              <option value="es">Español</option>
+              {language_options}
             </select>
           </div>
 
           <div>
             <label for="f-title_override">Nome interno opzionale</label>
-            <input id="f-title_override" class="input" name="title_override" placeholder="es. Back export UK">
+            <input id="f-title_override" class="input" name="title_override" placeholder="es. Back export UK" value="{esc(values.get("title_override") or "")}">
           </div>
         </div>
 
@@ -1929,17 +2010,17 @@ def new_label_get(request: Request, msg: str = "", wine_id: int = 0):
         body_html=body,
         actions_html=actions,
         msg="",
-        err="",
+        err=err,
         user_email=user.get("email", ""),
         role=role,
         credits=balances,
-    ))
+    ), status_code=status_code)
 
 
 @router.post("/app/new-label/create")
 def new_label_create(
     request: Request,
-    wine_id: int = Form(...),
+    wine_id: str = Form(""),
     label_type: str = Form("front"),
     language: str = Form("it"),
     title_override: str = Form(""),
@@ -1951,9 +2032,28 @@ def new_label_create(
     require_csrf_or_same_origin(request)
     user = require_any_role(request, ("winery", "studio", "admin"))
 
+    if creation_key and not re.fullmatch(r"[A-Za-z0-9_-]{20,80}", creation_key):
+        raise HTTPException(422, "La pagina non era più valida. Torna indietro, ricaricala e riprova.")
+
+    def form_again(message: str, chosen_wine: int = 0) -> HTMLResponse:
+        return _new_label_page(
+            user, chosen_wine, err=message, status_code=422,
+            values={
+                "creation_key": creation_key, "label_type": label_type, "language": language,
+                "title_override": title_override, "invite_studio_email": invite_studio_email,
+            },
+        )
+
+    role = (user.get("role") or "").lower().strip()
+    work_mode = (studio_work_mode or "self").strip().lower()
+    lot_text = str(wine_id or "").strip()
+    chosen_id = int(lot_text) if re.fullmatch(r"[0-9]{1,18}", lot_text) else 0
+    if not chosen_id:
+        return form_again(CHOOSE_LOT)
+
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            wine = _wine(cur, int(wine_id))
+            wine = _wine(cur, chosen_id)
 
     require_any_role(
         request,
@@ -1962,8 +2062,10 @@ def new_label_create(
         need="create",
     )
 
-    if (user.get("role") or "").lower().strip() == "admin" and (studio_work_mode or "").strip().lower() == "invite":
+    if role == "admin" and work_mode == "invite":
         raise HTTPException(403, "Solo la cantina può invitare uno studio.")
+    if role == "winery" and work_mode == "invite" and not _invite_email(invite_studio_email):
+        return form_again(f"{INVITE_EMAIL_ERROR} L’etichetta non è stata creata.", chosen_id)
 
     lt = (label_type or "front").strip().lower()
 
@@ -1977,9 +2079,6 @@ def new_label_create(
 
     tovr = (title_override or "").strip()[:120] or None
     ts = now()
-
-    if creation_key and not re.fullmatch(r"[A-Za-z0-9_-]{20,80}", creation_key):
-        raise HTTPException(422, "La pagina non era più valida. Torna indietro, ricaricala e riprova.")
 
     # Same form and same data = same request sent twice, as for the new lot.
     creation = ""
@@ -2025,10 +2124,6 @@ def new_label_create(
             # - se crea uno studio, assegniamo lo studio stesso;
             # - se cantina/admin sceglie uno studio dal menu, assegniamo quello;
             # - altrimenti il lavoro resta alla cantina, come ha scelto.
-            role = (user.get("role") or "").lower().strip()
-
-            work_mode = (studio_work_mode or "self").strip().lower()
-
             if role == "studio":
                 _assign_connected_studio_to_label(
                     cur,

@@ -4,7 +4,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
-from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries, winery_id_for_owner
+from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.export_qr_ui import _admin_active_winery_id
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
@@ -23,8 +23,11 @@ def _allowed_winery_ids(user: dict, need: str = "view") -> list[int]:
                 return [int(r["id"]) for r in (cur.fetchall() or [])]
     if role == "studio":
         return studio_allowed_wineries(int(user["id"]), need=need)
-    wid = winery_id_for_owner(int(user["id"]))
-    return [wid] if wid else []
+    # An owner may have more than one winery: all of them, never the first one found.
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s ORDER BY id", (int(user["id"]),))
+            return [int(r["id"]) for r in (cur.fetchall() or [])]
 
 def _wineries(cur, ids: list[int]) -> list[dict]:
     cur.execute(
@@ -70,6 +73,22 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
                 elif not chosen and len(offered) == 1:
                     chosen = offered[0]
     choose = "" if chosen in offered else "<option value='' selected>— Scegli la cantina —</option>"
+    # The new lot starts from the winery chosen here. The owner of one winery finds it already there.
+    several = bool(choose) or len(offered) > 1
+    lot_href = "/app/new-wine" + ("" if choose or (role == "winery" and not several) else f"?winery_id={chosen}")
+    lot_script = "" if not several else """
+    <script>
+      (function () {
+        const winery = document.getElementById("new-master-winery");
+        const lot = document.getElementById("new-master-lot");
+        function follow() {
+          lot.href = "/app/new-wine" + (winery.value ? "?winery_id=" + encodeURIComponent(winery.value) : "");
+        }
+        winery.addEventListener("change", follow);
+        window.addEventListener("pageshow", follow);
+      })();
+    </script>
+    """
 
     actions = top_actions(("/app/start", "Menu"), ("/app/dashboard", "Dashboard"), ("/logout", "Logout"))
     body = """
@@ -81,7 +100,7 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
 
     <form class="card" method="post" action="/app/new-wine-master" style="margin-top:14px;max-width:900px">
       <label>Cantina</label>
-      <select aria-label="Cantina" name="winery_id" required>
+      <select id="new-master-winery" aria-label="Cantina" name="winery_id" required>
         {choose}{''.join([f"<option value='{int(w['winery_id'])}' {'selected' if int(w['winery_id'])==chosen else ''}>{esc(w.get('name') or '')}</option>" for w in wlist])}
       </select>
 
@@ -94,9 +113,10 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
 
       <div class="row" style="margin-top:14px">
         <button class="btn btn-primary" type="submit">Crea etichetta</button>
-        <a class="btn" href="/app/new-wine">Crea subito un lotto</a>
+        <a class="btn" id="new-master-lot" href="{lot_href}">Crea subito un lotto</a>
       </div>
     </form>
+    {lot_script}
     """
     return HTMLResponse(page(
         title="QRFACILE · Nuova etichetta",
