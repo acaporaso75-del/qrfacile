@@ -369,8 +369,8 @@ def start(request: Request, msg: str = "", err: str = ""):
 
         profile_tiles.append(_tile(
             "admin_payouts",
-            "Admin · Payout",
-            "Approva e gestisci i payout richiesti da studi e collaboratori.",
+            "Admin · Pagamenti agli studi",
+            "Approva o rifiuta i pagamenti richiesti da studi e collaboratori.",
             "🛠️",
             "admin",
         ))

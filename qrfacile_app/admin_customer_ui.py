@@ -9,7 +9,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.db import pg
 from qrfacile_app.modules.admin_ui import readable_time
-from qrfacile_app.pricing_config import get_purchase_pack
+from qrfacile_app.pricing_config import HISTORICAL_QR_PACKS, get_purchase_pack
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
 router = APIRouter()
@@ -35,11 +35,13 @@ def _word(words: dict, value) -> str:
 
 
 def pack_name(key) -> str:
-    """Nome del pacchetto come nella pagina Crediti; una sigla sconosciuta resta com'è."""
+    """Nome del pacchetto, diverso per ogni pacchetto; una sigla sconosciuta resta com'è."""
     key = str(key or "").strip()
     if key.lower() == "unlimited":
         return "Illimitato (vecchio piano)"
-    return (get_purchase_pack(key) or {}).get("name") or key or "-"
+    name = (get_purchase_pack(key) or {}).get("name") or key or "-"
+    # I vecchi pacchetti annuali si chiamano come quelli di oggi: qui si devono distinguere.
+    return f"{name} (annuale)" if key.lower() in HISTORICAL_QR_PACKS else name
 
 
 def _yes_no(value) -> str:

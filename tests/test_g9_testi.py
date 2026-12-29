@@ -191,7 +191,7 @@ def test_back_label_with_a_wrong_code_says_what_to_fix(retro, role, gtin):
     assert answer.status_code == 409 and answer.headers["cache-control"] == "no-store"
     assert f"Il codice a barre salvato per questo lotto ({gtin}) non è valido" in text and "Assistenza" in text
     assert ("Avvisa anche la cantina" in text) is (role == "studio")
-    assert 'href="/support?subject=Codice+a+barre+da+correggere">Scrivi all’assistenza</a>' in answer.text
+    assert 'href="/support">Scrivi all’assistenza</a>' in answer.text
     assert 'href="/app/wine/7">Torna al lotto</a>' in answer.text
     assert "bozza.pdf" not in answer.text and "anteprima.svg" not in answer.text
 

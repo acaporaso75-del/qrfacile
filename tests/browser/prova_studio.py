@@ -283,11 +283,11 @@ def prova_richiesta_di_pagamento(nav, db, grafico):
     entra(nav, grafico)
     page.goto(pagina)
     expect(page.get_by_text("Soglia non raggiunta")).to_be_visible()
-    richiedi = page.get_by_role("button", name="Richiedi Payout")
+    richiedi = page.get_by_role("button", name="Richiedi pagamento")
     expect(richiedi).to_have_count(0)
     commissione("60")
     page.reload()
-    with nav.controllo(pagina, "Richiedi Payout", "con i campi vuoti o di soli spazi non parte nulla", grafico["ruolo"]):
+    with nav.controllo(pagina, "Richiedi pagamento", "con i campi vuoti o di soli spazi non parte nulla", grafico["ruolo"]):
         richiedi.click()
         assert page.get_by_label("IBAN", exact=True).evaluate("e => e.validity.valueMissing")
         page.get_by_label("IBAN", exact=True).fill("   ")
@@ -295,7 +295,7 @@ def prova_richiesta_di_pagamento(nav, db, grafico):
         richiedi.click()
         expect(page.get_by_role("alert")).to_contain_text("Dati non validi")
         assert stato() == ([], ["available", "maturing", "available"])
-    with nav.controllo(pagina, "Richiedi Payout", "richiesta salvata con l'importo disponibile, saldi aggiornati", grafico["ruolo"]):
+    with nav.controllo(pagina, "Richiedi pagamento", "richiesta salvata con l'importo disponibile, saldi aggiornati", grafico["ruolo"]):
         page.get_by_label("IBAN", exact=True).fill("IBAN-DI-PROVA")
         page.get_by_label("Beneficiario", exact=True).fill("Studio Prova")
         richiedi.click()
@@ -310,11 +310,11 @@ def prova_richiesta_di_pagamento(nav, db, grafico):
     page.reload()
     vecchia = page.context.new_page()
     vecchia.goto(pagina)
-    with nav.controllo(pagina, "Richiedi Payout", "da una pagina vecchia la stessa somma non si chiede due volte", grafico["ruolo"]):
+    with nav.controllo(pagina, "Richiedi pagamento", "da una pagina vecchia la stessa somma non si chiede due volte", grafico["ruolo"]):
         for scheda, messaggio in ((page, "Richiesta inviata"), (vecchia, "Soglia non raggiunta")):
             scheda.get_by_label("IBAN", exact=True).fill("IBAN-DI-PROVA")
             scheda.get_by_label("Beneficiario", exact=True).fill("Studio Prova")
-            scheda.get_by_role("button", name="Richiedi Payout").click()
+            scheda.get_by_role("button", name="Richiedi pagamento").click()
             expect(scheda.locator(".note", has_text=messaggio).first).to_be_visible()
         assert [r[0] for r in stato()[0]] == [210.5, 250.0]
 

@@ -61,7 +61,7 @@ BARRA = {
                "⚙️ Profilo Studio Dati e impostazioni": ("/studio/settings", "Profilo Studio"),
                "💶 Bonus Maturazione e pagamenti": ("/studio/commissions", "Riepilogo Commissioni")},
     "admin": {**VINO_COMUNE, "📊 Statistiche Console admin": ("/admin", "Admin Console"),
-              "🧾 QR storici Vecchie pagine": ("/admin/legacy", "Pagine legacy"),
+              "🧾 QR storici Vecchie pagine": ("/admin/legacy", "Pagine dei QR storici"),
               "🔓 Sblocchi Richieste pubblicazione": ("/admin/override-requests", "Richieste sblocco pubblicazione"),
               "🛠️ Pagamenti studi Approva o rifiuta": ("/admin/payouts", "Admin · Pagamenti agli studi")},
     "business": {"🧭 I miei moduli Scegli o attiva un modulo": ("/app/start", "Centro Moduli"),

@@ -101,9 +101,9 @@ def prova_g9_retro_con_codice_sbagliato(nav, db, cantina, prepara, ruolo):  # no
     entra(nav, account)
     detto = f"Il codice a barre salvato per questo lotto ({sbagliato}) non è valido"
     apri_retro(nav, vino, detto)
-    with nav.controllo(RETRO, "Scrivi all’assistenza", "codice sbagliato: si apre l'assistenza con l'argomento già scritto", ruolo):
+    with nav.controllo(RETRO, "Scrivi all’assistenza", "codice sbagliato: si apre la pagina con i recapiti dell'assistenza", ruolo):
         page.locator("main").get_by_role("link", name="Scrivi all’assistenza", exact=True).click()
-        expect(page).to_have_url(f"{BASE}/support?subject=Codice+a+barre+da+correggere")
+        expect(page).to_have_url(f"{BASE}/support")
     apri_retro(nav, vino, detto)
     torna_al_lotto(nav, vino, ruolo, "codice sbagliato")
 
