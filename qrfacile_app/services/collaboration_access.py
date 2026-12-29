@@ -78,7 +78,7 @@ def get_label_permission(user: Mapping[str, Any], label_id: int) -> EffectiveLab
             )
             permission = cur.fetchone()
             if not permission:
-                raise HTTPException(403, "Etichetta non assegnata a questo studio")
+                raise HTTPException(403, "Questa etichetta non è assegnata a te")
 
             can_view = bool(permission.get("general_view") and permission.get("label_view"))
             can_edit = bool(can_view and permission.get("general_edit") and permission.get("label_edit"))
