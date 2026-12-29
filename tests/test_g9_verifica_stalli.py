@@ -64,8 +64,11 @@ def test_two_resends_together_make_one_new_invitation(mondo, monkeypatch):  # no
     assert conta(mondo, "invites") == 2 and mondo.uno("SELECT count(*) FROM invites WHERE status='pending'") == 1
 
 
-def test_the_studio_revokes_while_its_invitation_is_being_accepted(mondo, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("cantina_prima", [True, False], ids=["ora", "come-prima"])
+def test_the_studio_revokes_while_its_invitation_is_being_accepted(mondo, monkeypatch, cantina_prima):  # noqa: F811
     """Tre richieste sugli stessi accessi: ognuna deve finire e nessun accesso deve restare."""
+    if not cantina_prima:  # senza il blocco della cantina aggiunto in questo giro
+        monkeypatch.setattr(invitations, "_lock_own_winery", lambda *valori, **altri: None)
     titolare, studio, vino = mondo.mia["titolare"], mondo.persona("studio"), mondo.vino(mondo.mia)
     mondo.db.execute("UPDATE users SET email_verified=1")
     mondo.etichetta(vino)
@@ -103,7 +106,7 @@ def test_the_other_operations_together(mondo, monkeypatch, capsys):  # noqa: F81
     revoca dello studio, impostazioni della cantina, piano consigliato, ingredienti, etichetta con invito."""
     mondo.db.execute((RADICE / "sql/2026_shield_v1.sql").read_text(encoding="utf-8"))
     monkeypatch.setenv("SHIELD_WINE_KEY", "k" * 40)
-    titolare, cantina, admin = mondo.mia["titolare"], mondo.mia["id"], mondo.persona("admin")
+    titolare, cantina = mondo.mia["titolare"], mondo.mia["id"]
     studi = [mondo.persona("studio") for _ in range(3)]
     mondo.db.execute("UPDATE users SET email_verified=1")
     for studio in studi:
@@ -205,7 +208,8 @@ def test_the_other_operations_together(mondo, monkeypatch, capsys):  # noqa: F81
         try:
             with pg() as db:
                 db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-                shield.approve(db, caso.choice(vini)["slug"], admin["id"], "impronta")
+                # Autori diversi: lo stesso autore scriverebbe ogni volta lo stesso evento del registro Shield.
+                shield.approve(db, caso.choice(vini)["slug"], caso.getrandbits(40), "impronta")
         except HTTPException as errore:
             assert errore.status_code == 409
             return 409
