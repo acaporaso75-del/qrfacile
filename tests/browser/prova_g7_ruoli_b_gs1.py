@@ -6,7 +6,7 @@ import io
 import pytest
 from aiuti_etichette import crea_vino, entra, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
 from ambiente import BASE, VINO
-from area_g7_ruoli_b_comuni import COLLEGATI, DEL_VINO, ancora_entrato, cambia_lingua, chi_entra
+from area_g7_ruoli_b_comuni import COLLEGATI, DEL_VINO, LINGUE, ancora_entrato, chi_entra, selettore_lingua, stesso_vino_in
 from openpyxl import load_workbook
 from playwright.sync_api import expect
 from prova_comuni2_retro import GUIDA, lotto  # noqa: F401 - lotto e' una fixture
@@ -20,9 +20,14 @@ FORMATI, SECONDO_VINO = "/app/wine-formats", "Greco di Prova"
 
 @pytest.mark.parametrize("ruolo", COLLEGATI)
 def prova_g7_lingue_dal_qr_gs1(nav, db, cantina, lotto, ruolo):  # noqa: F811
-    account = chi_entra(db, cantina, ruolo, lotto["l"])
+    page, account, indirizzo = nav.page, chi_entra(db, cantina, ruolo, lotto["l"]), lotto["url"].removeprefix(BASE)
     entra(nav, account)
-    cambia_lingua(nav, "/01/…/10/…", lotto["url"].removeprefix(BASE), VINO, ruolo)
+    page.goto(indirizzo)
+    for sigla, lingua, parola in LINGUE:
+        with nav.controllo("/01/…/10/…", sigla, f"stesso vino in {lingua}", ruolo):
+            selettore_lingua(page, sigla).click()
+            expect(page).to_have_url(f"{BASE}{indirizzo}?lang={lingua}")
+            stesso_vino_in(page, lingua, parola, VINO)
     ancora_entrato(nav, db, account)
 
 

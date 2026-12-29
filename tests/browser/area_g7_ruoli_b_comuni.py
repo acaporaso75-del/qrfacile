@@ -4,7 +4,6 @@ from __future__ import annotations
 import pytest
 from aiuti_collaboratore import affida, collega_persona
 from aiuti_etichette import entra
-from ambiente import BASE
 from passi_comuni2 import RUOLI, persona
 from playwright.sync_api import expect
 
@@ -49,14 +48,12 @@ def ancora_entrato(nav, db, account) -> None:
     assert riga["n"] == 1
 
 
-def cambia_lingua(nav, pagina: str, indirizzo: str, testo: str, ruolo: str) -> None:
-    """Preme le due lingue della pagina del vino: stesso indirizzo, stesso vino, testi nella lingua scelta."""
-    page = nav.page
-    page.goto(indirizzo)
-    for sigla, lingua, parola in LINGUE:
-        with nav.controllo(pagina, sigla, f"stesso vino in {lingua}", ruolo):
-            page.locator(".languageSwitch").get_by_role("link", name=sigla, exact=True).click()
-            expect(page).to_have_url(f"{BASE}{indirizzo}?lang={lingua}")
-            expect(page.locator("html")).to_have_attribute("lang", lingua)
-            expect(page.get_by_text(parola, exact=True).first).to_be_visible()
-            expect(page.get_by_role("heading", level=1)).to_have_text(testo)
+def selettore_lingua(page, sigla: str):
+    return page.locator(".languageSwitch").get_by_role("link", name=sigla, exact=True)
+
+
+def stesso_vino_in(page, lingua: str, parola: str, nome: str) -> None:
+    """La pagina e' ancora quella di questo vino, con i testi nella lingua scelta."""
+    expect(page.locator("html")).to_have_attribute("lang", lingua)
+    expect(page.get_by_text(parola, exact=True).first).to_be_visible()
+    expect(page.get_by_role("heading", level=1)).to_have_text(nome)

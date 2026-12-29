@@ -4,7 +4,9 @@ from __future__ import annotations
 import pytest
 from aiuti_etichette import prepara  # noqa: F401 - prepara e' una fixture
 from ambiente import BASE, VINO
-from area_g7_ruoli_b_comuni import COLLEGATI, INTERNI, al_lavoro, ancora_entrato, cambia_lingua  # noqa: F401 - al_lavoro e' una fixture
+from area_g7_ruoli_b_comuni import (  # noqa: F401 - al_lavoro e' una fixture
+    COLLEGATI, INTERNI, LINGUE, al_lavoro, ancora_entrato, selettore_lingua, stesso_vino_in,
+)
 from playwright.sync_api import expect
 
 pytestmark = pytest.mark.area("g7_ruoli_b_pagina_pubblica")
@@ -13,15 +15,27 @@ ACCEDI = "Accedi per completare o vedere l’anteprima"
 
 @pytest.mark.parametrize("ruolo", COLLEGATI)
 def prova_g7_lingue_della_pagina_pubblica(nav, db, al_lavoro, ruolo):  # noqa: F811
-    dati = al_lavoro(ruolo, "pubblicato")
-    cambia_lingua(nav, "/e/…", f"/e/{dati['slug']}", VINO, ruolo)
+    dati, page = al_lavoro(ruolo, "pubblicato"), nav.page
+    indirizzo = f"/e/{dati['slug']}"
+    page.goto(indirizzo)
+    for sigla, lingua, parola in LINGUE:
+        with nav.controllo("/e/…", sigla, f"stesso vino in {lingua}", ruolo):
+            selettore_lingua(page, sigla).click()
+            expect(page).to_have_url(f"{BASE}{indirizzo}?lang={lingua}")
+            stesso_vino_in(page, lingua, parola, VINO)
     ancora_entrato(nav, db, dati["account"])
 
 
 @pytest.mark.parametrize("ruolo", INTERNI)
 def prova_g7_lingue_dell_anteprima(nav, al_lavoro, ruolo):  # noqa: F811
-    dati = al_lavoro(ruolo, "completo")
-    cambia_lingua(nav, "/app/wine/…/preview", f"/app/wine/{dati['w']}/preview", VINO, ruolo)
+    dati, page = al_lavoro(ruolo, "completo"), nav.page
+    indirizzo = f"/app/wine/{dati['w']}/preview"
+    page.goto(indirizzo)
+    for sigla, lingua, parola in LINGUE:
+        with nav.controllo("/app/wine/…/preview", sigla, f"stesso vino in {lingua}", ruolo):
+            selettore_lingua(page, sigla).click()
+            expect(page).to_have_url(f"{BASE}{indirizzo}?lang={lingua}")
+            stesso_vino_in(page, lingua, parola, VINO)
 
 
 @pytest.mark.parametrize("ruolo", ["cantina", "business"])
