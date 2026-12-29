@@ -49,7 +49,7 @@ def vendita(request, monkeypatch):
     return request.param
 
 
-# ------------------------------------------------------------------ checkout_ui.py: 12 etichette, 4 vere
+# ------------------------------------------------------------------ checkout_ui.py: 14 etichette, 5 visibili
 
 
 def test_il_modulo_di_pagamento_e_usato_solo_da_tre_pagine():
