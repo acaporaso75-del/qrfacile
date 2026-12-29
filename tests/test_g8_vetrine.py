@@ -66,6 +66,27 @@ def test_nella_testata_dei_prezzi_cambia_solo_accedi(stato, monkeypatch, ruolo, 
     assert "cache-control" not in fuori.headers and dentro.headers["cache-control"] == "private, no-store"
 
 
+@pytest.mark.parametrize("vendite", ["sandbox", "live"])
+@pytest.mark.parametrize("ruolo", AREE)
+def test_chi_e_entrato_non_legge_l_invito_a_registrarsi(stato, monkeypatch, ruolo, vendite):  # noqa: F811
+    """«Inizia gratis · alla registrazione» serve a chi non ha un account. Il resto dei prezzi resta parola per parola."""
+    monkeypatch.setenv("PAYPAL_MODE", vendite)
+    riquadro = re.compile(r'<section class="freeBanner">.*?</section>\s*', re.S)
+    for sessione in ("", "scaduta"):
+        fuori = browser(sessione).get("/pricing").text
+        assert len(riquadro.findall(fuori)) == 1 and ">Inizia gratis</a>" in riquadro.search(fuori)[0]
+    stato.utente = utente(ruolo)
+    dentro = browser("buona").get("/pricing").text
+    assert not riquadro.search(dentro) and "Inizia gratis" not in dentro and "alla registrazione" not in dentro
+    fuori = browser().get("/pricing").text
+
+    def resto(html):  # le schede dei pacchetti cambiano con il ruolo: le controlla test_g7_prezzi.py
+        html = riquadro.sub("", html).replace(intestazione(html), "")
+        return re.sub(r'<article class="priceCard.*?</article>', "", html, flags=re.S).split()
+
+    assert resto(dentro) == resto(fuori)
+
+
 # --- condizioni di acquisto e pagamento --------------------------------------------------------
 
 

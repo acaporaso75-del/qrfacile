@@ -17,7 +17,8 @@ CONDIZIONI = ("condizioni di acquisto", "richiedi preventivo")  # accanto al pag
 
 def voci_dei_prezzi(ruolo):
     """Chi non puo' comprare i pacchetti vino trova un altro collegamento in ogni scheda, al posto del pagamento."""
-    voci = {"La tua area" if nome == "Accedi" else nome: arrivo for nome, arrivo in prova_sito_accesi.VOCI[PREZZI].items()}
+    voci = {"La tua area" if nome == "Accedi" else nome: arrivo for nome, arrivo in prova_sito_accesi.VOCI[PREZZI].items()
+            if nome != "Inizia gratis"}  # l'invito a registrarsi lo vede solo chi non e' entrato
     if ruolo != "cantina":
         voci = {nome: arrivo for nome, arrivo in voci.items() if nome not in CONDIZIONI}
         voci |= {PREVENTIVO: ARRIVO_PREVENTIVO} if ruolo in A_PREVENTIVO else {ASSISTENZA: SERVIZIO}
