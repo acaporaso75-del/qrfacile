@@ -373,14 +373,21 @@ def printpack_pdf(
     language: str = "",
     winery_id: int = 0,
     limit: int = 200,
+    ids: str = "",
     avviso_letto: int = 0,
 ):
     """
     Genera PDF multipagina con griglia 3x4 (12 QR per pagina) + titolo su ogni cella.
     Se qualche etichetta resta fuori, prima mostra un avviso a schermo.
-    Rispetta ACL macro e micro (studio).
+    Rispetta ACL macro e micro (studio): ids sceglie solo tra le etichette già consentite.
     """
     user = require_any_role(request, ["winery", "studio", "admin"])
+    try:
+        chosen = [int(x) for x in ids.split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(400, "IDs non validi")
+    if ids and not chosen:
+        raise HTTPException(400, "Nessuna etichetta selezionata")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -411,6 +418,9 @@ def printpack_pdf(
             if language:
                 cond.append("wl.language=%s")
                 params.append(language)
+            if chosen:
+                cond.append("wl.id = ANY(%s)")
+                params.append(chosen)
 
             visible = downloadable = "TRUE"
             if role == "studio":
