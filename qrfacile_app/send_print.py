@@ -177,7 +177,7 @@ def send_form(request: Request, slug: str = "", back: str = "/app/dashboard", se
       </div>
       <div>
         <label for="print-email">Email tipografia</label>
-        <input class="input" id="print-email" name="to_email" type="email" required placeholder="tipografia@...">
+        <input class="input" id="print-email" name="to_email" type="email" required autocomplete="off" placeholder="tipografia@...">
       </div>
     </div>
 

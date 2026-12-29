@@ -169,6 +169,7 @@ def test_dati_per_la_fattura_anche_dopo_un_errore_e_salvataggio(monkeypatch):
 
 
 @pytest.mark.integration
-def test_il_browser_non_propone_la_propria_email_per_la_tipografia(area):  # noqa: F811
-    campo = Pagina(area.client.get("/app/wine/71/export").text).campi["to_email"]
+@pytest.mark.parametrize("pagina", ["/app/wine/71/export", "/app/print/send?slug=originale"])
+def test_il_browser_non_propone_la_propria_email_per_la_tipografia(area, pagina):  # noqa: F811
+    campo = Pagina(area.client.get(pagina).text).campi["to_email"]
     assert (campo["type"], campo["autocomplete"]) == ("email", "off") and "required" in campo
