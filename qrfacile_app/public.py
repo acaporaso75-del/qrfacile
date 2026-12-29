@@ -8,10 +8,11 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
+from qrfacile_app.guided_flow import publication_problems
 from qrfacile_app.historic_paths import historic_redirect
+from qrfacile_app.publish_routes import _publication_missing_fields
 from qrfacile_app.services import wine_ingredients
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
-from qrfacile_app.services.nutrition_validation import MACROS
 from qrfacile_app.services.recycling_catalog import canonical_recycling_code, normalize_recycling_items
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
@@ -69,6 +70,9 @@ LOCALES = {
         "missing_protein": "proteine",
         "missing_salt": "sale",
         "missing_recyclability": "riciclabilità",
+        "missing_wine_name": "nome del vino",
+        "wrong_nutrition": "valori nutrizionali da correggere",
+        "wrong_recycling": "riciclabilità da correggere",
         "wine": "Vino",
         "winery": "Cantina",
         "label_images": "Immagini etichetta",
@@ -122,6 +126,9 @@ LOCALES = {
         "missing_protein": "protein",
         "missing_salt": "salt",
         "missing_recyclability": "recyclability",
+        "missing_wine_name": "wine name",
+        "wrong_nutrition": "nutrition values to correct",
+        "wrong_recycling": "recyclability to correct",
         "wine": "Wine",
         "winery": "Winery",
         "label_images": "Label images",
@@ -530,12 +537,17 @@ def _label_missing(locale: str, ingredient_text: str, allergens: list[str], nut:
     return missing
 
 
-def _preview_missing(locale: str, public_missing: list[str], nut: dict) -> list[str]:
-    """Words of the private preview only: ``public_missing`` also decides the public page and stays as it is."""
-    macros = [tr(locale, f"missing_{field}") for field in MACROS if nut.get(field) is None]
-    recycling = tr(locale, "missing_recyclability")
-    listed = [name for name in public_missing if name != recycling] + macros
-    return listed + [recycling] if recycling in public_missing else listed
+# Words of publication_problems for absent data -> key of LOCALES.
+_MISSING_KEYS = {word: key for key, word in LOCALES["it"].items() if key.startswith("missing_")}
+_MISSING_KEYS["imballaggi"] = "missing_recyclability"
+# Data that is there but refused, or that has no page of its own: step of publication_problems -> key of LOCALES.
+_WRONG_KEYS = {"nutrition": "wrong_nutrition", "recycling": "wrong_recycling", "wine": "missing_wine_name"}
+
+
+def _preview_missing(locale: str, problems: list[dict]) -> list[str]:
+    """Words of the private preview only, for the same problems of the other pages; visitors never get them."""
+    keys = [(_WRONG_KEYS.get(p["step"]) if p["detail"] else _MISSING_KEYS.get(p["label"])) or p["label"] for p in problems]
+    return [tr(locale, key) for key in dict.fromkeys(keys)]
 
 
 def _public_gate_allows(status: str, missing: list[str], compliance_report: dict) -> bool:
@@ -733,6 +745,8 @@ def _render_label_page(
                 item["component"]: dict(item)
                 for item in (cur.fetchall() or [])
             }).values())
+            # The gate of the publication, for the private preview only.
+            gate_missing = _publication_missing_fields(cur, int(row["wine_id"])) if preview else []
 
             cur.execute(
                 """
@@ -767,7 +781,6 @@ def _render_label_page(
         ingredient_text = ingredient_text + (", " if ingredient_text else "") + extra_ing
 
     public_missing = _label_missing(locale, ingredient_text, allergens, nut, recycle_rows)
-    is_incomplete = bool(public_missing)
 
     compliance_payload = {
         "wine": dict(row),
@@ -778,6 +791,12 @@ def _render_label_page(
         "meta": {"extra_ingredients": extra_ing},
     }
     compliance_report = run_explainable_wine_compliance(compliance_payload)
+    if preview and not allergens and "allergeni" not in gate_missing:
+        # The gate counts the rows: an old allergen without a text passes, but visitors read none.
+        gate_missing.append("allergeni")
+    # ``public_missing`` decides the public page; the preview lists what stops the publication, as the other pages do.
+    preview_missing = _preview_missing(locale, publication_problems(compliance_report, gate_missing)) if preview else []
+    is_incomplete = bool(preview_missing if preview else public_missing)
     # Continuity for printed QR codes: a page that is published (status
     # "attiva") is already on bottles, so it is never replaced by an error or
     # by "Etichetta non ancora pubblicata" when data is missing or the
@@ -919,7 +938,7 @@ def _render_label_page(
           </div>
         </section>
         """
-    elif preview and (preview_missing := _preview_missing(locale, public_missing, nut)):
+    elif preview_missing:
         warning_html = f"""
         <section class="warningBox">
           <div class="warningIcon">!</div>

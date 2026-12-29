@@ -136,7 +136,7 @@ def _outcome(item: dict, missing: list[str]) -> tuple[str, str]:
     return ("A posto", "ok") if status == "PASS" else ("Da controllare", "warn")
 
 
-ARCHIVE_NOTE = ("Lo storico non conserva il controllo fatto al momento di pubblicare: dove manca trovi «—». "
+ARCHIVE_NOTE = ("Qui non mostriamo il controllo fatto al momento di pubblicare: dove manca trovi «—». "
                 "Per sapere se il vino si può pubblicare oggi apri il report di conformità.")
 
 
