@@ -57,9 +57,13 @@ def prova_g10_valori_negativi(nav, db, al_lavoro):  # noqa: F811
 
 def distanza(page, sopra, sotto):
     """Spazio in pixel fra il fondo del primo elemento e la cima del secondo, che gli sta sotto."""
-    primo, secondo = page.locator(sopra).first.bounding_box(), page.locator(sotto).first.bounding_box()
-    assert primo and secondo, (sopra, sotto)
-    return secondo["y"] - primo["y"] - primo["height"]
+    # Le due posizioni si leggono nello stesso istante: la pagina puo' scorrere ancora dopo un clic.
+    spazio = page.locator(sopra).first.evaluate(
+        """(primo, secondo) => primo.getClientRects().length && secondo.getClientRects().length
+           ? secondo.getBoundingClientRect().top - primo.getBoundingClientRect().bottom : null""",
+        page.locator(sotto).first.element_handle())
+    assert spazio is not None, (sopra, sotto)
+    return spazio
 
 
 def prova_g10_spazi_dei_dati(nav, al_lavoro):  # noqa: F811
