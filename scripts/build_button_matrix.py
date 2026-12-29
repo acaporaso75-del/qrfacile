@@ -34,6 +34,7 @@ import argparse
 import ast
 import csv
 import functools
+import gc
 import hashlib
 import importlib
 import inspect
@@ -92,6 +93,23 @@ def regola(testo, opzioni=0):
     return re.compile(testo, opzioni)
 
 
+def cammina(radice, segna_genitore=False):
+    """I nodi di ast.walk, nello stesso ordine, in un elenco: una visita sola, senza passare dai generatori."""
+    nodi = [radice]
+    for nodo in nodi:  # l'elenco cresce mentre lo si legge
+        prima = len(nodi)
+        for campo in nodo._fields:
+            valore = getattr(nodo, campo, None)
+            if isinstance(valore, ast.AST):
+                nodi.append(valore)
+            elif isinstance(valore, list):
+                nodi += [x for x in valore if isinstance(x, ast.AST)]
+        if segna_genitore:
+            for figlio in nodi[prima:]:
+                figlio.genitore = nodo
+    return nodi
+
+
 def din(nome: str) -> str:
     return "\ue010" + " ".join(nome.split())[:70] + "\ue011"
 
@@ -117,7 +135,7 @@ class Funzione:
 
     @functools.cached_property
     def nodi(self):
-        return list(ast.walk(self.nodo))
+        return cammina(self.nodo)
 
     @property
     def dove(self):
@@ -133,6 +151,10 @@ class Modulo:
         self.assegnati, self.aggiunte = defaultdict(list), defaultdict(list)
         self.di_nodo = {}
         self._visita(self.albero, None, None, "")
+
+    @functools.cached_property
+    def nodi(self):
+        return cammina(self.albero)
 
     def _visita(self, nodo, funzione, classe, prefisso):
         for figlio in ast.iter_child_nodes(nodo):
@@ -205,7 +227,7 @@ class Progetto:
         self.metodi, self._pronto = metodi, True
         self.chiamate, self.citazioni = defaultdict(list), defaultdict(list)
         for m in self.moduli.values():
-            for nodo in ast.walk(m.albero):
+            for nodo in m.nodi:
                 if isinstance(nodo, ast.Call):
                     f = self.funzione(nodo.func)
                     if f:
@@ -214,12 +236,12 @@ class Progetto:
                     f = self.funzione(nodo)
                     if f:
                         self.citazioni[f].append(nodo)
-        self._riferimenti, self._scritte = {}, {}
+        self._riferimenti, self._scritte, self._raggiunte, self._operazioni = {}, {}, {}, {}
         self._larghe, self._condizioni, self._scritti = {}, {}, {}
         self.segnaposti, self._sopra = {}, {}  # id del pezzo dinamico -> (stringa HTML che lo contiene, tag aperti in quel punto)
         self.letture, self.attributi = defaultdict(list), defaultdict(list)
         for m in self.moduli.values():
-            for nodo in ast.walk(m.albero):
+            for nodo in m.nodi:
                 if isinstance(nodo, ast.Attribute):
                     self.attributi[nodo.attr].append(nodo)
                 elif isinstance(nodo, ast.Name) and isinstance(nodo.ctx, ast.Load):
@@ -347,7 +369,7 @@ class Progetto:
             return self._riferimenti[funzione]
         esito = self._riferimenti[funzione] = []
         visti = set()
-        for nodo in itertools.chain.from_iterable(ast.walk(x) for x in funzione.nodo.body):
+        for nodo in itertools.chain.from_iterable(cammina(x) for x in funzione.nodo.body):
             candidati = []
             if isinstance(nodo, (ast.Name, ast.Attribute)) and isinstance(nodo.ctx, ast.Load):
                 candidati = [self.funzione(nodo)]
@@ -368,7 +390,12 @@ class Progetto:
         return esito
 
     def raggiunte(self, funzione, massimo=99):
-        """{funzione: percorso dal punto di partenza}, in ampiezza."""
+        """{funzione: percorso dal punto di partenza}, in ampiezza. Il codice letto non cambia: si calcola una volta sola."""
+        if (funzione, massimo) not in self._raggiunte:
+            self._raggiunte[funzione, massimo] = self._in_ampiezza(funzione, massimo)
+        return self._raggiunte[funzione, massimo]
+
+    def _in_ampiezza(self, funzione, massimo):
         percorsi, coda = {funzione: [funzione]}, deque([funzione])
         while coda:
             f = coda.popleft()
@@ -549,7 +576,7 @@ class Progetto:
         """Come riferimenti(), piu' ogni metodo e funzione che una chiamata non riconosciuta potrebbe usare."""
         if funzione not in self._larghe:
             esito = set(self.riferimenti(funzione))
-            for x in itertools.chain.from_iterable(ast.walk(n) for n in funzione.nodo.body):
+            for x in itertools.chain.from_iterable(cammina(n) for n in funzione.nodo.body):
                 if isinstance(x, ast.Attribute) and isinstance(x.ctx, ast.Load) and self.funzione(x) is None:
                     esito |= self.funzioni_date(x) or (set() if x.attr in METODI_COMUNI else set(self.metodi.get(x.attr, ())))
             self._larghe[funzione] = esito
@@ -1039,7 +1066,7 @@ class Progetto:
             vicine = {funzione, *self.raggiunte(funzione, 3), *chiamanti} - {None}
             nodi = [f.nodo for f in vicine] + [v for valori in funzione.modulo.assegnati.values() for v in valori if v is not None]
             testi = set()
-            for x in itertools.chain.from_iterable(map(ast.walk, nodi)):
+            for x in itertools.chain.from_iterable(map(cammina, nodi)):
                 if isinstance(x, ast.JoinedStr):
                     testi.add("".join(v.value if isinstance(v, ast.Constant) else VARIABILE for v in x.values))
                 elif isinstance(x, ast.Constant) and isinstance(x.value, str) and not isinstance(getattr(x, "genitore", None), ast.JoinedStr):
@@ -1320,7 +1347,7 @@ def router_condizionati(progetto):
     """Moduli il cui router e' importato dentro un if: {modulo: condizione}."""
     esito = {}
     for m in progetto.moduli.values():
-        for nodo in ast.walk(m.albero):
+        for nodo in m.nodi:
             if isinstance(nodo, ast.If):
                 for x in nodo.body:
                     if isinstance(x, ast.ImportFrom) and any(a.name == "router" for a in x.names) and x.module in progetto.moduli:
@@ -1343,7 +1370,7 @@ def compila(percorso, endpoint):
         tipo = "\\d+" if m[2] == "int" or intero(endpoint, m[1]) else ".*" if m[2] == "path" else "[^/]+"
         fuori += re.escape(percorso[fine:m.start()]) + tipo
         fine = m.end()
-    return re.compile(fuori + re.escape(percorso[fine:]) + r"\Z")
+    return regola(fuori + re.escape(percorso[fine:]) + r"\Z")
 
 
 def generica(percorso):
@@ -1355,6 +1382,7 @@ class Instradatore:
     def __init__(self, rotte):
         self.voci = [(r, compila(r["schema"], r.get("endpoint"))) for r in rotte if r["metodo"] != "MOUNT"]
         self.mount = [r["percorso"] for r in rotte if r["metodo"] == "MOUNT"]
+        self._cercate = {}
 
     @staticmethod
     def compatibili(tratti, rotta):
@@ -1363,12 +1391,17 @@ class Instradatore:
         for t, r in zip(tratti, rotta):
             fisso = ".*".join(map(re.escape, re.split("\ue010[^\ue011]*\ue011", t)))
             parametro = ".+".join(map(re.escape, re.split(r"\{[^}]*\}", r)))
-            if not re.fullmatch(fisso, r) and not re.fullmatch(parametro, DIN.sub("x", t)):
+            if not regola(fisso).fullmatch(r) and not regola(parametro).fullmatch(DIN.sub("x", t)):
                 return False
         return True
 
     def cerca(self, metodo, destinazione):
         """(rotta, stato, altri metodi) per un percorso con parti dinamiche marcate."""
+        if (metodo, destinazione) not in self._cercate:
+            self._cercate[metodo, destinazione] = self._cerca(metodo, destinazione)
+        return self._cercate[metodo, destinazione]
+
+    def _cerca(self, metodo, destinazione):
         prove = []
         n = len(DIN.findall(destinazione))
         for valori in itertools.product(("1", "x", ""), repeat=min(n, 4)):
@@ -1473,21 +1506,30 @@ def scritture(progetto, funzione):
     """Scritture su dati raggiungibili dal gestore, con la catena di funzioni."""
     esito = []
     for f, catena in progetto.raggiunte(funzione).items():
-        for x in f.nodi:
-            _, interna, _ = progetto.ambito(x) if isinstance(x, (ast.Constant, ast.JoinedStr, ast.Call, ast.Name)) else (0, f, 0)
-            if interna is not f:
-                continue
-            if isinstance(x, (ast.Constant, ast.JoinedStr)) and not isinstance(getattr(x, "genitore", None), (ast.JoinedStr, ast.Expr)):
-                testo = "".join(p if isinstance(p, str) else "?" for p in pezzi(x))
-                cosa = [f"{' '.join(m[1].upper().split())} {m[2]}" for m in SQL_SCRITTURA.finditer(testo)]
-            elif isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in FILE_SCRITTURA:
-                cosa = [f"file: {x.func.attr}"]
-            elif isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load):  # SQL tenuto in una costante del modulo
-                testi = [codice_di(v) for v in progetto._valori(x) or [] if v is not None and progetto.ambito(v)[1] is None]
-                cosa = [f"{' '.join(m[1].upper().split())} {m[2]}" for t in testi for m in SQL_SCRITTURA.finditer(t)]
-            else:
-                cosa = []
-            esito += [{"operazione": c, "dove": f"{f.modulo.file}:{x.lineno}", "catena": [g.nome for g in catena]} for c in cosa]
+        if f not in progetto._operazioni:
+            progetto._operazioni[f] = operazioni_di(progetto, f)
+        esito += [{**x, "catena": [g.nome for g in catena]} for x in progetto._operazioni[f]]
+    return esito
+
+
+def operazioni_di(progetto, f):
+    """Le scritture nel corpo di una funzione, senza quelle delle funzioni definite al suo interno."""
+    esito = []
+    for x in f.nodi:
+        _, interna, _ = progetto.ambito(x) if isinstance(x, (ast.Constant, ast.JoinedStr, ast.Call, ast.Name)) else (0, f, 0)
+        if interna is not f:
+            continue
+        if isinstance(x, (ast.Constant, ast.JoinedStr)) and not isinstance(getattr(x, "genitore", None), (ast.JoinedStr, ast.Expr)):
+            testo = "".join(p if isinstance(p, str) else "?" for p in pezzi(x))
+            cosa = [f"{' '.join(m[1].upper().split())} {m[2]}" for m in SQL_SCRITTURA.finditer(testo)]
+        elif isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in FILE_SCRITTURA:
+            cosa = [f"file: {x.func.attr}"]
+        elif isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load):  # SQL tenuto in una costante del modulo
+            testi = [codice_di(v) for v in progetto._valori(x) or [] if v is not None and progetto.ambito(v)[1] is None]
+            cosa = [f"{' '.join(m[1].upper().split())} {m[2]}" for t in testi for m in SQL_SCRITTURA.finditer(t)]
+        else:
+            cosa = []
+        esito += [{"operazione": c, "dove": f"{f.modulo.file}:{x.lineno}"} for c in cosa]
     return esito
 
 
@@ -1495,7 +1537,7 @@ def usi_costanti(progetto):
     """{(modulo, costante): funzioni che la usano}, per l'HTML scritto fuori dalle funzioni."""
     esito = defaultdict(set)
     for m in progetto.moduli.values():
-        for x in ast.walk(m.albero):
+        for x in m.nodi:
             if not isinstance(x, ast.Name) or not isinstance(x.ctx, ast.Load):
                 continue
             funzione, nome, modulo = progetto.ambito(x)[1], x.id, m
@@ -1547,7 +1589,7 @@ def raggiungibili(progetto, gestori):
 
     vive = set(gestori) | {f for f in progetto.funzioni if dell_app(f) or f.classe and della_libreria(f)}
     for m in progetto.moduli.values():
-        for nodo in ast.walk(m.albero):
+        for nodo in m.nodi:
             if isinstance(nodo, (ast.Name, ast.Attribute)) and isinstance(nodo.ctx, ast.Load) and progetto.ambito(nodo)[1] is None:
                 f = progetto.funzione(nodo)
                 vive |= {f} if f else set(progetto.metodi.get(nodo.attr, ())) if isinstance(nodo, ast.Attribute) else set()
@@ -1708,7 +1750,7 @@ def elementi_python(progetto):
                     v["costante"] = costante_di(m, nodo)
             for v in voci[prime:]:
                 v["nodo"] = nodo
-        for nodo in ast.walk(m.albero):  # top_actions(("/percorso", "Testo"), ...) e logout_form("Testo")
+        for nodo in m.nodi:  # top_actions(("/percorso", "Testo"), ...) e logout_form("Testo")
             chiamata = (getattr(nodo.func, "id", "") or getattr(nodo.func, "attr", "")) if isinstance(nodo, ast.Call) else ""
             _, funzione, _ = progetto.ambito(nodo) if chiamata in COMUNI else (None, None, None)
             if funzione and funzione.nome in COMUNI:
@@ -1904,10 +1946,7 @@ def test_esistenti(radice, rotte, permessi):
         if file.name == "test_button_matrix.py":
             continue
         albero = ast.parse(file.read_text(encoding="utf-8-sig"))
-        for nodo in ast.walk(albero):
-            for figlio in ast.iter_child_nodes(nodo):
-                figlio.genitore = nodo
-        for nodo in ast.walk(albero):
+        for nodo in cammina(albero, segna_genitore=True):
             if isinstance(nodo, ast.JoinedStr):
                 testo = "".join(v.value if isinstance(v, ast.Constant) else din("x") for v in nodo.values)
             elif isinstance(nodo, ast.Constant) and isinstance(nodo.value, str) and not isinstance(nodo.genitore, ast.JoinedStr):
@@ -2135,11 +2174,26 @@ def unisci_doppioni(elementi):
     return esito
 
 
+def puo_essere_percorso(nodo):
+    """Falso se il testo scritto ha di sicuro spazi o tag, o non comincia con "/": inutile cercarne i valori.
+
+    I pezzi fissi restano tali e quali in ogni valore; solo un "a capo" in fondo non conta, come per "$".
+    """
+    if isinstance(nodo, ast.Constant):
+        return True
+    fissi = [v.value if isinstance(v, ast.Constant) else None for v in nodo.values]
+    if fissi and fissi[0] is not None and not fissi[0].startswith("/"):
+        return False
+    if fissi and fissi[-1] is not None:
+        fissi[-1] = fissi[-1].removesuffix("\n")
+    return not any(re.search(r"[\s<>]", x) for x in fissi if x)
+
+
 def altre_citazioni(progetto, instradatore):
     """Rotte nominate in redirect, email o altre stringhe: non sono link, ma non sono orfane."""
     esito = defaultdict(set)
     for m in progetto.moduli.values():
-        for nodo in ast.walk(m.albero):
+        for nodo in m.nodi:
             if not isinstance(nodo, (ast.JoinedStr, ast.Constant)) or isinstance(getattr(nodo, "genitore", None), (ast.JoinedStr, ast.Expr)):
                 continue
             if isinstance(nodo, ast.Constant) and not (isinstance(nodo.value, str) and nodo.value.startswith("/")):
@@ -2147,6 +2201,8 @@ def altre_citazioni(progetto, instradatore):
             if any(isinstance(x, ast.Call) and getattr(x.func, "attr", "") in ("get", "post", "put", "head", "delete", "add_api_route", "api_route")
                    and x.args and x.args[0] is nodo for x in [nodo.genitore]):
                 continue  # e' la registrazione della rotta stessa
+            if not puo_essere_percorso(nodo):
+                continue
             for testo, _ in progetto.risolvi(nodo):
                 testo = re.sub("^\ue010[^\ue011]*\ue011(?=/)", "", testo)
                 if re.match(r"/\w[^\s<>]*$", DIN.sub("x", testo)):
@@ -2166,21 +2222,21 @@ class Prove:
         self.funzioni, self.costanti, self.contenitore = defaultdict(list), defaultdict(list), defaultdict(list)
         for testo in sorgenti.values():
             albero = ast.parse(testo)
-            for nodo in ast.walk(albero):
+            for nodo in cammina(albero):
                 if isinstance(nodo, ast.FunctionDef):
                     self.funzioni[nodo.name].append(nodo)
-                    for x in ast.walk(nodo):
+                    for x in cammina(nodo):
                         if isinstance(x, ast.With):
                             self.contenitore[id(x)].append(nodo)
             for nodo in albero.body:
                 if isinstance(nodo, ast.Assign) and isinstance(nodo.targets[0], ast.Name):
                     self.costanti[nodo.targets[0].id].append(nodo.value)
         # Il codice letto non cambia: ogni analisi si fa una volta sola, anche con migliaia di controlli.
-        self._controlli, self._clic, self._preme, self._servite, self._nodi, self._effetto = {}, {}, {}, {}, {}, {}
+        self._controlli, self._clic, self._preme, self._servite, self._nodi, self._effetto, self._nomi = {}, {}, {}, {}, {}, {}, {}
 
     def nodi(self, nodo):
         if id(nodo) not in self._nodi:
-            self._nodi[id(nodo)] = list(ast.walk(nodo))
+            self._nodi[id(nodo)] = cammina(nodo)
         return self._nodi[id(nodo)]
 
     def con_effetto(self, blocco):
@@ -2209,10 +2265,17 @@ class Prove:
 
     def blocchi(self, riga):
         """I with nav.controllo(pagina, elemento, atteso) da cui puo' nascere la riga."""
-        nomi = [n for n in self.funzioni if n.startswith("prova_") and re.match(re.escape(n) + r"(?![A-Za-z0-9_])", riga["prova"])]
+        nomi = self._nomi_di(riga["prova"])
         attesi = (riga["pagina"], riga["elemento"], riga["atteso"])
         trovati = [w for n in nomi for w, argomenti in self._controlli_di(n) if all(map(self.corrisponde, argomenti, attesi))]
         return trovati
+
+    def _nomi_di(self, prova):
+        """Le funzioni prova_ da cui puo' venire "prova_nome-desktop": il nome intero, seguito da altro che non lo continua."""
+        if prova not in self._nomi:
+            self._nomi[prova] = [n for n in self.funzioni if n.startswith("prova_") and prova.startswith(n)
+                                 and not re.match(r"[A-Za-z0-9_]", prova[len(n):])]
+        return self._nomi[prova]
 
     @staticmethod
     def bersaglio(nodo):
@@ -3391,4 +3454,6 @@ def main(argomenti=None):
 
 
 if __name__ == "__main__":
+    # Milioni di oggetti che restano tutti in uso fino alla fine: cercarne di abbandonati costa e non libera nulla.
+    gc.disable()
     main()
