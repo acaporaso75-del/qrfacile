@@ -4754,6 +4754,28 @@ def _voce_certa(riga, clic, sito, viste):
     return voce, viste
 
 
+def _aperta_con_errore(riga, clic):
+    """Se la pagina del clic era stata aperta, l'ultima volta prima di premere, con un codice di errore (vero) o no (falso). None: non si sa.
+
+    Nel registro clic e risposte sono due elenchi separati. Se la destinazione e' stata chiesta piu' volte, la richiesta del clic e' una
+    qualsiasi di quelle che lasciano posto agli altri clic uguali, prima e dopo: si risponde solo se per tutte vale la stessa apertura.
+    """
+    risposte, voluta = riga.get("risposte", ()), clic["destinazione"]
+    uguali = [c for c in riga["premuti"] if c["destinazione"] == voluta]
+    richieste = [i for i, r in enumerate(risposte) if r["richiesta"] == voluta]
+    dopo = next((len(uguali) - 1 - n for n, c in enumerate(uguali) if c is clic), 0)
+    prima = max(len(uguali) - 1 - dopo, 0)
+    if len(richieste) < max(len(uguali), 1):
+        richieste.append(len(risposte))  # la richiesta del clic puo' non essere nel registro
+    else:
+        richieste = richieste[prima:len(richieste) - dopo]
+    esiti = set()
+    for fine in richieste:
+        aperte = [r["stato"] for r in risposte[:fine] if r["richiesta"].partition(" ")[2] == clic["pagina"] and not 300 <= r["stato"] < 400]
+        esiti.add(aperte[-1] >= 400 if aperte else None)
+    return esiti.pop() if len(esiti) == 1 else None
+
+
 def _per_esito_della_pagina(candidate, riga, clic):
     """Fra la pagina di un'azione riuscita e quella che ne spiega l'errore sceglie il codice con cui la pagina e' stata aperta nello stesso controllo.
 
@@ -4761,11 +4783,9 @@ def _per_esito_della_pagina(candidate, riga, clic):
     """
     if {c[0].get("_errore") for c in candidate} != {True, False}:
         return candidate
-    prima = list(itertools.takewhile(lambda r: r["richiesta"] != clic["destinazione"], riga.get("risposte", ())))
-    aperte = [r["stato"] for r in prima if r["richiesta"].partition(" ")[2] == clic["pagina"] and not 300 <= r["stato"] < 400]
-    if not aperte:
+    if (errore := _aperta_con_errore(riga, clic)) is None:
         raise LookupError("ambiguo: la pagina dell'azione riuscita e quella dell'errore hanno lo stesso pulsante")
-    return [c for c in candidate if c[0]["_errore"] is (aperte[-1] >= 400)]
+    return [c for c in candidate if c[0]["_errore"] is errore]
 
 
 def _per_codice_della_risposta(candidate, riga, clic):
@@ -4775,9 +4795,8 @@ def _per_codice_della_risposta(candidate, riga, clic):
     """
     if {c[0].get("_risposta_di_errore") for c in candidate} != {True, False}:
         return candidate
-    prima = itertools.takewhile(lambda r: r["richiesta"] != clic["destinazione"], riga.get("risposte", ()))
-    aperte = [r["stato"] for r in prima if r["richiesta"].partition(" ")[2] == clic["pagina"] and not 300 <= r["stato"] < 400]
-    return [c for c in candidate if c[0]["_risposta_di_errore"] is (aperte[-1] >= 400)] if aperte else candidate
+    errore = _aperta_con_errore(riga, clic)
+    return candidate if errore is None else [c for c in candidate if c[0]["_risposta_di_errore"] is errore]
 
 
 def _per_risposta(candidate, riga, clic):

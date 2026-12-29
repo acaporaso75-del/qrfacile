@@ -4,10 +4,14 @@ from __future__ import annotations
 import re
 
 import pytest
-from aiuti_etichette import Errori, entra, prepara  # noqa: F401 - prepara e' una fixture
+from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture
+    Errori,
+    entra,
+    prepara,
+)
 from area_g9_aspetto_scatti import CAMPI, casella_accanto, foto
 from passi_comuni2 import persona, tabella_commissioni
-from playwright.sync_api import expect
+from playwright.sync_api import Error, expect
 from prova_amministrazione import sblocco  # noqa: F401 - e' una fixture
 from prova_link import azienda, modulo_link  # noqa: F401 - sono fixture
 
@@ -22,6 +26,11 @@ AVANZA = """(campo, testo) => { const s = getComputedStyle(campo), prova = docum
   document.body.append(prova); const largo = prova.getBoundingClientRect().width; prova.remove();
   return campo.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - (campo.localName === 'select' ? 20 : 0) - largo; }"""
 
+# I riquadri di piu' elementi letti in un solo istante: letti uno alla volta, una pagina che si sposta nel mezzo falsa la distanza.
+RIQUADRI = """elementi => elementi.map(e => {
+  if (!e.isConnected || !e.getClientRects().length) throw new Error('elemento non visibile: ' + e.outerHTML.slice(0, 200));
+  const q = e.getBoundingClientRect(); return {x: q.x, y: q.y, width: q.width, height: q.height}; })"""
+
 
 @pytest.fixture(scope="session", autouse=True)
 def commissioni(dsn):
@@ -29,8 +38,21 @@ def commissioni(dsn):
 
 
 def distanza(sopra, sotto) -> float:
-    a, b = sopra.bounding_box(), sotto.bounding_box()
+    a, b = sopra.page.evaluate(RIQUADRI, [sopra.element_handle(), sotto.element_handle()])
     return b["y"] - a["y"] - a["height"]
+
+
+def prova_g10_distanza_mentre_la_pagina_si_sposta(nav):
+    """La misura usata qui sotto: due riquadri che si spostano insieme restano a 20 px, e uno nascosto non passa per buono."""
+    page = nav.nuovo_contesto().new_page()
+    page.set_content("""<body style="margin:0"><div id="tutto"><p id="a" style="margin:0;height:30px">A</p>
+      <p id="b" style="margin:20px 0 0;height:30px">B</p><p id="c" style="display:none">C</p></div>
+      <script>let n = 0; setInterval(() => { tutto.style.paddingTop = (n = (n + 7) % 300) + 'px'; }, 1);</script></body>""")
+    misure = {round(distanza(page.locator("#a"), page.locator("#b")), 1) for _ in range(40)}
+    assert misure == {20}
+    for sopra, sotto in (("#a", "#c"), ("#c", "#b")):
+        with pytest.raises(Error, match="non visibile"):
+            distanza(page.locator(sopra), page.locator(sotto))
 
 
 def prova_g10_casella_di_qr_link(nav, azienda):  # noqa: F811
@@ -133,7 +155,7 @@ def prova_g10_demo_e_pagina_wine(nav):
         foto(nav, errori, "visitatore", "g10-demo", "/demo/public-label")
         with errori.voce("pulsanti della demo staccati"):
             assert distanza(page.locator(".heroActions"), page.locator(".heroMedia")) >= 10
-            aree = [b.bounding_box() for b in page.locator(".heroActions a").all()]
+            aree = page.locator(".heroActions a").evaluate_all(RIQUADRI)
             for a, b in zip(aree, aree[1:]):
                 stessa_riga = abs(a["y"] - b["y"]) < 2
                 assert (b["x"] - a["x"] - a["width"] if stessa_riga else b["y"] - a["y"] - a["height"]) >= 8
