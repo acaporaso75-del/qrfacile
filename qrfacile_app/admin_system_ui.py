@@ -230,6 +230,10 @@ def admin_system(request: Request):
             vertical-align: top;
         }}
 
+        td {{
+            overflow-wrap: anywhere;
+        }}
+
         th {{
             width: 32%;
             color: #667085;

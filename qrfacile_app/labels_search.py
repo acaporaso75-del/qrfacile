@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.db import pg
 from qrfacile_app.bulk_tools import nothing_to_print, skipped_reasons
 from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries, winery_id_for_owner
+from qrfacile_app.g6_parole import label_type_name, language_words
 from qrfacile_app.services.collaboration_access import EXPORT_NOTE
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
@@ -570,21 +571,21 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
         if lot:
             meta_parts.append(f"Lotto: {lot}")
         if label_type:
-            meta_parts.append(f"Tipo: {label_type}")
+            meta_parts.append(f"Etichetta: {label_type_name(label_type).lower()}")
         if language:
-            meta_parts.append(f"Lingua: {language}")
+            meta_parts.append(language_words(language))
         if title_override:
             meta_parts.append(title_override)
 
         return f"""
         <div class="card" style="margin-top:12px">
           <div style="display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap">
-            <div class="left" style="min-width:0;flex:1">
+            <div class="left" style="min-width:0;flex:1 1 240px;overflow-wrap:anywhere">
               <div class="title" style="font-weight:950">{esc(wine_name)} <span class="{state_pill}">{st}</span></div>
               <div class="meta" style="margin-top:6px;color:var(--muted)">{esc(' · '.join(meta_parts))}</div>
               {worker_html}
             </div>
-            <div class="actions" style="display:flex;gap:10px;flex-wrap:wrap">
+            <div class="actions labelActions" style="display:flex;gap:10px;flex-wrap:wrap">
               <a class="btn" href="/app/wine/{wine_id}">Apri vino</a>
               <a class="btn btn-primary" href="/app/label/{label_id}">Apri etichetta</a>
             </div>
@@ -620,9 +621,13 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
     <style>
       .labelManagement {{
         margin-top:10px;
-        display:inline-flex;
+        display:flex;
+        flex-wrap:wrap;
         align-items:center;
         gap:8px;
+      }}
+      @media(max-width:560px){{
+        .labelActions{{ width:100%; }}
       }}
       .labelManagement > span {{
         color:#64748b;
