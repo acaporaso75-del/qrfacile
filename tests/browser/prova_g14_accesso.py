@@ -1,6 +1,8 @@
 """Giro 14: frase della pagina di accesso secondo il modulo chiesto e titoli veri nelle pagine senza cantina."""
 from __future__ import annotations
 
+import time
+
 import psycopg
 import pytest
 from aiuti_etichette import Errori, entra
@@ -66,6 +68,21 @@ def prova_g14_la_frase_segue_il_modulo_e_l_accesso_ci_porta(nav, cantina, pagina
     with nav.controllo("/login", "Entra", f"si apre la pagina chiesta: {pagina}", "visitatore"):
         rientra(page, cantina)
         expect(page).to_have_url(BASE + pagina)
+
+
+def prova_g14_con_il_modulo_spento_la_frase_e_neutra(nav, db):
+    page, acceso = nav.page, FRASI["/app/menu"]
+    try:
+        for valore, attesa in ((False, NEUTRA), (True, acceso)):
+            db.execute("UPDATE module_switches SET enabled=%s WHERE key='menu'", (valore,))
+            time.sleep(11)  # l'app ricorda l'interruttore per 10 secondi
+            for pagina in ("/app/menu", "/app/ai/menu"):
+                with nav.controllo("/login", "frase iniziale", f"per {pagina} con Menù {'acceso' if valore else 'spento'}: «{attesa}»", "visitatore"):
+                    assert page.goto(f"/login?next={pagina}").status == 200
+                    expect(page.locator("h1 + .p")).to_contain_text(attesa)
+                    assert page.evaluate(LIVELLI) == [1]
+    finally:
+        db.execute("UPDATE module_switches SET enabled=TRUE WHERE key='menu'")
 
 
 @pytest.mark.parametrize("ruolo", TITOLI)
