@@ -227,14 +227,14 @@ def test_la_lettura_non_aspetta_chi_sta_modificando_gli_inviti(centro, monkeypat
     with psycopg.connect(info.dsn, password=info.password) as altra:
         altra.execute("SELECT id FROM invites FOR UPDATE")
         altra.execute("SELECT id FROM audit_log FOR UPDATE")
-        assert invitations_ui._replaced_note(nuovo) == SOSTITUITO
+        assert invitations_ui.replaced_note(nuovo) == SOSTITUITO
         altra.rollback()
 
 
 @pytest.mark.parametrize("quando", ["connessione", "lettura"])
 def test_se_il_controllo_fallisce_l_email_parte_e_l_esito_si_registra(centro, monkeypatch, quando):
     centro.crea()
-    vera, buona = invitations_ui._replaced_note, collegamento.pg
+    vera, buona = invitations_ui.replaced_note, collegamento.pg
 
     def guasta():
         if quando == "connessione":
@@ -248,7 +248,7 @@ def test_se_il_controllo_fallisce_l_email_parte_e_l_esito_si_registra(centro, mo
             per_poco.setattr(collegamento, "pg", guasta)
             return vera(numero)
 
-    monkeypatch.setattr(invitations_ui, "_replaced_note", controllo)
+    monkeypatch.setattr(invitations_ui, "replaced_note", controllo)
     numero = centro.crea()
     assert len(centro.posta) == 2 and frasi(centro.posta[1]) == (False, False) and "/accept/" in centro.posta[1]
     assert centro.mondo.uno("SELECT last_sent_at IS NOT NULL FROM invites WHERE id=%s", (numero,))

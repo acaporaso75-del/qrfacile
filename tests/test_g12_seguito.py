@@ -195,20 +195,30 @@ def test_reinvia_non_parla_di_un_link_mai_mandato(inviting, db):  # noqa: F811
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("caso", ["mandato", "email-non-partita", "scaduto", "vecchio-archivio", "vecchio-codice"])
+@pytest.mark.parametrize("caso", ["mandato", "scaduto", "vecchio-archivio", "vecchio-codice"])
 def test_reinvia_negli_altri_casi_dice_ancora_che_sostituisce(inviting, db, caso):  # noqa: F811
     client, sent, _ = inviting
     numero = nato_con_un_etichetta(db)
     db.execute({
         "mandato": "UPDATE invites SET send_attempts=1,last_sent_at=now()-interval '2 minutes'",
-        "email-non-partita": "UPDATE invites SET send_attempts=1",
-        "scaduto": "UPDATE invites SET send_attempts=1,created_at=now()-interval '20 days',expires_at=now()-interval '6 days'",
+        "scaduto": "UPDATE invites SET send_attempts=1,created_at=now()-interval '20 days',last_sent_at=now()-interval '20 days',expires_at=now()-interval '6 days'",
         # Gli inviti di prima dell'unificazione erano partiti davvero, ma non hanno il conto degli invii.
         "vecchio-archivio": """UPDATE invites SET audit_metadata='{"legacy_table":"studio_invites"}'""",
         "vecchio-codice": "UPDATE invites SET legacy_token='codice-di-prova'",
     }[caso])
     reinvia(client, numero)
     assert corpo(sent[0]).count(PRECEDENTE) == 1 and SOSTITUITO not in corpo(sent[0])
+
+
+@pytest.mark.integration
+def test_reinvia_dopo_un_email_non_partita_usa_la_frase_prudente(inviting, db):  # noqa: F811
+    client, sent, _ = inviting
+    numero = nato_con_un_etichetta(db)
+    db.execute("UPDATE invites SET send_attempts=1")
+    reinvia(client, numero)
+    testo = corpo(sent[0])
+    assert testo.count("Se ti è già arrivato un altro link per questo invito, usa questo") == 1
+    assert PRECEDENTE not in testo and SOSTITUITO not in testo
 
 
 @pytest.mark.integration

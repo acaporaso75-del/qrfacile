@@ -611,11 +611,11 @@ def _decide(*, user: Mapping[str, Any], decision: str,
 
 
 def _was_sent(invite: Mapping[str, Any]) -> bool:
-    """Falso solo per un invito nato con un'etichetta o un vino e mai reinviato: nessuno ne ha visto il link.
+    """Vero se l'email di questo invito risulta partita. Un tentativo non riuscito non basta.
 
     Gli inviti di prima dell'unificazione erano partiti, ma non hanno il conto degli invii.
     """
-    return bool(invite["send_attempts"] or invite["last_sent_at"] or invite["legacy_token"] or _from_studio_invites(invite))
+    return bool(invite["last_sent_at"] or invite["legacy_token"] or _from_studio_invites(invite))
 
 
 def revoke_or_resend(*, invite_id: int, actor: Mapping[str, Any], resend: bool = False) -> dict[str, Any]:

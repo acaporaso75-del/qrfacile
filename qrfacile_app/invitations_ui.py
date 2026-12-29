@@ -365,7 +365,7 @@ def resend(request: Request,invite_id:int,csrf_token:str=Form("")):
     # The raw token goes only into this page and the email; never persist, log or audit it.
     link=invite_link(request,result)
     recipient=str(result["invitee_email"])
-    # Se il link di questo invito non era mai stato mandato, l'email parla di un link precedente solo se ne sostituisce un altro.
+    # Se l'email di prima non risulta partita, decide replaced_note: frase prudente, frase su un altro invito o nessuna frase.
     was_sent=result["previous_sent"]
     sent=_send_invitation_email(invite=_invite_by_id(result["id"]),link=link,replaces=was_sent,note="" if was_sent else replaced_note(result["id"]))
     record_delivery(invite_id=result["id"],sent=sent)
