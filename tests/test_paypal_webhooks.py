@@ -397,9 +397,12 @@ def test_non_completed_webhook_is_audited_without_fulfillment_on_postgres(
     event = _event()
     event["event_type"] = event_type
     response = _post_webhook(event, _headers())
+    retry = _post_webhook(event, _headers())
 
     assert response.status_code == 200
     assert json.loads(response.body) == {"ok": True, "status": status}
+    assert retry.status_code == 200
+    assert json.loads(retry.body) == {"ok": True, "status": "duplicate"}
     assert conn.execute("""
         SELECT status, paypal_capture_id, paid_at FROM orders WHERE id = 77
     """).fetchone() == ("pending", None, None)
