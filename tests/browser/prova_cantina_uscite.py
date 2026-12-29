@@ -138,5 +138,12 @@ def prova_accedi_dopo_la_verifica(nav, posta, db, zona):
     with nav.controllo("/verify-email/…", "collegamento sbagliato", "nessun «Email verificata»: lo dice e spiega che cosa fare", "visitatore"):
         page.goto("/verify-email/" + "x" * 43)
         expect(page.get_by_role("heading", name="Verifica non riuscita")).to_be_visible()
+        # Qui si è già entrati: non si chiede di accedere, si propone la propria area.
+        expect(contenuto(page).get_by_role("link", name="Vai alla tua area", exact=True)).to_be_visible()
+        expect(contenuto(page).get_by_role("link", name="Accedi e chiedi una nuova email")).to_have_count(0)
+        expect(testo_pagina(page)).not_to_contain_text("Email verificata")
+        page.context.clear_cookies(name="session_token")
+        page.reload()
+        expect(page.get_by_role("heading", name="Verifica non riuscita")).to_be_visible()
         expect(contenuto(page).get_by_role("link", name="Accedi e chiedi una nuova email")).to_be_visible()
         expect(testo_pagina(page)).not_to_contain_text("Email verificata")
