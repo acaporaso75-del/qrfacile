@@ -39,7 +39,7 @@ def pubblicata(nav, db, account, modulo, request):
     return f"/app/link/{numero}", "/app/link/…", riga(db, numero)["slug"]
 
 
-def prova_gratuita(db, account, inizio="now()", fine="now()+interval '90 days'"):
+def piano_di_prova(db, account, inizio="now()", fine="now()+interval '90 days'"):
     """La prova di 90 giorni gia' avviata: il pulsante che la avvia ha le sue prove in comuni2_attiva."""
     db.execute(f"""INSERT INTO module_passes (owner_id, sku, source, request_key, amount_cents, starts_at, ends_at)
                    VALUES (%s,'trial','trial',%s,0,{inizio},{fine})""", (account["id"], f"prova-{account['codice']}"))
