@@ -144,6 +144,7 @@ def test_admin_is_told_that_the_winery_sends_the_invitation(mondo):  # noqa: F81
 
 def test_the_server_does_not_create_the_admin_invitation(mondo):  # noqa: F811
     admin, vino = mondo.persona("admin"), mondo.vino(mondo.mia)
+    attiva(mondo, admin, mondo.mia)
     master = mondo.uno("INSERT INTO wines_master (winery_id,name,created_at,updated_at) VALUES (%s,'Fiano',1,1) RETURNING id",
                        (mondo.mia["id"],))
     mondo.db.execute("INSERT INTO credit_ledger (user_id,credit_type,delta,reason,created_at) VALUES (%s,'wine',3,'prova',1)",

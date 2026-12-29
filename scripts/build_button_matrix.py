@@ -14,6 +14,8 @@ Pagina, testo, destinazione e ruolo devono indicare una voce sola, e le pagine s
 prova al posto dell'app non contano. Se il browser ha annotato anche dominio, query, ancora e
 posizione, servono a escludere le voci simili; gli esiti vecchi, che non li hanno, si leggono come
 prima. Una prova riuscita che verifica soltanto un rifiuto non rende provata l'azione.
+Fa eccezione solo un rimando dichiarato, con il motivo, in tests/g8_effetti_attesi.tsv: resta segnato come tale.
+Contano soltanto le prove con Chromium: gli esiti degli altri motori si saltano.
 
 Se testo o destinazione non sono scritti nel codice (il titolo di una scheda, un modulo aperto in un'altra
 stringa), la voce vale solo se e' l'unica della pagina che non si puo' escludere e il posto visto dal browser
@@ -346,20 +348,53 @@ class Progetto:
         return self._creatore(ritorni[0], livello + 1) if len(ritorni) == 1 else None
 
     def destinazioni_dell_elenco(self, nodo):
-        """Gli indirizzi scritti nel dizionario di "indirizzi[chiave]", se viene da una funzione che restituisce solo quello; [] nel dubbio."""
-        if not isinstance(nodo, ast.Subscript):
+        """Gli indirizzi possibili di "indirizzi[chiave]", se il dizionario e' scritto tutto nel codice; [] nel dubbio."""
+        voci = self._voci_del_dizionario(nodo.value) if isinstance(nodo, ast.Subscript) else None
+        if not voci:
             return []
-        fonte = nodo.value
+        testi = sorted({t for v in voci.values() for t, _ in self.risolvi(v)})
+        return testi if all(t.startswith("/") for t in testi) else []
+
+    def _voci_del_dizionario(self, fonte, livello=0):
+        """{chiave: valore} di un dizionario: scritto li', in una variabile, in una funzione che restituisce solo quello, o
+        composto con {**altro, "chiave": valore}, dove l'ultima scritta vince come in Python. None se una parte non si legge."""
+        if livello > 4:
+            return None
         if isinstance(fonte, ast.Name):
             f = self.ambito(fonte)[1]
             valori = f.assegnati.get(fonte.id, []) if f and fonte.id not in f.parametri else []
-            fonte = valori[0] if len(valori) == 1 else None
-        f = self.funzione(fonte.func) if isinstance(fonte, ast.Call) else None
-        ritorni = [x.value for x in f.nodi if isinstance(x, ast.Return)] if f else []
-        if len(ritorni) != 1 or not isinstance(ritorni[0], ast.Dict) or None in ritorni[0].keys:
-            return []
-        testi = sorted({t for v in ritorni[0].values for t, _ in self.risolvi(v)})
-        return testi if all(t.startswith("/") for t in testi) else []
+            if len(valori) != 1 or valori[0] is None or self._cambiato_dopo(f, fonte.id):
+                return None
+            return self._voci_del_dizionario(valori[0], livello + 1)
+        if isinstance(fonte, ast.Call):
+            f = self.funzione(fonte.func)
+            ritorni = [x.value for x in f.nodi if isinstance(x, ast.Return)] if f else []
+            return self._voci_del_dizionario(ritorni[0], livello + 1) if len(ritorni) == 1 else None
+        if not isinstance(fonte, ast.Dict):
+            return None
+        voci = {}
+        for chiave, valore in zip(fonte.keys, fonte.values):
+            if chiave is None:
+                altre = self._voci_del_dizionario(valore, livello + 1)
+                if altre is None:
+                    return None
+                voci.update(altre)
+            elif isinstance(chiave, ast.Constant):
+                voci[chiave.value] = valore
+            else:
+                return None
+        return voci
+
+    @staticmethod
+    def _cambiato_dopo(funzione, nome):
+        """Il dizionario con questo nome riceve altre voci dopo essere stato scritto, o puo' riceverle: nome[x] = ..., nome |= ..., nome.update(...)."""
+        def suo(nodo):
+            return isinstance(nodo, ast.Name) and nodo.id == nome
+
+        return any(isinstance(x, ast.Subscript) and suo(x.value) and not isinstance(x.ctx, ast.Load)
+                   or isinstance(x, ast.AugAssign) and suo(x.target)
+                   or isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and suo(x.func.value) and x.func.attr not in ("get", "keys", "values", "items", "copy")
+                   for x in funzione.nodi)
 
     def con_gli_oggetti(self, funzione):
         """Le funzioni raggiunte, piu' i metodi degli oggetti scritti una volta sola nel modulo: EDITOR = Editor(...), poi EDITOR.owner(...)."""
@@ -1974,8 +2009,8 @@ TOLTE_A = {
     ("qrfacile_app/wine_flow_ui.py", "/app/wine/{wine_id}/export", "Invialo per email"): ("studio", "collaboratore"),
     ("qrfacile_app/wine_flow_ui.py", "/app/wine/{wine_id}/compliance", "Guarda i dati"): ("cantina", "admin"),
     ("qrfacile_app/wine_hub_ui.py", "/app/wine/{wine_id}/{look_at}"): ("cantina", "admin"),
-    ("qrfacile_app/wine_images_ui.py", "/app/wine/{wine_id}/images", "1 Immagini Guarda fronte e retro"): ("cantina", "admin"),
-    ("qrfacile_app/wine_images_ui.py", "/app/wine/{wine_id}/compliance", "2 Dati obbligatori Guarda i dati del vino"): ("cantina", "admin"),
+    ("qrfacile_app/wine_images_ui.py", "/app/wine/{wine_id}/images", "Immagini Guarda fronte e retro"): ("cantina", "admin"),
+    ("qrfacile_app/wine_images_ui.py", "/app/wine/{wine_id}/compliance", "Dati obbligatori Guarda i dati del vino"): ("cantina", "admin"),
     # la spiegazione «Cantina non attiva»: la cantina vede solo le proprie, che sono sempre attive
     ("qrfacile_app/labels_search.py", "/app/labels/search", "_inactive_winery_page"): ("cantina",),
     # reinvio, revoca e invito li fanno solo cantina e studio: all'admin la pagina non li offre
@@ -2035,6 +2070,9 @@ def chiavi_di_tolte_a(file, destinazione, testo, funzione):
 
 # Righe di TOLTE_A che valgono solo se l'app ha questa funzione: senza, la pagina mostra ancora quel pulsante.
 TOLTE_SOLO_CON = {
+    # le condizioni stanno nel modulo dei pacchetti vino: nei prezzi e nei crediti lo trova solo chi li puo' comprare (test_g8_vetrine.py)
+    **{("qrfacile_app/checkout_ui.py", via, testo): (("studio", "collaboratore", "admin", "business"), "qrfacile_app/pricing_ui.py", "_instead_of_buying")
+       for via, testo in (("/terms", "condizioni di acquisto"), ("/support", "richiedi preventivo"))},
     # nei prezzi chi e' entrato e non e' una cantina trova l'assistenza al posto di «Acquista»
     ("qrfacile_app/checkout_ui.py", "/paypal/start", "Acquista"): (("studio", "collaboratore", "admin", "business"), "qrfacile_app/pricing_ui.py", "_instead_of_buying"),
     ("qrfacile_app/pricing_ui.py", "/support", "Chiedi all’assistenza"): (("studio", "collaboratore", "admin"), "qrfacile_app/pricing_ui.py", "_instead_of_buying"),
@@ -3172,12 +3210,55 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         **{f"elementi_{k}": n for k, n in sorted(Counter(e["tipo"] for e in elementi).items())},
         **{k: len(v) for k, v in controlli.items()},
     }
+    ruoli_del_modulo_di_uscita(elementi, irrisolti)
     chiusi, unici = contenitori_chiusi(progetto, radice)
     irraggiungibili, dubbie = leggi_irraggiungibili(radice, elementi)
     for e in elementi:
         e["_irraggiungibile"] = irraggiungibili.get(e["id"], "")
-    return {"sha_codice": sha, "_chiusi": sorted(chiusi), "_unici": sorted(unici), "_tipi": tipi_di_contenuto(progetto), "conteggi": conteggi, "controlli": controlli, "rotte": fuori, "elementi": elementi,
-            "frammenti_non_letti": irrisolti, "avvisi": [*avvisi, *dubbie]}
+    effetti, senza_effetto = leggi_effetti(radice, elementi)
+    return {"sha_codice": sha, "_chiusi": sorted(chiusi), "_unici": sorted(unici), "_tipi": tipi_di_contenuto(progetto), "_effetti": effetti, "conteggi": conteggi, "controlli": controlli, "rotte": fuori, "elementi": elementi,
+            "frammenti_non_letti": irrisolti, "avvisi": [*avvisi, *dubbie, *senza_effetto]}
+
+
+def ruoli_del_modulo_di_uscita(elementi, irrisolti):
+    """Il modulo di logout_form lo vede solo chi vede uno dei pulsanti che lo scrivono. Se un pulsante o i suoi ruoli non si leggono, non si tocca."""
+    moduli = [e for e in elementi if e["tipo"] == "modulo" and e["funzione"] == "logout_form" and e["in_uso"] == "si"]
+    pulsanti = [e for e in elementi if e["in_uso"] == "si" and e["tipo"] == "pulsante di invio" and e["destinazione"] == USCITA["destinazione"] and not e["_modulo"]]
+    if not pulsanti or any(e["ruoli"] == SCONOSCIUTO for e in pulsanti) or any("top_actions" in x["motivo"] for x in irrisolti):
+        return
+    vedono = {r for e in pulsanti for r in e["ruoli"]}
+    for e in moduli:
+        if e["ruoli"] != SCONOSCIUTO and (tolti := [r for r in e["ruoli"] if r not in vedono]):
+            e["ruoli"] = [r for r in e["ruoli"] if r in vedono]
+            e["fonte_ruoli"] += f"; nessun pulsante che scrive questo modulo e' per {', '.join(tolti)}"
+
+
+FILE_EFFETTI = "g8_effetti_attesi.tsv"
+CHIAVE_EFFETTO = ("file", "funzione", "testo", "destinazione")
+
+
+def leggi_effetti(radice, elementi):
+    """Le righe che dichiarano, per una voce e un ruolo, che l'effetto giusto del clic e' un rimando: [(riga)], piu' gli avvisi.
+
+    Serve quando il server deve sempre rispondere cosi' a quel ruolo: il visitatore con la sessione scaduta che preme «Acquista»
+    va all'accesso. La riga dice pagina, voce, ruolo, rimando, prova, controllo che la prova deve fare dopo il clic e motivo;
+    se manca qualcosa, se la voce non e' una sola o se il ruolo non la vede, non vale.
+    """
+    file, esito, avvisi = radice / "tests" / FILE_EFFETTI, [], []
+    if not file.is_file():
+        return esito, avvisi
+    with file.open(encoding="utf-8", newline="") as f:
+        righe = list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
+    for r in righe:
+        voci = [e for e in elementi if e["in_uso"] == "si" and e["tipo"] == "pulsante di invio" and all((e[k] or "") == r[k] for k in CHIAVE_EFFETTO)]
+        vuote = [k for k in ("pagina", "ruolo", "verso", "prova", "controllo", "motivo") if not (r[k] or "").strip()]
+        perche = f"manca {', '.join(vuote)}" if vuote else f"corrisponde a {len(voci)} voci" if len(voci) != 1 else \
+            "quel ruolo non vede la voce" if r["ruolo"] not in voci[0]["ruoli"] else "la voce non sta in quella pagina" if r["pagina"] not in voci[0]["_pagine"] else ""
+        if perche:
+            avvisi.append(f"effetto atteso non accettato: «{r['testo']}» in {r['file']} {r['funzione']} per {r['ruolo']}: {perche}")
+        else:
+            esito.append({**r, "id": voci[0]["id"]})
+    return esito, avvisi
 
 
 FILE_IRRAGGIUNGIBILI = "g5_voci_irraggiungibili.tsv"
@@ -3334,6 +3415,11 @@ class Prove:
             self._effetto[id(blocco)] = self.controlla(blocco.body, self.ultimo_clic(blocco.body))
         return self._effetto[id(blocco)]
 
+    def verifica_dopo(self, blocco, controllo):
+        """Dopo l'ultimo clic il blocco contiene proprio "assert controllo", non dentro una condizione."""
+        dopo = self.ultimo_clic(blocco.body)
+        return dopo > 0 and any(isinstance(x, ast.Assert) and x.lineno > dopo and codice_di(x.test) == ast.unparse(ast.parse(controllo, mode="eval").body) for x in blocco.body)
+
     def _controlli_di(self, nome):
         """Tutti i with nav.controllo(...) delle prove con questo nome, con i primi tre argomenti."""
         if nome not in self._controlli:
@@ -3417,7 +3503,7 @@ class Prove:
                 if f is funzione and x.lineno > blocco.end_lineno:
                     continue
                 if getattr(x.func, "attr", "") == "route" and len(x.args) == 2 and codice_di(x.args[0]) not in tolte \
-                        and self._risponde(x.args[1]) and not self._esterno(x.args[0]):
+                        and (self._risponde(x.args[1]) or self._risponde_dopo(f)) and not self._esterno(x.args[0]):
                     return True
         return False
 
@@ -3428,6 +3514,19 @@ class Prove:
             return True
         return any(isinstance(x, ast.Call) and getattr(x.func, "attr", "") == "fulfill" and "response" not in {k.arg for k in x.keywords}
                    for c in corpi for x in ast.walk(c))
+
+    @staticmethod
+    def _risponde_dopo(funzione):
+        """La funzione mette da parte la richiesta e scrive lei la risposta piu' avanti, fuori dal gestore: rotta.fulfill(body=...)."""
+        coda = list(funzione.body)
+        while coda:
+            x = coda.pop()
+            if isinstance(x, (ast.FunctionDef, ast.Lambda)):
+                continue  # un gestore si giudica con la sua rotta
+            if isinstance(x, ast.Call) and getattr(x.func, "attr", "") == "fulfill" and "response" not in {k.arg for k in x.keywords}:
+                return True
+            coda += ast.iter_child_nodes(x)
+        return False
 
     def _esterno(self, indirizzo, giri=0):
         """L'indirizzo intercettato e' di sicuro quello di un altro sito."""
@@ -3570,6 +3669,7 @@ class Sito:
         self.con_elementi = {p for e in self.elementi for p in (*e["_pagine"], *e.get("_possibili", ()))}
         self.registro = {(metodo, mascherato(via)) for metodo, via in richieste}
         self.chiusi, self.unici = set(dati.get("_chiusi", ())), set(dati.get("_unici", ()))
+        self.effetti, self.dichiarati = dati.get("_effetti", ()), {}  # posizione della riga -> motivo del rimando dichiarato
         self.tipi = dati.get("_tipi", {})  # nome del tipo di contenuto -> funzioni che ne scrivono la pagina pubblica
         self.errori = errori  # None se il registro manca: allora ogni pagina puo' aver mostrato un errore
         self._viste, self._simili, self._presenti = {}, {}, {}
@@ -3646,7 +3746,8 @@ def abbina(dati, risultati, prove, richieste, giro, errori=None, memoria=None):
                                        "destinazione": f"{v['metodo']} {v['destinazione']}", "ruoli": {}})
         r = r["ruoli"].setdefault(riga["ruolo"], {}).setdefault(sha, {"esito": esito, "sha": sha, "giro": giro, "controlli": []})
         r["esito"] = "fallito" if riga["esito"] != "riuscita" else peggiore(r["esito"], esito)
-        r["controlli"].append({"prova": riga["prova"], "vista": riga["vista"], "atteso": riga["atteso"], "esito": riga["esito"], "pulsante": pulsante,
+        motivo = sito.dichiarati.get(id(riga))
+        r["controlli"].append({**({"effetto_dichiarato": motivo} if motivo else {}), "prova": riga["prova"], "vista": riga["vista"], "atteso": riga["atteso"], "esito": riga["esito"], "pulsante": pulsante,
                                "ottenuto": " ".join(riga["ottenuto"].split())[:300]})
 
     for riga in risultati["controlli"]:
@@ -4208,8 +4309,31 @@ def _voce_osservata(riga, sito, prove):
     if not nella_pagina(voce, riga, clic, pagina) and (voce["_pagine"] or not via.startswith(clic["pagina"] + "/")):
         raise LookupError("pagina della voce non ricavabile dal codice")
     voce = _voce_unica(riga, [voce], sito.ruoli_pagina(pagina), pagina in voce["_pagine"] or voce["file"] == PAGINE_DI_ERRORE)
-    _azione_riuscita(riga, voce, clic, viste if voce["rotta"] or voce["inviato_da_script"] or voce["_destinazione"] is None else ())
+    dichiarato = effetto_dichiarato(riga, voce, clic, sito, prove, blocchi)
+    if dichiarato:
+        sito.dichiarati[id(riga)] = dichiarato["motivo"].strip()
+    else:
+        _azione_riuscita(riga, voce, clic, viste if voce["rotta"] or voce["inviato_da_script"] or voce["_destinazione"] is None else ())
     return voce
+
+
+def effetto_dichiarato(riga, voce, clic, sito, prove, blocchi):
+    """La riga di g8_effetti_attesi.tsv che questo controllo dimostra, oppure None: allora un rimando resta un rifiuto.
+
+    Il browser deve aver premuto solo quel pulsante, in quella pagina e con quel ruolo, e aver visto un'unica richiesta che cambia dati:
+    la sua, con proprio quel rimando. La prova dev'essere quella nominata e fare, dopo il clic, il controllo scritto nella riga.
+    """
+    if riga["esito"] != "riuscita" or len(riga["premuti"]) != 1:
+        return None
+    for r in sito.effetti:
+        if (r["id"], r["ruolo"], r["pagina"]) != (voce["id"], riga["ruolo"], sito.pagina(clic["pagina"])) or r["prova"] not in prove._nomi_di(riga["prova"]):
+            continue
+        invii = [x for x in riga.get("risposte", ()) if not x["richiesta"].startswith("GET ")]
+        if [(x["richiesta"], x["stato"], x["verso"]) for x in invii] != [(clic["destinazione"], 303, r["verso"])]:
+            continue
+        if all(prove.verifica_dopo(b, r["controllo"]) for b in blocchi):
+            return r
+    return None
 
 
 def _voce_certa(riga, clic, sito, viste):
@@ -4328,9 +4452,14 @@ def _variante(candidate, clic):
     def testo_scritto(voce):  # "{nome} — {spiegazione}" dice piu' di "{nome}"
         return len(compatta(DIN_INTERO.sub("", voce["_nome"] or voce["_testo"])))
 
+    def aggiunge_a_tutte(voce):  # lo stesso inizio delle altre e poi un testo fisso, che il browser ha visto: " — " dopo "{nome}"
+        testo, altri = voce["_testo"], [c[0]["_testo"] for c in candidate if c[0] is not voce]
+        return not voce["_nome"] and all(testo.startswith(x) and x and compatta(DIN_INTERO.sub("", testo[len(x):])) for x in altri)
+
     for scritta in (lambda e, t, d: t == d == CERTO, lambda e, t, d: d == CERTO and schema_scritto(e), lambda e, *_: not e["testo_dinamico"], lambda e, *_: not e["dinamica"], lambda e, *_: tratti_singoli(e),
                     lambda e, *_: stesse_chiavi(e), lambda e, *_: parti_dinamiche(e) == min(parti_dinamiche(c[0]) for c in candidate),
-                    lambda e, t, _: t == IGNOTO and testo_scritto(e) == max(testo_scritto(c[0]) for c in candidate)):
+                    lambda e, t, _: t == IGNOTO and testo_scritto(e) == max(testo_scritto(c[0]) for c in candidate),
+                    lambda e, *_: aggiunge_a_tutte(e)):
         candidate = [c for c in candidate if scritta(*c)] or candidate
     return candidate
 
@@ -4501,6 +4630,7 @@ def applica_esiti(dati, archivio, identica=lambda sha: False):
         "provati su un altro SHA con gli stessi file dell'app": sum(identico(e) == "provato" for e in usate),
         "falliti su un altro SHA con gli stessi file dell'app": sum(identico(e) == "fallito" for e in usate),
         "spenti apposta, non contati fra i provati: il browser li ha visti spenti e il server rifiuta la richiesta": sum(identico(e) == SPENTO for e in usate),
+        "coppie voce e ruolo provate con un rimando dichiarato": sum(len(rimandi_dichiarati(e)) for e in usate),
         "elementi doppi uniti a un'altra voce": sum(len(e["doppioni"]) for e in usate),
         "provati per tutti i ruoli previsti": sum(premuta_da_tutti(e) and not e["ruoli_non_previsti"] for e in usate),
         "ruoli previsti da rivedere: premuti con successo anche da un ruolo non previsto": sum(bool(e["ruoli_non_previsti"]) for e in usate),
@@ -4560,11 +4690,18 @@ def varianti_provate(voce):
     return "solo per " + "; ".join(f"{t} ({', '.join(ruoli)})" for t, ruoli in per_testi.items())
 
 
+def rimandi_dichiarati(voce):
+    """{ruolo: motivo} dei ruoli per cui, sul codice attuale, vale soltanto un rimando dichiarato in g8_effetti_attesi.tsv."""
+    return {ruolo: r["controlli"][0]["effetto_dichiarato"] for ruolo, r in voce["esiti_per_ruolo"].items()
+            if (r["attuale"] or r["app_identica"]) and r["esito"] == "provato" and r["controlli"] and all(c.get("effetto_dichiarato") for c in r["controlli"])}
+
+
 def esito_md(voce):
     ruoli = voce.get("esiti_per_ruolo")
     if not ruoli:
         return voce["esito"]
-    pezzi_ = [f"{r['esito']} ({ruolo})" + solo_varianti(voce, r) + ("" if r["attuale"] else " su altro SHA, stessi file dell'app" if r["app_identica"] else " su altro SHA") for ruolo, r in ruoli.items()]
+    rimandi = rimandi_dichiarati(voce)
+    pezzi_ = [f"{r['esito']} ({ruolo}{', con il rimando atteso' if ruolo in rimandi else ''})" + solo_varianti(voce, r) + ("" if r["attuale"] else " su altro SHA, stessi file dell'app" if r["app_identica"] else " su altro SHA") for ruolo, r in ruoli.items()]
     mancano = [r for r in voce["ruoli"] if r not in ruoli] if voce["ruoli"] != SCONOSCIUTO else [f"gli altri ruoli, {SCONOSCIUTO}"]
     testo = "; ".join(pezzi_)
     if voce["esito"] == ESITO:
@@ -4799,6 +4936,10 @@ def in_da_provare(dati):
                          + (f" · provata {cella(varianti)}" if varianti else ""))
     fuori += ["", f"## Ruoli previsti da rivedere ({len(da_rivedere(dati))})", "",
               "Un ruolo non previsto le ha premute con successo: non contano fra le provate per tutti i ruoli.", "", *da_rivedere(dati)]
+    rimandi = [(e, rimandi_dichiarati(e)) for e in usate if rimandi_dichiarati(e)]
+    fuori += ["", f"## Ruoli provati con un rimando atteso ({sum(len(x) for _, x in rimandi)})", "",
+              f"Per questi ruoli il server deve rimandare altrove: la prova ha premuto e ha visto proprio quel rimando. Le righe sono in tests/{FILE_EFFETTI}.", ""]
+    fuori += [f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · {ruolo}: {cella(motivo)}" for e, x in rimandi for ruolo, motivo in x.items()]
     fuori += ["", f"## Voci spente apposta ({len(spente)})", "",
               "Restano fra gli elementi in uso ma non contano come provate: una prova ha visto nel browser il pulsante spento e il server rifiutare la stessa richiesta.", ""]
     for e in spente:
@@ -4831,6 +4972,20 @@ def sha_codice(radice):
     return git("rev-parse", "HEAD") + (" con modifiche locali" if sporco else "")
 
 
+MOTORE = "chromium"
+
+
+def di_un_altro_motore(file, letti):
+    """La matrice conta solo Chromium: Firefox e WebKit ripetono prove gia' contate, e con regole loro.
+
+    Vale cio' che gli esiti dichiarano; se tacciono (i giri vecchi, tutti con Chromium) decidono il nome del file e della cartella scaricata.
+    """
+    if "motore" in letti:
+        return letti["motore"] != MOTORE
+    return file.name != "results.json" and file.stem != f"results-{MOTORE}" and file.name.startswith("results-") \
+        or re.match(rf"motore-(?!{MOTORE}(-|$))", file.parent.name) is not None
+
+
 def main(argomenti=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("uscita", type=Path, help="percorso di uscita: vengono scritti .json e .md")
@@ -4846,11 +5001,12 @@ def main(argomenti=None):
     dati = costruisci(radice, progetto, rotte, avvisi, sha_codice(radice))
     archivio_file = uscita.parent / "ESITI.json"
     archivio, scarti, del_giro, memoria = leggi_archivio(archivio_file), [], {}, {}
-    risultati = [f for p in a.esiti for f in (sorted(p.rglob("results.json")) if p.is_dir() else [p])]
+    # Una cartella dentro l'altra, o scritta due volte, non conta due volte gli stessi file.
+    risultati = list(dict.fromkeys(f.resolve() for p in a.esiti for f in (sorted(p.rglob("results.json")) if p.is_dir() else [p])))
+    risultati = [(f, letti) for f in risultati if not di_un_altro_motore(f, letti := json.loads(f.read_text(encoding="utf-8")))]
     if a.esiti and not risultati:
-        parser.error("nessun results.json trovato")
-    for file in risultati:
-        letti = json.loads(file.read_text(encoding="utf-8"))
+        parser.error("nessun results.json trovato fra le prove con Chromium")
+    for file, letti in risultati:
         log = file.with_name("app.log")
         registro = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
         esiti, persi = abbina(dati, letti, prove_da_git(radice, letti["commit"]), richieste_da_log(registro), a.giro,

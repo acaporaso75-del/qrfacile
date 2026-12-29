@@ -64,6 +64,9 @@ LOCALES = {
         "missing_recyclability": "riciclabilità",
         "wine": "Vino",
         "winery": "Cantina",
+        "label_images": "Immagini etichetta",
+        "front_label": "Fronte etichetta",
+        "back_label": "Retro etichetta",
     },
     "en": {
         "digital_wine_label": "Digital wine label",
@@ -108,6 +111,9 @@ LOCALES = {
         "missing_recyclability": "recyclability",
         "wine": "Wine",
         "winery": "Winery",
+        "label_images": "Label images",
+        "front_label": "Front label",
+        "back_label": "Back label",
     },
 }
 
@@ -297,14 +303,14 @@ def _upload_src(path: str) -> str:
     return "/uploads/" + path.lstrip("/")
 
 
-def _label_images_html(image_rows, wine_name: str) -> str:
+def _label_images_html(image_rows, wine_name: str, locale: str = "it") -> str:
     image_cards = []
     for image_row in image_rows:
         kind = (image_row.get("kind") or "").strip().lower()
         img_path = (image_row.get("img_optimized") or image_row.get("img_thumb") or "").strip()
         if not img_path:
             continue
-        label = "Fronte etichetta" if kind == "front" else "Retro etichetta"
+        label = tr(locale, "front_label" if kind == "front" else "back_label")
         src = versioned_upload_url(img_path, image_row.get("updated_at"))
         image_cards.append(f"""
         <figure class="labelImageCard">
@@ -315,7 +321,7 @@ def _label_images_html(image_rows, wine_name: str) -> str:
     if not image_cards:
         return ""
     return f"""
-        <section class="labelImages" aria-label="Immagini etichetta">
+        <section class="labelImages" aria-label="{ui.esc(tr(locale, "label_images"))}">
           {''.join(image_cards)}
         </section>
         """
@@ -783,7 +789,7 @@ def _render_label_page(
         </div>
         """
 
-    label_images_html = _label_images_html(image_rows, wine_name)
+    label_images_html = _label_images_html(image_rows, wine_name, locale)
 
     allergens_html = ""
 

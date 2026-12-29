@@ -82,9 +82,9 @@ def prova_g5_chi_guarda(nav, db, cantina, prepara, ruolo):  # noqa: F811
         page.locator(f"#wine-{w}").get_by_role("link", name="Guarda le foto", exact=True).click()
         expect(page).to_have_url(re.compile(f"/app/wine/{w}/images$"))
         expect(page.get_by_text("Qui puoi solo guardare")).to_be_visible()
-    with nav.controllo(FOTO, "1 Immagini Guarda fronte e retro", "le foto si riaprono, sempre in sola vista", ruolo):
+    with nav.controllo(FOTO, "Immagini Guarda fronte e retro", "le foto si riaprono, sempre in sola vista", ruolo):
         with page.expect_navigation():
-            page.get_by_role("link", name="1 Immagini Guarda fronte e retro", exact=True).click()
+            page.get_by_role("link", name="Immagini Guarda fronte e retro", exact=True).click()
         expect(page).to_have_url(re.compile(f"/app/wine/{w}/images$"))
         expect(page.get_by_text("Qui puoi solo guardare")).to_be_visible()
     page.goto(CASA)

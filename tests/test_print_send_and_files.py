@@ -239,7 +239,7 @@ def test_note_is_a_single_line_of_text(area, mailbox):
 def test_login_page_cannot_change_the_send_counter(area, mailbox):
     def failed_login(email):
         response = area.client.post("/login", data={"email": email, "password": uuid4().hex})
-        assert response.status_code == 200 and "Credenziali non valide" in response.text
+        assert response.status_code == 200 and "Email o password sbagliate" in response.text
 
     assert send(area).status_code == 303
     key = area.db.execute("SELECT trim(identity_hash) FROM login_failures").fetchone()[0]

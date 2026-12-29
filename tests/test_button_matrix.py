@@ -1926,7 +1926,7 @@ def test_ruoli_a_cui_la_pagina_non_mostra_un_pulsante(monkeypatch):
 
 
 @pytest.mark.parametrize("file, testo, ruoli", [
-    ("landing_routes.py", "Accedi", ["visitatore"]), ("landing_routes.py", "La tua area", TUTTI_DENTRO),
+    ("landing_routes.py", "Accedi", ["visitatore"]), ("auth_routes.py public_page_response", "La tua area", TUTTI_DENTRO),
     ("landing_routes.py", "Prezzi", ["visitatore", *TUTTI_DENTRO]),
     ("auth_routes.py logout_page", "Accedi", ["visitatore"]), ("auth_routes.py logout_page", "Resta collegato", TUTTI_DENTRO),
     ("auth_routes.py logout_page", "Esci dall’account", TUTTI_DENTRO),
@@ -1954,7 +1954,7 @@ def test_le_pagine_del_sito_cambiano_accedi_per_chi_e_entrato(monkeypatch):
     utente = {"id": 7, "role": "studio", "email": "a@example.invalid", "email_verified": 1}
     for pagina in (landing_routes.home, landing_routes.wine_home, landing_routes.link_home):
         for chi, dentro in ((utente, True), (None, False)):
-            monkeypatch.setattr(landing_routes, "signed_in_user", lambda _r, u=chi: u)
+            monkeypatch.setattr(auth_routes, "signed_in_user", lambda _r, u=chi: u)
             html = pagina(richiesta).body.decode()
             assert bool(accedi.search(html)) is not dentro and (">La tua area</a>" in html) is dentro
 
@@ -1984,8 +1984,10 @@ def test_l_area_di_chi_e_entrato(monkeypatch):
                 assert aperta in {"/app/start", *auth_routes.MODULE_HOMES.values()} and (ruolo, aperta) != ("winery", "/app/start")
                 assert auth_routes.page_after_login({**utente, "email_verified": 0}).startswith("/verify-email-required") is (ruolo != "admin")
     # nessuna delle due pagine passa una pagina chiesta, e la conferma salva l'email prima di mostrare il pulsante
-    for nome, chiamata in (("landing_routes.py", "page_after_login(user)"), ("email_verification_ui.py", "page_after_login(user)")):
+    for nome, funzione, chiamata in (("auth_routes.py", "public_page_response", "page_after_login(user)"), ("email_verification_ui.py", "", "page_after_login(user)")):
         albero = ast.parse((SCRIPT.parents[1] / "qrfacile_app" / nome).read_text(encoding="utf-8-sig"))
+        if funzione:
+            (albero,) = [x for x in ast.walk(albero) if isinstance(x, ast.FunctionDef) and x.name == funzione]
         assert [ast.unparse(x) for x in ast.walk(albero) if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "page_after_login"] == [chiamata]
     assert "UPDATE users SET email_verified=1" in Path(email_verification.__file__).read_text(encoding="utf-8")
     # dove la pagina di accesso mostra «Vai alla tua area», chi deve ancora verificare l'email e' gia' stato mandato alla verifica
@@ -2533,7 +2535,7 @@ def test_le_voci_nuove_dell_app_vera(vera):
     alto = {(e["testo"], e["destinazione"]) for e in in_uso if (e["file"], e["riga"]) == ("qrfacile_app/dashboard_ui.py", next(
         e["riga"] for e in in_uso if e["file"].endswith("dashboard_ui.py") and e["testo"] == "Nuovo lotto" and e["id"].endswith("-3")))}
     assert alto == {("Nuova etichetta", "/app/new-wine-master"), ("Nuovo lotto", "/app/new-wine")}
-    for file, testo in (("landing_routes.py", "La tua area"), ("email_verification_ui.py", "Vai alla tua area")):
+    for file, testo in (("auth_routes.py", "La tua area"), ("email_verification_ui.py", "Vai alla tua area")):
         (link,) = [e for e in in_uso if e["file"].endswith(file) and (e["testo"], e["destinazione"]) == (testo, "/app/link")]
         assert link["ruoli"] == TUTTI_DENTRO
 
@@ -2803,7 +2805,7 @@ def test_indirizzi_della_sola_pagina_riservata(monkeypatch, vera):
 
     from qrfacile_app import retro_ui, ui_shell
 
-    monkeypatch.setattr(ui_shell, "_studio_menu", lambda _e, saldi: (saldi, True))
+    monkeypatch.setattr(ui_shell, "_studio_menu", lambda _e, saldi: (saldi, True, False))
     monkeypatch.setattr(ui_shell, "_cards_nav", lambda _r: ())
     for ruolo, casa in (("winery", "/app/start"), ("studio", "/app/start"), ("admin", "/app/start"), ("business", "/app/link")):
         barra = ui_shell._sidebar(ruolo, "a@example.invalid", {"wine": 1, "generic": 1})

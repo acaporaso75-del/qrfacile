@@ -442,11 +442,11 @@ def billing(request: Request, msg: str = "", err: str = ""):
         created = esc(_fmt_ts(int(r.get("created_at") or 0)))
         ledger_rows += f"""
         <tr>
-          <td><span class="billingType">{credit_type}</span></td>
-          <td>{delta}</td>
-          <td>{reason}</td>
-          <td>{ref}</td>
-          <td>{created}</td>
+          <td data-label="Tipo"><span class="billingType">{credit_type}</span></td>
+          <td data-label="Variazione">{delta}</td>
+          <td data-label="Motivo">{reason}</td>
+          <td data-label="Riferimento">{ref}</td>
+          <td data-label="Data">{created}</td>
         </tr>
         """
 
@@ -622,10 +622,10 @@ def billing(request: Request, msg: str = "", err: str = ""):
         .billingCountdown {{ border:1px solid rgba(2,8,23,.07); background:rgba(255,255,255,.75); border-radius:20px; padding:14px; text-align:center; }}
         .billingCountdown b {{ font-size:42px; line-height:1; color:#0f766e; }}
         .billingSubscriptionAlert {{ grid-column:1 / -1; border-top:1px solid rgba(2,8,23,.08); padding-top:12px; color:#92400e; font-size:13px; font-weight:850; line-height:1.45; }}
-        .billingPackGrid {{ margin-top:18px; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:14px; }}
-        .billingPack {{ position:relative; border:1px solid rgba(2,8,23,.08); border-radius:24px; background:rgba(255,255,255,.88); box-shadow:0 14px 45px rgba(2,8,23,.055); padding:18px; min-height:270px; display:flex; flex-direction:column; }}
+        .billingPackGrid {{ margin-top:18px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }}
+        .billingPack {{ border:1px solid rgba(2,8,23,.08); border-radius:24px; background:rgba(255,255,255,.88); box-shadow:0 14px 45px rgba(2,8,23,.055); padding:18px; min-height:270px; display:flex; flex-direction:column; }}
         .billingPack.featured {{ border-color:rgba(20,184,166,.26); background:radial-gradient(circle at 100% 0%, rgba(191,245,230,.42), transparent 34%), rgba(255,255,255,.94); }}
-        .billingPackBadge {{ position:absolute; top:14px; right:14px; background:#0f766e; color:#fff; border-radius:999px; padding:6px 9px; font-size:10px; font-weight:950; text-transform:uppercase; letter-spacing:.06em; }}
+        .billingPackBadge {{ align-self:flex-start; margin-bottom:10px; background:#0f766e; color:#fff; border-radius:999px; padding:6px 9px; font-size:10px; font-weight:950; text-transform:uppercase; letter-spacing:.06em; }}
         .billingPackName {{ font-size:20px; font-weight:950; color:#0f172a; }}
         .billingPackPrice {{ margin-top:12px; font-size:28px; font-weight:950; letter-spacing:-.8px; }}
         .billingPackCredits {{ margin-top:7px; color:#0f766e; font-size:13px; font-weight:950; }}
@@ -658,7 +658,16 @@ def billing(request: Request, msg: str = "", err: str = ""):
         .billingEmptyTable {{ padding:20px; text-align:center; color:#64748b; font-weight:750; }}
         @media(max-width:1180px) {{ .billingPackGrid {{ grid-template-columns:repeat(2,minmax(0,1fr)); }} }}
         @media(max-width:980px) {{ .billingHero, .billingGrid {{ grid-template-columns:1fr; }} .billingHeroCards {{ max-width:520px; }} }}
-        @media(max-width:640px) {{ .billingHero {{ padding:22px; }} .billingHeroCards, .billingSubscriptionBox {{ grid-template-columns:1fr; }} .billingPackGrid {{ grid-template-columns:1fr; }} }}
+        @media(max-width:640px) {{ .billingHero {{ padding:22px; }} .billingHeroCards, .billingSubscriptionBox {{ grid-template-columns:1fr; }} .billingPackGrid {{ grid-template-columns:1fr; }}
+          .billingTableWrap table {{ min-width:0; }}
+          .billingTableWrap thead {{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }}
+          .billingTableWrap table, .billingTableWrap tbody, .billingTableWrap tr, .billingTableWrap td {{ display:block; }}
+          .billingTableWrap tr {{ padding:8px 0; border-bottom:1px solid rgba(2,8,23,.12); }}
+          .billingTableWrap tr:last-child {{ border-bottom:0; }}
+          .billingTableWrap td {{ padding:6px 13px; border-bottom:0; overflow-wrap:anywhere; }}
+          .billingTableWrap td[data-label] {{ display:grid; grid-template-columns:100px minmax(0,1fr); gap:10px; align-items:center; justify-items:start; }}
+          .billingTableWrap td[data-label]::before {{ content:attr(data-label); color:#64748b; font-weight:850; }}
+        }}
       </style>
     </section>
     """

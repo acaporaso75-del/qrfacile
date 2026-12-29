@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
 from fastapi import HTTPException
+from psycopg import Rollback
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
@@ -272,13 +273,36 @@ def _link_for_labels(cur, *, invite: Mapping[str, Any], winery_id: int, user_id:
         _remember_link(cur, invite_id=invite["id"], link_id=created["id"])
 
 
-def lock_wine_invitations(cur, wine_id: int) -> None:
-    """Aspetta le revoche in corso sul vino: chi crea un'etichetta deve leggerne l'esito, non lo stato di prima."""
+def _wine_invitations(cur, wine_id: int) -> set[int]:
+    cur.execute("SELECT DISTINCT invitation_id FROM invitation_grants WHERE scope_type='wine' AND scope_id=%s AND active",
+                (wine_id,))
+    return {int(row["invitation_id"]) for row in cur.fetchall()}
+
+
+def lock_wine_for_new_label(cur, *, wine_id: int, winery_id: int, person_id: int = 0) -> None:
+    """Ferma fino al commit ciò che la nuova etichetta legge: inviti al vino, vino, collegamenti.
+
+    Ordine unico: inviti per id, vino, collegamenti per persona, etichette, affidamenti. Le modifiche in corso
+    si aspettano, quelle successive aspettano noi. `person_id` è chi riceverà l'etichetta, oltre agli invitati.
+    """
+    known = _wine_invitations(cur, wine_id)
+    while True:
+        with cur.connection.transaction():
+            cur.execute("SELECT id FROM invites WHERE id=ANY(%s) ORDER BY id FOR SHARE", (sorted(known),))
+            cur.execute("SELECT id FROM qr_wines WHERE id=%s FOR UPDATE", (wine_id,))
+            current = _wine_invitations(cur, wine_id)
+            if current <= known:
+                break
+            # Un invito è stato accettato mentre aspettavamo il vino: prenderlo adesso sarebbe fuori ordine.
+            # Si lasciano i blocchi e si ricomincia; con il vino fermo non ne arrivano altri.
+            raise Rollback()
+        known = current
     cur.execute(
-        """SELECT i.id FROM invites i WHERE EXISTS (
-               SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id AND g.active
-                 AND g.scope_type='wine' AND g.scope_id=%s) ORDER BY i.id FOR SHARE OF i""",
-        (wine_id,),
+        """SELECT studio_user_id FROM studio_clients
+           WHERE winery_id=%s AND (studio_user_id=%s OR studio_user_id IN (
+               SELECT user_id FROM invitation_grants WHERE scope_type='wine' AND scope_id=%s AND active))
+           ORDER BY studio_user_id FOR SHARE""",
+        (winery_id, person_id, wine_id),
     )
 
 
@@ -286,8 +310,8 @@ def assign_wine_invitees(cur, *, wine_id: int, label_id: int) -> None:
     """Una nuova etichetta spetta anche a chi è stato invitato a tutto il vino.
 
     Non vale se nel frattempo la cantina ha tolto allo studio le etichette di quel vino.
+    Prima di creare l'etichetta va chiamata lock_wine_for_new_label: qui non si blocca altro, sarebbe fuori ordine.
     """
-    lock_wine_invitations(cur, wine_id)
     cur.execute(
         """SELECT g.invitation_id,g.user_id,g.permissions
            FROM invitation_grants g
@@ -369,7 +393,7 @@ def _grant(cur, invite: dict, user_id: int) -> tuple[str, int]:
     kind = invite["invite_type"]
     if kind in {"studio", "winery", "collaborator"}:
         if kind == "winery" and not invite.get("winery_id"):
-            cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s FOR UPDATE",(user_id,)); owned=cur.fetchone()
+            cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s FOR NO KEY UPDATE",(user_id,)); owned=cur.fetchone()
             if not owned: raise HTTPException(409,"Completa prima la registrazione della cantina")
             invite["winery_id"]=owned["id"]
             cur.execute("UPDATE invites SET winery_id=%s WHERE id=%s",(owned["id"],invite["id"]))

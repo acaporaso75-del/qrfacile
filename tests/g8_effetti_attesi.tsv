@@ -1,0 +1,2 @@
+file	funzione	testo	destinazione	pagina	ruolo	verso	prova	controllo	motivo
+qrfacile_app/checkout_ui.py	paypal_checkout_form	Acquista	/paypal/start	/pricing	visitatore	/login?next&expired	prova_g8_acquista_con_la_sessione_scaduta	ordini(db, cantina) == []	Con la sessione scaduta il visitatore deve essere mandato all’accesso, che riporta ai prezzi: nessun ordine nasce prima di essere entrato

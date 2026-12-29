@@ -83,7 +83,7 @@ def prova_passo_con_sessione_scaduta(nav, db, cantina, al_passo):  # noqa: F811
     ("ingredienti", "Completa i dati obbligatori", S + "/compliance", DATI),
     ("foto", "Carica la foto dell’etichetta", S + "/images", FOTO),
     ("pubblica", "Pubblica pagina ufficiale", S + "/review", "puoi pubblicare"),
-    ("pubblicato", "Tutto pronto", "/app/new-wine", NUOVO_LOTTO),
+    ("pubblicato", "Crea un nuovo lotto", "/app/new-wine", NUOVO_LOTTO),
 ], ids=["dati", "foto", "pubblica", "pronto"])
 def prova_consiglio_del_cruscotto(nav, cantina, al_passo, prepara, stato, etichetta, href, testo):  # noqa: F811
     dati, page = prepara(stato) if stato == "pubblicato" else al_passo(stato), nav.page

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import logging
 from html import escape
+
+logger = logging.getLogger("qrfacile.guided_flow")
 
 
 STEPS = (
@@ -97,6 +100,54 @@ def other_results(report: dict, problems: list[dict], status: str) -> list[dict]
         and not (status == "WARNING" and item.get("rule_id") == "QRF-ELABEL-NUT-004" and "nutrition" in steps)
         and _SAME_AS_MISSING.get(item.get("rule_id")) not in steps
     ]
+
+
+# The data a winery has to fill in, as the pages name and count them.
+MANDATORY_DATA = ("Ingredienti", "Allergeni", "Valori nutrizionali", "Riciclabilità")
+_DATA_OF_STEP = {"nutrition": "Valori nutrizionali", "recycling": "Riciclabilità", "wine": "Nome del vino"}
+
+
+def mandatory_missing(problems: list[dict]) -> list[str]:
+    """The data to complete, each one once: every page shows this list and its length."""
+    names = [
+        _DATA_OF_STEP.get(problem["step"]) or ("Allergeni" if problem["label"] == "allergeni" else "Ingredienti")
+        for problem in problems
+    ]
+    return list(dict.fromkeys(names))
+
+
+def saved_missing_fields(wine_id: int) -> list[str] | None:
+    """What the publication gate misses in the saved data; None if it cannot be read."""
+    try:
+        from psycopg.rows import dict_row
+
+        from qrfacile_app.db import pg
+        from qrfacile_app.publish_routes import _publication_missing_fields
+
+        with pg() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                return _publication_missing_fields(cur, int(wine_id))
+    except Exception:
+        logger.exception("Dati obbligatori non leggibili wine_id=%s", wine_id)
+        return None
+
+
+def saved_problems(wine_id: int) -> list[dict] | None:
+    """The two checks of the publish route on the saved data; None if they cannot be made.
+
+    Who may open the page is decided by the caller.
+    """
+    missing = saved_missing_fields(wine_id)
+    if missing is None:
+        return None
+    try:
+        from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
+        from qrfacile_app.wine_compliance_engine_ui import _read_payload
+
+        return publication_problems(run_explainable_wine_compliance(_read_payload(int(wine_id))), missing)
+    except Exception:
+        logger.exception("Controllo dei dati non riuscito wine_id=%s", wine_id)
+        return None
 
 
 def problems_sentence(problems: list[dict]) -> str:
@@ -224,6 +275,7 @@ def render_guided_stepper(wine_id: int, active: str, completed: set[str] | None 
         # The lot does not exist yet: the next steps are plain text, not links.
         links = {"wine": "/app/new-wine"}
     items = []
+    now = ""
     for number, (key, label) in enumerate(STEPS, 1):
         classes = "qrfWizardStep"
         state = "Da completare"
@@ -233,6 +285,7 @@ def render_guided_stepper(wine_id: int, active: str, completed: set[str] | None 
         if key == active:
             classes += " active"
             state = "Passaggio attuale"
+            now = f"Passo {number} di {len(STEPS)}: {escape(label)}"
         current = ' aria-current="step"' if key == active else ""
         tag, href = ("a", f' href="{links[key]}"') if key in links else ("div", "")
         items.append(
@@ -241,13 +294,21 @@ def render_guided_stepper(wine_id: int, active: str, completed: set[str] | None 
         )
     return f"""
     <nav class="qrfWizard" aria-label="Percorso creazione etichetta">
-      {''.join(items)}
+      <p class="qrfWizardNow">{now}</p>
+      <div class="qrfWizardSteps">{''.join(items)}</div>
     </nav>
     <style>
-      .qrfWizard{{display:grid;grid-template-columns:repeat(7,minmax(130px,1fr));gap:10px;margin:18px 0;overflow-x:auto;padding-bottom:4px}}
-      .qrfWizardStep{{display:grid;grid-template-columns:32px 1fr;column-gap:9px;align-items:center;min-width:140px;padding:12px;border:1px solid rgba(2,8,23,.09);border-radius:17px;background:#fff}}
-      .qrfWizardStep span{{grid-row:1/3;display:grid;place-items:center;width:32px;height:32px;border-radius:11px;background:#e2e8f0;font-weight:950}}
+      .qrfWizard{{margin:18px 0}}.qrfWizardNow{{display:none;margin:0 0 8px;font-size:16px;font-weight:900}}
+      .qrfWizardSteps{{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}}
+      .qrfWizardStep{{display:flex;flex-direction:column;gap:6px;min-width:0;padding:10px;border:1px solid rgba(2,8,23,.09);border-radius:17px;background:#fff}}
+      .qrfWizardStep span{{display:grid;place-items:center;width:32px;height:32px;border-radius:11px;background:#e2e8f0;font-weight:950}}
       .qrfWizardStep b{{font-size:12px;line-height:1.15}}.qrfWizardStep small{{font-size:11px;color:#556377}}
       .qrfWizardStep.complete span{{background:#dcfce7;color:#166534}}.qrfWizardStep.active{{border-color:#14b8a6;background:#f0fdfa}}.qrfWizardStep.active span{{background:#0f766e;color:#fff}}
+      /* Small screens: the seven numbers in one row, always all visible; the name of the current step is written above. */
+      @media(max-width:1100px){{
+        .qrfWizardNow{{display:block}}.qrfWizardSteps{{gap:4px}}
+        .qrfWizardStep{{position:relative;align-items:center;justify-content:center;min-height:46px;padding:4px;border-radius:13px}}
+        .qrfWizardStep b,.qrfWizardStep small{{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}
+      }}
     </style>
     """

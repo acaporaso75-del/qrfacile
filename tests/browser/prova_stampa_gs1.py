@@ -332,8 +332,8 @@ def prova_studio_senza_permesso_di_scaricare(nav, db, cantina, nuovo_studio, lot
 def prova_lotto_non_pronto_per_la_stampa(nav, cantina, prepara):  # noqa: F811
     dati, page = prepara("pubblicato"), nav.page
     entra(nav, cantina)
-    with nav.controllo("/app/wine/…", "Stampa GS1", "senza GTIN la pagina dice che cosa manca"):
+    with nav.controllo("/app/wine/…", "Stampa GS1", "senza EAN la pagina dice che cosa manca"):
         nav.ammetti("409")
         page.goto(f"/app/wine/{dati['w']}")
         collegamento_a(page, "Stampa GS1", f"/app/wine/{dati['w']}/stampa").click()
-        expect(testo_pagina(page)).to_contain_text("serve un lotto pubblicato associato a un formato con GTIN")
+        expect(testo_pagina(page)).to_contain_text("Questo lotto non ha un codice a barre (EAN)")

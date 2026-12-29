@@ -33,7 +33,7 @@ CASI = {
     "cruscotto-intero": ("bozza", "/app/dashboard?view=full", "/app/dashboard", [
         ("Completa i dati obbligatori", S + "/compliance", DATI, ""),
         ("Immagini", S + "?tab=images", FOTO, S + "/images"),
-        ("Preview tecnica", "/preview/{slug}", ANTEPRIMA, ""),
+        ("Anteprima della pagina", "/preview/{slug}", ANTEPRIMA, ""),
         ("Dati obbligatori", S + "/compliance", DATI, ""),
         ("Esportazione QR", S + "?tab=export", EXPORT, S + "/export"),
         ("Pubblicazione e QR", S, SCHEDA, ""),
@@ -53,7 +53,7 @@ CASI = {
     ]),
     "cruscotto-pubblicato": ("pubblicato", "/app/dashboard", "/app/dashboard", [
         ("Apri pagina pubblica", "/e/{slug}", VINO, ""),
-        ("Tutto pronto", "/app/new-wine", NUOVO_LOTTO, ""),
+        ("Crea un nuovo lotto", "/app/new-wine", NUOVO_LOTTO, ""),
     ]),
     "nuova-etichetta": ("bozza", "/app/new-label", "/app/new-label", [
         ("Menu", "/app/start", MENU, ""),
@@ -108,9 +108,9 @@ CASI = {
         ("Immagini", S + "/images", FOTO, ""),
         ("Dati obbligatori", S + "/compliance", DATI, ""),
         ("Scarica il QR", S + "/export", EXPORT, ""),
-        ("1 Immagini Carica fronte e retro", S + "/images", FOTO, ""),
-        ("2 Dati obbligatori Compila dati obbligatori", S + "/compliance", DATI, ""),
-        ("3 Scarica il QR File pronti per la stampa", S + "/export", EXPORT, ""),
+        ("Immagini Carica fronte e retro", S + "/images", FOTO, ""),
+        ("Dati obbligatori Compila dati obbligatori", S + "/compliance", DATI, ""),
+        ("Scarica il QR File pronti per la stampa", S + "/export", EXPORT, ""),
         ("Indietro", S, SCHEDA, ""),
     ]),
     "piano": ("bozza", S + "/compliance-advisor", "/app/wine/…/compliance-advisor", [

@@ -49,11 +49,16 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
     allowed_create = _allowed_winery_ids(u, need="create")
 
     if not allowed_view:
+        # Whoever works for a winery is not doing anything wrong: a winery must connect them first.
+        helper = role == "studio"
+        how_to = """
+          <div class="p">Per creare un'etichetta devi essere collegato a una cantina. Chiedi alla cantina di invitarti.</div>
+          <a class="btn btn-primary" href="/studio" style="margin-top:14px">Vai ad Area Studio</a>""" if helper else ""
         return HTMLResponse(page(
             title="QRFACILE · Nuova etichetta",
             subtitle="Nuova etichetta",
-            body_html="<div class='card'><div class='h2'>Nessuna cantina disponibile</div></div>",
-            err="Nessuna cantina",
+            body_html=f"<div class='card'><div class='h2'>Nessuna cantina disponibile</div>{how_to}</div>",
+            err="" if helper else "Nessuna cantina",
             user_email=str(u.get("email") or ""),
             role=role,
             credits=u.get("credits") if isinstance(u.get("credits"), dict) else None,

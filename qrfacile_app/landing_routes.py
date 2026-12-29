@@ -3,29 +3,12 @@ import os
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from qrfacile_app.auth_routes import page_after_login, signed_in_user
+from qrfacile_app.auth_routes import public_page_response
 from qrfacile_app.modules import switches
 from qrfacile_app.gs1 import enabled as gs1_enabled
-from qrfacile_app.ui_shell import esc, page_public
+from qrfacile_app.ui_shell import page_public
 
 router = APIRouter()
-
-_LOGIN_BUTTON = '<a class="btn" href="/login">Accedi</a>'
-
-
-def _public_response(request: Request, html: str) -> HTMLResponse:
-    """La pagina del sito; chi è già entrato trova la sua area al posto di «Accedi».
-
-    La sua copia non va conservata da nessuna cache, e una cache condivisa deve
-    distinguere le richieste con sessione da quelle dei visitatori.
-    """
-    headers = {"Vary": "Cookie"}
-    user = signed_in_user(request)
-    if user:
-        html = html.replace(_LOGIN_BUTTON, f'<a class="btn" href="{esc(page_after_login(user))}">La tua area</a>')
-        headers["Cache-Control"] = "private, no-store"
-    return HTMLResponse(html, headers=headers)
-
 
 _CHOOSER_SOON = '<span class="chooserSoon">In arrivo</span>'
 _WINE_GUIDE_PREVIEW = """
@@ -325,7 +308,7 @@ def home(request: Request):
 
     from qrfacile_app.public_guides import home_links
     body += home_links()
-    return _public_response(request, page_public(
+    return public_page_response(request, page_public(
         title="QR dinamici per vino, imprese e ristoranti | QRFacile",
         subtitle="Home",
         body_html=body,
@@ -505,10 +488,25 @@ def wine_home(request: Request):
         }
 
         .wineHero {
-          background:
-            linear-gradient(90deg,rgba(20,83,45,.90),rgba(15,118,110,.64),rgba(255,255,255,.08)),
-            url('/static/qr3d.png') center right / contain no-repeat,
-            linear-gradient(135deg,#14532d,#f8fafc);
+          background:linear-gradient(135deg,#14532d,#0b625b);
+        }
+
+        /* La foto c'è solo dove sta accanto al testo, mai sotto. */
+        @media(min-width:1100px) {
+          .wineHero {
+            background:
+              linear-gradient(90deg,#14532d 480px,rgba(20,83,45,0) 800px),
+              url('/static/qr3d.png') center right / contain no-repeat,
+              #14532d;
+          }
+
+          .wineHero .moduleHeroOverlay {
+            padding-right:calc(100% - 510px);
+          }
+
+          .wineHero h1 {
+            font-size:76px;
+          }
         }
 
         .moduleHeroOverlay {
@@ -765,7 +763,7 @@ def wine_home(request: Request):
     </section>
     """
 
-    return _public_response(request, page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE Wine",
         subtitle="Wine",
         body_html=body,
@@ -807,7 +805,7 @@ def _link_home_active(request: Request) -> HTMLResponse:
       </div>
     </section>
     """
-    return _public_response(request, page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE Link",
         subtitle="Link",
         body_html=body,
@@ -1046,7 +1044,7 @@ def link_home(request: Request):
     </section>
     """
 
-    return _public_response(request, page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE Link",
         subtitle="Link",
         body_html=body,
@@ -1283,7 +1281,7 @@ def _coming_soon_module_page(
     </section>
     """
 
-    return _public_response(request, page_public(
+    return public_page_response(request, page_public(
         title=title,
         subtitle=subtitle,
         body_html=body,

@@ -1,6 +1,8 @@
 """Admin page to switch vertical modules and their sales on or off."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -23,6 +25,13 @@ SWITCH_LABELS = {
     "link_sales_foreign": ("Vendite estero", "Acquisto da UE ed extra-UE. Accendere solo dopo l'ok del commercialista sulla tabella IVA."),
     "link_oss_threshold_exceeded": ("Soglia OSS superata", "Accendere quando le vendite a privati UE superano 10.000 € l'anno: si applica l'IVA del paese del cliente."),
 }
+
+
+def readable_time(value) -> str:
+    """Data e ora del server, come nelle altre pagine: 29/12/2026 06:35."""
+    if not isinstance(value, datetime):
+        return "-"
+    return value.astimezone().strftime("%d/%m/%Y %H:%M")
 
 
 def _load_switches() -> list[dict]:
@@ -48,7 +57,7 @@ def modules_page(request: Request, msg: str = "", err: str = ""):
         label, help_text = SWITCH_LABELS.get(key, (key, ""))
         enabled = bool(row.get("enabled"))
         next_value = "off" if enabled else "on"
-        changed = f"Ultima modifica: {esc(str(row.get('updated_at') or '-'))} · {esc(row.get('updated_by_email') or '-')}"
+        changed = f"Ultima modifica: {esc(readable_time(row.get('updated_at')))} · {esc(row.get('updated_by_email') or '-')}"
         cards.append(
             f"""
             <article class="card" style="margin-top:12px">
