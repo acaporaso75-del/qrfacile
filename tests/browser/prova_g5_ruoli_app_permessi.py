@@ -1,7 +1,4 @@
-"""Studio, collaboratore e amministratore: uscita, crediti, comandi non previsti per il ruolo e studi collegati.
-
-I difetti ancora aperti sono segnati con xfail: quando l'app viene corretta il riepilogo li mostra come XPASS e il segno va tolto.
-"""
+"""Studio, collaboratore e amministratore: uscita, crediti, comandi non previsti per il ruolo e studi collegati."""
 from __future__ import annotations
 
 import json
@@ -27,10 +24,6 @@ pytestmark = pytest.mark.area("g5_ruoli_app_permessi")
 chi = ruoli("studio", "collaboratore", "admin")
 S, L = "/app/wine/{w}", "/app/label/{l}"
 IMPOSTAZIONI = "/app/winery/settings"
-
-
-def difetto(motivo):
-    return pytest.mark.xfail(raises=AssertionError, reason=motivo)
 
 
 # ------------------------------------------------------------------ uscita e crediti
@@ -354,13 +347,12 @@ def prova_g5_admin_senza_inviti_a_uno_studio(nav, db, cantina, prepara, chi, da)
             expect(page.locator(GESTISCI + ' option[value="self"]')).to_have_count(1)
 
 
-# ------------------------------------------------------------------ difetti ancora aperti
+# ------------------------------------------------------------------ creare con il permesso e la cantina giusti
 
 
 @pytest.mark.parametrize("chi", ["studio", "collaboratore"])
 @pytest.mark.parametrize("pagina", ["/app/new-wine-master", "/app/new-label"], ids=["vino", "etichetta"])
-@difetto("wine_master_ui.py e premium_ui.py: «Crea etichetta» resta acceso senza il permesso di creare")
-def prova_g5_difetto_crea_senza_permesso(nav, db, cantina, prepara, persona, chi, pagina):  # noqa: F811
+def prova_g5_crea_senza_permesso(nav, db, cantina, prepara, persona, chi, pagina):  # noqa: F811
     prepara("bozza")
     page = nav.page
     db.execute("UPDATE studio_clients SET can_create=FALSE WHERE studio_user_id=%s", (persona["id"],))
@@ -371,26 +363,34 @@ def prova_g5_difetto_crea_senza_permesso(nav, db, cantina, prepara, persona, chi
 
 
 @pytest.mark.parametrize("chi", ["admin"])
-@difetto("premium_ui.py: l'invito creato dall'amministratore con l'etichetta non si puo' ne' vedere come link ne' reinviare")
-def prova_g5_difetto_admin_invito_con_l_etichetta(nav, db, cantina, prepara, nuovo_studio, chi):  # noqa: F811
-    dati, page, studio = prepara("bozza"), nav.page, nuovo_studio()
+def prova_g5_admin_etichetta_senza_invito(nav, db, cantina, prepara, nuovo_studio, chi):  # noqa: F811
+    """L'amministratore non può consegnare un invito: la pagina non lo propone e il server non lo crea."""
+    dati, page, studio, titolare = prepara("bozza"), nav.page, nuovo_studio(), nav.altro_accesso(cantina["titolare"])
+    indirizzo, invito = f"/app/new-label?wine_id={dati['w']}", "input[name=studio_work_mode][value=invite]"
+
+    def quanti():
+        return (db.execute("SELECT count(*) AS n FROM invites WHERE invitee_email=%s", (studio["email"],)).fetchone()["n"],
+                db.execute("SELECT count(*) AS n FROM wine_labels WHERE wine_id=%s", (dati["w"],)).fetchone()["n"])
+
     entra(nav, cantina)
-    page.goto(f"/app/new-label?wine_id={dati['w']}")
-    page.locator("details.newWineStudioDetails > summary").click()
-    page.locator("input[name=studio_work_mode][value=invite]").check()
-    page.get_by_label("Email Studio Grafico").fill(studio["email"])
-    page.get_by_role("button", name="Crea etichetta", exact=True).click()
-    page.wait_for_url(re.compile(r"/app/label/\d+$"))
-    page.goto("/app/invitations")
-    riga = page.locator("article.card", has_text=studio["email"])
-    riga.wait_for()
-    with nav.controllo("/app/invitations", "Reinvia l'invito dell'amministratore", "l'invito promesso dalla pagina si puo' consegnare"):
-        expect(riga.get_by_role("button", name="Reinvia", exact=True)).to_be_visible(timeout=2_000)
+    titolare.goto(indirizzo)
+    expect(titolare.locator(invito)).to_have_count(1)
+    page.goto(indirizzo)
+    nav.ammetti("403")
+    with nav.controllo("/app/new-label", "invito a un nuovo studio", "non è proposto: si legge che lo manda la cantina, e il server lo rifiuta"):
+        page.locator("details.newWineStudioDetails > summary").click()
+        expect(page.get_by_text("l’invito lo manda la cantina dal suo Centro inviti")).to_be_visible()
+        expect(page.locator(f"{invito}, input[name=invite_studio_email]")).to_have_count(0)
+        rifiutata(page, "/app/new-label/create", {"wine_id": str(dati["w"]), "studio_work_mode": "invite", "invite_studio_email": studio["email"]})
+        assert quanti() == (0, 1)
+    with nav.controllo("/app/new-label", "Crea etichetta", "senza invito l'etichetta si crea come prima"):
+        page.get_by_role("button", name="Crea etichetta", exact=True).click()
+        expect(page).to_have_url(re.compile(r"/app/label/\d+$"))
+        assert quanti() == (0, 2)
 
 
 @pytest.mark.parametrize("chi", ["admin"])
-@difetto("wine_master_ui.py: il nuovo vino propone la prima cantina dell'elenco, non quella scelta dall'amministratore")
-def prova_g5_difetto_admin_cantina_del_nuovo_vino(nav, db, cantina, chi):  # noqa: F811
+def prova_g5_admin_cantina_del_nuovo_vino(nav, db, cantina, chi):  # noqa: F811
     page, altra = nav.page, crea_account(db, "winery")
     db.execute("INSERT INTO wineries (owner_user_id, name, created_at) VALUES (%s,'0 Prima in elenco',1)", (altra["id"],))
     entra(nav, cantina)
