@@ -9,7 +9,7 @@ from aiuti_collaboratore import (  # noqa: F401 - fixture comprese
     nuovo_collaboratore, rifiutata, scade, sessioni,
 )
 from aiuti_etichette import (  # noqa: F401 - prepara e' una fixture condivisa
-    AREA_STUDIO, CREDITI, CRUSCOTTO, MENU, NUOVO_LINK, NUOVO_LOTTO, NUOVO_VINO, RICERCA, SCHEDA, Errori, arrivo, collegamento_a, crea_etichetta,
+    AREA_STUDIO, CREDITI, CRUSCOTTO, MENU, NUOVO_LINK, NUOVO_LOTTO, RICERCA, SCHEDA, Errori, arrivo, collegamento_a, crea_etichetta,
     crea_vino, entra, prepara, testo_pagina,
 )
 from ambiente import BASE, VINO
@@ -51,8 +51,9 @@ def prova_senza_cantine(nav, collaboratore):  # noqa: F811
 # ------------------------------------------------------------------ menu e moduli
 
 
+CHIEDI = "chiedi alla cantina il permesso di creare"  # questo collaboratore non puo' creare
 BARRA = {
-    "/app/start": MENU, "/app/dashboard": CRUSCOTTO, "/app/new-wine-master": NUOVO_VINO, "/app/new-wine": NUOVO_LOTTO,
+    "/app/start": MENU, "/app/dashboard": CRUSCOTTO, "/app/new-wine-master": CHIEDI, "/app/new-wine": NUOVO_LOTTO,
     "/app/new-external": NUOVO_LINK, "/app/billing": CREDITI, "/studio": AREA_STUDIO, "/studio/settings": "Profilo Studio",
     "/studio/commissions": "Riepilogo Commissioni",
 }
@@ -237,13 +238,16 @@ def prova_invito_accettato_e_revocato(nav, db, cantina, altra_cantina, collabora
         nav.ammetti("403")
     with nav.controllo("/app/new-wine-master", "Crea etichetta", "creata" if attesi[2] else "senza il permesso di creare: rifiutata e niente salvato", RUOLO):
         interno.goto("/app/new-wine-master")
-        interno.get_by_label("Cantina", exact=True).select_option(str(cantina["cantina_id"]))
-        interno.get_by_label("Nome etichetta/prodotto", exact=True).fill("Fiano di Prova")
-        interno.get_by_role("button", name="Crea etichetta", exact=True).click()
         if attesi[2]:
+            interno.get_by_label("Cantina", exact=True).select_option(str(cantina["cantina_id"]))
+            interno.get_by_label("Nome etichetta/prodotto", exact=True).fill("Fiano di Prova")
+            interno.get_by_role("button", name="Crea etichetta", exact=True).click()
             expect(interno).not_to_have_url(re.compile("/app/new-wine-master"))
         else:
-            expect(interno.get_by_role("heading", name="Accesso non consentito")).to_be_visible()
+            # Niente modulo, e il server rifiuta comunque un invio completo.
+            expect(interno.get_by_text(CHIEDI)).to_be_visible()
+            expect(interno.get_by_role("button", name="Crea etichetta", exact=True)).to_have_count(0)
+            rifiutata(interno, "/app/new-wine-master", {"winery_id": str(cantina["cantina_id"]), "name": "Fiano di Prova"})
         creati = db.execute("SELECT count(*) AS n FROM wines_master WHERE winery_id=%s", (cantina["cantina_id"],)).fetchone()["n"]
         assert creati == int(attesi[2])
     page.goto("/app/invitations")

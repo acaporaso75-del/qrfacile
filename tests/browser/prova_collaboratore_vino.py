@@ -116,7 +116,7 @@ CASI = {
 }
 
 # «Nuova etichetta» e «Nuovo lotto» ci sono solo per chi ha il permesso di creare; senza, vedi prova_g5_cruscotto.
-CON_CREAZIONE = ("cruscotto", "cruscotto-senza-risultati")
+CON_CREAZIONE = ("cruscotto", "cruscotto-senza-risultati", "nuovo-lotto", "nuovo-vino")
 
 
 @pytest.mark.parametrize("caso", list(CASI))

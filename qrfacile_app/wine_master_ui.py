@@ -55,12 +55,19 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
             credits=u.get("credits") if isinstance(u.get("credits"), dict) else None,
         ), status_code=200)
 
-    with pg() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            wlist = _wineries(cur, allowed_view)
+    # Only the wineries the save accepts, among those this person may still see.
+    offered = [wid for wid in allowed_view if wid in set(allowed_create)]
+    wlist = []
+    if offered:
+        with pg() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                wlist = _wineries(cur, offered)
 
     actions = top_actions(("/app/start", "Menu"), ("/app/dashboard", "Dashboard"), ("/logout", "Logout"))
-    body = f"""
+    body = """
+    <div class="h1" style="margin-top:14px">Nuova etichetta</div>
+    <div class="note" style="margin-top:14px">Per creare una nuova etichetta chiedi alla cantina il permesso di creare.</div>
+    """ if not wlist else f"""
     <div class="h1" style="margin-top:14px">Nuova etichetta</div>
     <div class="p">Crea una nuova etichetta/prodotto. I lotti verranno creati dopo.</div>
 
