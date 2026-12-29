@@ -1,6 +1,6 @@
 import time
-from fastapi import APIRouter, Request, Form, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Request, HTTPException
+from fastapi.responses import HTMLResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
@@ -8,9 +8,13 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.g5_persona import ACCOUNT_NAMES
 from qrfacile_app.g6_parole import permission_words
+from qrfacile_app.services.collaboration_management import PERMISSION_PROFILES
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
 router = APIRouter()
+
+# Ciò che dà il profilo scritto nel modulo di assegnazione ("graphic").
+_GRANTED = permission_words(PERMISSION_PROFILES["graphic"]).replace("può", "Può", 1)
 
 
 def _fmt_ts(ts: int | None) -> str:
@@ -265,7 +269,7 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
                 <div style="margin-top:12px">
                   <label>Permessi consigliati</label>
                   <div class="note" style="margin-top:0">
-                    Vista, modifica, media ed export attivi. Pubblicazione disattivata: il controllo resta alla cantina.
+                    {_GRANTED}, se il suo collegamento con la cantina lo permette. Non può pubblicare: decide la cantina.
                   </div>
                 </div>
 
@@ -326,106 +330,3 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
         role=role,
         credits=None,
     ))
-
-
-def label_acl_assign(
-    request: Request,
-    label_id: int,
-    studio_user_id: int = Form(...),
-    commission_rate: str = Form("0.15"),
-    can_view: str = Form(None),
-    can_edit: str = Form(None),
-    can_media: str = Form(None),
-    can_export: str = Form(None),
-    can_publish: str = Form(None),
-):
-    u = require_any_role(request, ("winery", "admin"))
-
-    # parse bools
-    bv = bool(can_view)
-    be = bool(can_edit)
-    bm = bool(can_media)
-    bx = bool(can_export)
-    bp = bool(can_publish)
-
-    try:
-        cr = float(str(commission_rate or "0.15").strip())
-        if cr < 0:
-            cr = 0.0
-        if cr > 0.5:
-            cr = 0.5
-    except Exception:
-        cr = 0.15
-
-    with pg() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            label = _load_label(cur, int(label_id))
-
-            # must be winery owner or admin
-            if not (_is_admin(u) or _is_winery_owner(u, label)):
-                raise HTTPException(403, "Forbidden")
-
-            # ensure studio is connected to this winery
-            cur.execute(
-                """
-                SELECT 1
-                FROM studio_clients /* security-review: selection-only */
-                WHERE winery_id=%s AND studio_user_id=%s AND can_view=TRUE
-                LIMIT 1
-                """,
-                (int(label["winery_id"]), int(studio_user_id)),
-            )
-            if not cur.fetchone():
-                conn.rollback()
-                return RedirectResponse(f"/app/label/{int(label_id)}/acl?err=Studio%20non%20collegato%20alla%20cantina", status_code=303)
-
-            # upsert active collaborator
-            cur.execute(
-                """
-                INSERT INTO label_collaborators
-                  (wine_label_id, collaborator_user_id, role,
-                   can_view, can_edit, can_media, can_export, can_publish,
-                   commission_rate, active, created_at, updated_at)
-                VALUES
-                  (%s,%s,'studio',%s,%s,%s,%s,%s,%s,TRUE,now(),now())
-                ON CONFLICT (wine_label_id, collaborator_user_id)
-                WHERE active=TRUE
-                DO UPDATE SET
-                  role='studio',
-                  can_view=EXCLUDED.can_view,
-                  can_edit=EXCLUDED.can_edit,
-                  can_media=EXCLUDED.can_media,
-                  can_export=EXCLUDED.can_export,
-                  can_publish=EXCLUDED.can_publish,
-                  commission_rate=EXCLUDED.commission_rate,
-                  updated_at=now()
-                """,
-                (int(label_id), int(studio_user_id), bv, be, bm, bx, bp, cr),
-            )
-
-            conn.commit()
-
-    return RedirectResponse(f"/app/label/{int(label_id)}/acl?msg=Studio%20assegnato", status_code=303)
-
-
-def label_acl_clear(request: Request, label_id: int):
-    u = require_any_role(request, ("winery", "admin"))
-
-    with pg() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            label = _load_label(cur, int(label_id))
-
-            if not (_is_admin(u) or _is_winery_owner(u, label)):
-                raise HTTPException(403, "Forbidden")
-
-            cur.execute(
-                """
-                UPDATE label_collaborators
-                SET active=FALSE, updated_at=now()
-                WHERE wine_label_id=%s AND active=TRUE
-                """,
-                (int(label_id),),
-            )
-            conn.commit()
-
-    return RedirectResponse(f"/app/label/{int(label_id)}/acl?msg=Gestione%20interna%20attivata", status_code=303)
