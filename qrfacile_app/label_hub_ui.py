@@ -7,7 +7,7 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
-from qrfacile_app.g5_persona import is_collaborator
+from qrfacile_app.g5_persona import ADMIN_CHOOSE, is_collaborator
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
 router = APIRouter()
@@ -164,9 +164,9 @@ def label_hub(request: Request, label_id: int):
             elif role == "admin":
                 active_wid = _admin_active_winery_id(cur, uid)
                 if not active_wid:
-                    raise HTTPException(403, "Prima scegli dal menu la cantina su cui lavorare.")
+                    raise HTTPException(403, f"Prima scegli la cantina su cui lavorare. {ADMIN_CHOOSE}")
                 if int(active_wid) != int(label["winery_id"]):
-                    raise HTTPException(403, "Questa etichetta è di un'altra cantina. Scegli dal menu la cantina giusta e riprova.")
+                    raise HTTPException(403, f"Questa etichetta è di un'altra cantina. {ADMIN_CHOOSE}")
 
             elif role == "studio":
                 if not _studio_can_access_label(cur, uid, int(label_id), int(label["winery_id"])):

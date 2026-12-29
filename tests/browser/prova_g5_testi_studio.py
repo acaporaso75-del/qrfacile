@@ -9,7 +9,7 @@ from aiuti_collaboratore import (  # noqa: F401 - collaboratore e incarico sono 
     RUOLO, collaboratore, collega_persona, incarico, nuovo_collaboratore,
 )
 from aiuti_etichette import ASSEGNA, assegnato, collegamento_a, entra, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
-from ambiente import BASE
+from ambiente import BASE, crea_account
 from playwright.sync_api import expect
 
 pytestmark = pytest.mark.area("g5_testi_studio")
@@ -117,3 +117,26 @@ def prova_g5_la_cantina_affida_a_un_collaboratore(nav, db, cantina, prepara, col
         page.get_by_role("button", name="Rimuovi assegnazione · Gestisco io", exact=True).click()
         expect(page.locator(".accessWho")).to_contain_text("Gestione diretta della cantina")
         assert "Lo studio o il collaboratore" in str(nav.finestre) and assegnato(db, dati["l"]) is None
+
+
+def prova_g5_dove_invitare_un_collaboratore(nav, cantina, prepara):  # noqa: F811
+    dati, page = prepara("bozza"), nav.page
+    entra(nav, cantina)
+    page.goto(f"/app/label/{dati['l']}/acl")
+    with nav.controllo("/app/label/…/acl", "Centro inviti", "si arriva dove si invita un collaboratore interno"):
+        nello_schermo(page)
+        collegamento_a(page, "Centro inviti", "/app/invitations").click()
+        expect(page).to_have_url(f"{BASE}/app/invitations")
+        page.get_by_label("Tipo di invito").select_option("collaborator")
+        expect(page.get_by_role("button", name="Crea invito", exact=True)).to_be_visible()
+
+
+def prova_g5_amministratore_sceglie_la_cantina(nav, db, cantina, prepara):  # noqa: F811
+    dati, page = prepara("bozza"), nav.page
+    admin = crea_account(db, "admin")
+    entra(nav, admin)
+    nav.ammetti("403")
+    with nav.controllo("/app/label/…", "cantina non scelta", "la pagina dice dove andare e che cosa premere", "admin"):
+        assert page.goto(f"/app/label/{dati['l']}").status == 403
+        expect(testo_pagina(page)).to_contain_text("/admin")
+        expect(testo_pagina(page)).to_contain_text("«Imposta contesto»")

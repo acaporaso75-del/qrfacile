@@ -7,6 +7,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf
 from qrfacile_app.db import pg
 from qrfacile_app.invitations_ui import format_date
+from qrfacile_app.services.invitations import SAME_MOMENT_SECONDS
 from qrfacile_app.fiscal_profile import normalized_italian_fiscal_profile
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
@@ -195,22 +196,46 @@ def _invite_card(inv: dict, token_html: str) -> str:
     """
 
 
+# Come chiamare chi è collegato: solo parole, nessun permesso dipende da qui. Un invito vale se la sua concessione
+# è attiva e riguarda il collegamento di oggi; quando gli indizi non bastano il tipo resta vuoto.
+# La parentesi resta aperta: chi la usa può aggiungere una condizione sulla concessione.
+_VALID_COLLABORATOR = """EXISTS (
+    SELECT 1 FROM invites i JOIN invitation_grants g ON g.invitation_id=i.id AND g.active
+    WHERE i.status='accepted' AND i.invite_type='collaborator' AND i.winery_id=sc.winery_id
+      AND i.accepted_by_user_id=sc.studio_user_id AND g.permissions->>'link_id'=sc.id::text"""
+_VALID_STUDIO = f"""EXISTS (
+    SELECT 1 FROM invites i
+    WHERE i.status='accepted' AND i.winery_id=sc.winery_id
+      AND ((i.invite_type='studio' AND i.accepted_by_user_id=sc.studio_user_id)
+        OR (i.invite_type='winery' AND i.inviter_user_id=sc.studio_user_id))
+      AND (EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id AND g.active)
+        OR NOT EXISTS (SELECT 1 FROM invitation_grants g WHERE g.invitation_id=i.id))
+      AND (sc.created_at IS NULL OR extract(epoch FROM i.accepted_at) >= sc.created_at - {SAME_MOMENT_SECONDS}))"""
+_KIND_SQL = f"""CASE
+    WHEN lower(u.role)='collaborator' THEN 'collaborator'
+    WHEN NOT EXISTS (SELECT 1 FROM invites i WHERE i.status='accepted' AND i.invite_type='collaborator'
+                       AND i.winery_id=sc.winery_id AND i.accepted_by_user_id=sc.studio_user_id) THEN 'studio'
+    WHEN {_VALID_COLLABORATOR} AND g.permissions->'before' IS NULL) AND NOT {_VALID_STUDIO} THEN 'collaborator'
+    WHEN {_VALID_STUDIO} AND NOT {_VALID_COLLABORATOR}) THEN 'studio'
+    ELSE '' END"""
+_KIND_WORDS = {
+    "collaborator": ("Collaboratore collegato", "il collaboratore", "questo collaboratore", "CO"),
+    "studio": ("Studio collegato", "lo studio", "questo studio", "SG"),
+}
+_KIND_UNSURE = ("Studio o collaboratore collegato", "lo studio o collaboratore", "questo studio o collaboratore", "SC")
+
+
 def _load_rows(cur, winery_id: int | None, role: str) -> list[dict]:
     if role == "admin" and winery_id is None:
         cur.execute(
-            """
+            f"""
             SELECT
               sc.id,
               sc.winery_id,
               w.name AS winery_name,
               sc.studio_user_id,
               u.email AS studio_email,
-              (lower(u.role)='collaborator' OR (
-                SELECT i.invite_type FROM invites i
-                WHERE i.winery_id=sc.winery_id AND i.accepted_by_user_id=sc.studio_user_id
-                  AND i.invite_type IN ('studio','collaborator') AND i.status='accepted'
-                ORDER BY i.accepted_at DESC, i.id DESC LIMIT 1
-              )='collaborator') AS is_collaborator,
+              {_KIND_SQL} AS kind,
               COALESCE(s.company_name,'') AS company_name,
               sc.can_view,
               sc.can_edit,
@@ -227,19 +252,14 @@ def _load_rows(cur, winery_id: int | None, role: str) -> list[dict]:
         return cur.fetchall() or []
 
     cur.execute(
-        """
+        f"""
         SELECT
           sc.id,
           sc.winery_id,
           w.name AS winery_name,
           sc.studio_user_id,
           u.email AS studio_email,
-          (lower(u.role)='collaborator' OR (
-            SELECT i.invite_type FROM invites i
-            WHERE i.winery_id=sc.winery_id AND i.accepted_by_user_id=sc.studio_user_id
-              AND i.invite_type IN ('studio','collaborator') AND i.status='accepted'
-            ORDER BY i.accepted_at DESC, i.id DESC LIMIT 1
-          )='collaborator') AS is_collaborator,
+          {_KIND_SQL} AS kind,
           COALESCE(s.company_name,'') AS company_name,
           sc.can_view,
           sc.can_edit,
@@ -258,18 +278,17 @@ def _load_rows(cur, winery_id: int | None, role: str) -> list[dict]:
 
 
 def _linked_title(rows: list[dict]) -> str:
-    kinds = {bool(r.get("is_collaborator")) for r in rows}
-    if not kinds:
+    kinds = {r.get("kind") for r in rows}
+    if not rows:
         return "Nessuno studio o collaboratore collegato"
-    if len(kinds) == 2:
-        return "Studi e collaboratori collegati"
     if len(rows) == 1:
-        return "Collaboratore collegato" if True in kinds else "Studio collegato"
-    return "Collaboratori collegati" if True in kinds else "Studi collegati"
+        return _KIND_WORDS.get(rows[0].get("kind"), _KIND_UNSURE)[0]
+    return {"collaborator": "Collaboratori collegati", "studio": "Studi collegati"}.get(
+        kinds.pop() if len(kinds) == 1 else "", "Studi e collaboratori collegati")
 
 
 def _row_card(r: dict, csrf_html: str) -> str:
-    collaborator = bool(r.get("is_collaborator"))
+    linked_title, subject, target, initials = _KIND_WORDS.get(r.get("kind"), _KIND_UNSURE)
     preset = _preset_name(bool(r["can_view"]), bool(r["can_edit"]), bool(r["can_create"]))
     access_mode = _access_mode(bool(r["can_view"]), bool(r["can_edit"]), bool(r["can_create"]))
     created = _fmt_ts(int(r.get("created_at") or 0))
@@ -302,9 +321,9 @@ def _row_card(r: dict, csrf_html: str) -> str:
     <article class="card wineryStudioCard">
       <div class="wineryStudioTop">
         <div class="wineryStudioIdentity">
-          <div class="wineryStudioAvatar">{'CO' if collaborator else 'SG'}</div>
+          <div class="wineryStudioAvatar">{initials}</div>
           <div style="min-width:0;flex:1">
-            <div class="wineryStudioKicker">{'Collaboratore collegato' if collaborator else 'Studio collegato'}</div>
+            <div class="wineryStudioKicker">{linked_title}</div>
             <div class="h2">{esc(display_name)}</div>
             {f'<div class="p wineryStudioEmail">{esc(subline)}</div>' if subline else ''}
           </div>
@@ -333,7 +352,7 @@ def _row_card(r: dict, csrf_html: str) -> str:
         </div>
 
         <div class="wineryPermBox">
-          <div class="wineryBoxTitle">Cosa può fare {'il collaboratore' if collaborator else 'lo studio'}</div>
+          <div class="wineryBoxTitle">Cosa può fare {subject}</div>
           <div class="wineryPermGrid">
             {perms_html}
           </div>
@@ -356,7 +375,7 @@ def _row_card(r: dict, csrf_html: str) -> str:
           <button class="btn" type="submit">Salva permessi</button>
         </form>
 
-        <form method="post" action="/app/settings/studios/revoke" onsubmit="return confirm('Revocare il collegamento operativo a {'questo collaboratore' if collaborator else 'questo studio'}?');">
+        <form method="post" action="/app/settings/studios/revoke" onsubmit="return confirm('Revocare il collegamento operativo a {target}?');">
           {csrf_html}
           <input type="hidden" name="sc_id" value="{sc_id}">
           <button class="btn wineryRevokeBtn" type="submit">Revoca accesso</button>

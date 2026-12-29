@@ -4,7 +4,7 @@ from html import unescape
 
 import pytest
 
-from qrfacile_app import winery_settings_ui
+from qrfacile_app import context_ui, label_history_ui, winery_settings_ui
 from qrfacile_app.collaboration_access_ui import _access_html
 from tests.test_g4_admin_avvisi import pages  # noqa: F401 - fixture condivisa
 from tests.test_studio_privacy import site  # noqa: F401 - fixture condivisa
@@ -33,7 +33,7 @@ def test_label_page_speaks_to_the_collaborator(site):  # noqa: F811
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("uid,role,shown", [(3, "studio", "ruolo: studio"), (4, "collaborator", "ruolo: collaboratore")])
+@pytest.mark.parametrize("uid,role,shown", [(3, "studio", "ruolo: studio o collaboratore"), (4, "collaborator", "ruolo: collaboratore")])
 def test_assignment_page_says_the_real_role(site, uid, role, shown):  # noqa: F811
     client, login, _ = site
     login(uid, role)
@@ -85,17 +85,56 @@ ROW = {"id": 1, "can_view": True, "can_edit": True, "can_create": False, "create
        "studio_email": "ada@example.invalid", "company_name": "", "winery_name": "Prova"}
 
 
-@pytest.mark.parametrize("collaborator,kind,what", [(True, "Collaboratore collegato", "Cosa può fare il collaboratore"),
-                                                    (False, "Studio collegato", "Cosa può fare lo studio")])
-def test_settings_card_names_the_person(collaborator, kind, what):
-    text = words(winery_settings_ui._row_card({**ROW, "is_collaborator": collaborator}, ""))
-    assert kind in text and what in text
+@pytest.mark.parametrize("kind,title,what", [
+    ("collaborator", "Collaboratore collegato", "Cosa può fare il collaboratore"),
+    ("studio", "Studio collegato", "Cosa può fare lo studio"),
+    ("", "Studio o collaboratore collegato", "Cosa può fare lo studio o collaboratore"),
+])
+def test_settings_card_names_the_person(kind, title, what):
+    text = words(winery_settings_ui._row_card({**ROW, "kind": kind}, ""))
+    assert title in text and what in text
 
 
 @pytest.mark.parametrize("kinds,title", [
-    ([], "Nessuno studio o collaboratore collegato"), ([False], "Studio collegato"), ([True], "Collaboratore collegato"),
-    ([False, False], "Studi collegati"), ([True, True], "Collaboratori collegati"),
-    ([True, False], "Studi e collaboratori collegati"),
+    ([], "Nessuno studio o collaboratore collegato"), (["studio"], "Studio collegato"), (["collaborator"], "Collaboratore collegato"),
+    ([""], "Studio o collaboratore collegato"), (["studio", "studio"], "Studi collegati"),
+    (["collaborator", "collaborator"], "Collaboratori collegati"), (["collaborator", "studio"], "Studi e collaboratori collegati"),
+    (["", ""], "Studi e collaboratori collegati"),
 ])
 def test_settings_title_follows_who_is_connected(kinds, title):
-    assert winery_settings_ui._linked_title([{"is_collaborator": kind} for kind in kinds]) == title
+    assert winery_settings_ui._linked_title([{"kind": kind} for kind in kinds]) == title
+
+
+def test_the_history_does_not_give_the_same_person_another_name():
+    assert label_history_ui._ROLE_NAMES["studio"] == "studio o collaboratore"
+    assert label_history_ui._ROLE_NAMES["collaborator"] == "collaboratore"
+
+
+# ---------------------------------------------------------------- dove andare
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("uid,role,offered", [(1, "winery", True), (5, "admin", False)])
+def test_without_connections_the_page_says_where_to_invite(site, uid, role, offered):  # noqa: F811
+    client, login, conn = site
+    conn.execute("DELETE FROM studio_clients")
+    login(uid, role)
+    html = client.get("/app/label/91/acl").text
+    assert ("href=\"/app/invitations\"" in html) is offered
+    assert ("Per un collaboratore interno usa il Centro inviti" in words(html)) is offered
+    assert ("L’invito lo manda la cantina" in words(html)) is not offered
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("winery", [None, 22])
+def test_admin_reads_how_to_choose_the_winery(site, winery):  # noqa: F811
+    client, login, conn = site
+    conn.execute("UPDATE users SET admin_active_winery_id=%s WHERE id=5", (winery,))
+    login(5, "admin")
+    answer = client.get("/app/label/91")
+    assert answer.status_code == 403
+    assert "/admin" in answer.json()["detail"] and "«Imposta contesto»" in answer.json()["detail"]
+
+
+def test_context_error_tells_the_admin_what_to_press():
+    assert "/admin" in context_ui.ADMIN_CHOOSE and "«Imposta contesto»" in context_ui.ADMIN_CHOOSE

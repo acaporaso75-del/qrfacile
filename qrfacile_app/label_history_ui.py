@@ -8,11 +8,12 @@ from qrfacile_app.db import pg
 from qrfacile_app.auth import require_any_role
 from qrfacile_app import ui
 from qrfacile_app.csrf_core import csrf_input, require_csrf
+from qrfacile_app.g5_persona import ACCOUNT_NAMES
 from qrfacile_app.services.collaboration_access import require_label_permission
 from qrfacile_app.ui_shell import logout_form
 
 router = APIRouter()
-_ROLE_NAMES = {"winery": "cantina", "studio": "studio", "collaborator": "collaboratore", "admin": "amministratore"}
+_ROLE_NAMES = ACCOUNT_NAMES
 
 
 def _fmt_ts(ts: int | None) -> str:

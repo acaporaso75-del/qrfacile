@@ -7,6 +7,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input
+from qrfacile_app.g5_persona import ACCOUNT_NAMES
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
 router = APIRouter()
@@ -244,7 +245,7 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
     badge = pill("Pubblica", "green") if bool(label.get("public_enabled")) else pill("Bozza", "warn")
 
     # current assigned
-    collabs_title, collabs_intro = "Collaboratori assegnati", "Chi può lavorare su questa etichetta."
+    collabs_title, collabs_intro = "Chi è assegnato", "Chi può lavorare su questa etichetta."
     if role == "studio":
         collabs_title, collabs_intro = "Il tuo accesso", "Cosa puoi fare su questa etichetta."
     if collabs:
@@ -260,7 +261,7 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
               <tr>
                 <td style="white-space:nowrap">{status}</td>
                 <td><b>{esc(who)}</b><div class="muted" style="font-size:12px;margin-top:4px">
-                    ruolo: {'collaboratore' if c.get('account_role') == 'collaborator' else 'studio'}
+                    ruolo: {ACCOUNT_NAMES.get(c.get('account_role'), 'studio o collaboratore')}
                 </div></td>
                 <td class="muted" style="font-size:12px">
                   view={str(bool(c.get('can_view'))).lower()} · edit={str(bool(c.get('can_edit'))).lower()} ·
@@ -279,7 +280,7 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
               <thead>
                 <tr>
                   <th>Stato</th>
-                  <th>Collaboratore</th>
+                  <th>Persona</th>
                   <th>Permessi</th>
                   <th></th>
                 </tr>
@@ -294,8 +295,8 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
     else:
         current_html = """
         <div class="card" style="margin-top:14px">
-          <div class="h2">Collaboratori assegnati</div>
-          <div class="p">Nessun collaboratore assegnato a questa etichetta.</div>
+          <div class="h2">Chi è assegnato</div>
+          <div class="p">Nessuno è assegnato a questa etichetta.</div>
         </div>
         """
 
@@ -358,6 +359,11 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
             </div>
             """
         else:
+            invite_hint = "L’invito lo manda la cantina dal suo account."
+            invite_link = ""
+            if _is_winery_owner(u, label):
+                invite_hint = "Per uno studio usa le Impostazioni cantina. Per un collaboratore interno usa il Centro inviti."
+                invite_link = '<a class="btn" href="/app/invitations">Centro inviti</a>'
             assign_html = f"""
             {self_html}
             <div class="card" style="margin-top:14px">
@@ -365,9 +371,11 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
               <div class="p">
                 Nessuno studio o collaboratore è collegato alla cantina <b>{esc(label.get('winery_name') or '')}</b>.
                 Invita prima chi deve lavorarci, poi torna qui per assegnargli questa etichetta.
+                {invite_hint}
               </div>
-              <div style="margin-top:12px">
+              <div class="row" style="margin-top:12px">
                 <a class="btn btn-primary" href="/app/winery/settings">Gestisci studi e collaboratori</a>
+                {invite_link}
               </div>
             </div>
             """
