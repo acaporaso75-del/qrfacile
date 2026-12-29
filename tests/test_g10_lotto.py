@@ -144,7 +144,9 @@ def test_a_waiting_invitation_is_said(mondo, tipo, ruolo):  # noqa: F811
 def test_without_a_waiting_invitation_the_words_are_the_usual_ones(mondo, caso):  # noqa: F811
     lotto = Lotto(mondo)
     if caso == "altro vino":
-        invita(lotto, "wine", mondo.vino(mondo.mia))
+        altro = mondo.vino(mondo.mia)
+        mondo.etichetta(altro)
+        invita(lotto, "wine", altro)
     elif caso == "alla cantina":
         invita(lotto, "studio")
     elif caso != "nessuno":

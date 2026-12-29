@@ -1,4 +1,4 @@
-"""Stampa senza EAN per chi non apre i formati, «Gestisco io» con un invito in attesa, riquadri dei formati e nuovo lotto."""
+"""Stampa senza EAN per chi non apre i formati, «Gestisco io» con un invito in attesa, riquadri dei formati, nuovo lotto e pulsanti spenti."""
 from __future__ import annotations
 
 import os
@@ -92,3 +92,46 @@ def prova_g10_formati_e_nuovo_lotto(nav, db, cantina, prepara):  # noqa: F811
         page.get_by_role("link", name="Crea lotto", exact=True).click()
         expect(page.locator(".newWineHeroCardText")).to_have_text("Questo lotto usa 1 QR vino (2 per la durata di 25 anni)")
         nello_schermo(page)
+
+
+def luce(colore):
+    parti = [v / 255 for v in colore[:3]]
+    return sum(peso * (v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4) for peso, v in zip((.2126, .7152, .0722), parti))
+
+
+def aspetto(elemento):
+    """Colori veri di un pulsante fermo, contrasto del testo e opacita'."""
+    fondo, testo, opaco, ombra = elemento.evaluate("""e => { e.style.transition = 'none'; const s = getComputedStyle(e);
+        const n = c => c.match(/[\\d.]+/g).map(Number); return [n(s.backgroundColor), n(s.color), +s.opacity, s.boxShadow]; }""")
+    chiaro, scuro = sorted((luce(fondo), luce(testo)), reverse=True)
+    return {"fondo": fondo[:3], "contrasto": (chiaro + .05) / (scuro + .05), "opaco": opaco, "ombra": ombra}
+
+
+VERDE = [15, 118, 110]
+
+
+@pytest.mark.parametrize("pagina, spento, acceso, arrivo", [
+    ("/app/new-wine", "Crea il lotto (usa 1 QR)", "Crea il vino", "/app/new-wine-master"),
+    ("/app/new-label", "Crea etichetta", "Crea un lotto", "/app/new-wine"),
+], ids=["lotto", "etichetta"])
+def prova_g10_pulsante_spento_si_riconosce(nav, cantina, pagina, spento, acceso, arrivo):
+    """La cantina non ha ancora vini: si può premere solo il passo che viene prima."""
+    page = nav.page
+    entra(nav, cantina)
+    page.goto(pagina)
+    fermo = page.locator("main").get_by_role("button", name=spento, exact=True)
+    with nav.controllo(pagina, spento, "è spento, si vede e si legge; premuto non fa nulla"):
+        expect(fermo).to_be_disabled()
+        prima = aspetto(fermo)
+        assert prima["fondo"] != VERDE and prima["ombra"] == "none", prima
+        assert prima["contrasto"] >= 4.5 and prima["opaco"] == 1, prima
+        fermo.hover(force=True)
+        assert aspetto(fermo) == prima
+        fermo.click(force=True)
+        expect(page).to_have_url(f"{BASE}{pagina}")
+        nello_schermo(page)
+    with nav.controllo(pagina, acceso, "è l'unico pulsante verde, e apre il passo che manca"):
+        verdi = [e.inner_text().strip() for e in page.locator("a.btn:visible, button.btn:visible").all() if aspetto(e)["fondo"] == VERDE]
+        assert verdi == [acceso]
+        page.locator("main").get_by_role("link", name=acceso, exact=True).click()
+        expect(page).to_have_url(f"{BASE}{arrivo}")
