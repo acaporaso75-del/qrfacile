@@ -94,5 +94,5 @@ def test_a_studio_chosen_only_in_the_menu_is_not_ignored(mondo, ruolo, poi):  # 
 
 def test_the_page_joins_the_menu_and_the_choice(mondo):  # noqa: F811
     vino = mondo.vino(mondo.mia)
-    html = whole(mondo, mondo.mia["titolare"], f"{ETICHETTA}?wine_id={vino['id']}")
+    html = mondo.apre(mondo.mia["titolare"], f"{ETICHETTA}?wine_id={vino['id']}").text
     assert re.search(r"(?s)<script>[^<]*assigned_studio_user_id[^<]*studio_work_mode[^<]*</script>", html)
