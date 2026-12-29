@@ -348,12 +348,80 @@ class Progetto:
         return self._creatore(ritorni[0], livello + 1) if len(ritorni) == 1 else None
 
     def destinazioni_dell_elenco(self, nodo):
-        """Gli indirizzi possibili di "indirizzi[chiave]", se il dizionario e' scritto tutto nel codice; [] nel dubbio."""
+        """Gli indirizzi possibili di "indirizzi[chiave]" o di "errore.indirizzo", se sono scritti tutti nel codice; [] nel dubbio."""
+        if isinstance(nodo, ast.Attribute) and isinstance(nodo.value, ast.Name):
+            testi = sorted({t for v in self._valori_dell_errore(nodo) or [] for t, _ in self.risolvi(v)})
+            return testi if all(t.startswith("/") for t in testi) else []
         voci = self._voci_del_dizionario(nodo.value) if isinstance(nodo, ast.Subscript) else None
         if not voci:
             return []
         testi = sorted({t for v in voci.values() for t, _ in self.risolvi(v)})
         return testi if all(t.startswith("/") for t in testi) else []
+
+    @staticmethod
+    def _tipi_raccolti(gestore):
+        """I nomi in "except (Manca, Sbagliato) as errore"; "" per cio' che non e' un nome."""
+        return {getattr(t, "id", "") for t in (gestore.type.elts if isinstance(gestore.type, ast.Tuple) else [gestore.type])}
+
+    def _errori_ricevuti(self, funzione, nome=None):
+        """Le classi degli errori che chi la chiama le passa: "except Manca as errore: return pagina(errore)". Con il nome di un parametro
+        solo quelle, e None se una chiamata gli passa altro."""
+        esito = set()
+        for c in self.chiamate.get(funzione, []) if nome is None else self._solo_chiamata(funzione) or [None]:
+            if c is None:
+                return None
+            passati = [*c.args, *(k.value for k in c.keywords)] if nome is None else [self.argomento(c, funzione, nome)]
+            presi = [self._tipi_raccolti(x) for y in passati if isinstance(y, ast.Name) for x in self.ambito(c)[2]
+                     if isinstance(x, ast.ExceptHandler) and x.name == y.id and x.type is not None]
+            if nome is not None and (len(presi) != 1 or self.ambito(c)[1].assegnati.get(passati[0].id)):
+                return None
+            esito = esito.union(*presi)
+        return esito
+
+    def _dove_nascono(self, nomi):
+        """Le classi del progetto con questi nomi e i punti che le creano: li' sono scritti i testi dell'errore."""
+        classi = [x for m in self.moduli.values() for x in m.nodi if isinstance(x, ast.ClassDef) and x.name in nomi]
+        nomi = {x.name for x in classi}
+        return classi + [x for m in self.moduli.values() for x in m.nodi if nomi and isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id in nomi]
+
+    def _valori_dell_errore(self, nodo):
+        """I nodi di tutti i valori che puo' avere "errore.campo", con l'errore ricevuto come parametro; None nel dubbio."""
+        funzione, campo = self.ambito(nodo)[1], nodo.attr
+        if funzione is None or nodo.value.id not in funzione.parametri or nodo.value.id in funzione.assegnati:
+            return None
+        nomi = self._errori_ricevuti(funzione, nodo.value.id)
+        tutti = [(m, x) for m in self.moduli.values() for x in m.nodi]
+        classi = [(m, x) for m, x in tutti if isinstance(x, ast.ClassDef) and x.name in (nomi or ())]
+        if not nomi or sorted(x.name for _, x in classi) != sorted(nomi):  # anche due classi con lo stesso nome
+            return None
+        if any(isinstance(x, ast.ClassDef) and any(getattr(b, "id", getattr(b, "attr", "")) in nomi for b in x.bases) for _, x in tutti):
+            return None  # una classe derivata potrebbe scrivere altro
+        esito, scritture = [], 0
+        for m, classe in classi:
+            costruttore = m.funzioni.get(f"{classe.name}.__init__")
+            valori = []
+            for x in costruttore.nodi if costruttore else ():
+                if not isinstance(x, ast.Assign) or len(x.targets) != 1:
+                    continue
+                a, b = x.targets[0], x.value
+                coppie = zip(a.elts, b.elts) if isinstance(a, ast.Tuple) and isinstance(b, ast.Tuple) and len(a.elts) == len(b.elts) else [(a, b)]
+                valori += [v for t, v in coppie if isinstance(t, ast.Attribute) and t.attr == campo and isinstance(t.value, ast.Name) and t.value.id == costruttore.posizionali[0]]
+            if len(valori) != 1:
+                return None
+            scritture += 1
+            usi = [x for _, x in tutti if isinstance(x, ast.Name) and x.id == classe.name and isinstance(x.ctx, ast.Load)]
+            crea = [x.genitore for x in usi if isinstance(x.genitore, ast.Call) and x.genitore.func is x]
+            raccolta = [x for x in usi if isinstance(x.genitore, ast.ExceptHandler) or isinstance(x.genitore, ast.Tuple) and isinstance(x.genitore.genitore, ast.ExceptHandler)]
+            if len(crea) + len(raccolta) != len(usi) or any(isinstance(x, ast.Attribute) and x.attr == classe.name for _, x in tutti):
+                return None
+            (valore,) = valori
+            if isinstance(valore, ast.Name) and valore.id in costruttore.parametri and valore.id not in costruttore.assegnati:
+                esito += [self.argomento(c, costruttore, valore.id) for c in crea]
+            else:
+                esito.append(valore)
+        # Lo stesso campo scritto altrove, per esempio "errore.indirizzo = ...", potrebbe riguardare questi errori.
+        altrove = sum(isinstance(x, ast.Attribute) and x.attr == campo and isinstance(x.ctx, ast.Store) for _, x in tutti)
+        return esito if altrove == scritture and None not in esito else None
 
     def _voci_del_dizionario(self, fonte, livello=0):
         """{chiave: valore} di un dizionario: scritto li', in una variabile, in una funzione che restituisce solo quello, o
@@ -726,7 +794,25 @@ class Progetto:
         while f and nodo.id not in f.assegnati and nodo.id not in f.parametri:
             f = f.padre  # la funzione scritta dentro la rotta usa il suo utente
         valori = f.assegnati.get(nodo.id) if f and nodo.id not in f.parametri else None
-        return bool(valori) and all(v is not None and self._entrato(v) for v in valori)
+        return bool(valori) and all(v is not None and (self._entrato(v) or self._mai_fin_qui(v, nodo)) for v in valori)
+
+    def _mai_fin_qui(self, valore, nodo):
+        """Vero se il valore e' scritto in un blocco che finisce con return o raise e che non contiene questo punto: qui non arriva.
+
+        Un errore a meta' del blocco potrebbe essere raccolto piu' in alto: dentro try, with, o con break e continue resta il dubbio.
+        """
+        intorno, precedente, esce = {id(nodo), *map(id, self.ambito(nodo)[2])}, valore, False
+        for x in self.ambito(valore)[2]:
+            if isinstance(x, (ast.With, ast.AsyncWith)) or isinstance(x, ast.Try) and (x.finalbody or any(precedente is y for y in x.body)):
+                return False
+            for nome in ("body", "orelse"):
+                blocco = getattr(x, nome, None)
+                if isinstance(blocco, list) and any(precedente is y for y in blocco) and isinstance(blocco[-1], (ast.Return, ast.Raise)) and not isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    esce = esce or not any(id(y) in intorno for y in blocco) and not any(isinstance(z, (ast.Break, ast.Continue)) for y in blocco for z in ast.walk(y))
+            if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                break
+            precedente = x
+        return esce
 
     def e_il_ruolo(self, nodo, legami, visti=frozenset()):
         """Vero se il valore e' di sicuro il ruolo di chi guarda la pagina, come lo da' require_any_role: il collaboratore vale "studio"."""
@@ -820,6 +906,8 @@ class Progetto:
         esito, precedente = frozenset(RUOLI), nodo
         if funzione is None:
             return esito
+        # Dentro un try un errore puo' saltare la riga che cambia il valore.
+        in_un_try = any(isinstance(x, ast.Try) and any(y is z for y in x.body for z in catena) for x in catena)
         for x in catena:
             if isinstance(x, ast.IfExp) and precedente is not x.test:
                 esito &= self.ruoli_del_ramo(x.test, precedente is x.body)
@@ -829,6 +917,8 @@ class Progetto:
                     continue
                 if isinstance(x, ast.If):
                     esito &= self.ruoli_del_ramo(x.test, nome == "body")
+                if not in_un_try:
+                    esito &= self._ruoli_di_chi_resta(precedente, blocco)
                 for y in itertools.takewhile(lambda z: z is not precedente, blocco):
                     if isinstance(y, ast.If) and not y.orelse and isinstance(y.body[-1], (ast.Return, ast.Raise)):
                         esito &= self.ruoli_del_ramo(y.test, False)
@@ -842,6 +932,33 @@ class Progetto:
         chiamate = self._solo_chiamata(funzione) if funzione not in visti else None
         if chiamate:
             esito &= frozenset().union(*(self.ruoli_del_punto(c, visti | {funzione}) for c in chiamate))
+        return esito
+
+    def _ruoli_di_chi_resta(self, istruzione, blocco):
+        """I ruoli che trovano ancora il valore appena scritto: "bottone = A", poi "if utente: bottone = B" lo cambia prima che qualcuno lo legga."""
+        tutti = frozenset(RUOLI)
+        if not (isinstance(istruzione, ast.Assign) and len(istruzione.targets) == 1 and isinstance(istruzione.targets[0], ast.Name)):
+            return tutti
+        nome, dopo = istruzione.targets[0].id, blocco[next(n for n, y in enumerate(blocco) if y is istruzione) + 1:]
+
+        def letto(nodi):
+            return any(isinstance(z, ast.Name) and z.id == nome and not isinstance(z.ctx, ast.Store) or isinstance(z, (ast.Global, ast.Nonlocal, ast.FunctionDef, ast.Lambda)) for y in nodi for z in ast.walk(y))
+
+        def resta(ramo):
+            """I ruoli che escono da questo ramo con il valore di prima."""
+            if any(isinstance(y, ast.Assign) and any(isinstance(t, ast.Name) and t.id == nome for t in y.targets) for y in ramo):
+                return frozenset()
+            return scelta(ramo[0]) if len(ramo) == 1 and isinstance(ramo[0], ast.If) else tutti
+
+        def scelta(se):
+            return self.ruoli_del_ramo(se.test, True) & resta(se.body) | self.ruoli_del_ramo(se.test, False) & resta(se.orelse)
+
+        esito = tutti
+        for y in dopo:
+            if letto([y]):
+                break
+            if isinstance(y, ast.If):
+                esito &= scelta(y)
         return esito
 
     def coppie(self, nodo, livello=0):
@@ -1604,7 +1721,7 @@ class Progetto:
         if chiave not in self._scritte:
             chiamanti = [self.ambito(c)[1] for c in self.chiamate.get(funzione, [])] if chiave[1] else []
             vicine = {funzione, *self.raggiunte(funzione, 3), *chiamanti} - {None}
-            nodi = [f.nodo for f in vicine] + [v for valori in funzione.modulo.assegnati.values() for v in valori if v is not None]
+            nodi = [f.nodo for f in vicine] + (self._dove_nascono(self._errori_ricevuti(funzione)) if chiave[1] else []) + [v for valori in funzione.modulo.assegnati.values() for v in valori if v is not None]
             testi = set()
             for x in itertools.chain.from_iterable(map(cammina, nodi)):
                 if isinstance(x, ast.JoinedStr):
@@ -2681,6 +2798,21 @@ def parametro_vuoto(progetto, nodo):
     return None
 
 
+def pagine_dalle_chiamate(progetto, funzione, pagine):
+    """Le pagine da cui si arriva davvero alla funzione, se tutte le sue chiamate stanno in un ramo leggibile di "if parametro is None"; None se non si sa."""
+    chiamate = progetto.chiamate.get(funzione, [])
+    if not chiamate or any(not isinstance(c.genitore, ast.Call) or c.genitore.func is not c for c in progetto.citazioni[funzione]) or progetto.nominata(funzione):
+        return None
+    esito = set()
+    for c in chiamate:
+        chi, nullo = progetto.ambito(c)[1], parametro_nullo(progetto, c)
+        if chi is None:
+            return None
+        da = progetto.chiamanti_per_nullo(*nullo) if nullo else None
+        esito |= {p for f in ([chi] if da is None else da) for p in pagine.get(f, ())}
+    return esito
+
+
 def parametro_nullo(progetto, nodo):
     """(funzione, parametro, vero se dev'essere None) se il pezzo di HTML sta in un ramo di "if parametro is None: ... else: ..."."""
     _, funzione, catena = progetto.ambito(nodo)
@@ -3258,6 +3390,8 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         if chi is not None:  # solo le pagine di chi arriva a quel ramo
             certe, larghe_ = ({p for f in chi for p in dove_.get(f, ())} for dove_ in (pagine, larghe))
             dove, possibili = sorted(certe & set(dove)), sorted((larghe_ - certe) & {*dove, *possibili})
+        elif funzione and not possibili and (qui := pagine_dalle_chiamate(progetto, funzione, pagine)):
+            dove = [p for p in dove if p in qui]
         # Un metodo si puo' chiamare anche scrivendone il nome in getattr(): allora altre pagine non si escludono.
         solo_li = chi is not None and bool(possibili) and not any(progetto.nominata(f) for f in chi)
         if v["file"].startswith("static/") and v["file"].endswith(".html"):
