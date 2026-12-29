@@ -3393,6 +3393,8 @@ def applica_esiti(dati, archivio, identica=lambda sha: False):
         e["sha_provato"] = ", ".join(sorted({r["sha"] for r in scelti.values()}))
         e["prova"] = ", ".join(sorted({r["giro"] for r in scelti.values()}))
     separa_irraggiungibili(dati)
+    for e in dati["elementi"]:
+        e["ruoli_non_previsti"] = ruoli_non_previsti(e)
     usate = [e for e in dati["elementi"] if e["in_uso"] == "si"]
     irraggiungibili = dati["conteggi"]["elementi_irraggiungibili_tolti_da_quelli_in_uso"]
     dati["non_abbinati"] = [{**x, "giro": g} for g, righe in archivio["non_abbinati"].items() for x in righe]
@@ -3407,8 +3409,9 @@ def applica_esiti(dati, archivio, identica=lambda sha: False):
         "provati su un altro SHA con gli stessi file dell'app": sum(identico(e) == "provato" for e in usate),
         "falliti su un altro SHA con gli stessi file dell'app": sum(identico(e) == "fallito" for e in usate),
         "elementi doppi uniti a un'altra voce": sum(len(e["doppioni"]) for e in usate),
-        "provati per tutti i ruoli previsti": sum(
-            e["esito"] == "provato" and set(e["ruoli"]) <= {r for r, x in e["esiti_per_ruolo"].items() if x["attuale"]} for e in usate),
+        "provati per tutti i ruoli previsti": sum(premuta_da_tutti(e) and not e["ruoli_non_previsti"] for e in usate),
+        "ruoli previsti da rivedere: premuti con successo anche da un ruolo non previsto": sum(bool(e["ruoli_non_previsti"]) for e in usate),
+        "di questi, premuti da tutti i ruoli previsti ma non contati sopra": sum(premuta_da_tutti(e) and bool(e["ruoli_non_previsti"]) for e in usate),
         "elementi irraggiungibili, tolti da quelli in uso": irraggiungibili,
         "elementi non in uso, fuori dal totale": len(dati["elementi"]) - len(usate) - irraggiungibili,
         "rotte, tutte da provare": len(dati["rotte"]),
@@ -3416,6 +3419,30 @@ def applica_esiti(dati, archivio, identica=lambda sha: False):
         if archivio["non_abbinati"] else 0,
         "righe non abbinate in tutti i giri": len(dati["non_abbinati"]),
     }
+
+
+def ruoli_non_previsti(voce):
+    """I ruoli che hanno premuto la voce con successo anche se l'elenco dei ruoli previsti non li ha: quell'elenco e' incompleto.
+
+    Un controllo che dimostra un rifiuto non e' un successo.
+    """
+    if voce["ruoli"] == SCONOSCIUTO:
+        return []
+    # Come nell'abbinamento, le parole di rifiuto contano solo per un invio: un link puo' aprire davvero un "modulo vuoto".
+    invio = voce["metodo"] == "POST" or voce["tipo"] in ("pulsante di invio", "modulo")
+    return [ruolo for ruolo, r in voce["esiti_per_ruolo"].items() if ruolo not in voce["ruoli"] and (r["attuale"] or r["app_identica"]) and r["esito"] == "provato"
+            and any(c["esito"] == "riuscita" and not (invio and RIFIUTO.search(c["atteso"])) for c in r["controlli"])]
+
+
+def premuta_da_tutti(voce):
+    """Provata, sul codice attuale, da ogni ruolo previsto."""
+    return voce["esito"] == "provato" and set(voce["ruoli"]) <= {r for r, x in voce["esiti_per_ruolo"].items() if x["attuale"]}
+
+
+def da_rivedere(dati):
+    """Le righe delle voci in uso con l'elenco dei ruoli previsti incompleto."""
+    return [f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · previsti: {elenco(e['ruoli'])} · premuta con successo anche da: {', '.join(e['ruoli_non_previsti'])}"
+            for e in dati["elementi"] if e["in_uso"] == "si" and e["ruoli_non_previsti"]]
 
 
 def identico(voce):
@@ -3539,6 +3566,9 @@ def in_markdown(dati):
     if "conteggi_esiti" in dati:
         fuori += ["", "## Esiti", "", "| voce | numero |", "|---|---|"]
         fuori += [f"| {k} | {n} |" for k, n in dati["conteggi_esiti"].items()]
+        rivedere = da_rivedere(dati)
+        fuori += ["", f"### Ruoli previsti da rivedere ({len(rivedere)})", "",
+                  "Un ruolo non previsto le ha premute con successo: l'elenco dei ruoli e' incompleto e non contano fra le provate per tutti i ruoli.", "", *rivedere]
         fuori += ["", f"### Risultati non abbinati ({len(dati['non_abbinati'])})", ""]
         gruppi = Counter((x["pagina"], x["elemento"], x["ruolo"], x["motivo"], x["esito"], x["giro"]) for x in dati["non_abbinati"])
         fuori += [f"- {cella(p)} · «{cella(e)}» · {r} · {esito}, {n} righe · {cella(m)} · {g}" for (p, e, r, m, esito, g), n in gruppi.items()]
@@ -3643,7 +3673,8 @@ def in_da_provare(dati):
              f"| falliti con gli stessi file dell'app, da riprovare dopo la correzione | {len(fallite)} |",
              f"| moduli da provare insieme al loro pulsante, non elencati | {len(con_pulsante)} |",
              f"| voci da provare elencate qui sotto | {len(lavoro)} |",
-             f"| voci irraggiungibili, tolte dagli elementi in uso (elenco in fondo) | {len(irraggiungibili)} |", "", "## Prima di tutto: voci fallite da riprovare", ""]
+             f"| voci irraggiungibili, tolte dagli elementi in uso (elenco in fondo) | {len(irraggiungibili)} |",
+             f"| voci provate con i ruoli previsti da rivedere (elenco in fondo) | {len(da_rivedere(dati))} |", "", "## Prima di tutto: voci fallite da riprovare", ""]
     for e in fallite:
         errori = sorted({c["ottenuto"][:140] for r in e["esiti_per_ruolo"].values() for c in r["controlli"] if c["esito"] == "fallita"})
         fuori.append(f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · {cella(' / '.join(errori))}")
@@ -3672,6 +3703,8 @@ def in_da_provare(dati):
         if mancano or varianti:
             fuori.append(f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · mancano: {', '.join(mancano) or 'nessun ruolo'}"
                          + (f" · provata {cella(varianti)}" if varianti else ""))
+    fuori += ["", f"## Ruoli previsti da rivedere ({len(da_rivedere(dati))})", "",
+              "Un ruolo non previsto le ha premute con successo: non contano fra le provate per tutti i ruoli.", "", *da_rivedere(dati)]
     fuori += ["", f"## Voci irraggiungibili, tolte dagli elementi in uso ({len(irraggiungibili)})", "",
               "Nessuna prova le ha premute e non contano come provate. Il test indicato fallisce se una di loro diventa visibile.", ""]
     fuori += [f"- {e['id']} · {cella(e['file'])}:{e['riga']} · «{cella(e['testo'])}» → {cella(e['destinazione'])} · {cella(e['prova_non_uso'])}" for e in irraggiungibili]

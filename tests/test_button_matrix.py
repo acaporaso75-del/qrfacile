@@ -1589,3 +1589,37 @@ def test_un_rifiuto_non_prova_un_modulo_get_ne_un_acquisto(matrice):
     for atteso in ("senza la conferma obbligatoria non parte nulla", "lo studio viene portato alla richiesta di preventivo"):
         with pytest.raises(LookupError, match="rifiuto"):
             matrice._azione_riuscita({"esito": "riuscita", "ruolo": "visitatore", "elemento": "Compra", "atteso": atteso}, voce, None, ())
+
+
+def _premuta_da(matrice, copia, **attesi):
+    """La voce "Salva ora" dopo i controlli riusciti di questi ruoli, con il testo di cio' che ognuno ha verificato."""
+    (salva,) = elementi(copia, "Salva ora")
+    copia["sha_codice"] = SHA_PROVA
+    ruoli = {r: {SHA_PROVA: {"esito": "provato", "sha": SHA_PROVA, "giro": GIRO, "controlli": [
+        {"prova": "p", "vista": "desktop", "atteso": a, "esito": "riuscita", "pulsante": "Salva ora", "ottenuto": ""}]}} for r, a in attesi.items()}
+    matrice.applica_esiti(copia, {"voci": {salva["id"]: {"ruoli": ruoli}}, "non_abbinati": {}})
+    conteggi = [n for k, n in copia["conteggi_esiti"].items() if k.startswith(("provati sul", "provati per tutti", "ruoli previsti da", "di questi, premuti"))]
+    return salva, conteggi
+
+
+def test_un_ruolo_non_previsto_rende_inaffidabile_l_elenco(con_esiti, matrice):
+    copia, _ = con_esiti
+    salva, conteggi = _premuta_da(matrice, copia, cantina="salvato", studio="salvato")
+    assert salva["ruoli_non_previsti"] == [] and conteggi == [1, 1, 0, 0]
+    salva, conteggi = _premuta_da(matrice, copia, cantina="salvato", studio="salvato", admin="salvato")
+    assert salva["ruoli_non_previsti"] == ["admin"] and conteggi == [1, 0, 1, 1], "resta provata, ma non per tutti i ruoli"
+    for testo in (matrice.in_markdown(copia), matrice.in_da_provare(copia)):
+        riga = testo.split("Ruoli previsti da rivedere (1)")[1].split("\n#")[0]
+        assert salva["id"] in riga and "premuta con successo anche da: admin" in riga
+    # premuta anche da un ruolo in piu', ma non ancora da tutti quelli previsti
+    assert _premuta_da(matrice, copia, cantina="salvato", admin="salvato")[1] == [1, 0, 1, 0]
+
+
+def test_un_rifiuto_a_un_ruolo_non_previsto_conferma_l_elenco(con_esiti, matrice):
+    copia, _ = con_esiti
+    salva, conteggi = _premuta_da(matrice, copia, cantina="salvato", studio="salvato", admin="accesso negato: non si salva nulla")
+    assert salva["ruoli_non_previsti"] == [] and conteggi == [1, 1, 0, 0]
+    # un link che apre un modulo vuoto si e' aperto davvero
+    link = {**salva, "tipo": "link", "metodo": "GET"}
+    link["esiti_per_ruolo"]["admin"]["controlli"][0]["atteso"] = "si apre il modulo vuoto"
+    assert matrice.ruoli_non_previsti(link) == ["admin"]
