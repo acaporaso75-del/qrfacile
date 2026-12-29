@@ -24,12 +24,14 @@ def prova_g11_pagine_in_italiano(nav, db, admin, cantina, ordine, sblocco):  # n
     page, numero = nav.page, ordine()
     db.execute("""INSERT INTO paypal_webhook_events (event_id, event_type, payment_environment, verification_status, payload_sha256, failure_code)
                   VALUES (%s,'PAYMENT.CAPTURE.REFUNDED','sandbox','manual_review',repeat('a',64),'payment_state_requires_review')""", (f"EV-{time.time_ns()}",))
+    db.execute("""INSERT INTO paypal_webhook_events (event_id, event_type, payment_environment, verification_status, payload_sha256, failure_code)
+                  VALUES (%s,'PAYMENT.CAPTURE.REVERSED','sandbox','manual_review',repeat('c',64),'payment_state_requires_review')""", (f"EV-{time.time_ns()}",))
     entra(nav, admin)
     with Errori() as errori:
         for nome, indirizzo, frasi in (
             ("pannello", "/admin", ("Pannello di amministrazione", "al lordo di eventuali rimborsi", "negli ultimi 30 giorni")),
             ("crediti", "/admin/credits", ("Ultimi movimenti manuali",)),
-            ("paypal", "/admin/paypal-webhooks", ("Pagamento rimborsato", "da controllare a mano su PayPal")),
+            ("paypal", "/admin/paypal-webhooks", ("Pagamento rimborsato", "Pagamento ripreso da PayPal", "da controllare a mano su PayPal")),
             ("fatture", "/admin/invoices", ("Manca l'indirizzo email di chi fa le fatture", "€ 120,78")),
             ("sblocchi", "/admin/override-requests", (cantina["email"],)),
         ):
@@ -76,5 +78,5 @@ def prova_g11_incidente_chiuso_durante_l_approvazione(nav, dsn, db, admin, etich
             in_attesa(db, 1)
             db.execute("UPDATE shield_events SET closed_at=now(), closed_by=%s WHERE qr=%s", (admin["id"], etichetta["qr_item_id"]))
             blocco.rollback()
-        expect(page.get_by_text("oppure è stato chiuso l’incidente di una tua approvazione precedente")).to_be_visible(timeout=15_000)
+        expect(page.get_by_text("se il suo incidente è stato chiuso")).to_be_visible(timeout=15_000)
         assert approvate(db, etichetta) == 1

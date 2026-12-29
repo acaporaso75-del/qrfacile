@@ -1,5 +1,6 @@
 """Pannello dell'amministratore: importi e date in italiano, parole semplici, incassi al lordo, secondo fattore debole, 409 di Shield."""
 import base64
+import json
 import re
 import warnings
 from collections import defaultdict
@@ -17,6 +18,7 @@ from test_g9_testi import fake_pg, quiet_menu, words  # noqa: F401 - quiet_menu 
 from test_g10_shield import INVII, NON_PRONTO, SBAGLIATO, fattore, riconosciuto, rifiutato  # noqa: F401 - due sono fixture
 from test_g10_verifica_aspetto import pagina_crediti
 from test_g10_verifica_shield import quarto  # noqa: F401 - e' una fixture condivisa
+from test_paypal_webhooks import _event, _headers, _post_webhook, webhook_postgres  # noqa: F401 - webhook_postgres e' una fixture condivisa
 
 from qrfacile_app import admin_credits_ui, admin_home_ui, admin_invoice_handoff_ui, admin_otp, admin_paypal_webhooks_ui
 from qrfacile_app.shield import wine as shield
@@ -87,6 +89,41 @@ def test_paypal_notices_are_explained_in_italian(monkeypatch, cambi, frasi):
     assert not GERGO.search(testo) and "sandbox" not in testo
 
 
+ORDINE = "INSERT INTO orders (id,user_id,status,payment_environment,paypal_order_id,amount_cents,currency) VALUES (77,21,%s,'sandbox','PP-77',12078,'EUR')"
+
+
+def ricevuto(conn, monkeypatch, evento):
+    """L'avviso passa dal gestore vero, poi la pagina mostra la riga salvata."""
+    prima = [conn.execute(f"SELECT * FROM {tabella}").fetchall() for tabella in ("orders", "credit_ledger")]
+    conn.commit()
+    esito = json.loads(_post_webhook(evento, _headers()).body)["status"]
+    assert [conn.execute(f"SELECT * FROM {tabella}").fetchall() for tabella in ("orders", "credit_ledger")] == prima
+    ((tipo, stato, motivo, ordine),) = conn.execute(
+        "SELECT event_type, verification_status, failure_code, order_id FROM paypal_webhook_events").fetchall()
+    assert stato == esito
+    da_admin(monkeypatch, admin_paypal_webhooks_ui, [{"id": 1, "event_type": tipo, "payment_environment": "sandbox", "verification_status": stato,
+                                                       "failure_code": motivo, "order_id": ordine, "reviewed_at": None, "received_at": None}])
+    return esito, corpo(admin_paypal_webhooks_ui.paypal_webhooks_page(SimpleNamespace(), "open").body.decode())
+
+
+@pytest.mark.integration
+def test_a_matching_payment_for_a_cancelled_order_is_described_truthfully(webhook_postgres, monkeypatch):  # noqa: F811
+    webhook_postgres.execute(ORDINE, ("cancelled",))
+    esito, testo = ricevuto(webhook_postgres, monkeypatch, _event())
+    assert esito == "manual_review" and "Ordine interno: 77" in testo
+    assert "Motivo: il pagamento non corrisponde all'ordine, oppure l'ordine non si poteva più pagare" in testo
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("tipo, frase", [("REFUNDED", "Pagamento rimborsato"), ("REVERSED", "Pagamento ripreso da PayPal")])
+def test_returned_payments_are_shown_for_review_and_change_nothing_else(webhook_postgres, monkeypatch, tipo, frase):  # noqa: F811
+    webhook_postgres.execute(ORDINE, ("paid",))
+    webhook_postgres.execute("INSERT INTO credit_ledger (user_id,credit_type,delta,reason,ref_table,ref_id) VALUES (21,'wine',15,'purchase','orders',77)")
+    esito, testo = ricevuto(webhook_postgres, monkeypatch, {**_event(), "event_type": f"PAYMENT.CAPTURE.{tipo}"})
+    assert esito == "manual_review"
+    assert frase in testo and "Da verificare" in testo and "Motivo: da controllare a mano su PayPal" in testo and "Registra revisione" in testo
+
+
 # ---------------------------------------------------------------- fatturazione
 
 
@@ -111,7 +148,7 @@ def in_base32(byte):
     return base64.b32encode(byte).decode().rstrip("=")
 
 
-DEBOLI = {"solo-uguali": "=" * 32, "solo-trattini": "-" * 32, "una-lettera-ripetuta": "A" * 32, "altra-lettera-ripetuta": "bbbb " * 8,
+DEBOLI = {"solo-uguali": "=" * 32, "solo-trattini": "-" * 32, "una-lettera-ripetuta": "A" * 32, "altra-lettera-ripetuta": "bbbb " * 8, "zero-come-o": "0O" * 16, "otto-come-b": "8Bb8 " * 8,
           "corta": in_base32(bytes(range(10))), "appena-corta": in_base32(bytes(range(15)))}
 
 
@@ -142,18 +179,22 @@ def test_keys_of_the_standard_length_still_work(fattore, chiave):  # noqa: F811
 
 
 @pytest.mark.integration
-def test_the_refusal_is_true_also_when_the_event_was_closed(mondo, approva, quarto, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("cambio", ["UPDATE shield_events SET closed_at=now(),closed_by=1", "UPDATE shield_outbox SET sent=now()"],
+                         ids=["incidente-chiuso", "avviso-consegnato"])
+def test_the_refusal_is_true_whatever_changed_meanwhile(mondo, approva, quarto, monkeypatch, cambio):  # noqa: F811
+    monkeypatch.setenv("SHIELD_MARTA_ENABLED", "1")
     assert approva()
     pronto = shield.candidate
 
     def poi_chiuso(*valori):
         esito = pronto(*valori)
-        mondo.db.execute("UPDATE shield_events SET closed_at=now(),closed_by=1")
+        assert mondo.db.execute(cambio).rowcount == 1
         return esito
 
     monkeypatch.setattr(shield, "candidate", poi_chiuso)
     with pytest.raises(HTTPException) as rifiuto:
         approva()
     assert rifiuto.value.status_code == 409 and conta(mondo, "shield_wine_labels") == 1
-    assert "oppure è stato chiuso l’incidente di una tua approvazione precedente" in rifiuto.value.detail
-    assert "non è stata salvata" in rifiuto.value.detail
+    detto = rifiuto.value.detail
+    assert detto.startswith("Questa approvazione non è stata salvata: nello stesso momento è cambiato il registro di un’approvazione precedente.")
+    assert all(caso in detto for caso in ("da un’altra pagina", "incidente è stato chiuso", "avviso era in consegna"))
