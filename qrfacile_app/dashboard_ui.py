@@ -16,6 +16,10 @@ from qrfacile_app.services.storage import versioned_upload_url
 
 router = APIRouter()
 
+# The list stops here: when there are more lots the page says so and points to the search.
+_MAX_LOTS = 200
+_NOTHING_SHARED = "La cantina deve ancora condividere un vino con te. Quando lo fa, lo trovi in questa pagina."
+
 
 def _h(s: str) -> str:
     return html.escape(s or "")
@@ -482,10 +486,13 @@ def _primary_lot_cta(r: dict, role: str) -> str:
     return f'<a class="btn btn-primary" href="/app/wine/{wine_id}/review">Controllo finale</a>'
 
 
-def _next_step(rows: list[dict], role: str, can_create: bool = True) -> tuple[str, str, str]:
+def _next_step(rows: list[dict], role: str, can_create: bool = True, q: str = "", more: bool = False) -> tuple[str, str, str]:
     """The next useful thing this person may really do: who can only view is never told to change a wine."""
-    if not rows and not can_create:
+    if not rows and q:
         return ("Vedi tutti i vini", "Nessun vino trovato con questa ricerca.", "/app/dashboard")
+
+    if not rows and not can_create:
+        return ("Vai ad Area Studio", _NOTHING_SHARED, "/studio")
 
     if not rows:
         return ("Nuova etichetta", "Crea la prima etichetta/prodotto; poi potrai aggiungere i lotti collegati.", "/app/new-wine-master")
@@ -528,11 +535,12 @@ def _next_step(rows: list[dict], role: str, can_create: bool = True) -> tuple[st
 
     first = rows[0]
     slug = (first.get("slug") or "").strip()
+    shown = f"I {_MAX_LOTS} lotti mostrati sono online." if more else ""
     if slug and not can_create:
-        return ("Apri pagina pubblica", "I vini che segui sono online.", f"/e/{slug}")
+        return ("Apri pagina pubblica", shown or "I vini che segui sono online.", f"/e/{slug}")
 
     if slug:
-        return ("Tutto pronto", "I tuoi vini sono online. Quando hai un nuovo lotto, crealo da qui.", "/app/new-wine")
+        return ("Tutto pronto", f"{shown or 'I tuoi vini sono online.'} Quando hai un nuovo lotto, crealo da qui.", "/app/new-wine")
 
     return ("Nuovo lotto", "Aggiungi un nuovo lotto quando hai una nuova etichetta da preparare.", "/app/new-wine")
 
@@ -586,7 +594,7 @@ def _first_wine_checklist(rows: list[dict], master_count: int, role: str, *, ful
     """
 
 
-def _onboarding_html(rows: list[dict], role: str, can_create: bool = True) -> str:
+def _onboarding_html(rows: list[dict], role: str, can_create: bool = True, q: str = "", more: bool = False) -> str:
     counts = _dashboard_counts(rows)
     total = counts["total"]
     progress = int(round((counts["complete"] / total) * 100)) if total else 0
@@ -612,7 +620,8 @@ def _onboarding_html(rows: list[dict], role: str, can_create: bool = True) -> st
         checklist["Pubblicazione"] += 1 if flags["published"] else 0
 
     checks_html = "".join([_onboarding_check(label, done, total) for label, done in checklist.items()])
-    next_label, next_text, next_href = _next_step(rows, role, can_create)
+    next_label, next_text, next_href = _next_step(rows, role, can_create, q, more)
+    only_shown = f"I numeri contano solo i {_MAX_LOTS} lotti mostrati." if more else ""
 
     return f"""
     <section class="dashboardOnboarding card">
@@ -622,6 +631,7 @@ def _onboarding_html(rows: list[dict], role: str, can_create: bool = True) -> st
           <div class="h2">Cosa è pronto e cosa manca</div>
           <div class="p">
             Per ogni dato obbligatorio vedi quanti lotti sono a posto, e qual è la prossima cosa utile da fare.
+            {only_shown}
           </div>
         </div>
 
@@ -804,6 +814,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
     allowed_winery_ids = []
     master_count = 0
     can_create = True
+    linked_studio = False
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -877,6 +888,14 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                     (uid, uid),
                 )
                 allowed_winery_ids = [int(x["winery_id"]) for x in (cur.fetchall() or [])]
+                if not allowed_winery_ids:
+                    # Connected, but nothing shared yet: the normal page explains it.
+                    cur.execute(
+                        "SELECT 1 FROM studio_clients /* security-review: selection-only */ "
+                        "WHERE studio_user_id=%s AND can_view=TRUE LIMIT 1",
+                        (uid,),
+                    )
+                    linked_studio = bool(cur.fetchone())
 
             else:
                 cur.execute(
@@ -885,7 +904,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 )
                 allowed_winery_ids = [int(x["id"]) for x in (cur.fetchall() or [])]
 
-            if not allowed_winery_ids:
+            if not allowed_winery_ids and not linked_studio:
                 if role == "studio":
                     actions = (
                         pill(f"QR vino disponibili: {balances['wine']}", "green") + " " +
@@ -951,7 +970,6 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                     pill(f"QR vino disponibili: {balances['wine']}", "green") + " " +
                     top_actions(
                         ("/app/start", "Menu"),
-                        ("/app/new-wine", "Nuovo lotto"),
                         ("/logout", "Logout"),
                     )
                 )
@@ -1170,12 +1188,14 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
 
                 WHERE {where}
                 ORDER BY qw.id DESC
-                LIMIT 200
+                LIMIT {_MAX_LOTS + 1}
                 """,
                 (only_studio_id, only_studio_id, *params),
             )
 
             rows = cur.fetchall() or []
+            more = len(rows) > _MAX_LOTS
+            rows = rows[:_MAX_LOTS]
 
             if role in ("winery", "admin"):
                 wine_ids = [int(r["wine_id"]) for r in rows]
@@ -1187,12 +1207,12 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 editable = _studio_editable_wines(cur, uid)
                 rows = [{**r, "can_export": int(r["wine_id"]) in exportable, "can_edit": int(r["wine_id"]) in editable} for r in rows]
 
+    create_actions = (("/app/new-wine-master", "Nuova etichetta"), ("/app/new-wine", "Nuovo lotto")) if can_create else ()
     actions = (
         pill(f"QR vino disponibili: {balances['wine']}", "green") + " " +
         top_actions(
             ("/app/start", "Menu"),
-            ("/app/new-wine-master", "Nuova etichetta"),
-            ("/app/new-wine", "Nuovo lotto"),
+            *create_actions,
             ("/app/new-external", "QR Link"),
             ("/app/billing", "Crediti"),
             ("/logout", "Logout"),
@@ -1228,6 +1248,15 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
     if not cards_html:
         empty_message = "Nessun lotto trovato"
         empty_detail = "Crea il primo lotto vino oppure modifica la ricerca."
+        empty_actions = f"""
+              <a class="btn btn-primary" href="/app/new-wine-master">Crea nuova etichetta</a>
+              {toolbar_new_lot_btn}
+              <a class="btn" href="/app/dashboard">Azzera ricerca</a>"""
+
+        if not can_create:
+            empty_message = "Nessun vino condiviso"
+            empty_detail = _NOTHING_SHARED
+            empty_actions = '<a class="btn" href="/app/dashboard">Azzera ricerca</a>' if q else '<a class="btn" href="/studio">Vai ad Area Studio</a>'
 
         if q:
             empty_message = "Nessun risultato per la ricerca"
@@ -1240,9 +1269,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             <div class="h2">{empty_message}</div>
             <div class="p">{empty_detail}</div>
             <div style="margin-top:18px;display:flex;gap:12px;flex-wrap:wrap">
-              <a class="btn btn-primary" href="/app/new-wine-master">Crea nuova etichetta</a>
-              {toolbar_new_lot_btn}
-              <a class="btn" href="/app/dashboard">Azzera ricerca</a>
+              {empty_actions}
             </div>
           </div>
         </div>
@@ -1258,8 +1285,20 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
         """
 
     counts = _dashboard_counts(rows)
-    onboarding_html = _onboarding_html(rows, role, can_create)
-    first_wine_html = "" if q else _first_wine_checklist(rows, master_count, role, full=view == "full")
+    onboarding_html = _onboarding_html(rows, role, can_create, q, more)
+    counted = f" (sui {_MAX_LOTS} mostrati)" if more else ""
+    more_notice = ""
+    if more:
+        others = (
+            "La ricerca ne ha trovati altri più vecchi. Scrivi un testo più preciso per trovarli."
+            if q else
+            "Ce ne sono altri più vecchi. Per trovarli scrivi il nome del vino, il lotto o il codice pagina nella ricerca qui sopra."
+        )
+        more_notice = f"""
+        <div class="note" role="status" style="margin-top:14px"><b>Qui vedi i {_MAX_LOTS} lotti più recenti.</b> {others}</div>
+        """
+    # With more lots than those listed, "no published wine" cannot be told from these rows.
+    first_wine_html = "" if q or more else _first_wine_checklist(rows, master_count, role, full=view == "full")
 
     work_filter_html = "" if role == "studio" else f"""
           <div>
@@ -1289,7 +1328,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                 Crea prima l’etichetta/prodotto, poi aggiungi i lotti collegati, verifica i dati obbligatori e pubblica solo quando tutto è pronto.
               </div>
               <div class="dashboardHeroActions">
-                <a class="btn btn-primary" href="/app/new-wine-master">Nuova etichetta</a>
+                {'<a class="btn btn-primary" href="/app/new-wine-master">Nuova etichetta</a>' if can_create else ''}
                 {new_lot_btn}
                 <a class="btn" href="/app/labels/search">Ricerca avanzata</a>
               </div>
@@ -1303,17 +1342,17 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
 
         <div class="dashboardHeroStats">
           <div class="dashboardStat">
-            <span>Lotti completi</span>
+            <span>Lotti completi{counted}</span>
             <b>{counts['complete']}</b>
           </div>
 
           <div class="dashboardStat">
-            <span>Incompleti</span>
+            <span>Incompleti{counted}</span>
             <b>{counts['incomplete']}</b>
           </div>
 
           <div class="dashboardStat">
-            <span>Pubblicati</span>
+            <span>Pubblicati{counted}</span>
             <b>{counts['published']}</b>
           </div>
         </div>
@@ -1336,6 +1375,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             {toolbar_new_lot_btn}
           </div>
         </form>
+        {more_notice}
       </div>
 
     """
