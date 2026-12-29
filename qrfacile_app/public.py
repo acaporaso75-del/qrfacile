@@ -24,6 +24,7 @@ SUPPORTED_LOCALES = ("it", "en")
 
 LOCALES = {
     "it": {
+        "language_selector": "Lingua",
         "digital_wine_label": "Etichetta digitale vino",
         "mandatory_product_info": "Informazioni obbligatorie del prodotto",
         "product_info_page": "Pagina informativa prodotto",
@@ -80,6 +81,7 @@ LOCALES = {
         "back_label": "Retro etichetta",
     },
     "en": {
+        "language_selector": "Language",
         "digital_wine_label": "Digital wine label",
         "mandatory_product_info": "Mandatory product information",
         "product_info_page": "Product information page",
@@ -556,7 +558,7 @@ def _public_gate_allows(status: str, missing: list[str], compliance_report: dict
 
 def _not_published_page(slug: str) -> HTMLResponse:
     safe_slug = ui.esc(slug)
-    return HTMLResponse(f"""<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Etichetta non ancora pubblicata</title><link rel="stylesheet" href="/static/app.css"></head><body><main style="max-width:760px;margin:60px auto;padding:24px"><div class="card"><div class="h1">Etichetta non ancora pubblicata</div><p>I dati sono in compilazione o devono ancora superare il controllo finale.</p><a class="btn btn-primary" href="/login?next=/preview/{safe_slug}">Accedi per completare o vedere l’anteprima</a></div></main></body></html>""", status_code=200)
+    return HTMLResponse(f"""<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Etichetta non ancora pubblicata</title><link rel="stylesheet" href="/static/app.css"></head><body><main style="max-width:760px;margin:60px auto;padding:24px"><div class="card"><div class="h1">Etichetta non ancora pubblicata</div><p>I dati sono in compilazione o devono ancora superare il controllo finale.</p><a class="btn btn-primary" href="/login?next=/preview/{safe_slug}">Accedi per completare o vedere l’anteprima</a></div></main></body></html>""", status_code=200, headers={"Content-Language": "it"})
 
 
 def _preview_response_headers() -> dict[str, str]:
@@ -566,6 +568,13 @@ def _preview_response_headers() -> dict[str, str]:
         "Content-Security-Policy": "default-src 'self'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'; object-src 'none'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'",
         "Cache-Control": "no-store",
     }
+
+
+def _declare_language(response: HTMLResponse, locale: str) -> HTMLResponse:
+    """Without ?lang= the page follows Accept-Language: a cache must keep one copy per language."""
+    response.headers["Content-Language"] = locale
+    response.headers["Vary"] = "Accept-Language"
+    return response
 
 
 def _render_label_page(
@@ -646,7 +655,7 @@ def _render_label_page(
                     approved = wine_archive.current(cur, row, locale)
                     if approved is not None:
                         request.state.approved_wine_copy = True
-                        return approved
+                        return _declare_language(approved, locale)
 
             cur.execute(
                 """
@@ -963,12 +972,12 @@ def _render_label_page(
 
     preview_path = f"/app/wine/{int(row['wine_id'])}/preview" if preview else (public_path or f"/e/{ui.esc(slug)}")
     for lang_code in SUPPORTED_LOCALES:
-        active = " active" if lang_code == locale else ""
+        active, current = (" active", " aria-current='page'") if lang_code == locale else ("", "")
         lang_links.append(
-            f"<a class='langLink{active}' href='{preview_path}?lang={lang_code}' hreflang='{lang_code}'>{lang_code.upper()}</a>"
+            f"<a class='langLink{active}' href='{preview_path}?lang={lang_code}' hreflang='{lang_code}' lang='{lang_code}'{current}>{lang_code.upper()}</a>"
         )
 
-    language_selector = "<nav class='languageSwitch' aria-label='Language'>" + "".join(lang_links) + "</nav>"
+    language_selector = f"<nav class='languageSwitch' aria-label='{ui.esc(tr(locale, 'language_selector'))}'>" + "".join(lang_links) + "</nav>"
 
     html = f"""<!doctype html>
 <html lang="{ui.esc(locale)}">
@@ -1808,7 +1817,7 @@ body {{
     if preview:
         headers = _preview_response_headers()
     from qrfacile_app.ai_bindings import decorate
-    response=HTMLResponse(html, headers=headers)
+    response = _declare_language(HTMLResponse(html, headers=headers), locale)
     return response if preview else decorate(response,"wine",slug)
 
 
