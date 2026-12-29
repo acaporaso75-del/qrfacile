@@ -157,7 +157,9 @@ def prova_acceso_collegamenti(nav, db, cantina, interruttore):
         assert rotti(nav.page, *RISERVATE, "/app/link") == []
 
 
-@pytest.mark.parametrize("pagina, nome", [("/", "Registrati gratis"), (ESEMPIO, "Registrati come azienda o professionista")])
+@pytest.mark.parametrize("pagina, nome", [
+    ("/", "Registrati gratis"), (ESEMPIO, "Registrati come azienda o professionista"),
+    ("/login", "Registrati come Azienda o Professionista")])
 def prova_acceso_registrazione(nav, interruttore, pagina, nome):
     interruttore(True)
     page = nav.page
