@@ -1,9 +1,11 @@
 """Invito aperto con l'account sbagliato, conferme del centro accessi e strada per invitare un collaboratore."""
 import html as testo_html
+from contextlib import nullcontext
+from unittest.mock import MagicMock
 
 import pytest
 
-from qrfacile_app import collaboration_access_ui, invitations_ui
+from qrfacile_app import collaboration_access_ui, invitations_ui, winery_settings_ui
 from qrfacile_app.collaboration_access_ui import _access_html
 from qrfacile_app.g6_parole import LABEL_ASSIGNED, MANAGED_BY_WINERY
 from tests.test_g6_ruoli_ai_inviti import invite, request_of
@@ -63,3 +65,21 @@ def test_per_un_collaboratore_si_indica_il_centro_inviti(role, detto):
     etichetta = {"label_id": 9, "label_type": "front", "language": "it"}
     pagina = _access_html(7, {"labels": [etichetta], "studios": []}, role)
     assert ("Per invitare un collaboratore" in pagina and "href='/app/invitations'" in pagina) is detto
+
+
+@pytest.mark.parametrize("role, detto", [("winery", True), ("admin", False)])
+@pytest.mark.parametrize("collegati", [False, True])
+def test_il_modulo_per_soli_studi_indica_il_centro_inviti(monkeypatch, role, detto, collegati):
+    richiesta, conn = request_of(role), MagicMock()
+    conn.cursor.return_value.__enter__.return_value.fetchone.return_value = {"id": 11, "name": "Cantina Prova"}
+    riga = {"id": 1, "studio_user_id": 4, "winery_id": 11, "winery_name": "Cantina Prova", "studio_email": "ada@example.invalid",
+            "kind": "studio", "company_name": "Ada", "can_view": True, "can_edit": True, "can_create": False, "created_at": 1}
+    for nome, finto in {"require_any_role": lambda *_a: richiesta.state._auth_user, "pg": lambda: nullcontext(conn), "csrf_input": lambda _r: "",
+                        "_load_rows": lambda *_a: [riga] if collegati else [], "_load_invites": lambda *_a: []}.items():
+        monkeypatch.setattr(winery_settings_ui, nome, finto)
+    pagina = winery_settings_ui.winery_settings_page(richiesta).body.decode()
+    assert ('action="/app/settings/studios/invite"' in pagina) is detto
+    assert ("Per invitare un collaboratore" in pagina) is detto
+    if detto:
+        riquadro = pagina.split('id="invite-studio"')[1].split("<form")[0]
+        assert 'Per invitare un collaboratore apri il <a href="/app/invitations">Centro inviti</a>.' in riquadro

@@ -93,3 +93,37 @@ def prova_g7_invitare_un_collaboratore(nav, cantina, prepara):  # noqa: F811
         expect(page).to_have_url(re.compile("/app/invitations$"))
         page.get_by_label("Tipo di invito").select_option(label="Collaboratore interno")
         expect(page.get_by_role("button", name="Crea invito")).to_be_visible()
+
+
+@pytest.mark.parametrize("pagina, partenza", [("/app/dashboard", "/app/dashboard"), ("/app/wine/…", "/app/wine/{w}#gestione-grafica")],
+                         ids=["cruscotto", "scheda"])
+def prova_g7_dal_modulo_per_studi_al_centro_inviti(nav, db, cantina, nuovo_studio, prepara, pagina, partenza):  # noqa: F811
+    dati, page = prepara("bozza"), nav.page
+    collega(db, cantina, nuovo_studio())
+    entra(nav, cantina)
+    page.goto(partenza.format(**dati))
+    with nav.controllo(pagina, "Salva", "con «+ Invita nuovo Studio» si apre il modulo, che dice dove invitare un collaboratore"):
+        scelta = page.get_by_label("Gestione grafica")
+        if not scelta.is_visible():
+            page.locator("#altre-opzioni > summary").click()
+        scelta.select_option("invite")
+        page.get_by_role("button", name="Salva", exact=True).click()
+        expect(page).to_have_url(re.compile("/app/winery/settings.*#invite-studio$"))
+        expect(page.locator("#invite-studio")).to_contain_text("Per invitare un collaboratore apri il Centro inviti.")
+        expect(page.get_by_label("Email studio", exact=True)).to_be_in_viewport()
+        nello_schermo(page)
+    with nav.controllo("/app/winery/settings", "Centro inviti", "si apre il Centro inviti, dove si può scegliere «Collaboratore interno»"):
+        page.locator("#invite-studio").get_by_role("link", name="Centro inviti", exact=True).click()
+        expect(page).to_have_url(re.compile("/app/invitations$"))
+        page.get_by_label("Tipo di invito").select_option(label="Collaboratore interno")
+        expect(page.get_by_role("button", name="Crea invito")).to_be_visible()
+
+
+def prova_g7_l_admin_non_trova_l_indicazione(nav, db):
+    page = nav.page
+    entra(nav, crea_account(db, "admin"))
+    page.goto("/app/winery/settings")
+    with nav.controllo("/app/winery/settings", "Centro inviti", "l'admin non ha né il modulo né l'indicazione", "admin"):
+        expect(page.get_by_role("heading", name="Studi e collaboratori autorizzati")).to_be_visible()
+        expect(page.locator("#invite-studio")).to_have_count(0)
+        expect(testo_pagina(page)).not_to_contain_text("Per invitare un collaboratore")
