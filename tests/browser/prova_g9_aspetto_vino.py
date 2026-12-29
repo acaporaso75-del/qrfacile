@@ -66,13 +66,7 @@ def prova_g9_storico_delle_verifiche(nav, cantina, prepara):  # noqa: F811
         foto(nav, errori, RUOLO, "storico", f"/app/wine/{dati['w']}/compliance-replays", aperti=True)
         page.get_by_role("link", name="Apri dettaglio").first.click()
         foto(nav, errori, RUOLO, "storico-dettaglio")
-        # Difetto gia' noto e segnalato (wine_compliance_replay_ui.py, di un altro agente): il codice lungo dei dettagli
-        # tecnici esce dallo schermo del telefono. Si ammette solo quello: ogni altra cosa che esce fa fallire la prova.
-        noto = Errori()
-        foto(nav, noto, RUOLO, "storico-dettaglio-aperto", aperti=True)
-        for trovato in noto.trovati:
-            with errori.voce("storico-dettaglio-aperto"):
-                assert "scorre di lato" in trovato and trovato.count("[['code'") == 1 and "], [" not in trovato, trovato
+        foto(nav, errori, RUOLO, "storico-dettaglio-aperto", aperti=True)
 
 
 @pytest.mark.parametrize("ruolo", ["cantina", "studio", "collaboratore"])
