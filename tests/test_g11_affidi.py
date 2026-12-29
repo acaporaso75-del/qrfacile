@@ -89,13 +89,17 @@ def test_without_an_invitation_for_that_label_nothing_changes(mondo, caso):  # n
 
 @pytest.mark.integration
 @pytest.mark.parametrize("contesto", ["nessuna", "altra"])
-def test_the_admin_of_another_winery_never_reads_the_wrong_sentence(mondo, contesto):  # noqa: F811
-    """La scheda del lotto per lui è chiusa: si torna agli accessi, che si aprono, senza dire che è tutto fatto."""
+@pytest.mark.parametrize("invitato", [False, True])
+def test_the_admin_of_another_winery_reads_it_on_the_access_page(mondo, contesto, invitato):  # noqa: F811
+    """La scheda del lotto per lui è chiusa: l'avviso si legge nella pagina degli accessi."""
     lotto = Lotto(mondo)
-    invita(lotto, "wine", vino=lotto.vino)
+    if invitato:
+        invita(lotto, "wine", vino=lotto.vino)
     dove, testo = etichetta_a_me(lotto, amministratore(mondo, mondo.altra if contesto == "altra" else None))
     assert urlsplit(dove).path == f"/app/wine/{lotto.vino['id']}/access-center"
-    assert FATTO not in testo and lotto.di_chi() == [lotto.prima["id"]]
+    assert FATTO in testo and (INVITO in testo) is invitato and lotto.di_chi() == [lotto.prima["id"]]
+    inventato = parole(mondo.apre(lotto.titolare, f"{urlsplit(dove).path}?msg={quote(FATTO + ' ' + INVENTATO)}").text)
+    assert INVENTATO not in inventato
 
 
 @pytest.mark.integration
@@ -208,6 +212,45 @@ def test_the_address_carries_only_the_known_sentence(mondo):  # noqa: F811
     risposta = mondo.invia(lotto.titolare, f"/app/wine/{lotto.vino['id']}/management/set", management_value="self",
                            return_to=f"/app/dashboard?wine={lotto.vino['id']}#wine-{lotto.vino['id']}")
     assert parse_qs(urlsplit(risposta.headers["location"]).query) == {"wine": [str(lotto.vino["id"])], "msg": [FATTO]}
+
+
+def in_attesa(lotto):
+    """Che cosa dice il cruscotto di questo vino: stato diverso da «Gestisco io», trovato con «Invito in attesa», con «Gestisco io»."""
+    pagine = [lotto.mondo.apre(lotto.titolare, f"/app/dashboard?view=full&work={filtro}").text for filtro in ("all", "pending", "self")]
+    segno = f'<article id="wine-{lotto.vino["id"]}"'
+    stato = re.search(r'class="dashboardManagementText">.*?</div>', scheda(pagine[0], lotto.vino), re.S)[0]
+    return "Gestisco io" not in parole(stato), segno in pagine[1], segno in pagine[2]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("tipo, conta", [("wine", True), ("label", True), ("studio", False), ("collaborator", False), ("winery", False)])
+def test_the_dashboard_counts_the_same_invitations_as_the_sentence(mondo, tipo, conta):  # noqa: F811
+    """Tutti i tipi, ognuno con anche i numeri del vino e dell'etichetta: conta solo chi, accettando, entra in questo vino."""
+    lotto = Lotto(mondo)
+    dal_cruscotto(lotto, "self")
+    assert in_attesa(lotto) == (False, False, True)
+    invito = invita(lotto, tipo, etichetta=lotto.etichette[0], vino=lotto.vino)
+    # La regola di prima, senza il tipo, contava anche questo invito: è il difetto corretto.
+    assert mondo.uno("""SELECT count(*) FROM invites i WHERE i.winery_id=%s AND i.status='pending' AND i.expires_at>now()
+                        AND (i.wine_id=%s OR i.label_id=%s)""", (mondo.mia["id"], lotto.vino["id"], lotto.etichette[0])) == 1
+    assert in_attesa(lotto) == (conta, conta, not conta)
+    testo = parole(dal_cruscotto(lotto, "self"))
+    assert FATTO in testo and (INVITO in testo) is conta
+    if tipo == "winery":
+        return  # lo accetta una cantina, non chi lavora sulle etichette
+    # Accettato davvero: solo i tipi contati affidano questo vino a qualcuno.
+    assert invitations.decide_invitation(raw=invito["raw_token"], user=lotto.arrivato, decision="accept")["status"] == "accepted"
+    assert (lotto.arrivato["id"] in lotto.di_chi()) is conta
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("tipo", ["wine", "label"])
+def test_an_invitation_with_only_its_own_number_is_still_waiting(mondo, tipo):  # noqa: F811
+    """Come li scrivono le pagine: un solo numero, quello del loro tipo."""
+    lotto = Lotto(mondo)
+    dal_cruscotto(lotto, "self")
+    invita(lotto, tipo, etichetta=lotto.etichette[1] if tipo == "label" else None, vino=lotto.vino if tipo == "wine" else None)
+    assert in_attesa(lotto) == (True, True, False)
 
 
 # ---------------------------------------------------------------- parole

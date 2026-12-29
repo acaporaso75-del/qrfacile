@@ -1098,13 +1098,15 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
             pending_select = "0::int AS pending_invite_count"
             pending_join = ""
             pending_exists = "FALSE"
-            if {"label_id", "wine_id", "status"} <= invite_cols:
+            if {"invite_type", "label_id", "wine_id", "status"} <= invite_cols:
+                # Come il messaggio di «Gestisco io»: un invito alla cantina non affida questo vino, anche se ne porta il numero.
                 pending = """
                   FROM invites i
                   WHERE i.winery_id = qw.winery_id
                     AND i.status = 'pending' AND i.expires_at > now()
-                    AND (i.wine_id = qw.id
-                         OR i.label_id IN (SELECT wl_p.id FROM wine_labels wl_p WHERE wl_p.wine_id = qw.id))
+                    AND ((i.invite_type = 'wine' AND i.wine_id = qw.id)
+                         OR (i.invite_type = 'label' AND i.label_id IN (
+                             SELECT wl_p.id FROM wine_labels wl_p WHERE wl_p.wine_id = qw.id)))
                 """
                 pending_select = "COALESCE(pinv.pending_invite_count, 0) AS pending_invite_count"
                 pending_join = "LEFT JOIN LATERAL (SELECT COUNT(*)::int AS pending_invite_count" + pending + ") pinv ON TRUE"

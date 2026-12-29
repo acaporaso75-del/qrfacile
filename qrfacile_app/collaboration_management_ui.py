@@ -36,8 +36,8 @@ def _return(url: str, *, msg: str = "", err: str = "") -> RedirectResponse:
 def _return_self_managed(actor: Mapping[str, Any], label_id: int, label: Mapping[str, Any], return_to: str = "") -> RedirectResponse:
     """Dopo «Gestisco io» su un'etichetta: la frase dice anche se un invito in attesa può farvi entrare qualcuno.
 
-    La pagina degli accessi mostra soltanto la conferma semplice: l'avviso si legge nella scheda del lotto, se chi ha
-    premuto può aprirla. Un amministratore con un'altra cantina scelta non può, e resta sulla pagina degli accessi.
+    L'avviso si legge nella scheda del lotto, dove si vede chi lavora su tutte le etichette. Un amministratore con
+    un'altra cantina scelta non può aprirla, e lo legge nella pagina degli accessi.
     """
     wine_id, winery_id = int(label["wine_id"]), int(label["winery_id"])
     with pg() as conn:
