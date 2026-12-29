@@ -6,6 +6,7 @@ import re
 import zipfile
 
 import pytest
+from aiuti_etichette import RIGA_NUTRIZIONE
 from ambiente import BASE, VINO
 from PIL import Image, ImageDraw
 from playwright.sync_api import expect
@@ -236,7 +237,7 @@ def prova_bozza_vuota_non_si_pubblica(nav, db, cantina, bozza):
     page.goto(f"/app/wine/{bozza}/review")
     with nav.controllo("/app/wine/…/review", "controllo finale di una bozza vuota", "dati mancanti elencati e nessun pulsante Pubblica"):
         expect(page.get_by_text("Stato: Dati da completare")).to_be_visible()
-        for regola in ("Ingredienti", "Allergeni", "Energia kJ", "Imballaggi"):
+        for regola in ("Ingredienti", "Allergeni", RIGA_NUTRIZIONE, "Riciclabilità"):
             expect(page.locator(".card", has_text="Stato: Dati da completare").get_by_role("link", name=regola, exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="Pubblica etichetta")).to_have_count(0)
     with nav.controllo("/app/wine/…/review", "Completa i dati", "si apre la pagina dei dati e il vino resta bozza"):

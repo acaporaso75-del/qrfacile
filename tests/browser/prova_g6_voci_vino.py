@@ -5,7 +5,7 @@ import re
 
 import pytest
 from aiuti_collaboratore import affida
-from aiuti_etichette import DATI, FOTO, REPORT, arrivo, collega, entra, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
+from aiuti_etichette import DATI, FOTO, REPORT, RIGA_NUTRIZIONE, arrivo, collega, entra, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
 from ambiente import BASE
 from passi_comuni2 import da_lavoro, persona
 from playwright.sync_api import expect
@@ -102,15 +102,16 @@ def corregge(page, dati, href):
 
 @pytest.mark.parametrize("ruolo", TUTTI)
 def prova_controllo_finale_dati_mancanti(nav, pronto, ruolo):
-    """Un dato mai scritto: la riga e' il solo nome del dato, senza spiegazione."""
+    """Un dato mai scritto: la riga e' il nome del dato; per i valori nutrizionali dice anche quali mancano."""
     page, dati = nav.page, pronto(ruolo, "bozza")
     for elemento, riquadro in (("Ingredienti", "#ingredienti"), ("Allergeni", "#ingredienti"),
-                               ("Energia kJ", "#nutrizione"), ("Imballaggi", "#riciclabilita")):
+                               (RIGA_NUTRIZIONE, "#nutrizione"), ("Riciclabilità", "#riciclabilita")):
         href = f"/app/wine/{dati['w']}/compliance{riquadro}"
         with nav.controllo(CONTROLLO, elemento, f"si apre la sezione {riquadro}", ruolo):
             page.goto(f"/app/wine/{dati['w']}/review")
-            riga = page.locator(f'main .card ul li > a[href="{href}"]').get_by_text(elemento, exact=True)
-            expect(riga.locator("xpath=..")).to_have_text(elemento)
+            riga = page.locator("main .card ul li").get_by_role("link", name=elemento, exact=True)
+            expect(riga).to_have_text(elemento)
+            expect(riga).to_have_attribute("href", href)
             riga.click()
             corregge(page, dati, href)
 

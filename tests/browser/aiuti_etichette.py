@@ -22,6 +22,9 @@ CONTROLLO, FINE, EXPORT = "Controllo finale dell’etichetta", "Etichetta pubbli
 AREA_STUDIO = "Le cantine con cui lavori, le etichette che ti hanno assegnato e i tuoi inviti"
 PIANO, STORICO_VERIFICHE, REPORT = "Piano operativo ordinato", "Storico verifiche di conformità", "Report di conformità"
 ANTEPRIMA, STUDI = "QR definitivo", "Invita uno studio"
+# Controllo finale di una bozza vuota: i valori nutrizionali sono una riga sola, che dice quali campi mancano.
+RIGA_NUTRIZIONE = (
+    "Valori nutrizionali — Da completare: energia kJ, energia kcal, grassi, acidi grassi saturi, carboidrati, zuccheri, proteine, sale.")
 ETICHETTA, ASSEGNA, STORICO = "Chi lavora su questa etichetta?", "Studio o collaboratore assegnato", "Storico etichetta"
 
 
