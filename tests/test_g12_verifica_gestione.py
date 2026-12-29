@@ -54,16 +54,17 @@ def riempie(mondo, cantina, persone, dado, quanti):  # noqa: F811
     for numero in range(quanti):
         vino = mondo.vino(cantina, f"Vino {cantina['id']}-{numero}")
         etichette = {mondo.etichetta(vino): (set(), set()) for _ in range(dado.choice((0, 1, 1, 2, 3, 4)))}
-        tutti_uguali = dado.random() < 0.3
+        # Un lotto tutto di una persona, tutto libero oppure misto: i casi delicati devono capitare spesso.
+        modo = dado.choice(("uguali", "liberi", "misti", "misti"))
         for etichetta, (chi_lavora, _) in etichette.items():
-            for chi in dado.sample(persone, dado.choice((0, 0, 1, 1, 2))) if not tutti_uguali else persone[:1]:
-                stato = "attivo" if tutti_uguali else dado.choice(("attivo", "attivo", "tolto", "tolto_vecchio"))
+            for chi in persone[:1] if modo == "uguali" else dado.sample(persone, dado.choice((0, 0, 1, 1, 2))):
+                stato = "attivo" if modo == "uguali" else "tolto" if modo == "liberi" else dado.choice(("attivo", "attivo", "tolto", "tolto_vecchio"))
                 affida(mondo, etichetta, chi, stato == "attivo", stato != "tolto")
                 if stato == "attivo":
                     chi_lavora.add(chi["email"])
         per_il_vino = False
         for _ in range(dado.choice((0, 0, 1, 2, 3))):
-            tipo = dado.choice(("wine", "label", "label", "studio", "collaborator", "vecchio"))
+            tipo = dado.choice(("wine", "wine", "label", "label", "studio", "collaborator", "vecchio"))
             stato = dado.choice(("valido", "valido", "scaduto", *CHIUSI))
             etichetta, chi = dado.choice([*etichette, None]), dado.choice(persone)
             if tipo == "vecchio":
@@ -158,7 +159,7 @@ def differenze(mondo, chi, lotti):  # noqa: F811
     return trovate
 
 
-def due_cantine(mondo, seme, quanti=24):  # noqa: F811
+def due_cantine(mondo, seme, quanti=50):  # noqa: F811
     dado, mie, altrui = random.Random(seme), [], []
     for cantina, persone in ((mondo.mia, mie), (mondo.altra, altrui)):
         for ruolo in ("studio", "studio", "collaborator", "collaborator"):
@@ -179,9 +180,10 @@ def test_the_four_pages_follow_one_rule(mondo, seme, ruolo):  # noqa: F811
         assert differenze(mondo, chi, suoi) == []
 
 
-def test_the_comparison_notices_a_wrong_rule(mondo, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("seme", [1, 2, 3, 4])
+def test_the_comparison_notices_a_wrong_rule(mondo, monkeypatch, seme):  # noqa: F811
     """Se una pagina contasse in un altro modo, il confronto qui sopra se ne accorgerebbe."""
-    lotti, chi = due_cantine(mondo, 1)[3], mondo.mia["titolare"]
+    lotti, chi = due_cantine(mondo, seme)[3], mondo.mia["titolare"]
     for modulo, nome, sbagliata, dove in (
             (dashboard_ui, "_waiting_label_count", lambda r, labels: int(r["pending_invite_count"]), "cruscotto"),
             (wine_hub_ui, "_waiting_invitations", lambda cur, wine: [], "lotto")):
