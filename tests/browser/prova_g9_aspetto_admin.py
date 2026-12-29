@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 from aiuti_etichette import Errori, entra
-from area_g9_aspetto_scatti import CAMPI, foto
+from area_g9_aspetto_scatti import CAMPI, casella_accanto, foto
 from prova_admin_shield import PAGINA, admin, incidente  # noqa: F401 - sono fixture
 from prova_amministrazione import output_ai  # noqa: F401 - e' una fixture
 from strumenti import vino
@@ -28,6 +28,11 @@ def prova_g9_registro_e_revisione_ai(nav, db, admin, output_ai):  # noqa: F811
         page.get_by_role("button", name="Salva nel registro").click()
         page.wait_for_load_state()
         foto(nav, errori, RUOLO, "ai-registro", REGISTRO)
+        caselle = page.locator("input[type=checkbox]").all()
+        assert len(caselle) == 7
+        for casella in caselle:
+            with errori.voce("casella del registro AI"):
+                casella_accanto(casella)
 
 
 def prova_g9_shield(nav, db, admin, incidente, vino_completo):  # noqa: F811

@@ -40,6 +40,8 @@ def prova_g9_dati_a_ogni_passo(nav, cantina, prepara, stato):  # noqa: F811
     with Errori() as errori:
         for passo in ("ingredienti", "nutrizione", "riciclabilita"):
             foto(nav, errori, RUOLO, f"dati-{passo}-{stato}", f"/app/wine/{dati['w']}/compliance#{passo}", aperti=True)
+        nav.page.get_by_role("tab", name="Altre opzioni").click()
+        foto(nav, errori, RUOLO, f"dati-altre-opzioni-{stato}", aperti=True)
 
 
 @pytest.mark.parametrize("stato", ["bozza", "pubblicato"])
