@@ -176,8 +176,9 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
     next = safe_local_path(next, fallback="")
     form = registration_form(request, "/register-winery", FORM_FIELDS, err=err, field=field)
     form.private = bool(invite or invited)  # l'indirizzo può contenere il codice dell'invito
-    form.login_next = next or "/app/modules/wine/activate"
-    login_url = "/login?next=" + quote(next, safe="/") if next else form.login_next
+    # Con un invito si torna al riferimento lasciato nel browser: il codice del link non entra mai negli indirizzi.
+    form.login_next = "/app/invite/resume" if invited else next or "/app/modules/wine/activate"
+    login_url = "/login?next=" + quote(form.login_next, safe="/") if next else "/app/modules/wine/activate"
     terms_invalid, terms_error = field_error(form, "terms_accepted")
     privacy_invalid, privacy_error = field_error(form, "privacy_acknowledged")
     fiscal_open = " open" if form.field in FISCAL_REGISTRATION_FIELDS or any(

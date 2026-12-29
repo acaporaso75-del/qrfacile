@@ -15,7 +15,7 @@ from strumenti import pulsante_uscita
 
 pytestmark = pytest.mark.area("g6_sito_accesso")
 AREA = "La tua area"
-VETRINE = ("/", "/wine", "/link", "/menu")
+VETRINE = ("/", "/link", "/menu")  # /wine ha «Apri QRFacile Wine» per tutti: vedi prova_g8_allinea.py
 
 
 @pytest.fixture(params=list(RUOLI))

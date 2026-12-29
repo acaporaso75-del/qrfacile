@@ -24,20 +24,20 @@ def intestazione(html):
 # --- un solo «Accedi» -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("pagina", [*VETRINE, "/pricing"])
+@pytest.mark.parametrize("pagina", [*VETRINE, "/wine", "/pricing"])
 def test_la_matrice_riconosce_accedi(vera, pagina):  # noqa: F811
     """Due voci uguali nella stessa pagina non si distinguono: nessuna prova del browser varrebbe per l'una o per l'altra."""
     voci = [e for e in vera["elementi"] if e["in_uso"] == "si" and e["testo"] == "Accedi" and pagina in e["pagine"]
             and e["file"] in ("qrfacile_app/landing_routes.py", "qrfacile_app/pricing_ui.py", "qrfacile_app/auth_routes.py")]
-    # nei prezzi il pulsante e' quello della testata comune, in ui_shell.py
-    assert len(voci) == (pagina != "/pricing"), [(e["id"], e["file"], e["riga"]) for e in voci]
+    # nei prezzi il pulsante e' quello della testata comune, in ui_shell.py; in /wine c'e' «Apri QRFacile Wine»
+    assert len(voci) == (pagina not in ("/wine", "/pricing")), [(e["id"], e["file"], e["riga"]) for e in voci]
 
 
 @pytest.mark.parametrize("accesi", [set(), {"link", "link_sales_it"}, {"menu", "quiz", "warehouse", "events", "link"}], ids=["spenti", "link", "tutti"])
 @pytest.mark.parametrize("ruolo, area", AREE.items())
 def test_a_chi_e_entrato_cambia_solo_accedi(stato, accesi, ruolo, area):  # noqa: F811
     stato.accesi, viste = accesi, 0
-    for pagina in VETRINE:
+    for pagina in (*VETRINE, "/wine"):
         stato.utente = None
         fuori = browser().get(pagina)
         stato.utente = utente(ruolo)
@@ -47,7 +47,7 @@ def test_a_chi_e_entrato_cambia_solo_accedi(stato, accesi, ruolo, area):  # noqa
             assert fuori.headers["location"] == dentro.headers["location"]
             continue
         viste += 1
-        assert PULSANTE in intestazione(fuori.text) and 'btn-primary" href="/login"' not in fuori.text, pagina
+        assert (PULSANTE in intestazione(fuori.text)) is (pagina != "/wine") and 'btn-primary" href="/login"' not in fuori.text, pagina
         assert dentro.text == fuori.text.replace(PULSANTE, f'<a class="btn" href="{area}">{AREA}</a>'), pagina
         assert fuori.headers["vary"] == dentro.headers["vary"] == "Cookie"
         assert "cache-control" not in fuori.headers and dentro.headers["cache-control"] == "private, no-store"

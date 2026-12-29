@@ -38,6 +38,7 @@ TITOLI_GUIDE = {
     "/guides/it/menu": "Menù digitale con QR per ristoranti", "/guides/it/eventi": "Programma eventi tramite QR",
     "/guides/it/quiz": "Quiz interattivi con QR", "/guides/it/magazzino": "QR per scaffali e magazzino",
 }
+APRI_WINE = "/login?next=/app/modules/wine/activate"
 PRINCIPALE = {"wine": ("Vedi la demo Wine →", "/demo/public-label"), "vcard": ("Accedi ai Biglietti →", "/login?next=/app/business-cards"),
               "marketing": ("Accedi a Marketing →", "/login?next=/app/marketing")}
 # Con Marketing acceso la home si apre con la sua presentazione.
@@ -53,6 +54,8 @@ def voci(nome):
     posto = ORDINE.index(nome)
     vicine = [ORDINE[(posto + n) % len(ORDINE)] for n in range(1, 5)]
     testo, arrivo = PRINCIPALE.get(nome, ("Chiedi informazioni →", "/support"))
+    if nome == "wine":
+        comuni |= {"Accedi": APRI_WINE, "Apri QRFacile Wine →": APRI_WINE}
     if nome == "vcard":
         comuni["Scopri come registrarti"] = "/register-business"
     return comuni | {testo: arrivo} | {SCHEDE[k]: f"{RADICE}{k}.html" for k in vicine}

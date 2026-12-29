@@ -15,7 +15,7 @@ from qrfacile_app.modules import switches
 SITO = "https://testserver"
 AREE = {"winery": "/app/dashboard", "studio": "/app/start", "collaborator": "/app/start", "business": "/app/start",
         "admin": "/app/start"}
-VETRINE = ("/", "/wine", "/link", "/menu", "/quiz", "/warehouse", "/events")
+VETRINE = ("/", "/link", "/menu", "/quiz", "/warehouse", "/events")  # /wine ha «Apri QRFacile Wine» per tutti: test_g8_allinea.py
 ACCEDI = 'href="/login">Accedi</a>'
 AREA = "La tua area"
 
@@ -207,9 +207,9 @@ def test_senza_database_il_sito_e_l_accesso_restano_aperti(stato, monkeypatch):
         raise RuntimeError("database spento")
 
     monkeypatch.setattr(auth_core, "_session_user_id", guasto)
-    for pagina in ("/", "/wine"):
+    for pagina, voce in (("/", ACCEDI), ("/link", ACCEDI), ("/wine", 'href="/app/modules/wine/activate">Apri QRFacile Wine</a>')):
         risposta = browser("buona").get(pagina)
-        assert risposta.status_code == 200 and ACCEDI in risposta.text
+        assert risposta.status_code == 200 and voce in risposta.text
     assert 'action="/login"' in browser("buona").get("/login").text
 
 

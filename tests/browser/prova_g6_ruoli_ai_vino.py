@@ -126,7 +126,7 @@ def prova_il_visitatore_vede_solo_esempi(nav, db, settore):
     for comando in comandi:
         expect(dentro.get_by_role("link", name=comando, exact=True), f"{comando}: manca il riscontro").to_have_count(1)
     expect(dentro.get_by_role("link", name=SCEGLI, exact=True)).to_have_count(3)
-    expect(dentro.locator('nav[aria-label="Moduli"] a[href^="/app/ai/"]')).to_have_count(len(NOMI))
+    expect(dentro.locator('nav[aria-label="Moduli"] a[href^="/app/ai/"]')).to_have_count(len(NOMI) - 1)  # Wine porta ai vini
     for chiave in NOMI:
         with nav.controllo(f"/ai-demo/{chiave}", NON_PREVISTO, f"mancano {', '.join(comandi)}, «{SCEGLI}», il pulsante del cliente e il menu della bozza",
                            "visitatore"):
@@ -134,8 +134,8 @@ def prova_il_visitatore_vede_solo_esempi(nav, db, settore):
             expect(page.locator(".concept")).to_have_count(3)
             expect(page.locator("a.cta")).to_have_count(0)
             expect(page.get_by_role("link", name=SCEGLI, exact=True)).to_have_count(0)
-            expect(page.locator('nav[aria-label="Moduli"] a[href^="/ai-demo/"]')).to_have_count(len(NOMI))
-            expect(page.locator('nav[aria-label="Moduli"] a[href^="/app/"]')).to_have_count(0)
+            expect(page.locator('nav[aria-label="Moduli"] a[href^="/ai-demo/"]')).to_have_count(len(NOMI) - 1)
+            expect(page.locator('nav[aria-label="Moduli"] a[href^="/app/"]')).to_have_text(["Wine"])
 
 
 def prova_il_visitatore_deve_entrare(nav, db):

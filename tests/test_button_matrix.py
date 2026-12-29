@@ -1916,7 +1916,8 @@ def test_ruoli_a_cui_la_pagina_non_mostra_un_pulsante(monkeypatch):
     for modulo in ai_studio.SAMPLES:
         html = ai_studio.demo(modulo).body.decode()
         menu = html.split('<nav aria-label="Moduli">')[1].split("</nav>")[0]
-        assert 'class="cta"' not in html and "#choice" not in html and "/app/ai" not in menu and menu.count("/ai-demo/") == len(ai_studio.SAMPLES)
+        assert 'class="cta"' not in html and "#choice" not in html and "/app/ai" not in menu and menu.count("/ai-demo/") == len(ai_studio.SAMPLES) - 1
+        assert menu.count('<a href="/app/modules/wine/activate">Wine</a>') == 1 and "/ai-demo/wine" not in menu  # Wine porta ai vini
     # l'esportazione Wine parte dai soli vini di chi possiede la cantina
     assert "w.owner_user_id AS uid" in ai_bindings.targets("wine")
     # senza un ruolo page() usa la pagina pubblica: il menu laterale non lo vede il visitatore
@@ -1952,7 +1953,7 @@ def test_le_pagine_del_sito_cambiano_accedi_per_chi_e_entrato(monkeypatch):
     richiesta = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b""})
     accedi = re.compile(r"<a\b[^>]*href=[\"']/login[\"'][^>]*>\s*Accedi\s*</a>")
     utente = {"id": 7, "role": "studio", "email": "a@example.invalid", "email_verified": 1}
-    for pagina in (landing_routes.home, landing_routes.wine_home, landing_routes.link_home):
+    for pagina in (landing_routes.home, landing_routes.link_home):
         for chi, dentro in ((utente, True), (None, False)):
             monkeypatch.setattr(auth_routes, "signed_in_user", lambda _r, u=chi: u)
             html = pagina(richiesta).body.decode()

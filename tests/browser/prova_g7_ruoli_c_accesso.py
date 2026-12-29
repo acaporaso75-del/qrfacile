@@ -97,7 +97,7 @@ def prova_g7c_dal_sito_al_cruscotto(nav, db, entrato, ruolo):
     """Chi ha lavorato per ultimo sui vini ritrova il cruscotto, come una cantina."""
     page, account = nav.page, entrato(ruolo)
     db.execute("UPDATE users SET last_module='wine' WHERE id=%s", (account["id"],))
-    for pagina in ("/", "/wine"):
+    for pagina in ("/", "/link"):  # /wine ha «Apri QRFacile Wine»: vedi prova_g8_allinea.py
         page.goto(pagina)
         with nav.controllo(pagina, "La tua area", "ultimo modulo Wine: si apre il cruscotto", ruolo, "/app/dashboard"):
             page.locator(TESTATA).get_by_role("link", name="La tua area", exact=True).click()

@@ -17,6 +17,7 @@ ENOLAB = {"Enolab S.r.l.": "https://www.enolab.it/"}
 POSTA = "mailto:info@enolab.it?subject=QRFacile%20-%20"
 ACCOUNT = {"Registrati come Cantina": "/register-winery", "Registrati come Studio Grafico": "/register-studio"}
 MODULO = {**CORNICE, "Home": "/", "Login": "/login", "informativa privacy": "/privacy", "Ho già un account": "/login"}
+APRI_WINE = "/login?next=/app/modules/wine/activate"  # chi ha gia' un account ritrova i suoi vini
 
 VOCI = {
     "/legal": {**TESTATA, **ENOLAB, "Affidabilità e continuità": "/trust", "Supporto e assistenza": "/support"},
@@ -28,7 +29,8 @@ VOCI = {
     "/login": {**CORNICE, **ACCOUNT, "Home": "/", "Prezzi": "/pricing", "Password dimenticata?": "/forgot-password",
                "Torna alla home": "/"},
     "/forgot-password": {**CORNICE, "Home": "/", "Login": "/login", "Supporto": "/support", "Torna al login": "/login"},
-    "/register-winery": {**MODULO, "Registrati come Studio Grafico": "/register-studio"},
+    "/register-winery": {**CORNICE, "Home": "/", "informativa privacy": "/privacy", "Accedi": APRI_WINE, "Ho già un account": APRI_WINE,
+                         "Registrati come Studio Grafico": "/register-studio"},
     "/register-studio": {**MODULO, "Registrati come Cantina": "/register-winery"},
 }
 
@@ -89,7 +91,7 @@ def prova_email_gia_registrata(nav, db, cantina, pagina, prossima):
     """L'errore sull'email offre di accedere o recuperare la password."""
     page, (campo, altri, pulsante) = nav.page, CAMPI[pagina]
     partenza = pagina + (f"?next={prossima}" if prossima else "")
-    login = "/login" + (f"?next={prossima}" if prossima else "")
+    login = f"/login?next={prossima}" if prossima else APRI_WINE if pagina == "/register-winery" else "/login"
 
     def compila():
         page.goto(partenza)

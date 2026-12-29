@@ -26,11 +26,13 @@ ARRIVI_QUI = {
     "/pricing": ("Prezzi QRFacile Wine e Link | Crediti per QR dinamici", ARRIVI["/pricing"][1]),
 }
 REGISTRA_LINK = "/register-business"
+APRI_WINE = "/login?next=/app/modules/wine/activate"
 VOCI = {
     "/": {**CORNICE, **LINGUE, "Prezzi": "/pricing", "Accedi": "/login", "Scegli il tuo QR": "#scegli",
           "Prova gratis per 90 giorni →": "/login?next=/app/business-cards", "Registrati gratis": REGISTRA_LINK,
           "Prova Marketing gratis →": "/login?next=/app/marketing",
-          "QRFacile Wine": "/wine", "Tutti i moduli": "#mktModules", "Inizia con Wine": "/register-winery", "Scopri Wine": "/wine",
+          "QRFacile Wine": "/wine", "Tutti i moduli": "#mktModules", "Apri QRFacile Wine": APRI_WINE,
+          "Registra una cantina": "/register-winery", "Scopri Wine": "/wine",
           "Inizia": REGISTRA_LINK, "Apri Menu": "/login?next=/app/menu", "Apri Quiz e formazione": "/login?next=/app/quiz",
           "Apri Magazzino": "/login?next=/app/warehouse", "Apri Eventi": "/login?next=/app/events",
           "Scopri gli otto moduli QRFacile": "/static/scopri/index.html"},
@@ -102,7 +104,8 @@ def prova_vetrina_di_un_modulo_acceso(nav, modulo):
 # In questo ambiente la home non la mostra: serve APP_ENV di staging o di produzione, che le prove non possono usare.
 # Qui la pagina e' costruita dalla funzione vera dell'app e servita dalla prova; i collegamenti aprono l'app vera.
 GALLERIA = {
-    "wine": ("Wine", "Dalla bottiglia alla scheda del vino", {"Crea un’etichetta →": "/register-winery", "Prezzi e crediti": "/pricing"}),
+    "wine": ("Wine", "Dalla bottiglia alla scheda del vino", {
+        "Apri QRFacile Wine →": APRI_WINE, "Registra una cantina": "/register-winery", "Prezzi e crediti": "/pricing"}),
     "link": ("Link", "Il catalogo cambia, il QR resta", {"Crea un QR Link →": REGISTRA_LINK, "Prezzi e crediti": "/pricing"}),
     "marketing": ("Marketing", "Un buono per tornare in cantina", {"Apri Marketing →": "/login?next=/app/marketing"}),
     "vcard": ("Biglietti", "Dal biglietto alla rubrica", {

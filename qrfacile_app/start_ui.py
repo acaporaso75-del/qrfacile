@@ -239,7 +239,7 @@ def start(request: Request, msg: str = "", err: str = ""):
         tiles.append(_tile(
             "dashboard",
             "QRFacile Wine",
-            "Gestisci etichette, lotti, ingredienti, allergeni, valori nutrizionali e QR per la stampa. 10 anni = 1 credito · 25 anni = 2 crediti.",
+            "Etichette del vino: crea l'etichetta digitale, pubblicala e scarica il QR per la stampa. 10 anni = 1 credito · 25 anni = 2 crediti.",
             "📋",
             "Attivo",
             "Apri i miei vini",

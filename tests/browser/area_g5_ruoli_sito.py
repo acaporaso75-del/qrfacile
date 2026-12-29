@@ -16,6 +16,7 @@ import pytest
 from aiuti_etichette import testo_pagina
 from ambiente import BASE, Navigazione
 from area_g7_testata import avviso_account
+from area_g8_allinea import ATTIVA, arrivo_wine, dove_si_aprono_i_vini
 from passi_comuni2 import persona
 from playwright.sync_api import expect
 from prova_cantina_moduli import MODULI
@@ -78,6 +79,7 @@ def nav(nav, db, chi):
     if chi == "cantina":
         db.execute("INSERT INTO wineries (owner_user_id, name, created_at) VALUES (%s,%s,1)",
                    (account["id"], f"Cantina Collegata {account['codice']}"))
+    PROPRIA["ruolo"] = chi
     PROPRIA["area"] = "/app/dashboard" if chi == "cantina" else "/app/start"
     nav.__class__ = NavDiRuolo
     nav.prepara(db, chi, account)
@@ -117,7 +119,7 @@ SMARTCARD = "Prova gratis per 90 giorni →"  # porta a un punto preciso della p
 # --- collegamenti alla pagina di accesso --------------------------------------------------------
 # Nelle pagine del sito che riconoscono chi e' entrato il pulsante si chiama «La tua area» e porta li'. Gli altri
 # collegamenti a /login aprono l'avviso che dice quale account e' collegato.
-PROPRIA = {"area": ""}  # area del ruolo provato in questo momento, scritta dalla fixture nav
+PROPRIA = {"area": "", "ruolo": ""}  # area del ruolo provato in questo momento, scritta dalla fixture nav
 VETRINE = ("/", "/wine", "/link", "/menu", "/quiz", "/warehouse", "/events", "/guide", "/register-interest",
            "/legal", "/privacy", "/cookies", "/terms", "/trust", "/support")
 
@@ -127,7 +129,7 @@ class Arrivi(dict):
 
     def __getitem__(self, nome):
         arrivo = super().__getitem__(nome)
-        return PROPRIA["area"] if nome == "La tua area" else arrivo
+        return PROPRIA["area"] if nome == "La tua area" else dove_si_aprono_i_vini(PROPRIA["ruolo"]) if arrivo == ATTIVA else arrivo
 
 
 def arrivi_da_collegato(voci, pagina=""):
@@ -142,7 +144,11 @@ def controllo_da_collegato(controlla):
     """Il controllo del visitatore, piu' le pagine dell'area riservata: il testo proprio di quella pagina, non un rifiuto."""
     def controlla_arrivo(page, *resto):
         percorso = resto[-1].partition("#")[0] if isinstance(resto[-1], str) else resto[0].partition("#")[0]
-        if percorso.startswith("/app/"):
+        if percorso in (ATTIVA, "/app/dashboard"):
+            arrivo_wine(page, PROPRIA["ruolo"])
+            if PROPRIA["ruolo"] == "cantina":
+                expect(testo_pagina(page)).to_contain_text(AREE[percorso], use_inner_text=True, ignore_case=True)
+        elif percorso.startswith("/app/"):
             expect(testo_pagina(page)).to_contain_text(AREE[percorso], use_inner_text=True, ignore_case=True)
         elif percorso == "/login":
             avviso_account(page)

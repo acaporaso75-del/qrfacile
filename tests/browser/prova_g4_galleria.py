@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 from ambiente import BASE
 from area_g4_sito import con_tab
+from area_g8_allinea import ATTIVA
 from playwright.sync_api import expect
 from prova_sito_accesi import ARRIVI_QUI, AZIENDALI, GALLERIA, controlla, moduli_accesi  # noqa: F401 - fixture compresa
 from sito import nomi
@@ -27,7 +28,11 @@ def controlla_arrivo(page, chiave, arrivo):
         return
     expect(page).to_have_title(f"QRFacile AI · {NOMI_AI[chiave]}")
     expect(page.get_by_role("heading", level=1)).to_have_text(f"{NOMI_AI[chiave]} su misura")
-    expect(page.locator('nav [aria-current="page"]')).to_have_attribute("href", arrivo)
+    if chiave == "wine":  # nel menu Wine porta ai vini, non a questo esempio: nessuna voce indica la pagina aperta
+        expect(page.locator("nav [aria-current]")).to_have_count(0)
+        expect(page.locator("nav").get_by_role("link", name="Wine", exact=True)).to_have_attribute("href", ATTIVA)
+    else:
+        expect(page.locator('nav [aria-current="page"]')).to_have_attribute("href", arrivo)
     expect(page.locator(".concept h3")).to_have_text([ESEMPI_AI[chiave]] * 3)
 
 
@@ -56,7 +61,7 @@ def prova_collegamenti(nav, chiave):
 
 
 def prova_da_tastiera(nav):
-    """Con Tab si entra nella scelta, con le frecce si cambia modulo, con Tab e Invio si apre il primo collegamento."""
+    """Con Tab si entra nella scelta, con le frecce si cambia modulo, con Tab e Invio si apre l'esempio."""
     page = nav.page
     for passi, chiave in enumerate(GALLERIA_IN_ORDINE):
         with nav.controllo("/", AI, f"da sola tastiera, modulo {chiave}: apre l'esempio", "visitatore", f"/ai-demo/{chiave}"):
@@ -72,7 +77,8 @@ def prova_da_tastiera(nav):
             expect(scelto).to_be_focused()
             expect(scelto).to_be_checked()
             assert scelto.evaluate("e => getComputedStyle(e.nextElementSibling).outlineStyle") == "solid"
-            con_tab(page, page.locator(f"#sample-{chiave}").get_by_role("link", name=AI, exact=True), 1)
+            con_tab(page, page.locator(f"#sample-{chiave}").get_by_role("link", name=AI, exact=True),
+                    4 if chiave == "wine" else 1)  # Wine mette prima i vini, la registrazione e i prezzi
             page.keyboard.press("Enter")
             expect(page).to_have_url(f"{BASE}/ai-demo/{chiave}")
             controlla_arrivo(page, chiave, f"/ai-demo/{chiave}")

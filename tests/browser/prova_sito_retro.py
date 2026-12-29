@@ -81,10 +81,10 @@ def bevanda(nome, regolamento):
 
 VOCI = {
     "/": {**CORNICE, **LINGUE, "Prezzi": "/pricing", "Accedi": "/login", "Scegli il tuo QR": "#scegli",
-          "Prova la retroetichetta": RETRO, "Crea un’etichetta vino": "/register-winery", "Importa l’EAN": "/guide#ean-cantina",
+          "Prova la retroetichetta": RETRO, "Apri QRFacile Wine": "/login?next=/app/modules/wine/activate", "Importa l’EAN": "/guide#ean-cantina",
           "Stampanti Snapweb": "/guide#stampanti-cantina", "Tutti i moduli": "#scegli-title",
           "Liquori e distillati": f"{RETRO}?bevanda=liquori", "Birra": f"{RETRO}?bevanda=birra",
-          "Bevande analcoliche": f"{RETRO}?bevanda=analcoliche", "Inizia con Wine": "/register-winery", "Scopri Wine": "/wine",
+          "Bevande analcoliche": f"{RETRO}?bevanda=analcoliche", "Registra una cantina": "/register-winery", "Scopri Wine": "/wine",
           "Scopri Link": "/link", "Scopri Menu": "/menu", "Scopri Quiz e formazione": "/quiz", "Scopri Magazzino": "/warehouse",
           "Scopri Eventi": "/events", "Scopri gli otto moduli QRFacile": "/static/scopri/index.html"},
     "/guide": {**CORNICE, "Home": "/", "Prezzi": "/pricing", "Supporto": "/support", "Accedi": "/login",

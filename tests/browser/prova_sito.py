@@ -17,13 +17,15 @@ VETRINA = {**CORNICE, "Torna ai moduli": "/#moduli", "Accedi": "/login", "Richie
 PDF = {"manuale_cantina.pdf": "Manuale Cantina", "manuale_studio.pdf": "Manuale Studio Grafico",
        "manuale_qr_stampa.pdf": "Guida QR e Stampa"}
 
+APRI_WINE = "/login?next=/app/modules/wine/activate"  # al visitatore si chiede di entrare, poi si va ai vini
+
 VOCI = {
     "/": {**CORNICE, **LINGUE, "Prezzi": "/pricing", "Accedi": "/login", "Scegli il tuo QR": "#scegli",
-          "Inizia con Wine": "/register-winery", "Scopri Wine": "/wine", "Scopri Link": "/link", "Scopri Menu": "/menu",
+          "Apri QRFacile Wine": APRI_WINE, "Registra una cantina": "/register-winery", "Scopri Wine": "/wine", "Scopri Link": "/link", "Scopri Menu": "/menu",
           "Scopri Quiz e formazione": "/quiz", "Scopri Magazzino": "/warehouse", "Scopri Eventi": "/events",
           "Scopri gli otto moduli QRFacile": "/static/scopri/index.html"},
     "/wine": {**PIEDE, "Vai al contenuto principale": "#main-content", "QRFACILE": "/", "Demo Wine": "/demo/public-label",
-              "Vedi demo": "/demo/public-label", "Accedi": "/login", "Studi Grafici": "/register-studio",
+              "Vedi demo": "/demo/public-label", "Apri QRFacile Wine": APRI_WINE, "Studi Grafici": "/register-studio",
               "Registrati come Cantina": "/register-winery", "Registrati come Studio": "/register-studio",
               "Vedi pricing Wine": "/pricing"},
     "/pricing": {**CORNICE, **ACCOUNT, "Inizia gratis": "/register-winery", "condizioni di acquisto": "/terms",

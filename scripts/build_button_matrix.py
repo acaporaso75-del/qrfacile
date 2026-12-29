@@ -1139,6 +1139,56 @@ class Progetto:
         ammessi = None if ammessi is None else ammessi - fuori
         return None if ammessi is not None and not ammessi else {**legami, chiave: (ammessi, fuori)}
 
+    def _giro(self, nodo):
+        """(elenco, posto, ciclo) se il nome e' la variabile di un ciclo scritto intorno a lui; None altrimenti."""
+        modulo, _, catena = self.ambito(nodo)
+        precedente = nodo
+        for antenato in catena:
+            cicli = []
+            if isinstance(antenato, (ast.ListComp, ast.GeneratorExp, ast.SetComp, ast.DictComp)):
+                cicli = [(g.target, g.iter) for g in antenato.generators if g.iter is not precedente]
+            elif isinstance(antenato, (ast.For, ast.AsyncFor)) and precedente is not antenato.iter:
+                cicli = [(antenato.target, antenato.iter)]
+            for bersaglio, sorgente in cicli:
+                percorso = self._posizione(bersaglio, nodo.id)
+                if percorso is not None:
+                    return sorgente, percorso, antenato
+            if modulo and antenato in modulo.di_nodo:
+                break
+            precedente = antenato
+        return None
+
+    def _giri_veri(self, prova):
+        """(elenco, giri in cui e' vera, tutti i giri) per "k == 'wine'" dentro "for k, v in VOCI.items()": None se un valore non e' scritto nel codice."""
+        if not isinstance(prova, ast.Compare) or len(prova.ops) != 1 or not isinstance(prova.left, ast.Name):
+            return None
+        altro, op = prova.comparators[0], prova.ops[0]
+        valori = [altro] if isinstance(op, (ast.Eq, ast.NotEq)) else altro.elts if isinstance(op, (ast.In, ast.NotIn)) and isinstance(altro, (ast.Tuple, ast.List, ast.Set)) else None
+        if valori is None or not all(isinstance(v, ast.Constant) and isinstance(v.value, str) for v in valori) or not (g := self._giro(prova.left)):
+            return None
+        sorgente, percorso, ciclo = g
+        f = self.ambito(prova.left)[1]
+        if isinstance(ciclo, (ast.For, ast.AsyncFor)) and (f is None or self._scritture(f, prova.left.id) != 1):
+            return None  # il ciclo potrebbe cambiarla prima della prova
+        visti = []
+        for x in self.voci(sorgente) or ():
+            for p in percorso:
+                x = x.elts[p] if isinstance(x, (ast.Tuple, ast.List)) and p < len(x.elts) else None
+            if not isinstance(x, ast.Constant) or not isinstance(x.value, str):
+                return None
+            visti.append(x.value)
+        uguale = isinstance(op, (ast.Eq, ast.In))
+        return (sorgente, frozenset(i for i, x in enumerate(visti) if (x in {v.value for v in valori}) is uguale), frozenset(range(len(visti)))) if visti else None
+
+    @staticmethod
+    def _togli_giri(legami, elenco, fuori, tutti):
+        """I legami senza quei giri del ciclo; None se non ne resta nessuno, o non quello che si sta guardando."""
+        fuori = fuori | legami.get(("fuori", elenco), (frozenset(),))[0]
+        restano, chiave = tutti - fuori, ("ciclo", elenco)
+        if not restano or legami.get(chiave, min(restano)) not in restano:
+            return None
+        return {**legami, ("fuori", elenco): (fuori, tutti), **({chiave: min(restano)} if len(restano) == 1 else {})}
+
     def suppone(self, prova, vero, legami):
         """I legami validi se la prova da' quel risultato; None se non puo' darlo."""
         if isinstance(prova, ast.UnaryOp) and isinstance(prova.op, ast.Not):
@@ -1149,6 +1199,8 @@ class Progetto:
                 if legami is None:
                     return None
             return legami
+        if g := self._giri_veri(prova):
+            return self._togli_giri(legami, id(g[0]), g[2] - g[1] if vero else g[1], g[2])
         if (c := self._confronto(prova)) is None:
             return legami
         f, nome, valori, uguale = c
@@ -1175,7 +1227,7 @@ class Progetto:
     def _fondi(self, legami, altri):
         """Unisce cio' che si sa da due punti; None se si contraddicono."""
         for k, v in (altri or {}).items():
-            legami = self._aggiungi(legami, k, *v) if k[0] == "fatto" else {**legami, k: v}
+            legami = self._aggiungi(legami, k, *v) if k[0] == "fatto" else self._togli_giri(legami, k[1], *v) if k[0] == "fuori" else {**legami, k: v}
             if legami is None:
                 return None
         return None if altri is None else legami
@@ -1224,21 +1276,9 @@ class Progetto:
         return [x for n in nodi for x in self.risolvi(n, legami, livello + 1)]
 
     def _nome(self, nodo, legami, livello):
-        modulo, funzione, catena = self.ambito(nodo)
-        precedente = nodo
-        for antenato in catena:
-            cicli = []
-            if isinstance(antenato, (ast.ListComp, ast.GeneratorExp, ast.SetComp, ast.DictComp)):
-                cicli = [(g.target, g.iter) for g in antenato.generators if g.iter is not precedente]
-            elif isinstance(antenato, (ast.For, ast.AsyncFor)) and precedente is not antenato.iter:
-                cicli = [(antenato.target, antenato.iter)]
-            for bersaglio, sorgente in cicli:
-                percorso = self._posizione(bersaglio, nodo.id)
-                if percorso is not None:
-                    return self._ciclo(sorgente, percorso, legami, livello)
-            if modulo and antenato in modulo.di_nodo:
-                break
-            precedente = antenato
+        modulo, funzione, _ = self.ambito(nodo)
+        if g := self._giro(nodo):
+            return self._ciclo(g[0], g[1], legami, livello)
         f = funzione
         while f:
             if nodo.id in f.varargs:
@@ -1313,7 +1353,8 @@ class Progetto:
         if not voci:
             return None
         chiave, esito = ("ciclo", id(sorgente)), []
-        for i in ([legami[chiave]] if chiave in legami else range(len(voci))):
+        esclusi = legami.get(("fuori", id(sorgente)), (frozenset(),))[0]
+        for i in ([legami[chiave]] if chiave in legami else [n for n in range(len(voci)) if n not in esclusi]):
             x = voci[i]
             for p in percorso:
                 x = x.elts[p] if isinstance(x, (ast.Tuple, ast.List)) and p < len(x.elts) else None
@@ -1758,8 +1799,20 @@ def pezzi(nodo):
     return [nodo]
 
 
+TAG_A_META = re.compile(r"<(?:a|area|button|form)\b[^<>]*$")
+
+
+def tag_a_meta(parti):
+    """Il pezzo ('<a href="/x"' if prova else f'<a href="{y}"') di una somma: il tag comincia in tutti e due i rami e si chiude piu' avanti."""
+    for i, p in enumerate(parti):
+        rami = [pezzi(r) for r in (p.body, p.orelse)] if isinstance(p, ast.IfExp) else []
+        if rami and all(TAG_A_META.search("".join(x if isinstance(x, str) else "x" for x in r)) and any(isinstance(x, str) for x in r) for r in rami):
+            return i, p.test, rami
+    return None
+
+
 def frammenti(progetto, modulo):
-    """Produce (nodo, pezzi, lettore) per ogni stringa HTML del modulo Python."""
+    """Produce (nodo, pezzi, lettore) per ogni stringa HTML del modulo Python; lettore.scelta dice con quale esito di una prova si scrive."""
 
     def ricorda(nodo, parti, lettore):
         for i, pila in lettore.luoghi.items():
@@ -1773,10 +1826,20 @@ def frammenti(progetto, modulo):
             for figlio in ast.iter_child_nodes(nodo):
                 yield from visita(figlio, esterno)
             return
+        meta = tag_a_meta(parti)
+        if meta is None:
+            yield from leggi(nodo, parti, esterno, None)
+            return
+        i, prova, rami = meta
+        for ramo, vero in zip(rami, (True, False)):
+            yield from leggi(nodo, parti[:i] + ramo + parti[i + 1:], esterno, (prova, vero))
+
+    def leggi(nodo, parti, esterno, scelta):
         testo = "".join(p if isinstance(p, str) else f"\ue000{i}\ue001" for i, p in enumerate(parti))
         contesti = {}
         if TAG_UTILE.search(testo) or (esterno and SEGNO.search(testo)):
             lettore = LettoreHTML(testo, esterno)
+            lettore.scelta = scelta
             contesti = lettore.segni
             ricorda(nodo, parti, lettore)
             yield nodo, parti, lettore, testo
@@ -1993,7 +2056,7 @@ TOLTE_A = {
     # gli esempi pubblici usano demo=True: niente pulsanti della bozza, niente scelta, menu verso /ai-demo
     ("qrfacile_app/ai_sector.py", "*", "compose"): ("visitatore",),
     ("qrfacile_app/ai_studio.py", "/app/ai/{key}", "Scegli questa grafica →"): ("visitatore",),
-    **{("qrfacile_app/ai_studio.py", f"/app/ai/{k}", "page"): ("visitatore",) for k in ("wine", "link", "marketing", "vcard", "menu", "events", "quiz", "warehouse")},
+    **{("qrfacile_app/ai_studio.py", f"/app/ai/{k}", "page"): ("visitatore",) for k in ("link", "marketing", "vcard", "menu", "events", "quiz", "warehouse")},  # Wine porta ai vini
     # solo i vini di chi possiede la cantina; le pagine Wine rifiutano l'account azienda
     ("qrfacile_app/ai_bindings.py", "/app/wine/{row['id']}/export"): ("studio", "collaboratore", "admin", "business"),
     ("qrfacile_app/ai_bindings.py", "/app/new-wine-master"): ("business",),
@@ -2800,6 +2863,10 @@ def elementi_python(progetto):
             prime = len(voci)
             progetto.posti += lettore.posti
             righe, condizioni = Righe(m.righe, nodo.lineno, nodo.end_lineno), progetto.condizioni(nodo)
+            if lettore.scelta:  # uno dei due rami di tag_a_meta
+                condizioni = progetto.suppone(*lettore.scelta, condizioni)
+                if condizioni is None:
+                    continue
             attesi = len(re.findall(r"<(?:a|area|button|form)\b", re.sub(r"(?s)<script\b.*?</script>|<!--.*?-->", "", testo)))
             if lettore.avvii < attesi:
                 irrisolti.append({"file": m.file, "riga": nodo.lineno, "motivo": "tag spezzato fra piu' stringhe"})
@@ -4300,6 +4367,12 @@ def nella_pagina(voce, riga, clic, pagina):
     return pagina in voce.get("_possibili", ())
 
 
+def altre_classi(voce, clic):
+    """Il codice scrive per intero le classi di questa voce, e non sono quelle viste: <a href> accanto a <a class="btn" href>."""
+    viste = set(clic["posizione"][-1]["classi"]) if clic.get("posizione") else None
+    return viste is not None and bool(voce.get("_posti")) and all(p["intere"] and set(p["classi"]) != viste for p in voce["_posti"])
+
+
 def _per_posto(candidate, clic, chiusi):
     """Toglie le voci che la posizione esclude; chi resta solo grazie a questo deve corrispondere esattamente."""
     posti = [(c, p) for c in candidate if (p := confronta_posto(c[0], clic, set()))]
@@ -4307,6 +4380,9 @@ def _per_posto(candidate, clic, chiusi):
         raise LookupError("la posizione vista dal browser non e' quella di nessuna voce")
     if len(posti) > 1:  # i contenitori chiusi servono solo a scegliere: con replace() il codice puo' aggiungervi qualcosa
         posti = [(c, p) for c, _ in posti if (p := confronta_posto(c[0], clic, chiusi))] or posti
+    esatti = [x for x in posti if x[1] == CERTO]
+    if len(posti) > 1 == len(esatti):  # una sola sta proprio li': le altre contano se le loro classi non sono tutte note
+        posti = [x for x in posti if x[1] == CERTO or not altre_classi(x[0][0], clic)]
     if len(posti) == 1 < len(candidate) and posti[0][1] != CERTO:
         raise LookupError("ambiguo: la posizione non basta a distinguere le voci")
     return [c for c, _ in posti]

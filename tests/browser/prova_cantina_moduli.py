@@ -65,6 +65,11 @@ def prova_riquadro_del_modulo(nav, entrata, modulo):
         expect(testo_pagina(page)).to_contain_text(testo, use_inner_text=True, ignore_case=True)
     page.go_back()
     scelta = page.locator(".qr-choice", has=riquadro)
+    if chiave == "wine":  # il riquadro porta solo ai vini: la grafica AI si apre dal cruscotto
+        expect(riquadro).to_be_visible()
+        expect(page.get_by_role("link", name="Personalizza con AI →", exact=True).first).to_be_visible()  # gli altri moduli la offrono
+        expect(page.locator('a[href="/app/ai/wine"]')).to_have_count(0)
+        return
     with nav.controllo("/app/start", "Personalizza con AI →", f"si apre la grafica del modulo {chiave}, con il suo modulo da compilare"):
         scelta.get_by_role("link", name="Personalizza con AI →", exact=True).click()
         expect(page).to_have_url(f"{BASE}/app/ai/{chiave}")

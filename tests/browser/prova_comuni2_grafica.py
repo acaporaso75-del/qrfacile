@@ -50,7 +50,10 @@ def prova_apre_la_grafica_del_modulo(nav, db, ruolo):
             page.goto(pagina)
             page.get_by_role("link", name=PROVA, exact=True).click()
             expect(page).to_have_url(f"{BASE}/app/ai/{modulo}")
-            expect(page.locator('nav [aria-current="page"]')).to_have_attribute("href", f"/app/ai/{modulo}")
+            expect(page.locator('nav [aria-current="page"]')).to_have_count(0 if modulo == "wine" else 1)  # Wine nel menu porta ai vini
+            expect(page.locator(f'form[action="/app/ai/{modulo}/generate"]')).to_be_visible()
+            if modulo != "wine":
+                expect(page.locator('nav [aria-current="page"]')).to_have_attribute("href", f"/app/ai/{modulo}")
             expect(page.get_by_role("link", name="Guarda le tre proposte di esempio")).to_be_visible()
     page.goto("/app/link")
     scade_la_sessione(db, account)

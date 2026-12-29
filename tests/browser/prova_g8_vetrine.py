@@ -24,7 +24,7 @@ def al_modulo(page):
     expect(page.get_by_label("Email", exact=True)).to_be_editable()
 
 
-@pytest.mark.parametrize("pagina", ["/", "/wine", "/link", *IN_ARRIVO, "/pricing"])
+@pytest.mark.parametrize("pagina", ["/", "/link", *IN_ARRIVO, "/pricing"])
 def prova_g8_accedi_in_testata(nav, pagina):
     page = nav.page
     page.goto(pagina)
