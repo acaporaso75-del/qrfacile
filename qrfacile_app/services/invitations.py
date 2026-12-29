@@ -32,9 +32,11 @@ logger = logging.getLogger("qrfacile.invitations")
 #
 # - Chi crea un invito tiene la cantina FOR SHARE, chi revoca o scollega FOR NO KEY UPDATE: durante una
 #   revoca non nascono inviti che lei non ha visto. Il blocco più forte fermerebbe anche le nuove etichette.
-# - Chi crea o reinvia inviti si mette anche in fila su chi invita (_lock_sender), dopo la cantina e prima degli
-#   inviti: così i numeri degli inviti uguali seguono l'ordine in cui compaiono, e chi ne tiene alcuni, revoche
-#   comprese, non ne vede mai arrivare uno con un numero più basso, da prendere fuori ordine.
+# - Chi crea o reinvia inviti da questo modulo si mette anche in fila su chi invita (_lock_sender), dopo la cantina
+#   e prima degli inviti: così i numeri degli inviti uguali seguono l'ordine in cui compaiono, e chi ne tiene alcuni,
+#   revoche comprese, non ne vede arrivare da qui uno con un numero più basso, da prendere fuori ordine.
+#   Non si mette in fila chi crea un'etichetta con invito (premium_ui.py): tiene la cantina e aggiunge solo il suo
+#   invito, senza toccarne altri. Quell'invito può quindi comparire dopo, con un numero più basso.
 # - Chi tocca gli affidamenti di una persona ne tiene il collegamento: FOR SHARE, o FOR UPDATE se lo cambia.
 # - Gli inviti si prendono FOR UPDATE: FOR NO KEY UPDATE lascerebbe registrare nuove concessioni su un invito
 #   che si sta revocando. Chi accetta un invito reinviato tiene prima, FOR KEY SHARE, quello sostituito.
