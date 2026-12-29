@@ -64,7 +64,7 @@ CASI = {
     ]),
     "scheda-pronta": ("foto", S, "/app/wine/…", [("Vai al controllo finale", S + "/review", CONTROLLO, "")]),
     "scheda-pubblicata": ("pubblicato", S, "/app/wine/…", [
-        ("Scarica QR", S + "/export", EXPORT, ""), ("Apri pagina pubblica", BASE + "/e/{slug}", VINO, ""), ("Apri pagina pubblica", "/e/{slug}", VINO, ""),
+        ("Scarica QR", S + "/export", EXPORT, ""), ("Apri pagina pubblica", BASE + "/e/{slug}", VINO, ""), ("Vedi etichetta pubblica", "/e/{slug}", VINO, ""),
     ]),
     "dati": ("bozza", S + "/compliance", "/app/wine/…/compliance", [
         ("Scheda vino", S, SCHEDA, ""), ("Dashboard", "/app/dashboard", CRUSCOTTO, ""), ("Indietro", S + "/images", FOTO, ""),

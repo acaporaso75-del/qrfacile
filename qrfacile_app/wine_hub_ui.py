@@ -466,7 +466,7 @@ def _label_row(r: dict, role: str = "") -> str:
     if pub and slug2:
         public_btn = f"""
         <a class="btn" href="/e/{esc(slug2)}" target="_blank">
-          Apri pagina pubblica
+          Vedi etichetta pubblica
         </a>
         """
 

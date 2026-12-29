@@ -110,7 +110,7 @@ def test_lot_without_labels_says_how_to_add_one_only_if_allowed(can_add):
 def test_label_row_speaks_italian():
     row = {"label_id": 9, "label_type": "back", "language": "it", "lot_override": "L1", "public_enabled": True, "label_slug": "x"}
     text = words(wine_hub_ui._label_row(row))
-    assert "Retro · Lingua: italiano · Lotto: L1" in text and "Apri pagina pubblica" in text and not RAW.search(text)
+    assert "Retro · Lingua: italiano · Lotto: L1" in text and "Vedi etichetta pubblica" in text and not RAW.search(text)
 
 
 @pytest.mark.parametrize("sent,shown", [

@@ -48,11 +48,12 @@ def prova_g6_pagina_pubblica_e_permessi(nav, db, prepara, chi_entra, nuovo_studi
         collega(db, cantina, incaricato)
     affida(db, dati["l"], incaricato)
     entra(nav, account)
-    for pagina, indirizzo in (("/app/wine/…", f"/app/wine/{dati['w']}"), ("/app/label/…", f"/app/label/{dati['l']}")):
+    for pagina, indirizzo, nome in (("/app/wine/…", f"/app/wine/{dati['w']}", "Vedi etichetta pubblica"),
+                                    ("/app/label/…", f"/app/label/{dati['l']}", "Apri pagina pubblica")):
         page.goto(indirizzo)
-        with nav.controllo(pagina, "Apri pagina pubblica", "si apre la pagina del QR con il vino", ruolo):
+        with nav.controllo(pagina, nome, "si apre la pagina del QR con il vino", ruolo):
             nello_schermo(page)
-            scheda = segui(page, collegamento_a(page, "Apri pagina pubblica", f"/e/{dati['slug']}"))
+            scheda = segui(page, collegamento_a(page, nome, f"/e/{dati['slug']}"))
             expect(scheda).to_have_url(re.compile(f"/e/{dati['slug']}"))
             expect(testo_pagina(scheda)).to_contain_text(VINO, use_inner_text=True)
             scheda.close()
