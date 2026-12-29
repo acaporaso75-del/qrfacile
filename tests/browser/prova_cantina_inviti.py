@@ -154,8 +154,8 @@ def prova_salti_delle_impostazioni(nav, db, cantina, nuovo_studio, collegato):
     page = nav.page
     if collegato:
         collega(db, cantina, nuovo_studio())
-    voci = [("Dati e fatturazione", "#profilo-fiscale"), ("Studi grafici", "#studi-grafici"),
-            ("Gestisci studio collegato", "#studios-collegati") if collegato else ("Invita studio", "#invite-studio")]
+    voci = [("Dati e fatturazione", "#profilo-fiscale"), ("Studi e collaboratori", "#studi-grafici"),
+            ("Gestisci collegamenti", "#studios-collegati") if collegato else ("Invita studio", "#invite-studio")]
     entra(nav, cantina)
     with Errori() as errori:
         for nome, sezione in voci:
@@ -167,7 +167,7 @@ def prova_salti_delle_impostazioni(nav, db, cantina, nuovo_studio, collegato):
     with nav.controllo(IMPOSTAZIONI, "tasto Indietro", "dal salto si torna alla stessa pagina senza ricaricarla"):
         page.goto(IMPOSTAZIONI)
         page.get_by_label("Email studio", exact=True).fill("bozza@example.test")
-        collegamento_a(page, "Studi grafici", "#studi-grafici").click()
+        collegamento_a(page, "Studi e collaboratori", "#studi-grafici").click()
         expect(page).to_have_url(re.compile("#studi-grafici$"))
         page.go_back()
         expect(page).to_have_url(BASE + IMPOSTAZIONI)
@@ -186,7 +186,7 @@ def prova_salti_dopo_un_errore(nav, db, cantina):
     nav.ammetti("422")
     modulo.get_by_role("button", name="Salva profilo fiscale").click()
     expect(page.get_by_text("La partita IVA non è valida: controlla le 11 cifre.")).to_be_visible()
-    for nome, sezione in (("Studi grafici", "#studi-grafici"), ("Dati e fatturazione", "#profilo-fiscale"), ("Invita studio", "#invite-studio")):
+    for nome, sezione in (("Studi e collaboratori", "#studi-grafici"), ("Dati e fatturazione", "#profilo-fiscale"), ("Invita studio", "#invite-studio")):
         with nav.controllo("/app/winery/settings/fiscal", nome, "si resta sulla pagina con l'errore e i dati scritti", destinazione=sezione):
             collegamento_a(page, nome, sezione).click()
             expect(page).to_have_url(re.compile(re.escape(sezione) + "$"))

@@ -11,9 +11,9 @@ router = APIRouter(tags=["collaboration-access"])
 
 
 def _studio_options(studios: list[dict], current_id: int = 0) -> str:
-    options = ["<option value=''>Scegli uno studio autorizzato</option>"]
+    options = ["<option value=''>Scegli uno studio o un collaboratore</option>"]
     for studio in studios:
-        name = studio.get("studio_name") or studio.get("email") or "Studio"
+        name = studio.get("studio_name") or studio.get("email") or "Senza nome"
         edit_note = "può modificare" if studio.get("can_edit") else "solo vista"
         studio_id = int(studio['studio_user_id'])
         selected = " selected" if studio_id == int(current_id or 0) else ""
@@ -44,7 +44,7 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
         permissions_text = ", ".join(permissions) if permissions else (
             "La cantina gestisce direttamente questa etichetta" if not assigned else "nessun permesso operativo"
         )
-        status = f"Studio assegnato: {studio}" if assigned else "Gestione diretta della cantina"
+        status = f"Assegnata a: {studio}" if assigned else "Gestione diretta della cantina"
 
         controls = ""
         if role in {"winery", "admin"}:
@@ -52,16 +52,16 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
                 controls = f"""
                 <div class='accessControls'>
                   <form method='post' action='/app/label/{label_id}/acl/assign'>
-                    <label>{'Cambia studio' if assigned else 'Assegna uno studio'}</label>
-                    <select aria-label="{'Cambia studio' if assigned else 'Assegna uno studio'}" name='studio_user_id' required>{studio_options}</select>
-                    <select aria-label='Permessi dello studio' name='profile'>
+                    <label>{'Cambia studio o collaboratore' if assigned else 'Assegna a studio o collaboratore'}</label>
+                    <select aria-label="{'Cambia studio o collaboratore' if assigned else 'Assegna a studio o collaboratore'}" name='studio_user_id' required>{studio_options}</select>
+                    <select aria-label='Permessi sull&#39;etichetta' name='profile'>
                       <option value='graphic' selected>Lavora su grafica e contenuti</option>
                       <option value='view'>Può soltanto vedere</option>
                     </select>
-                    <button class='btn btn-primary' type='submit'>{'Cambia studio' if assigned else 'Assegna uno studio'}</button>
+                    <button class='btn btn-primary' type='submit'>{'Cambia studio o collaboratore' if assigned else 'Assegna a studio o collaboratore'}</button>
                   </form>
-                  {f'''<form method='post' action='/app/label/{label_id}/acl/clear' onsubmit="return confirm('Rimuovere lo studio assegnato e passare alla gestione diretta? Lo studio e lo storico non saranno eliminati.');">
-                    <button class='btn' type='submit'>Rimuovi studio assegnato · Gestisco io</button>
+                  {f'''<form method='post' action='/app/label/{label_id}/acl/clear' onsubmit="return confirm('Togliere l’assegnazione e passare alla gestione diretta? Lo studio o il collaboratore e lo storico non saranno eliminati.');">
+                    <button class='btn' type='submit'>Rimuovi assegnazione · Gestisco io</button>
                   </form>''' if assigned else ''}
                 </div>
                 """
@@ -79,13 +79,13 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
             <span class='accessStatus {'assigned' if assigned else ''}'>{'🏢' if assigned else '👤'} {esc(status)}</span>
           </div>
           <div class='accessWho'><b>{esc(status)}</b><span>{esc(permissions_text)}</span></div>
-          <div class='accessRule'>Nessuno studio può pubblicare. La pubblicazione resta sempre riservata alla cantina.</div>
+          <div class='accessRule'>Studi e collaboratori non possono pubblicare. La pubblicazione resta sempre riservata alla cantina.</div>
           {controls}
         </article>
         """)
 
     # Only the winery and the admin can open the page of the authorized studios.
-    studios_link = "<a class='btn' href='/app/winery/settings'>1. Studi autorizzati</a>" if role in {"winery", "admin"} else ""
+    studios_link = "<a class='btn' href='/app/winery/settings'>1. Studi e collaboratori</a>" if role in {"winery", "admin"} else ""
     empty = "<div class='card'><div class='p'>Nessuna etichetta disponibile per questo vino.</div></div>" if not rows else ""
     return f"""
     <style>
@@ -115,7 +115,7 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
       <div>
         <div class='accessKicker'>Accessi e responsabilità</div>
         <div class='h1'>Chi lavora su ogni etichetta</div>
-        <div class='p'>Tre passaggi semplici: autorizza lo studio alla cantina, assegnagli una singola etichetta, poi la cantina controlla e pubblica.</div>
+        <div class='p'>Tre passaggi semplici: collega uno studio o un collaboratore, assegnagli una singola etichetta, poi la cantina controlla e pubblica.</div>
         <div class='row' style='margin-top:14px'>
           {studios_link}
           <a class='btn' href='/app/wine/{int(wine_id)}'>Torna al vino</a>
@@ -123,12 +123,12 @@ def _access_html(wine_id: int, data: dict, role: str) -> str:
       </div>
       <div class='accessHeroPanel'>
         <div><span>Etichette</span><b>{len(data.get('labels') or [])}</b></div>
-        <div><span>Studi disponibili</span><b>{len(studios)}</b></div>
-        <div><span>Pubblicazione studio</span><b>Mai consentita</b></div>
+        <div><span>Studi e collaboratori disponibili</span><b>{len(studios)}</b></div>
+        <div><span>Pubblicazione da studi e collaboratori</span><b>Mai consentita</b></div>
       </div>
     </div>
     <div class='accessSteps'>
-      <div><b>1. Collega</b><span>La cantina invita o autorizza uno studio.</span></div>
+      <div><b>1. Collega</b><span>La cantina invita uno studio o un collaboratore.</span></div>
       <div><b>2. Assegna</b><span>Sceglie su quale etichetta può lavorare.</span></div>
       <div><b>3. Approva</b><span>La cantina verifica e pubblica il risultato.</span></div>
     </div>

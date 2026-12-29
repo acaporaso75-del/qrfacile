@@ -227,7 +227,7 @@ def prova_suggerimento_del_pacchetto(nav, db, persona, cantina, etichetta):
         expect(scelta).to_have_count(0)
         risposta = page.request.post(f"/studio/winery/{cantina['cantina_id']}/recommended-pack",
                                      form={"recommended_pack": ""}, headers={"Origin": BASE})
-        assert "va salvato dallo Studio collegato" in risposta.text()
+        assert "va salvato dallo studio o collaboratore collegato" in risposta.text()
         assert salvato() == []
         return
     valore = scelta.locator("option").nth(1).get_attribute("value")

@@ -51,7 +51,7 @@ def _save_admin_winery(request: Request, user: dict, winery_id: int | None) -> N
         )
         saved = cur.fetchone()
         if not saved:
-            raise HTTPException(403, "Cantina non consentita")
+            raise HTTPException(403, "Non puoi lavorare su questa cantina. Scegline un'altra o chiedi alla cantina di darti accesso.")
         conn.commit()
     write_audit_event(
         action="admin_winery_context_set" if winery_id else "admin_winery_context_cleared",
@@ -73,7 +73,7 @@ def set_winery(
     allowed = _allowed_wineries(user)
 
     if int(winery_id) not in allowed:
-        raise HTTPException(403, "Cantina non consentita")
+        raise HTTPException(403, "Non puoi lavorare su questa cantina. Scegline un'altra o chiedi alla cantina di darti accesso.")
     if _is_admin(user):
         _save_admin_winery(request, user, int(winery_id))
 

@@ -102,6 +102,7 @@ def _load_current_collabs(cur, label_id: int, only_user_id: int | None = None) -
           lc.created_at,
           lc.updated_at,
           u.email,
+          lower(u.role) AS account_role,
           COALESCE(s.company_name,'') AS company_name
         FROM label_collaborators lc
         JOIN users u ON u.id = lc.collaborator_user_id
@@ -259,7 +260,7 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
               <tr>
                 <td style="white-space:nowrap">{status}</td>
                 <td><b>{esc(who)}</b><div class="muted" style="font-size:12px;margin-top:4px">
-                    ruolo: {esc(c.get('role') or '')}
+                    ruolo: {'collaboratore' if c.get('account_role') == 'collaborator' else 'studio'}
                 </div></td>
                 <td class="muted" style="font-size:12px">
                   view={str(bool(c.get('can_view'))).lower()} · edit={str(bool(c.get('can_edit'))).lower()} ·
@@ -305,8 +306,8 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
         <div class="card" style="margin-top:14px">
           <div class="h2">Chi lavora su questa etichetta?</div>
           <div class="p">
-            Scegli il responsabile operativo di questa singola etichetta. Il collegamento generale
-            con gli studi resta gestito da <b>studio_clients</b>; qui decidi chi lavora su questo QR.
+            Scegli chi lavora su questa singola etichetta. Studi e collaboratori collegati
+            si gestiscono nelle Impostazioni cantina.
           </div>
           <form method="post" action="/app/label/{int(label_id)}/acl/clear" style="margin-top:12px">
             {csrf_input(request)}
@@ -315,7 +316,7 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
         </div>
         """
         if connected:
-            opts = ["<option value=''>— Seleziona studio —</option>"]
+            opts = ["<option value=''>— Scegli studio o collaboratore —</option>"]
             for s in connected:
                 label_txt = " · ".join(filter(None, ((s.get(k) or "").strip() for k in ("company_name", "email"))))
                 opts.append(f"<option value='{int(s['studio_user_id'])}'>{esc(label_txt)}</option>")
@@ -323,18 +324,18 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
             assign_html = f"""
             {self_html}
             <div class="card" style="margin-top:14px;max-width:980px">
-              <div class="h2">Assegna a Studio già collegato</div>
+              <div class="h2">Assegna a uno studio o collaboratore già collegato</div>
               <div class="p">
-                Scegli quale studio grafico seguirà questa specifica etichetta della cantina
-                <b>{esc(label.get('winery_name') or '')}</b>. Puoi usare studi diversi per etichette diverse:
+                Scegli quale studio o collaboratore seguirà questa etichetta della cantina
+                <b>{esc(label.get('winery_name') or '')}</b>. Puoi scegliere persone diverse per etichette diverse:
                 la pubblicazione resta sempre alla cantina o all’admin.
               </div>
 
               <form method="post" action="/app/label/{int(label_id)}/acl/assign" style="margin-top:12px">
                 {csrf_input(request)}
                 <input type="hidden" name="profile" value="graphic">
-                <label>Studio</label>
-                <select aria-label="Studio" name="studio_user_id" required>
+                <label>Studio o collaboratore</label>
+                <select aria-label="Studio o collaboratore" name="studio_user_id" required>
                   {''.join(opts)}
                 </select>
 
@@ -346,13 +347,13 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
                 </div>
 
                 <div class="row" style="margin-top:14px">
-                  <button class="btn btn-primary" type="submit">Assegna a questo studio</button>
+                  <button class="btn btn-primary" type="submit">Assegna l’etichetta</button>
                   <a class="btn" href="/app/label/{int(label_id)}">Torna etichetta</a>
                 </div>
               </form>
 
               <div class="note" style="margin-top:14px">
-                Se non vedi lo studio in lista, prima collegalo alla cantina tramite invito/registrazione.
+                Se non vedi chi cerchi nell’elenco, prima invitalo a collaborare con la cantina.
               </div>
             </div>
             """
@@ -360,27 +361,27 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
             assign_html = f"""
             {self_html}
             <div class="card" style="margin-top:14px">
-              <div class="h2">Invita nuovo Studio Grafico</div>
+              <div class="h2">Collega uno studio o un collaboratore</div>
               <div class="p">
-                Nessuno studio risulta collegato alla cantina <b>{esc(label.get('winery_name') or '')}</b>.
-                Collega prima uno studio grafico, poi torna qui per assegnarlo a questa etichetta.
+                Nessuno studio o collaboratore è collegato alla cantina <b>{esc(label.get('winery_name') or '')}</b>.
+                Invita prima chi deve lavorarci, poi torna qui per assegnargli questa etichetta.
               </div>
               <div style="margin-top:12px">
-                <a class="btn btn-primary" href="/app/winery/settings">Gestisci studi grafici autorizzati</a>
+                <a class="btn btn-primary" href="/app/winery/settings">Gestisci studi e collaboratori</a>
               </div>
             </div>
             """
 
     body = f"""
-    <div class="h1" style="margin-top:14px">Studio grafico assegnato {badge}</div>
+    <div class="h1" style="margin-top:14px">Studio o collaboratore assegnato {badge}</div>
     <div class="p">{esc(label.get('winery_name') or '')} · {esc(label.get('wine_name') or '')}</div>
 
     {current_html}
     {assign_html}
 
     <div class="note" style="margin-top:16px">
-      Regola consigliata: la cantina assegna ogni etichetta allo studio grafico corretto.
-      Lo studio lavora, la cantina mantiene il controllo e pubblica.
+      Regola consigliata: la cantina assegna ogni etichetta allo studio o collaboratore giusto.
+      Chi è assegnato ci lavora, la cantina mantiene il controllo e pubblica.
     </div>
     """
 

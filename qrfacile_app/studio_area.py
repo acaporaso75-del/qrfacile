@@ -11,6 +11,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
+from qrfacile_app.g5_persona import is_collaborator
 from qrfacile_app.invitations_ui import STATUS_LABELS, current_status, format_date, invite_link, link_page
 from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
 from qrfacile_app.services.invitations import create_invitation, record_delivery
@@ -34,6 +35,7 @@ def _send_winery_invite_email(
     invite_link: str,
     studio_email: str,
     recommended_pack_label: str = "",
+    collaborator: bool = False,
 ) -> tuple[bool, str]:
     """
     Invia email di invito da Studio -> Cantina.
@@ -43,22 +45,23 @@ def _send_winery_invite_email(
     """
     subject = "Invito QRFACILE per gestire i QR delle etichette vino"
 
+    sender = "il collaboratore" if collaborator else "lo studio grafico"
     pack_text = ""
     if recommended_pack_label and recommended_pack_label != "-":
-        pack_text = f"\nPiano suggerito dallo studio: {recommended_pack_label}\n"
+        pack_text = f"\nPiano suggerito: {recommended_pack_label}\n"
 
     body = f"""Buongiorno,
 
-lo studio grafico {studio_email} ti ha invitato su QRFACILE.
+{sender} {studio_email} ti ha invitato su QRFACILE.
 
 QRFACILE è la piattaforma per gestire in modo ordinato le etichette digitali e i QR code dei vini:
 - lotti
 - dati obbligatori
 - ingredienti, allergeni, valori nutrizionali e riciclo
 - QR pronti per la stampa
-- collaborazione tra cantina e studio grafico
+- collaborazione tra cantina, studi grafici e collaboratori
 {pack_text}
-Per registrarti e collegare la tua cantina allo studio, apri questo link:
+Per registrarti e collegare la tua cantina, apri questo link:
 
 {invite_link}
 
@@ -274,7 +277,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
         <div class="p" style="margin-top:10px;line-height:1.55">
           Crea l’invito: QRFACILE manda l’email e ti mostra il link una sola volta, da copiare.
           Se lo perdi, premi Reinvia: ne riceverai uno nuovo.
-          Quando la cantina si registra dal link, il collegamento allo Studio viene creato automaticamente.
+          Quando la cantina si registra dal link, il collegamento con te viene creato automaticamente.
         </div>
         <div class="note studioGuideNote">
           Testo manuale: Ti invito su QRFACILE per gestire in modo ordinato etichette digitali e QR dei tuoi vini. Registrati dal link invito.
@@ -307,7 +310,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
           </div>
         </form>
         <div class="note" style="margin-top:12px">
-          La cantina si collega al tuo studio quando accetta l’invito dal link ricevuto.
+          La cantina si collega a te quando accetta l’invito dal link ricevuto.
         </div>
       </div>"""
 
@@ -315,7 +318,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
     <section class="studioConsole">
       <div class="studioHero card">
         <div>
-          <div class="studioKicker">Studio grafico</div>
+          <div class="studioKicker">{"Collaboratore" if is_collaborator(request) else "Studio grafico"}</div>
           <h1 class="h1">Area Studio</h1>
           <div class="p">
             Le cantine con cui lavori, le etichette che ti hanno assegnato e i tuoi inviti.
@@ -458,7 +461,7 @@ def studio_invite(
         recommended_pack = ""
 
     if "@" not in winery_email or "." not in winery_email:
-        return RedirectResponse("/studio?err=Email%20non%20valida", status_code=303)
+        return RedirectResponse("/studio?err=Email%20non%20valida%3A%20controlla%20l%27indirizzo%20e%20riprova", status_code=303)
 
     can_view = True
     can_edit = (mode == "both")
@@ -479,8 +482,9 @@ def studio_invite(
     sent, _ = _send_winery_invite_email(
         to_email=winery_email,
         invite_link=invite_url,
-        studio_email=studio_email or "uno studio grafico",
+        studio_email=studio_email,
         recommended_pack_label=recommended_label,
+        collaborator=is_collaborator(request),
     )
 
     record_delivery(invite_id=invitation["id"], sent=sent)
@@ -515,13 +519,13 @@ def studio_winery_recommended_pack(
                     return RedirectResponse("/studio?err=Cantina%20non%20trovata", status_code=303)
 
                 return RedirectResponse(
-                    f"/studio/winery/{int(winery_id)}?err=Il%20suggerimento%20piano%20va%20salvato%20dallo%20Studio%20collegato",
+                    f"/studio/winery/{int(winery_id)}?err=Il%20suggerimento%20piano%20va%20salvato%20dallo%20studio%20o%20collaboratore%20collegato",
                     status_code=303,
                 )
 
             perm = _studio_can_access_winery(cur, uid, int(winery_id))
             if not perm:
-                return RedirectResponse("/studio?err=Accesso%20negato", status_code=303)
+                return RedirectResponse("/studio?err=Accesso%20negato%3A%20chiedi%20alla%20cantina%20di%20collegarti", status_code=303)
 
             cur.execute(
                 """
@@ -558,7 +562,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
             else:
                 perm = _studio_can_access_winery(cur, uid, int(winery_id))
                 if not perm:
-                    return RedirectResponse("/studio?err=Accesso%20negato", status_code=303)
+                    return RedirectResponse("/studio?err=Accesso%20negato%3A%20chiedi%20alla%20cantina%20di%20collegarti", status_code=303)
 
             if role == "admin":
                 cur.execute(
@@ -703,6 +707,10 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
         {old_pack_html}
       </div>"""
 
+    no_labels = "Questa cantina non ha ancora etichette."
+    if role != "admin":
+        no_labels = "Nessuna etichetta assegnata. Per lavorarci chiedi alla cantina di assegnartene una."
+
     body = f"""
     <section class="studioWineryWorkspace">
       <div class="card studioWineryHero">
@@ -735,7 +743,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
       </div>
 
       <div class="studioLabelGrid">
-        {label_cards if label_cards else "<div class='card'><div class='p'>Nessuna etichetta assegnata a questo studio per questa cantina.</div></div>"}
+        {label_cards if label_cards else f"<div class='card'><div class='p'>{no_labels}</div></div>"}
       </div>
     </section>
 

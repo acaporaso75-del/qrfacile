@@ -89,11 +89,12 @@ def _landing(request: Request, invite: dict, token: str | None) -> HTMLResponse:
     status = str(invite["status"])
     if status != "pending":
         message, code = _status_copy(status)
-        return HTMLResponse(page_public(title="QRFACILE · Invito", subtitle="Invito", body_html=f"<div class='card'><div class='h1'>{esc(message)}</div></div>"), status_code=code)
+        remedy = "<div class='p'>Chiedi a chi ti ha invitato di mandartene uno nuovo.</div>" if code != 200 else ""
+        return HTMLResponse(page_public(title="QRFACILE · Invito", subtitle="Invito", body_html=f"<div class='card'><div class='h1'>{esc(message)}</div>{remedy}</div>"), status_code=code)
     user = _current_user_or_none(request)
     perms = invite.get("permissions_json") or {}
     permission_names = [name for key,name in (("can_view","visualizzazione"),("can_edit","modifica"),("can_create","creazione"),("can_manage_labels","gestione etichette")) if perms.get(key)]
-    target = {"studio":"collaborazione con la cantina","winery":"collaborazione con lo studio","label":"gestione di una singola etichetta","wine":"gestione di un singolo vino/lotto","collaborator":"collaborazione interna"}.get(invite["invite_type"],invite["invite_type"])
+    target = {"studio":"collaborazione con la cantina","winery":"collaborazione con la tua cantina","label":"gestione di una singola etichetta","wine":"gestione di un singolo vino/lotto","collaborator":"collaborazione interna"}.get(invite["invite_type"],invite["invite_type"])
     if user:
         mismatch = str(user.get("email") or "").lower() != str(invite["invitee_email"]).lower()
         actions = "<div class='note note-err'>Questo invito è destinato a un altro indirizzo email.</div>" if mismatch else f"""
@@ -150,7 +151,7 @@ def _invite_by_id(invite_id: int) -> dict:
 def invitation_decide(request: Request, decision: str=Form(...), csrf_token: str=Form("")):
     require_csrf(request,csrf_token); user=require_any_role(request,("studio","winery","admin"))
     invite_id=_resume_id(request)
-    if not invite_id: raise HTTPException(404,"Riferimento invito scaduto")
+    if not invite_id: raise HTTPException(404,"Riferimento invito scaduto: riapri il link ricevuto")
     invite=_invite_by_id(invite_id)
     # The token is not retained in session/DB; use a transactional id-based decision path.
     from qrfacile_app.services.invitations import decide_invitation_by_id

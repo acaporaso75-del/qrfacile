@@ -128,8 +128,8 @@ def prova_altro_invito_dalle_impostazioni(nav, db, posta, cantina, nuovo_studio)
     collega(db, cantina, primo)
     entra(nav, cantina)
     page.goto("/app/winery/settings")
-    with nav.controllo("/app/winery/settings", "Gestisci studio collegato", "scorre fino allo studio collegato"):
-        collegamento_a(page, "Gestisci studio collegato", "#studios-collegati").click()
+    with nav.controllo("/app/winery/settings", "Gestisci collegamenti", "scorre fino allo studio collegato"):
+        collegamento_a(page, "Gestisci collegamenti", "#studios-collegati").click()
         expect(page).to_have_url(re.compile("#studios-collegati$"))
         expect(page.locator("#studios-collegati")).to_be_in_viewport()
     pulsante = page.get_by_role("button", name="Invia altro invito")

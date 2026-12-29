@@ -38,10 +38,10 @@ def test_ui_always_shows_current_state_and_clear_actions_without_bomb_icon():
     wine_ui = _read("qrfacile_app/wine_hub_ui.py")
     combined = access_ui + wine_ui
     assert "Gestione diretta della cantina" in combined
-    assert "Studio assegnato:" in combined
-    assert "Assegna uno studio" in access_ui
-    assert "Cambia studio" in access_ui
-    assert "Rimuovi studio assegnato" in access_ui
+    assert "Assegnata a:" in access_ui
+    assert "Assegna a studio o collaboratore" in access_ui
+    assert "Cambia studio o collaboratore" in access_ui
+    assert "Rimuovi assegnazione" in access_ui
     assert "attuale" in access_ui
     assert "💣" not in combined
 

@@ -46,7 +46,7 @@ def test_simplified_access_center_is_registered():
     ui_text = (ROOT / "qrfacile_app" / "collaboration_access_ui.py").read_text(encoding="utf-8")
     assert 'include_router_safe("qrfacile_app.collaboration_access_ui")' in main_text
     assert "/app/wine/{wine_id}/access-center" in ui_text
-    assert "Nessuno studio può pubblicare" in ui_text
+    assert "Studi e collaboratori non possono pubblicare" in ui_text
     assert "La pubblicazione resta sempre riservata" in ui_text
 
 

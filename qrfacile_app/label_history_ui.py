@@ -12,6 +12,7 @@ from qrfacile_app.services.collaboration_access import require_label_permission
 from qrfacile_app.ui_shell import logout_form
 
 router = APIRouter()
+_ROLE_NAMES = {"winery": "cantina", "studio": "studio", "collaborator": "collaboratore", "admin": "amministratore"}
 
 
 def _fmt_ts(ts: int | None) -> str:
@@ -86,7 +87,7 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
         if r.get("actor_user_id"):
             au = actor_map.get(int(r["actor_user_id"]))
             if au:
-                actor = f'{au.get("email","-")} ({au.get("role","-")})'
+                actor = f'{au.get("email","-")} ({_ROLE_NAMES.get(str(au.get("role") or "").lower(), "-")})'
         return f"""
         <div class="rowCard">
           <div class="left">
@@ -174,7 +175,7 @@ def label_rollback(request: Request, label_id: int, history_id: int, csrf_token:
             """, (int(history_id), int(label_id)))
             row = cur.fetchone()
             if not row:
-                raise HTTPException(404, "Snapshot non trovato")
+                raise HTTPException(404, "Versione non trovata. Riapri lo storico dell'etichetta e scegline un'altra.")
 
             snap = row.get("snapshot") or {}
             if isinstance(snap, str):
