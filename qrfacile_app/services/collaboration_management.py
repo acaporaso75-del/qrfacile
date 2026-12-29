@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from fastapi import HTTPException
+from psycopg import Rollback
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
@@ -44,6 +45,36 @@ def _load_label_for_owner(cur, label_id: int, actor: Mapping[str, Any]) -> dict[
     return dict(label)
 
 
+def _lock_label_and_studios(cur, label_id: int, actor: Mapping[str, Any], studio_user_id: int = 0) -> tuple[dict, list[int]]:
+    """Ferma i collegamenti di chi ha l'etichetta e dello studio scelto, poi l'etichetta: ordine unico in invitations.py.
+
+    Restituisce l'etichetta e i collegamenti fermati. Così un cambio di profilo, che prende il
+    collegamento e poi tutti i suoi affidamenti, viene interamente prima o interamente dopo.
+    """
+    holders = "SELECT lc.collaborator_user_id FROM label_collaborators lc WHERE lc.wine_label_id=%s AND lc.active"
+    while True:
+        with cur.connection.transaction():
+            cur.execute(
+                f"""SELECT sc.id
+                    FROM studio_clients sc JOIN wine_labels wl ON wl.winery_id=sc.winery_id
+                    WHERE wl.id=%s AND (sc.studio_user_id=%s OR sc.studio_user_id IN ({holders}))
+                    ORDER BY sc.studio_user_id FOR SHARE OF sc""",
+                (int(label_id), int(studio_user_id), int(label_id)),
+            )
+            links = [int(row["id"]) for row in cur.fetchall()]
+            label = _load_label_for_owner(cur, label_id, actor)
+            cur.execute(
+                f"""SELECT 1 FROM studio_clients sc
+                    WHERE sc.winery_id=%s AND NOT sc.id=ANY(%s) AND sc.studio_user_id IN ({holders}) LIMIT 1""",
+                (label["winery_id"], links, int(label_id)),
+            )
+            if not cur.fetchone():
+                break
+            # Mentre aspettavamo l'etichetta è arrivato un altro studio: con l'etichetta ferma non ne arrivano più.
+            raise Rollback()
+    return label, links
+
+
 def _current_studio(cur, label_id: int) -> dict[str, Any] | None:
     cur.execute(
         """
@@ -76,22 +107,17 @@ def assign_studio_to_label(
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            # Prima il collegamento e poi l'etichetta, come negli inviti: nell'ordine opposto due richieste
-            # insieme si fermerebbero a vicenda.
-            cur.execute("SELECT winery_id FROM wine_labels WHERE id=%s", (int(label_id),))
-            of_winery = cur.fetchone()
+            label, links = _lock_label_and_studios(cur, label_id, actor, studio_user_id)
             cur.execute(
                 """
                 SELECT can_view, can_edit, can_create
                 FROM studio_clients /* security-review: selection-only */
-                WHERE winery_id=%s AND studio_user_id=%s AND can_view=TRUE
+                WHERE winery_id=%s AND studio_user_id=%s AND can_view=TRUE AND id=ANY(%s)
                 LIMIT 1
-                FOR SHARE
                 """,
-                (int(of_winery["winery_id"]) if of_winery else 0, int(studio_user_id)),
+                (int(label["winery_id"]), int(studio_user_id), links),
             )
             general = cur.fetchone()
-            label = _load_label_for_owner(cur, label_id, actor)
             old_studio = _current_studio(cur, label_id)
             if not general:
                 raise HTTPException(422, "Lo studio non è collegato alla cantina")
@@ -144,7 +170,7 @@ def assign_studio_to_label(
 def clear_label_collaboration(*, actor: Mapping[str, Any], label_id: int) -> dict[str, Any]:
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            label = _load_label_for_owner(cur, label_id, actor)
+            label, _ = _lock_label_and_studios(cur, label_id, actor)
             old_studio = _current_studio(cur, label_id)
             cur.execute(
                 """

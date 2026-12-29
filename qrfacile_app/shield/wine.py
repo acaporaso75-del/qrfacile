@@ -9,6 +9,7 @@ from contextlib import nullcontext
 
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
+from psycopg.errors import SerializationFailure
 from psycopg.types.json import Jsonb
 
 from . import flag, mode
@@ -122,11 +123,19 @@ def approve(db, slug, actor, expected):
         raise HTTPException(409, "Contenuto cambiato. Ripetere il riesame.")
     tenant, winery, qr, wine = map(int, data["identity"][:4])
     cur = db.cursor()
+    try:
+        # Winery, QR, wine: the one lock order written in services/invitations.py. These locks still
+        # stop every change of the three rows, but not a new row that only refers to them.
+        cur.execute("SELECT id FROM wineries WHERE id=%s FOR NO KEY UPDATE", (winery,))
+        cur.execute("SELECT id FROM qr_items WHERE id=%s FOR NO KEY UPDATE", (qr,))
+        cur.execute("SELECT id FROM qr_wines WHERE id=%s FOR NO KEY UPDATE", (wine,))
+    except SerializationFailure as exc:
+        # One of them changed after the page was rendered in this transaction.
+        raise HTTPException(409, "Contenuto cambiato. Ripetere il riesame.") from exc
     cur.execute(
         """SELECT q.id FROM qr_items q JOIN qr_wines v ON v.qr_item_id=q.id
         JOIN wineries w ON w.id=v.winery_id WHERE q.id=%s AND q.slug=%s
-        AND q.status='attiva' AND q.owner_user_id=w.owner_user_id AND w.owner_user_id=%s AND w.id=%s AND v.id=%s
-        FOR UPDATE OF q,v,w""",
+        AND q.status='attiva' AND q.owner_user_id=w.owner_user_id AND w.owner_user_id=%s AND w.id=%s AND v.id=%s""",
         (qr, slug, tenant, winery, wine),
     )
     if not cur.fetchone():

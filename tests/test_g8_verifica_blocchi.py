@@ -223,4 +223,4 @@ def test_everything_together(mondo, monkeypatch, capsys):  # noqa: F811
         WHERE lc.active AND (sc.id IS NULL OR (lc.can_edit AND NOT sc.can_edit))""").fetchall()
     assert fuori == []
     assert esiti["nuova", "303"] > 20 and conta(mondo, "wine_labels") == 2 + esiti["nuova", "303"], riepilogo
-    assert not [k for k in esiti if k[0] == "nuova" and "ERRORE" in k[1]], riepilogo
+    assert not [k for k in esiti if "ERRORE" in k[1]], riepilogo

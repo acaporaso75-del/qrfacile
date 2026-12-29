@@ -25,7 +25,12 @@ from qrfacile_app.auth_core import (
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 from qrfacile_app.guided_flow import render_guided_stepper
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
-from qrfacile_app.services.invitations import assign_wine_invitees, lock_wine_for_new_label
+from qrfacile_app.services.invitations import (
+    assign_wine_invitees,
+    lock_qr,
+    lock_wine_for_new_label,
+    lock_winery_for_invitation,
+)
 
 router = APIRouter()
 
@@ -308,6 +313,8 @@ def _create_studio_invite_for_context(
         # The pages check it before creating anything: never go on without the invitation.
         raise HTTPException(422, INVITE_EMAIL_ERROR)
 
+    # Already held by a new label; a new lot holds nothing that others wait for.
+    lock_winery_for_invitation(cur, int(winery_id))
     token = secrets.token_urlsafe(32)
     invite_type = "label" if label_id else ("wine" if wine_id else "studio")
     cur.execute(
@@ -1516,13 +1523,14 @@ def _lock_studio_link(cur, winery_id: int, studio_user_id: int) -> bool:
 def _lock_label_creation(cur, user: dict, wine: dict, chosen_studio_id: int = 0) -> None:
     """Hold until commit what the assignment check reads.
 
-    One order everywhere, as for invitations and assignments: invitations, wine, links, labels, assignments.
+    The one lock order is written in services/invitations.py.
 
     Labels of one wine are created one at a time, and a revocation in progress is
     awaited: the check that follows sees its result, and a later one waits for us.
     """
     wine_id = int(wine["wine_id"])
     is_studio = (user.get("role") or "").lower().strip() == "studio"
+    lock_qr(cur, int(wine["qr_item_id"]))
     lock_wine_for_new_label(
         cur, wine_id=wine_id, winery_id=int(wine["winery_id"]), person_id=int(user["id"]) if is_studio else chosen_studio_id)
     if not is_studio:
@@ -2178,6 +2186,8 @@ def new_label_create(
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            if work_mode == "invite":
+                lock_winery_for_invitation(cur, int(wine["winery_id"]))
             _lock_label_creation(cur, user, wine, int(assigned_studio_user_id or 0) if work_mode == "connected" else 0)
             _require_label_assignment(cur, user, int(wine["wine_id"]))
             existing_id = _created_label(cur, wine, creation) if creation else None
