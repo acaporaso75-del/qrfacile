@@ -525,6 +525,36 @@ def _asked_page(next: str) -> str:
     return next_url
 
 
+LOGIN_INTRO = "Gestisci i tuoi QR e le pagine che aprono, in modo semplice, ordinato e aggiornabile."
+_LOGIN_INTROS = {
+    "wine": "Gestisci etichette digitali vino, QR code, lotti, crediti ed esportazioni in modo semplice, ordinato e aggiornabile.",
+    "link": "Gestisci i tuoi QR Link e cambia la pagina che aprono senza ristamparli.",
+    "vcard": "Gestisci i biglietti da visita digitali e i loro QR, e scarica i file per la stampa.",
+    "marketing": "Gestisci campagne e pagine promozionali con i loro QR.",
+    "menu": "Gestisci il tuo menù digitale: aggiorna piatti e prezzi senza ristampare il QR.",
+    "events": "Gestisci i programmi dei tuoi eventi e aggiorna orari e sale senza ristampare il QR.",
+    "quiz": "Gestisci quiz e formazione con i loro QR.",
+    "warehouse": "Gestisci gli articoli del magazzino e le loro ubicazioni con QR privati.",
+}
+# Le pagine che appartengono a un modulo; quelle comuni a tutti (crediti, inviti, scelta del modulo) restano fuori.
+_MODULE_PAGES = {
+    "/app/dashboard": "wine", "/app/new-wine": "wine", "/app/new-wine-master": "wine", "/app/new-label": "wine", "/app/wine": "wine",
+    "/app/label": "wine", "/app/labels": "wine", "/app/wine-formats": "wine", "/app/modules/wine": "wine", "/preview": "wine",
+    "/app/link": "link", "/app/new-external": "link", "/app/external": "link", "/app/business-cards": "vcard",
+    **{f"/app/{key}": key for key in ("marketing", "menu", "events", "quiz", "warehouse")},
+    **{f"/app/ai/{key}": key for key in _LOGIN_INTROS},
+}
+
+
+def login_intro(next: str) -> str:
+    """La frase iniziale di «Accedi» per il modulo della pagina chiesta: sempre un testo scritto qui, mai l'indirizzo."""
+    path = urlsplit(reachable_landing("", _asked_page(next))).path.rstrip("/") + "/"
+    for page_path, module in _MODULE_PAGES.items():
+        if path.startswith(page_path + "/"):
+            return _LOGIN_INTROS[module]
+    return LOGIN_INTRO
+
+
 INVITE_RESUME = "/app/invite/resume"
 # Il riferimento lasciato dal link ricevuto, oppure il link stesso, anche se un programma di posta vi ha aggiunto qualcosa in coda.
 _INVITE_PAGE = re.compile(r"/app/invite/(?:resume|(?P<kind>studio|winery|collaborator|label|wine)/accept/(?P<token>[A-Za-z0-9_-]+)/?(?:[?#].*)?)")
@@ -974,8 +1004,7 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
               </h1>
 
               <div class="p" style="font-size:16px;margin-top:12px;line-height:1.6">
-                Gestisci etichette digitali vino, QR code, lotti, crediti ed esportazioni
-                in modo semplice, ordinato e aggiornabile.
+                """ + login_intro(next) + """
               </div>
             </div>
 

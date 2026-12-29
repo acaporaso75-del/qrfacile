@@ -887,7 +887,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                       <div class="dashboardHero">
                         <div>
                           <div class="dashboardEyebrow">Contesto richiesto</div>
-                          <div class="h1">Seleziona una cantina</div>
+                          <h1 class="h1">Seleziona una cantina</h1>
                           <div class="p">
                             Come amministratore devi prima scegliere la cantina su cui lavorare.
                             Da lì potrai vedere lotti, QR code, immagini ed esportazioni.
@@ -971,7 +971,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                       <div class="dashboardHero">
                         <div>
                           <div class="dashboardEyebrow">{"Collaboratore" if collaborator else "Studio grafico"}</div>
-                          <div class="h1">Inizia collegando una cantina</div>
+                          <h1 class="h1">Inizia collegando una cantina</h1>
                           <div class="p">
                             Questo account{"" if collaborator else " Studio"} non ha ancora cantine collegate.
                             {CONNECT_A_WINERY}
@@ -1028,7 +1028,7 @@ def dashboard(request: Request, q: str = "", work: str = "all", view: str = ""):
                   <div class="dashboardHero">
                     <div>
                       <div class="dashboardEyebrow">Dashboard</div>
-                      <div class="h1">Nessuna cantina disponibile</div>
+                      <h1 class="h1">Nessuna cantina disponibile</h1>
                       <div class="p">
                         Non risultano cantine collegate a questo account.
                       </div>
