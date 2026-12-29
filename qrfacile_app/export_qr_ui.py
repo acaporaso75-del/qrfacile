@@ -485,7 +485,7 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         <form action="/app/wine/{int(wine_id)}/export/send?name={esc(base_name)}" class="exportSendForm" data-package-send-form>
           <div>
             <label>Email destinatario</label>
-            <input aria-label="Email destinatario" class="input" name="to_email" type="email" required autocomplete="email" placeholder="tipografia@example.com">
+            <input aria-label="Email destinatario" class="input" name="to_email" type="email" required autocomplete="off" placeholder="tipografia@example.com">
           </div>
 
           <button class="btn btn-primary" type="submit" data-package-send-button>Invia alla tipografia</button>

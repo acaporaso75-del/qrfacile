@@ -93,15 +93,15 @@ def billing_profile_get(request: Request, msg: str = "", err: str = "", next: st
         <div><label for="bp-country">Paese</label>
           <select id="bp-country" name="country">{options}</select>
           <p class="muted" style="font-size:14px;margin:2px 0 0">Per altri Paesi scrivi a info@qrfacile.it.</p></div>
-        {_field("name", "Nome e cognome o ragione sociale", profile.get("name"), autocomplete="organization")}
+        {_field("name", "Nome e cognome o ragione sociale", profile.get("name"), autocomplete="section-billing billing organization")}
         {_field("vat_number", "Partita IVA (aziende)", profile.get("vat_number"), "Per aziende UE fuori dall'Italia viene verificata su VIES, l'archivio europeo delle Partite IVA.")}
         {_field("fiscal_code", "Codice fiscale (privati e associazioni)", profile.get("fiscal_code"))}
-        {_field("address", "Indirizzo", profile.get("address"), autocomplete="street-address")}
-        {_field("postcode", "CAP", profile.get("postcode"), autocomplete="postal-code")}
-        {_field("city", "Città", profile.get("city"), autocomplete="address-level2")}
-        {_field("province", "Provincia (sigla)", profile.get("province"), maxlength="2")}
+        {_field("address", "Indirizzo", profile.get("address"), autocomplete="section-billing billing address-line1")}
+        {_field("postcode", "CAP", profile.get("postcode"), autocomplete="section-billing billing postal-code")}
+        {_field("city", "Città", profile.get("city"), autocomplete="section-billing billing address-level2")}
+        {_field("province", "Provincia (sigla)", profile.get("province"), maxlength="2", autocomplete="section-billing billing address-level1")}
         {_field("sdi", "Codice destinatario SDI (aziende italiane)", profile.get("sdi"), "7 caratteri. In alternativa indica la PEC.", maxlength="7")}
-        {_field("pec", "PEC", profile.get("pec"), type="email")}
+        {_field("pec", "PEC", profile.get("pec"), type="email", autocomplete="section-pec email")}
         {_field("invoice_email", "Email per la copia della fattura", profile.get("invoice_email"), type="email", autocomplete="email")}
         <button class="btn btn-primary" type="submit">Salva dati fattura</button>
       </form>
