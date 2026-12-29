@@ -941,11 +941,18 @@ class Progetto:
         return None
 
     def voci_possibili(self, nodo, giri=0):
-        """Come voci(); se un'opzione sceglie fra due elenchi scritti nel codice, tutte quelle di entrambi."""
+        """Come voci(); se un'opzione sceglie fra due elenchi scritti nel codice, tutte quelle di entrambi.
+
+        Vale anche per una funzione senza argomenti, se ogni suo return e' un elenco scritto nel codice.
+        """
         if giri > 5 or nodo is None:
             return None
         if isinstance(nodo, ast.IfExp):
             rami = [nodo.body, nodo.orelse]
+        elif isinstance(nodo, ast.Call) and not nodo.args and not nodo.keywords and (f := self.funzione(nodo.func)):
+            if f.parametri or f.varargs or f.nodo.decorator_list or not isinstance(f.nodo, ast.FunctionDef):
+                return None
+            rami = [x.value for x in f.nodi if isinstance(x, ast.Return)] or [None]
         elif isinstance(nodo, ast.Name) and self.voci(nodo) is None:
             rami = self._valori(nodo) or [None]
         else:
@@ -1454,6 +1461,62 @@ RUOLO_BUSINESS_SU = "/app/link/{qr_id}"
 AREE_PRIVATE = ("/app", "/admin", "/api", "/studio", "/internal", "/paypal")
 
 
+def accesso_facoltativo(progetto, funzione):
+    """Vero se la funzione dice chi e' entrato, oppure None: try: return get_current_user(...) except ...: return None."""
+    letture = [x for x in funzione.nodi if isinstance(x, ast.Name) and x.id == "get_current_user"]
+    if not letture:
+        return False
+    for x in letture:
+        catena = progetto.ambito(x)[2]
+        prova = next((y for y in catena if isinstance(y, ast.Try)), None)
+        if prova is None or not any(y in catena for y in prova.body) or not any(
+                isinstance(y, ast.Return) and isinstance(y.value, ast.Constant) and y.value.value is None
+                for h in prova.handlers for y in ast.walk(h)):
+            return False
+    return True
+
+
+def altro_cookie(progetto, nodo):
+    """Vero per la costante di un cookie scritta nello stesso modulo, con un nome diverso da quello della sessione."""
+    if not isinstance(nodo, ast.Name) or not nodo.id.endswith("COOKIE"):
+        return False
+    sessione = {v.value for m in progetto.moduli.values() if m.nome.endswith("auth_core") for v in m.assegnati.get("COOKIE", []) if isinstance(v, ast.Constant)}
+    valori = progetto.ambito(nodo)[0].assegnati.get(nodo.id, [])
+    return bool(sessione and valori) and all(isinstance(v, ast.Constant) and v.value not in sessione for v in valori)
+
+
+def mostra_a_tutti(progetto, funzione):
+    """Vero se la pagina guarda chi e' entrato solo per scegliere cosa mostrare, senza respingere nessuno.
+
+    Ogni altro controllo raggiungibile, un rifiuto, un rinvio, uno sguardo al ruolo o l'utente passato ad altre
+    funzioni lasciano il dubbio.
+    """
+    # Il token CSRF si crea anche per chi non e' entrato: non e' un controllo di accesso.
+    raggiunte = [f for f in progetto.raggiunte(funzione) if not f.modulo.nome.endswith(("auth_core", "csrf_core"))]
+    facoltative = {f for f in raggiunte if accesso_facoltativo(progetto, f)}
+    if not facoltative:
+        return False
+    for f in raggiunte:
+        if f in facoltative:
+            continue
+        nomi = [x for x in f.nodi if isinstance(x, (ast.Name, ast.Attribute)) and not altro_cookie(progetto, x)]
+        usi = [x for x in nomi if progetto.funzione(x) in facoltative]
+        if any(AUTENTICAZIONE.search(x.id if isinstance(x, ast.Name) else x.attr) for x in nomi if x not in usi):
+            return False
+        if not usi:
+            continue
+        if any(isinstance(x, ast.Raise) or isinstance(x, ast.Constant) and x.value == "role" for x in f.nodi) \
+                or any((x.id if isinstance(x, ast.Name) else x.attr) in ("RedirectResponse", "HTTPException") for x in nomi):
+            return False
+        chiamate = [x.genitore for x in usi]
+        utenti = {t.id for c in chiamate if isinstance(getattr(c, "genitore", None), ast.Assign) for t in c.genitore.targets if isinstance(t, ast.Name)}
+        for x in f.nodi:
+            if isinstance(x, ast.Call) and any(a in chiamate or isinstance(a, ast.Name) and a.id in utenti
+                                               for a in [*x.args, *(k.value for k in x.keywords)]):
+                return False
+    return True
+
+
 def ruoli_dal_codice(progetto, funzione, percorso=""):
     """(ruoli, fonte): solo se nel gestore c'e' un'unica regola leggibile.
 
@@ -1481,6 +1544,8 @@ def ruoli_dal_codice(progetto, funzione, percorso=""):
         return ruoli_ordinati({r for t in insiemi.pop() for r in CODICE_RUOLI[t]}), "require_any_role nel codice"
     if insiemi:
         return None, "piu' regole o regola dinamica nel codice"
+    if (controlli or privata) and mostra_a_tutti(progetto, funzione):
+        return list(RUOLI), "accesso facoltativo: la pagina risponde anche a chi non e' entrato"
     if controlli or privata:
         return None, "controllo di accesso non riconducibile a un ruolo"
     return list(RUOLI), "nessun controllo di accesso nel gestore"
@@ -3163,6 +3228,17 @@ def solo_varianti(voce, r):
     return f" solo per «{'», «'.join(premuti)}»" if voce["testo_dinamico"] and premuti else ""
 
 
+def varianti_provate(voce):
+    """I testi premuti, scritti una volta sola; se non sono gli stessi per tutti, divisi per ruolo."""
+    per_testi = defaultdict(list)
+    for ruolo, r in voce["esiti_per_ruolo"].items():
+        if testo := solo_varianti(voce, r):
+            per_testi[testo.removeprefix(" solo per ")].append(ruolo)
+    if len(per_testi) < 2 and [*per_testi.values()] in ([], [[*voce["esiti_per_ruolo"]]]):
+        return "".join(f"solo per {t}" for t in per_testi)
+    return "solo per " + "; ".join(f"{t} ({', '.join(ruoli)})" for t, ruoli in per_testi.items())
+
+
 def esito_md(voce):
     ruoli = voce.get("esiti_per_ruolo")
     if not ruoli:
@@ -3387,10 +3463,10 @@ def in_da_provare(dati):
     for e in fatte:
         mancano = ([r for r in ORDINE_RUOLI if r in e["ruoli"] and r not in e["esiti_per_ruolo"]] if e["ruoli"] != SCONOSCIUTO
                    else [f"gli altri ruoli, {SCONOSCIUTO}"])
-        varianti = "".join(solo_varianti(e, r) for r in e["esiti_per_ruolo"].values())
+        varianti = varianti_provate(e)
         if mancano or varianti:
             fuori.append(f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · mancano: {', '.join(mancano) or 'nessun ruolo'}"
-                         + (f" · provata{cella(varianti)}" if varianti else ""))
+                         + (f" · provata {cella(varianti)}" if varianti else ""))
     return "\n".join(fuori) + "\n"
 
 

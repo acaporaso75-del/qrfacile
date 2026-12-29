@@ -1356,6 +1356,14 @@ def invito(request):
 def pagina_invito(request): return invito(request)
 
 
+INVITO_COOKIE = "invito"
+ALTRO_COOKIE = "session_token"
+
+
+def invito_dal_cookie(request): return request.cookies.get(INVITO_COOKIE) and invito(request)
+def legge_la_sessione(request): return request.cookies.get(ALTRO_COOKIE) and invito(request)
+
+
 def respinge(request):
     if not utente_o_niente(request):
         raise HTTPException(403)
@@ -1389,7 +1397,7 @@ def nessun_controllo(request): return "ok"
 
 @pytest.fixture(scope="module")
 def ruoli_di(matrice):
-    progetto = matrice.Progetto({"finto_auth.auth_core": ("finto_auth/auth_core.py", "def get_current_user(r): ...\ndef require_any_role(r, ruoli): ...\n"),
+    progetto = matrice.Progetto({"finto_auth.auth_core": ("finto_auth/auth_core.py", "COOKIE = 'session_token'\ndef get_current_user(r): ...\ndef require_any_role(r, ruoli): ...\n"),
                                  "finto_auth.pagine": ("finto_auth/pagine.py", REGOLE)})
     funzioni = progetto.moduli["finto_auth.pagine"].funzioni
     return lambda nome: matrice.ruoli_dal_codice(progetto, funzioni[nome], "/app/" + nome)[0]
@@ -1401,6 +1409,6 @@ def test_ruoli_scritti_in_una_funzione(ruoli_di):
 
 
 def test_accesso_facoltativo_solo_se_nessuno_e_respinto(matrice, ruoli_di):
-    assert ruoli_di("pagina_invito") == ruoli_di("invito") == list(matrice.RUOLI)
-    for dubbio in ("respinge", "rimanda", "guarda_il_ruolo", "controlla_altrove", "obbligatoria", "nessun_controllo"):
+    assert ruoli_di("pagina_invito") == ruoli_di("invito") == ruoli_di("invito_dal_cookie") == list(matrice.RUOLI)
+    for dubbio in ("legge_la_sessione", "respinge", "rimanda", "guarda_il_ruolo", "controlla_altrove", "obbligatoria", "nessun_controllo"):
         assert ruoli_di(dubbio) is None, dubbio
