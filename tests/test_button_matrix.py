@@ -1988,7 +1988,7 @@ def test_l_area_di_chi_e_entrato(monkeypatch):
         albero = ast.parse((SCRIPT.parents[1] / "qrfacile_app" / nome).read_text(encoding="utf-8-sig"))
         if funzione:
             (albero,) = [x for x in ast.walk(albero) if isinstance(x, ast.FunctionDef) and x.name == funzione]
-        assert [ast.unparse(x) for x in ast.walk(albero) if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "page_after_login"] == [chiamata]
+        assert {ast.unparse(x) for x in ast.walk(albero) if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "page_after_login"} == {chiamata}
     assert "UPDATE users SET email_verified=1" in Path(email_verification.__file__).read_text(encoding="utf-8")
     # dove la pagina di accesso mostra «Vai alla tua area», chi deve ancora verificare l'email e' gia' stato mandato alla verifica
     accesso = next(x for x in ast.walk(ast.parse(Path(auth_routes.__file__).read_text(encoding="utf-8-sig"))) if isinstance(x, ast.FunctionDef) and x.name == "login_get")

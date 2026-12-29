@@ -60,7 +60,7 @@ def prova_g7c_assistenza_e_uscita(nav, db, ruolo):
     entra_da_verificare(nav, account)
     apri_la_verifica(page)
     with nav.controllo(VERIFICA, "Assistenza", "apre il supporto", ruolo):
-        page.locator("main").get_by_role("link", name="Assistenza", exact=True).click()
+        page.locator(".public-topbar").get_by_role("link", name="Assistenza", exact=True).click()
         expect(page).to_have_url(f"{BASE}/support")
         controlla_contenuto(page, "/support")
     apri_la_verifica(page)
