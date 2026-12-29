@@ -1198,6 +1198,10 @@ def new_wine_post(
                         status_code=303,
                     )
 
+            if (user.get("role") or "").lower().strip() == "studio" and not _lock_studio_link(
+                    cur, int(winery_id), int(user["id"])):
+                raise HTTPException(403, "Forbidden")
+
             if wine_master_id > 0:
                 cur.execute(
                     """
@@ -1464,8 +1468,26 @@ def _require_label_assignment(cur, user: dict, wine_id: int) -> None:
         require_studio_wine_assignment(user, int(wine_id), "edit")
 
 
-def _lock_label_creation(cur, user: dict, wine: dict) -> None:
+def _lock_studio_link(cur, winery_id: int, studio_user_id: int) -> bool:
+    """Hold until commit the link of this person with the winery; tell whether it may create.
+
+    A change of its permissions in progress is awaited, and a later one waits for us.
+    """
+    cur.execute(
+        """
+        SELECT can_create FROM studio_clients /* security-review: selection-only */
+        WHERE winery_id=%s AND studio_user_id=%s
+        FOR SHARE
+        """,
+        (int(winery_id), int(studio_user_id)),
+    )
+    return any(row["can_create"] for row in cur.fetchall())
+
+
+def _lock_label_creation(cur, user: dict, wine: dict, chosen_studio_id: int = 0) -> None:
     """Hold until commit what the assignment check reads.
+
+    One order everywhere, as for invitations and assignments: wine, links, labels, assignments.
 
     Labels of one wine are created one at a time, and a revocation in progress is
     awaited: the check that follows sees its result, and a later one waits for us.
@@ -1473,16 +1495,10 @@ def _lock_label_creation(cur, user: dict, wine: dict) -> None:
     wine_id = int(wine["wine_id"])
     cur.execute("SELECT id FROM qr_wines WHERE id=%s FOR UPDATE", (wine_id,))
     if (user.get("role") or "").lower().strip() != "studio":
+        if chosen_studio_id:
+            _lock_studio_link(cur, int(wine["winery_id"]), chosen_studio_id)
         return
-    cur.execute(
-        """
-        SELECT can_create FROM studio_clients /* security-review: selection-only */
-        WHERE winery_id=%s AND studio_user_id=%s
-        FOR SHARE
-        """,
-        (int(wine["winery_id"]), int(user["id"])),
-    )
-    if not any(row["can_create"] for row in cur.fetchall()):
+    if not _lock_studio_link(cur, int(wine["winery_id"]), int(user["id"])):
         raise HTTPException(403, "Forbidden")
     cur.execute(
         """
@@ -2103,7 +2119,7 @@ def new_label_create(
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             lock_wine_invitations(cur, int(wine["wine_id"]))
-            _lock_label_creation(cur, user, wine)
+            _lock_label_creation(cur, user, wine, int(assigned_studio_user_id or 0) if work_mode == "connected" else 0)
             _require_label_assignment(cur, user, int(wine["wine_id"]))
             existing_id = _created_label(cur, wine, creation) if creation else None
             if existing_id:
