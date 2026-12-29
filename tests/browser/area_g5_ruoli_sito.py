@@ -77,6 +77,7 @@ def nav(nav, db, chi):
     if chi == "cantina":
         db.execute("INSERT INTO wineries (owner_user_id, name, created_at) VALUES (%s,%s,1)",
                    (account["id"], f"Cantina Collegata {account['codice']}"))
+    PROPRIA["area"] = "/app/dashboard" if chi == "cantina" else "/app/start"
     nav.__class__ = NavDiRuolo
     nav.prepara(db, chi, account)
     return nav
@@ -112,9 +113,26 @@ AREE = {indirizzo: testo for indirizzo, testo, _ in MODULI.values()} | {
 SMARTCARD = "Prova gratis per 90 giorni →"  # porta a un punto preciso della pagina dei biglietti
 
 
-def arrivi_da_collegato(voci):
-    diretti = {nome: arrivo.removeprefix(ACCESSO) for nome, arrivo in voci.items()}
-    return diretti | ({SMARTCARD: f"{diretti[SMARTCARD]}#smartcard"} if SMARTCARD in voci else {})
+# --- collegamenti alla pagina di accesso --------------------------------------------------------
+# «Accedi» porta chi e' gia' entrato alla sua area; nelle vetrine dei moduli il pulsante si chiama «La tua area».
+PROPRIA = {"area": ""}  # area del ruolo provato in questo momento, scritta dalla fixture nav
+VETRINE = ("/", "/wine", "/link", "/menu", "/quiz", "/warehouse", "/events")
+
+
+class Arrivi(dict):
+    """Le pagine di arrivo attese: al posto di /login c'e' l'area del ruolo che sta premendo."""
+
+    def __getitem__(self, nome):
+        arrivo = super().__getitem__(nome)
+        return PROPRIA["area"] if arrivo == "/login" else arrivo
+
+
+def arrivi_da_collegato(voci, pagina=""):
+    diretti = Arrivi({"La tua area" if pagina in VETRINE and nome == "Accedi" else nome: arrivo.removeprefix(ACCESSO)
+                      for nome, arrivo in voci.items()})
+    if SMARTCARD in voci:
+        diretti[SMARTCARD] = f"{diretti[SMARTCARD]}#smartcard"
+    return diretti
 
 
 def controllo_da_collegato(controlla):

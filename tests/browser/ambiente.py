@@ -388,6 +388,8 @@ class Navigazione:
 
     def entra(self, email: str, parola: str, page=None) -> None:
         page = page or self.page
+        # Con una sessione aperta /login porta all'area di chi e' gia' entrato: qui entra una persona precisa.
+        page.context.clear_cookies(name="session_token")
         page.goto("/login")
         page.get_by_label("Email", exact=True).fill(email)
         page.get_by_label("Password", exact=True).fill(parola)

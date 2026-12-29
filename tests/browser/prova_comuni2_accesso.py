@@ -50,8 +50,9 @@ def prova_email_gia_registrata(nav, db, ruolo, pagina):
     registra(page, pagina, account)
     with nav.controllo(pagina, "Accedi", "si accede e si arriva dove si voleva andare", ruolo, "/login?next={form.login_next}"):
         page.locator("#email-error").get_by_role("link", name="Accedi", exact=True).click()
-        expect(page).to_have_url(f"{BASE}/login?next=/app/invitations")
-        rientra(page, account)
+        if ruolo == "visitatore":  # chi e' gia' entrato ci arriva senza rifare l'accesso
+            expect(page).to_have_url(f"{BASE}/login?next=/app/invitations")
+            rientra(page, account)
         expect(page).to_have_url(f"{BASE}/app/invitations")
         expect(page.locator(".sidebarUserEmail")).to_have_text(account["email"])
 
@@ -62,10 +63,8 @@ def prova_etichetta_non_pubblicata(nav, db, cantina, bozza, ruolo):
     da_lavoro(db, account, cantina, crea_etichetta(db, cantina, bozza))
     entra(nav, account)
     page.goto(f"/e/{slug}")
-    with nav.controllo("/e/…", "Accedi per completare o vedere l’anteprima", "dopo l'accesso si apre l'anteprima di questo vino", ruolo):
+    with nav.controllo("/e/…", "Accedi per completare o vedere l’anteprima", "chi e' entrato apre subito l'anteprima di questo vino", ruolo):
         page.get_by_role("link", name="Accedi per completare o vedere l’anteprima").click()
-        expect(page).to_have_url(f"{BASE}/login?next=/preview/{slug}")
-        rientra(page, account)
         expect(page).to_have_url(f"{BASE}/preview/{slug}")
         expect(page.get_by_text(VINO).first).to_be_visible()
 
@@ -75,9 +74,8 @@ def prova_etichetta_di_altri(nav, db, bozza):
     nav.ammetti("403")
     entra(nav, estraneo)
     page.goto(f"/e/{slug}")
-    with nav.controllo("/e/…", "Accedi per completare o vedere l’anteprima", "uno studio estraneo non vede il vino nemmeno dopo l'accesso", "studio"):
+    with nav.controllo("/e/…", "Accedi per completare o vedere l’anteprima", "uno studio estraneo non vede il vino, anche se e' entrato", "studio"):
         page.get_by_role("link", name="Accedi per completare o vedere l’anteprima").click()
-        rientra(page, estraneo)
         expect(page.get_by_role("heading", name="Accesso non consentito")).to_be_visible()
         expect(page.get_by_text(VINO)).to_have_count(0)
 

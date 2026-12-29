@@ -85,9 +85,11 @@ def prova_registrazione_verifica_e_primo_accesso(nav, db, posta):
         expect(page.get_by_text("Email verificata", exact=True)).to_be_visible()
         assert utente(db, dati["email"])["email_verified"] == 1
 
-    with nav.controllo("/verify-email/…", "Accedi", "login e arrivo sulla dashboard", "visitatore"):
-        page.locator("main").get_by_role("link", name="Accedi", exact=True).click()
-        expect(page).to_have_url(re.compile("/login"))
+    with nav.controllo("/verify-email/…", "Vai alla tua area", "chi è già entrato arriva alla dashboard senza rifare l'accesso", "cantina"):
+        page.locator("main").get_by_role("link", name="Vai alla tua area", exact=True).click()
+        expect(page).to_have_url(FATTO)
+        expect(page.get_by_text(dati["email"])).to_be_visible()
+    with nav.controllo("/login", "Entra", "login e arrivo sulla dashboard", "visitatore"):
         nav.entra(dati["email"], dati["parola"])
         expect(page).to_have_url(FATTO)
         expect(page.get_by_text(dati["email"])).to_be_visible()

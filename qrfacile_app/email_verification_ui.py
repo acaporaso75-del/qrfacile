@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import get_current_user
+from qrfacile_app.auth_routes import page_after_login, signed_in_user
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.services.email_verification import create_verification, verify_email
@@ -60,9 +61,19 @@ def verification_required_page(request: Request, next: str = "/app/start", esito
 def verify_email_page(request: Request, token: str):
     try:
         result = verify_email(token)
-        body = "<div class='card'><h1 class='h1'>Email verificata</h1><div class='p'>Il tuo indirizzo è stato confermato. Ora puoi accedere a QRFACILE.</div><div class='row' style='margin-top:14px'><a class='btn btn-primary' href='/login'>Accedi</a></div></div>"
+        user = signed_in_user(request)
+        actions = "<a class='btn' href='/'>Home</a>" if user else ""
+        if user is None:
+            text, button = "Ora puoi accedere a QRFACILE.", "<a class='btn btn-primary' href='/login'>Accedi</a>"
+        elif int(user["id"]) == int(result["user_id"]):
+            text = "Ora puoi usare QRFACILE."
+            button = f'<a class="btn btn-primary" href="{esc(page_after_login(user))}">Vai alla tua area</a>'
+        else:
+            text = f"Qui è aperto un altro account, <b>{esc(user.get('email', ''))}</b>: esci e accedi con l’indirizzo appena confermato."
+            button = logout_form("Esci e accedi", "btn btn-primary")
+        body = f"<div class='card'><h1 class='h1'>Email verificata</h1><div class='p'>Il tuo indirizzo è stato confermato. {text}</div><div class='row' style='margin-top:14px'>{button}</div></div>"
         write_audit_event(action="email_verified", resource_type="user", resource_id=result["user_id"], request=request)
-        return HTMLResponse(page_public(title="QRFACILE · Email verificata", subtitle="Verifica email", body_html=body))
+        return HTMLResponse(page_public(title="QRFACILE · Email verificata", subtitle="Verifica email", body_html=body, actions_html=actions))
     except HTTPException as exc:
         advice = (
             "Il link vale 24 ore. Accedi e chiedi una nuova email."

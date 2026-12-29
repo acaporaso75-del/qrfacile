@@ -3,11 +3,28 @@ import os
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from qrfacile_app.auth_routes import page_after_login, signed_in_user
 from qrfacile_app.modules import switches
 from qrfacile_app.gs1 import enabled as gs1_enabled
-from qrfacile_app.ui_shell import page_public
+from qrfacile_app.ui_shell import esc, page_public
 
 router = APIRouter()
+
+_LOGIN_BUTTON = '<a class="btn" href="/login">Accedi</a>'
+
+
+def _public_response(request: Request, html: str) -> HTMLResponse:
+    """La pagina del sito; chi è già entrato trova la sua area al posto di «Accedi».
+
+    La sua copia non va conservata da nessuna cache, e una cache condivisa deve
+    distinguere le richieste con sessione da quelle dei visitatori.
+    """
+    headers = {"Vary": "Cookie"}
+    user = signed_in_user(request)
+    if user:
+        html = html.replace(_LOGIN_BUTTON, f'<a class="btn" href="{esc(page_after_login(user))}">La tua area</a>')
+        headers["Cache-Control"] = "private, no-store"
+    return HTMLResponse(html, headers=headers)
 
 
 _CHOOSER_SOON = '<span class="chooserSoon">In arrivo</span>'
@@ -308,7 +325,7 @@ def home(request: Request):
 
     from qrfacile_app.public_guides import home_links
     body += home_links()
-    return HTMLResponse(page_public(
+    return _public_response(request, page_public(
         title="QR dinamici per vino, imprese e ristoranti | QRFacile",
         subtitle="Home",
         body_html=body,
@@ -748,7 +765,7 @@ def wine_home(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return _public_response(request, page_public(
         title="QRFACILE Wine",
         subtitle="Wine",
         body_html=body,
@@ -768,7 +785,7 @@ def wine_home(request: Request):
     ))
 
 
-def _link_home_active() -> HTMLResponse:
+def _link_home_active(request: Request) -> HTMLResponse:
     """/link once the QRFacile Link module is switched on."""
     body = """
     <section class="card" style="max-width:980px;margin:0 auto">
@@ -790,7 +807,7 @@ def _link_home_active() -> HTMLResponse:
       </div>
     </section>
     """
-    return HTMLResponse(page_public(
+    return _public_response(request, page_public(
         title="QRFACILE Link",
         subtitle="Link",
         body_html=body,
@@ -801,7 +818,7 @@ def _link_home_active() -> HTMLResponse:
 @router.get("/link", response_class=HTMLResponse)
 def link_home(request: Request):
     if switches.is_enabled("link"):
-        return _link_home_active()
+        return _link_home_active(request)
     actions = """
     <a class="btn" href="/#moduli">Torna ai moduli</a>
     <a class="btn" href="/login">Accedi</a>
@@ -1029,7 +1046,7 @@ def link_home(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return _public_response(request, page_public(
         title="QRFACILE Link",
         subtitle="Link",
         body_html=body,
@@ -1038,6 +1055,7 @@ def link_home(request: Request):
 
 
 def _coming_soon_module_page(
+    request: Request,
     *,
     title: str,
     subtitle: str,
@@ -1265,7 +1283,7 @@ def _coming_soon_module_page(
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return _public_response(request, page_public(
         title=title,
         subtitle=subtitle,
         body_html=body,
@@ -1278,6 +1296,7 @@ def menu_home(request: Request):
     if switches.is_enabled("menu"):
         return RedirectResponse("/app/menu", status_code=303)
     return _coming_soon_module_page(
+        request,
         title="QRFACILE Menu",
         subtitle="Menu",
         description=(
@@ -1306,6 +1325,7 @@ def quiz_home(request: Request):
     if switches.is_enabled("quiz"):
         return RedirectResponse("/app/quiz", status_code=303)
     return _coming_soon_module_page(
+        request,
         title="QRFACILE Quiz",
         subtitle="Quiz",
         description=(
@@ -1334,6 +1354,7 @@ def warehouse_home(request: Request):
     if switches.is_enabled("warehouse"):
         return RedirectResponse("/app/warehouse", status_code=303)
     return _coming_soon_module_page(
+        request,
         title="QRFACILE Magazzino",
         subtitle="Magazzino",
         description=(
@@ -1362,6 +1383,7 @@ def events_home(request: Request):
     if switches.is_enabled("events"):
         return RedirectResponse("/app/events", status_code=303)
     return _coming_soon_module_page(
+        request,
         title="QRFACILE Eventi",
         subtitle="Eventi",
         description=(

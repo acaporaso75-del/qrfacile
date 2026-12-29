@@ -15,7 +15,7 @@ FORMATI = "Apri Formati ed EAN"
 @pytest.mark.parametrize("pagina", ["/", "/guide", f"{RETRO}?bevanda=liquori"])
 def prova_collegamenti(nav, chi, pagina):  # noqa: F811
     """Ogni collegamento, uno per uno. «Apri Formati ed EAN» apre i formati solo alla cantina e all'azienda non compare: vedi le prove qui sotto."""
-    voci = arrivi_da_collegato(prova_sito_retro.VOCI[pagina])
+    voci = arrivi_da_collegato(prova_sito_retro.VOCI[pagina], pagina)
     if chi == "business":
         voci.pop(FORMATI, None)
     if FORMATI in voci and chi != "cantina":

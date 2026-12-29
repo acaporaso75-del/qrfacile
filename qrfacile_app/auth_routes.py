@@ -17,7 +17,7 @@ from psycopg import sql
 from passlib.hash import pbkdf2_sha256
 
 from qrfacile_app.db import pg
-from qrfacile_app.auth_core import COOKIE, SESSION_COOKIE_MAX_AGE_SECONDS
+from qrfacile_app.auth_core import COOKIE, SESSION_COOKIE_MAX_AGE_SECONDS, get_current_user
 from qrfacile_app.client_address import client_address
 from qrfacile_app.csrf_core import _secret as csrf_secret, require_csrf_or_same_origin
 from qrfacile_app.modules import switches
@@ -512,6 +512,52 @@ def reachable_landing(role: str, path: str) -> str:
     return path
 
 
+def page_after_login(u: dict, next: str = "") -> str:
+    """Pagina per chi è entrato: quella chiesta, se è di questo sito, altrimenti la sua area."""
+    # Sicurezza: accetta solo percorsi interni, niente redirect esterni.
+    next_url = safe_local_path(next, fallback="")
+    if urlsplit(next_url).path.rstrip("/") == "/login":
+        next_url = ""  # chi è entrato tornerebbe subito qui
+    if not next_url:
+        # Wineries go straight to their wines; the module chooser is for
+        # studios and admins (and stays reachable from the "Menu" link).
+        next_url = default_landing(u.get("role") or "", u.get("last_module"))
+    next_url = reachable_landing(u.get("role") or "", next_url)
+
+    if (
+        (u.get("role") or "").lower().strip() != "admin"
+        and bool(u.get("email_verification_required"))
+        and not bool(u.get("email_verified"))
+    ):
+        next_url = f"/verify-email-required?next={quote(next_url, safe='/')}"
+    return next_url
+
+
+def signed_in_user(request: Request) -> dict | None:
+    """Chi ha una sessione valida, altrimenti None: le pagine pubbliche si aprono comunque.
+
+    Usa lo stesso controllo delle pagine riservate, così /login non rimanda mai
+    a una pagina che rimanderebbe a /login.
+    """
+    if not request.cookies.get(COOKIE):
+        return None
+    try:
+        user = get_current_user(request)
+        with pg() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT to_jsonb(users)->>'last_module' AS last_module FROM users WHERE id=%s",
+                    (int(user["id"]),),
+                )
+                row = cur.fetchone() or {}
+    except HTTPException:
+        return None
+    except Exception as e:
+        logger.warning("Session lookup on a public page failed: %s", type(e).__name__)
+        return None
+    return {**user, "last_module": row.get("last_module")}
+
+
 @router.get("/forgot-password", response_class=HTMLResponse)
 def forgot_password_get(request: Request, msg: str = "", err: str = ""):
     actions = top_actions(
@@ -711,6 +757,14 @@ def reset_password_post(
 
 @router.get("/login", response_class=HTMLResponse)
 def login_get(request: Request, expired: str = "", created: str = "", reset: str = "", err: str = "", next: str = ""):
+    # Dopo una registrazione o una nuova password il messaggio può riguardare un altro account: il modulo resta.
+    user = None if created == "1" or reset == "1" else signed_in_user(request)
+    if user:
+        return RedirectResponse(page_after_login(user, next), status_code=303, headers={"Cache-Control": "private, no-store"})
+    return _login_page(expired=expired, created=created, reset=reset, err=err, next=next)
+
+
+def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: str = "", next: str = "") -> HTMLResponse:
     msg = ""
 
     expired_note = ""
@@ -973,7 +1027,7 @@ def login_get(request: Request, expired: str = "", created: str = "", reset: str
         actions_html=actions,
         msg=msg,
         err=err,
-    ))
+    ), headers={"Cache-Control": "private, no-store"})
 
 
 @router.post("/login")
@@ -1012,7 +1066,7 @@ def login_post(
         conn.commit()
 
     if limited:
-        return login_get(request, err=LOGIN_LIMITED_MSG, next=next)
+        return _login_page(err=LOGIN_LIMITED_MSG, next=next)
 
     # Verify a real hash even for unknown identities so the response
     # does not expose account existence through a cheap timing path.
@@ -1022,7 +1076,7 @@ def login_post(
     except Exception:
         ok = False
     if not u or not ok:
-        return login_get(request, err="Credenziali non valide", next=next)
+        return _login_page(err="Credenziali non valide", next=next)
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -1031,21 +1085,7 @@ def login_post(
 
     token = _create_session(int(u["id"]))
 
-    # Sicurezza: accetta solo percorsi interni, niente redirect esterni.
-    next_url = safe_local_path(next, fallback="")
-    if not next_url:
-        # Wineries go straight to their wines; the module chooser is for
-        # studios and admins (and stays reachable from the "Menu" link).
-        next_url = default_landing(u.get("role") or "", u.get("last_module"))
-    next_url = reachable_landing(u.get("role") or "", next_url)
-
-    if (
-        (u.get("role") or "").lower().strip() != "admin"
-        and bool(u.get("email_verification_required"))
-        and not bool(u.get("email_verified"))
-    ):
-        next_url = f"/verify-email-required?next={quote(next_url, safe='/')}"
-
+    next_url = page_after_login(u, next)
     resp = RedirectResponse(next_url, status_code=303)
     resp.set_cookie(
         key=COOKIE,

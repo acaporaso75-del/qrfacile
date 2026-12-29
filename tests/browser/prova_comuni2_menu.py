@@ -132,6 +132,9 @@ def prova_cornice_pubblica(nav, db, account):
             with nav.controllo("/pricing", elemento, f"apre {arrivo}", ruolo, arrivo):
                 page.goto("/pricing")
                 page.locator(zona).get_by_role("link", name=elemento, exact=True).click()
+                if arrivo == "/login":  # chi e' gia' entrato arriva alla sua area
+                    arrivato(page, "menu")
+                    continue
                 expect(page).to_have_url(BASE + arrivo)
                 controlla_contenuto(page, arrivo)
     with nav.controllo("/pricing", "Vai al contenuto principale", "da tastiera porta al contenuto", ruolo, "#main-content"):
