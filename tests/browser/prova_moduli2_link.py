@@ -243,6 +243,10 @@ def prova_m2_link_contenuto_non_piu_disponibile(nav, db, ruolo):
         assert tipo == "link" and contenuti["link"]["url"] == f"{SITO_FINTO}/nuovo"
 
 
+# «Accedi» premuto da chi e' gia' entrato: si apre la sua area.
+AREE = {**dict.fromkeys(RUOLI, ("/app/start", "QRFACILE · Centro Moduli")), "cantina": ("/app/dashboard", "QRFACILE · Dashboard")}
+
+
 def prova_m2_link_registrazione_da_ogni_ruolo(nav, db):
     """La pagina di registrazione aperta anche da chi e' gia' entrato."""
     pagine = {"visitatore": nav.page}
@@ -259,7 +263,7 @@ def prova_m2_link_registrazione_da_ogni_ruolo(nav, db):
                 expect(nuova.value).to_have_title(titolo)
                 nuova.value.close()
         for nome, percorso, titolo in (("Registrati come cantina", "/register-winery", "QRFACILE · Registrazione Cantina"),
-                                       ("Accedi", "/login", "QRFACILE · Login")):
+                                       ("Accedi", *AREE.get(ruolo, ("/login", "QRFACILE · Login")))):
             page.goto("/register-business")
             with nav.controllo("/register-business", nome, f"si apre {percorso}", ruolo, destinazione=percorso):
                 page.get_by_role("link", name=nome, exact=True).click()

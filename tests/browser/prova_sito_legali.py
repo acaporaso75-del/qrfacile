@@ -70,6 +70,11 @@ def prova_supporto_con_la_richiesta(nav, richiesta, riconosciuta):
         controlla_contenuto(page, "/support")
 
 
+def arrivo_da(indirizzo):
+    """Pagina che si apre premendo un collegamento a quell'indirizzo: per il visitatore e' proprio quella."""
+    return indirizzo
+
+
 CAMPI = {
     "/register-winery": ("Email", {"Nome cantina": "Cantina Doppia"}, "Crea account Cantina"),
     "/register-studio": ("Email di accesso", {
@@ -103,8 +108,8 @@ def prova_email_gia_registrata(nav, db, cantina, pagina, prossima):
             assert db.execute("SELECT count(*) AS n FROM users WHERE email=%s", (cantina["email"],)).fetchone()["n"] == 1
         with nav.controllo(pagina, nome, f"dall'errore si apre {arrivo}", "visitatore"):
             errore.get_by_role("link", name=nome, exact=True).click()
-            expect(page).to_have_url(BASE + arrivo)
-            controlla_contenuto(page, arrivo)
+            expect(page).to_have_url(BASE + arrivo_da(arrivo))
+            controlla_contenuto(page, arrivo_da(arrivo))
 
 
 def prova_recupero_password_collegamenti(nav, posta, cantina):
@@ -123,8 +128,8 @@ def prova_recupero_password_collegamenti(nav, posta, cantina):
             with nav.controllo("/reset-password", nome, f"{titolo}: apre {arrivo}", "visitatore"):
                 page.goto(indirizzo)
                 page.get_by_role("link", name=nome, exact=True).first.click()
-                expect(page).to_have_url(BASE + arrivo)
-                controlla_contenuto(page, arrivo)
+                expect(page).to_have_url(BASE + arrivo_da(arrivo))
+                controlla_contenuto(page, arrivo_da(arrivo))
 
 
 @pytest.mark.parametrize("ruolo", ["winery", "studio", "business"])
@@ -164,10 +169,10 @@ def prova_email_da_verificare(nav, db, posta, ruolo):
         expect(da_verificare).to_be_visible()
     page.get_by_role("button", name="Invia di nuovo l'email").click()
     collegamento = re.search(r"https?://\S+", posta.attendi(account["email"])[0].get_content()).group(0)
-    with nav.controllo("/verify-email/…", "Accedi", "email confermata, poi si apre l'accesso", "visitatore"):
+    with nav.controllo("/verify-email/…", "Vai alla tua area", "email confermata, poi si apre l'area di chi e' entrato", persona):
         page.goto(collegamento)
         expect(page.get_by_role("heading", level=1)).to_have_text("Email verificata")
         assert db.execute("SELECT email_verified FROM users WHERE id=%s", (account["id"],)).fetchone()["email_verified"] == 1
-        page.locator("main").get_by_role("link", name="Accedi", exact=True).click()
-        expect(page).to_have_url(f"{BASE}/login")
-        controlla_contenuto(page, "/login")
+        page.locator("main").get_by_role("link", name="Vai alla tua area", exact=True).click()
+        expect(page).to_have_url(BASE + ("/app/dashboard" if ruolo == "winery" else "/app/start"))
+        expect(page.locator(".sidebarUserEmail")).to_have_text(account["email"])

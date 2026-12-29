@@ -10,5 +10,5 @@ pytestmark = pytest.mark.area("g5_ruoli_sito_accesi")
 
 prova_collegamenti = copia(
     prova_sito_accesi.prova_collegamenti,
-    VOCI={pagina: arrivi_da_collegato(voci) for pagina, voci in prova_sito_accesi.VOCI.items()},
+    VOCI={pagina: arrivi_da_collegato(voci, pagina) for pagina, voci in prova_sito_accesi.VOCI.items()},
     controlla=controllo_da_collegato(prova_sito_accesi.controlla))

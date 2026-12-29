@@ -30,6 +30,10 @@ def prova_dall_accesso_alla_registrazione_aziendale(nav, db, ruolo):
     if ruolo != "visitatore":
         entra(nav, persona(db, ruolo))
     page.goto("/login")
+    if ruolo != "visitatore":
+        # Chi e' gia' entrato non vede piu' questa pagina: arriva alla sua area.
+        expect(page).to_have_url(BASE + ("/app/dashboard" if ruolo == "cantina" else "/app/start"))
+        return
     assert larghezza_in_piu(nav, page) == 0
     with nav.controllo("/login", elemento, "si apre la registrazione delle aziende", ruolo):
         page.get_by_role("link", name=elemento, exact=True).click()
