@@ -16,7 +16,7 @@ from qrfacile_app.services.wine_compliance_replay import (
     list_verified_replays,
 )
 from qrfacile_app.ui_shell import esc, page
-from qrfacile_app.wine_compliance_engine_ui import _load_payload, _report_html
+from qrfacile_app.wine_compliance_engine_ui import ARCHIVE_NOTE, _load_payload, _report_html
 
 router = APIRouter(tags=["wine-compliance-replay"])
 
@@ -106,7 +106,8 @@ def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "") -> st
     rows = []
     for item in items:
         valid = "Integra" if item.get("integrity_valid") is True else "Non integra"
-        publishable = "Sì" if item.get("publishable") else "No"
+        # The check of the publication is not in the archive: an engine error is enough to say no, never to say yes.
+        publishable = "—" if item.get("publishable") else "No"
         replay_id = str(item.get("replay_id") or "")
         rows.append(f"""
         <tr>
@@ -137,6 +138,7 @@ def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "") -> st
       <div class='p'>Crea una fotografia verificabile dello stato di conformità attuale.</div>
     </div>
     <div class='card' style='margin-top:14px'>
+      <div class='p'>{ARCHIVE_NOTE}</div>
       <table class='rpTable'>
         <thead><tr><th>Data</th><th>Score</th><th>Pubblicabile</th><th>Versione regole</th><th>Integrità</th><th>Dettaglio</th><th>Funzioni avanzate</th></tr></thead>
         <tbody>{''.join(rows)}{empty}</tbody>
@@ -194,7 +196,7 @@ def compliance_replay_detail_page(request: Request, replay_id: str):
         verified_at = None
     integrity = "Integra" if replay.get("integrity_valid") else "Non integra"
     if replay.get("integrity_valid") and report:
-        report_html = _report_html(report, verified_at=verified_at)
+        report_html = _report_html(report, verified_at=verified_at, archived=True)
     elif not replay.get("integrity_valid"):
         report_html = "<div class='card'><b>Integrità non verificata.</b> Il contenuto archiviato non viene mostrato.</div>"
     else:

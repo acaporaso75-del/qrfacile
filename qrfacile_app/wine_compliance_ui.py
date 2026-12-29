@@ -359,7 +359,7 @@ def _status_chip(label: str, ok: bool) -> str:
     """
 
 
-def _summary_html(missing: list[str] | None, role: str = '', wine_id: int = 0, csrf_html: str = '') -> str:
+def _summary_html(missing: list[str] | None, role: str = '', wine_id: int = 0, csrf_html: str = '', with_request: bool = True) -> str:
     """``missing`` comes from guided_flow.mandatory_missing; None when the check could not be made."""
     done = [] if missing is None else [label for label in MANDATORY_DATA if label not in missing]
 
@@ -399,7 +399,7 @@ def _summary_html(missing: list[str] | None, role: str = '', wine_id: int = 0, c
         """
 
     request_block = ""
-    if missing and (role or "").lower().strip() == "winery" and int(wine_id or 0) > 0:
+    if with_request and missing and (role or "").lower().strip() == "winery" and int(wine_id or 0) > 0:
         request_block = f"""
         <form method="post"
               action="/app/wine/{int(wine_id)}/request-publish-override"
@@ -726,7 +726,6 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
             balances = _balances(cur, uid)
 
     nut = data["nutrition"]
-    ingredients = data["ingredients"]
     allergens = data["allergens"]
     recycle = data["recycle"]
     meta = data["meta"]
@@ -759,8 +758,11 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
     allergen_chips = _allergen_list(allergens, int(wine_id), csrf_html, can_edit)
     problems = saved_problems(int(wine_id))
     completed = without_problems(completed_steps(int(wine_id)), problems or [])
+    missing_data = None if problems is None else mandatory_missing(problems)
+    # The same box again before the final check, without a second copy of the request form.
+    final_summary_html = _summary_html(missing_data, role=role, with_request=False)
     summary_html = _summary_html(
-        None if problems is None else mandatory_missing(problems),
+        missing_data,
         role=role, wine_id=int(wine_id), csrf_html=csrf_html,
     )
 
@@ -1033,7 +1035,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
       <div class="card compliancePanel" id="controllo-finale" style="margin-top:18px">
         <div class="complianceSmallLabel">Passo 6</div><div class="h2">Controllo finale</div>
         <p>Qui vedi cosa manca e il collegamento per completarlo. Al momento della pubblicazione il controllo viene ripetuto automaticamente.</p>
-        {summary_html}
+        {final_summary_html}
       </div>
       <div class="card compliancePanel" id="pubblicazione" style="margin-top:18px">
         <div class="complianceSmallLabel">Passo 7</div><div class="h2">Anteprima e pubblicazione</div>

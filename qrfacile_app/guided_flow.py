@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from html import escape
 
 logger = logging.getLogger("qrfacile.guided_flow")
@@ -107,13 +108,62 @@ MANDATORY_DATA = ("Ingredienti", "Allergeni", "Valori nutrizionali", "Riciclabil
 _DATA_OF_STEP = {"nutrition": "Valori nutrizionali", "recycling": "Riciclabilità", "wine": "Nome del vino"}
 
 
+def problems_by_data(problems: list[dict]) -> dict[str, list[dict]]:
+    """The problems under the data they belong to: eight nutrition values are one thing to fill in."""
+    found: dict[str, list[dict]] = {}
+    for problem in problems:
+        name = _DATA_OF_STEP.get(problem["step"]) or ("Allergeni" if problem["label"] == "allergeni" else "Ingredienti")
+        found.setdefault(name, []).append(problem)
+    return found
+
+
 def mandatory_missing(problems: list[dict]) -> list[str]:
     """The data to complete, each one once: every page shows this list and its length."""
-    names = [
-        _DATA_OF_STEP.get(problem["step"]) or ("Allergeni" if problem["label"] == "allergeni" else "Ingredienti")
-        for problem in problems
-    ]
-    return list(dict.fromkeys(names))
+    return list(problems_by_data(problems))
+
+
+class _RowCursor:
+    """Answers the reads of the publication gate with data already loaded, one table at a time."""
+
+    def __init__(self, tables: dict[str, list[dict]]):
+        self._tables, self._rows = tables, []
+
+    def execute(self, sql: str, _params=()) -> None:
+        # A table that is not here raises: the caller then says that the check was not made.
+        self._rows = self._tables[re.search(r"\bFROM\s+(\w+)", sql)[1]]
+
+    def fetchone(self) -> dict | None:
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list[dict]:
+        return self._rows
+
+
+def row_problems(row: dict) -> list[dict] | None:
+    """Same checks of the publish route for one line of a list, without reading the database again.
+
+    ``row`` holds the counts, the allergen flags, ``nutrition`` and ``recycle_items`` of the wine.
+    """
+    try:
+        from qrfacile_app.publish_routes import _publication_missing_fields
+        from qrfacile_app.services.recycling_catalog import normalize_recycling_items
+        from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
+
+        ingredients, allergens = int(row.get("ingredient_count") or 0), int(row.get("allergen_count") or 0)
+        nutrition, recycle = row.get("nutrition") or {}, row.get("recycle_items") or []
+        meta = {"extra_ingredients": row.get("extra_ingredients") or ""}
+        missing = _publication_missing_fields(_RowCursor({
+            "wine_ingredients": [{"cnt": ingredients}], "wine_meta": [meta], "wine_allergens": [{"cnt": allergens}],
+            "qr_wines": [row], "wine_nutrition": [nutrition], "wine_recycle_items": recycle,
+        }), int(row["wine_id"]))
+        report = run_explainable_wine_compliance({
+            "wine": {"wine_name": row.get("wine_name")}, "ingredients": ["voce"] * ingredients, "allergens": ["voce"] * allergens,
+            "nutrition": nutrition, "recycle": normalize_recycling_items({item["component"]: item for item in recycle}), "meta": meta,
+        })
+        return publication_problems(report, missing)
+    except Exception:
+        logger.exception("Controllo dei dati non riuscito wine_id=%s", row.get("wine_id"))
+        return None
 
 
 def saved_missing_fields(wine_id: int) -> list[str] | None:

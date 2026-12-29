@@ -311,7 +311,10 @@ def _print_lot(request, wine_id):
                            "salvalo in Formati ed EAN, poi scegli quel formato nel prossimo lotto.",
                            "/app/wine-formats", "Apri Formati ed EAN")
     if code["status"] != "attiva":
-        raise _LotNotReady(user, "Prima pubblica questo lotto, poi potrai stampare il codice.",
+        # Studios and collaborators never publish: they are told who does it.
+        helper = str(user.get("role") or "").lower() == "studio"
+        raise _LotNotReady(user, "Questo lotto non è ancora pubblicato: lo pubblica la cantina. Dopo potrai stampare il codice."
+                           if helper else "Prima pubblica questo lotto, poi potrai stampare il codice.",
                            f"/app/wine/{wine_id}/review", "Vai al controllo finale")
     url = digital_link(getattr(request.app.state, "gs1_base_url", request.app.state.app_base_url),
                        code["gtin"], code["lot"])

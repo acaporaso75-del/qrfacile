@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request
@@ -12,6 +13,7 @@ from qrfacile_app.db import pg
 from qrfacile_app.guided_flow import (
     mandatory_missing, publication_problems, publication_warnings, saved_missing_fields,
 )
+from qrfacile_app.publish_routes import _can_publish, _load_wine
 from qrfacile_app.services import wine_ingredients
 from qrfacile_app.services.collaboration_access import require_wine_access, require_studio_wine_assignment
 from qrfacile_app.services.recycling_catalog import normalize_recycling_items
@@ -19,6 +21,7 @@ from qrfacile_app.services.wine_compliance_explainability import run_explainable
 from qrfacile_app.ui_shell import esc, page
 
 router = APIRouter(tags=["wine-compliance-engine"])
+logger = logging.getLogger("qrfacile.compliance_report")
 
 
 def _load_payload(wine_id: int, user: dict) -> dict:
@@ -122,11 +125,19 @@ def _outcome(item: dict, missing: list[str]) -> tuple[str, str]:
     return ("A posto", "ok") if status == "PASS" else ("Da controllare", "warn")
 
 
-def _report_html(report: dict, *, verified_at: datetime | None = None, missing: list[str] | None = ()) -> str:
+ARCHIVE_NOTE = ("Lo storico non conserva il controllo fatto al momento di pubblicare: dove manca trovi «—». "
+                "Per sapere se il vino si può pubblicare oggi apri il report di conformità.")
+
+
+def _report_html(
+    report: dict, *, verified_at: datetime | None = None, missing: list[str] | None = (), archived: bool = False
+) -> str:
     """``missing`` comes from the publish gate; None means that it could not be read.
 
-    An archived report has no gate of its own: it shows only the checks made that day.
+    An ``archived`` report has no gate of its own: it never says that the wine can be published nor how many data miss.
     """
+    if archived:
+        missing = None
     verification_time = (verified_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
     verification_label = verification_time.strftime("%d/%m/%Y %H:%M UTC")
     score = esc(str(report.get("score") if report.get("score") is not None else "—"))
@@ -161,7 +172,8 @@ def _report_html(report: dict, *, verified_at: datetime | None = None, missing: 
 
     publishable = bool(report.get("publishable")) and not problems
     if missing is None and publishable:
-        publish_text, general_status = "—", "Controllo non completato: riprova tra poco"
+        publish_text = "—"
+        general_status = "Nessun errore bloccante nei controlli archiviati" if archived else "Controllo non completato: riprova tra poco"
     elif publishable:
         publish_text, general_status = "Sì", "Conforme ai controlli automatici"
     else:
@@ -170,7 +182,9 @@ def _report_html(report: dict, *, verified_at: datetime | None = None, missing: 
     names = [str((item.get("evidence") or {}).get("wine_name") or "") for item in report["results"]
              if item.get("rule_id") == "QRF-CORE-001"]
     wine_html = f"<div class='p'>Vino: <b>{esc(names[0])}</b></div>" if names and names[0] else ""
-    todo_html = f"<div class='p'>Da completare: {esc(', '.join(todo))}.</div>" if todo else ""
+    todo_html = f"<div class='p'>Da completare: {esc(', '.join(todo))}.</div>" if todo and missing is not None else ""
+    if archived:
+        todo_html = f"<div class='p'>{ARCHIVE_NOTE}</div>"
     return f"""
     <style>
       .ceGrid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}}
@@ -205,7 +219,7 @@ def _report_html(report: dict, *, verified_at: datetime | None = None, missing: 
       <div class='ceGrid'>
         <div class='ceMetric'><span>Pubblicabile</span><b>{publish_text}</b></div>
         <div class='ceMetric'><span>Dati da completare</span><b>{len(todo) if missing is not None else "—"}</b></div>
-        <div class='ceMetric'><span>Suggerimenti</span><b>{len(publication_warnings(report, problems))}</b></div>
+        <div class='ceMetric'><span>{'Avvisi' if archived else 'Suggerimenti'}</span><b>{len(publication_warnings(report, problems))}</b></div>
       </div>
       <div class='p'><b>Stato generale: {esc(general_status)}</b></div>
       {todo_html}
@@ -241,6 +255,17 @@ def compliance_report(request: Request, wine_id: int):
     ))
 
 
+def _may_publish(user: dict, wine_id: int) -> bool:
+    """The same rule of the publish route; no promise when it cannot be checked."""
+    try:
+        with pg() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                return bool(_can_publish(user, _load_wine(cur, int(wine_id)), cur))
+    except Exception:
+        logger.exception("Permesso di pubblicare non verificabile wine_id=%s", wine_id)
+        return False
+
+
 @router.get("/api/wines/{wine_id}/compliance-report", response_class=JSONResponse)
 def compliance_report_api(request: Request, wine_id: int):
     user = require_any_role(request, ("admin", "studio", "winery"))
@@ -253,4 +278,5 @@ def compliance_report_api(request: Request, wine_id: int):
         # Null when the gate cannot be read: the page then says that the check is not available.
         "mandatory_missing": None if missing is None else mandatory_missing(problems),
         "suggestions": len(publication_warnings(report, problems)),
+        "can_publish": _may_publish(user, wine_id),
     })
