@@ -233,11 +233,24 @@ def _worker_badge_html(r: dict, role: str) -> str:
     """
 
 
+def _nothing_to_download_html(rows: list[dict]) -> str:
+    """Why there are no download buttons. Without the permission only the permission is mentioned, as in the files."""
+    if not rows:
+        return ""
+    notes = ["Nessun QR da scaricare in questi risultati."]
+    without_page = sum(1 for r in rows if r["downloadable"])
+    if without_page:
+        notes.append(f"Etichette senza un QR collegato a una pagina: {without_page}.")
+    if without_page < len(rows):
+        notes.append(EXPORT_NOTE)
+    return f'<div class="card" style="margin-top:14px"><div class="p">{esc(" ".join(notes))}</div></div>'
+
+
 def _downloads_html(rows: list[dict]) -> str:
     """PDF and ZIP of the listed labels. The two routes check every permission again."""
     ready = [int(r["label_id"]) for r in rows if r["downloadable"] and r["qr_opens"]]
     if not ready:
-        return ""
+        return _nothing_to_download_html(rows)
     # The others only fill the free places of the ZIP, so that its note explains why they are missing.
     others = [int(r["label_id"]) for r in rows if not (r["downloadable"] and r["qr_opens"])]
     pdf_ids = ",".join(map(str, ready + others))

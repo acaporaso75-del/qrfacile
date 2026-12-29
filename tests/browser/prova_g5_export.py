@@ -62,13 +62,15 @@ def pulsante(page, nome):
 
 
 def tante_etichette(db, cantina, w, quante, account=None):
-    """Copie della stessa etichetta, ciascuna con il suo lotto; la prima e' la piu' vecchia."""
+    """Etichette dello stesso vino, con il suo QR e un lotto proprio; la prima e' la piu' vecchia.
+
+    Non sono quelle create da /app/bulk/clone, che hanno un QR nuovo: queste prove non le riguardano."""
     db.execute("""INSERT INTO wine_labels (wine_id, winery_id, qr_item_id, label_type, lot_override, created_at, updated_at)
-                  SELECT %s,%s,%s,'back','COPIA-'||n||'-FINE',1,1+n FROM generate_series(1,%s) AS n""",
+                  SELECT %s,%s,%s,'back','SERIE-'||n||'-FINE',1,1+n FROM generate_series(1,%s) AS n""",
                (w, cantina["cantina_id"], vino(db, w)["qr_item_id"], quante))
     if account and account["ruolo"] not in ("cantina", "admin"):
         db.execute("""INSERT INTO label_collaborators (wine_label_id, collaborator_user_id, role, can_view, can_export)
-                      SELECT id,%s,'studio',TRUE,TRUE FROM wine_labels WHERE wine_id=%s AND lot_override LIKE 'COPIA-%%'""",
+                      SELECT id,%s,'studio',TRUE,TRUE FROM wine_labels WHERE wine_id=%s AND lot_override LIKE 'SERIE-%%'""",
                    (account["id"], w))
 
 
@@ -120,9 +122,12 @@ def prova_permesso_di_scaricare(nav, db, cantina, prepara):  # noqa: F811
     with nav.controllo(STAMPA, "Scarica il PDF", "dopo l'avviso scarica il solo QR permesso", "collaboratore"):
         assert qr_nel_pdf(scarica(page, pulsante(page, "Scarica il PDF"))[1]) == [[f"{BASE}/e/{dati['slug']}"]]
     for testo, caso in (("aglianico", "senza permesso"), ("nome che non esiste", "senza risultati")):
-        with nav.controllo(CERCA, "pulsanti del PDF e dello ZIP", f"{caso}: non ci sono", "collaboratore"):
+        with nav.controllo(CERCA, "pulsanti del PDF e dello ZIP", f"{caso}: non ci sono{', e la pagina dice perché' if testo == 'aglianico' else ''}", "collaboratore"):
             cerca(page, testo)
             expect(page.locator('main a[href*="printpack"], main a[href*="export-zip"]')).to_have_count(0)
+            motivo = page.get_by_text(f"Nessun QR da scaricare in questi risultati. {CHIEDI}", exact=True)
+            expect(motivo).to_have_count(1 if testo == "aglianico" else 0)
+            senza_scorrimento(page)
 
 
 def prova_zip_oltre_il_massimo(nav, db, cantina, prepara):  # noqa: F811
@@ -130,7 +135,7 @@ def prova_zip_oltre_il_massimo(nav, db, cantina, prepara):  # noqa: F811
     tante_etichette(db, cantina, dati["w"], 101)
     indirizzo = f"{BASE}/e/{dati['slug']}"
     entra(nav, cantina)
-    cerca(page, "copia-")
+    cerca(page, "serie-")
     expect(testo_pagina(page)).to_contain_text("al massimo 100 etichette")
     senza_scorrimento(page)
     with nav.controllo(CERCA, ARCHIVIO, "101 etichette: 100 nel file e la spiegazione per avere l'ultima"):
@@ -139,12 +144,12 @@ def prova_zip_oltre_il_massimo(nav, db, cantina, prepara):  # noqa: F811
         assert len(file) == 100 and "Etichette oltre il massimo di 100 per file: 1" in nota
         assert "scrivi il nome del vino o il lotto e scarica di nuovo lo ZIP" in nota
     with nav.controllo(CERCA, ARCHIVIO, "seguendo l'indicazione si scarica proprio quella rimasta fuori"):
-        cerca(page, "COPIA-1-FINE")
+        cerca(page, "SERIE-1-FINE")
         ultima = file_nello_zip(scarica(page, pulsante(page, ARCHIVIO))[1])
         assert len(ultima) == 1 and not set(ultima) & set(file)
         assert qr_del_file(*ultima.values()) == indirizzo
     with nav.controllo(CERCA, PDF, "101 etichette nello stesso PDF, 12 per pagina"):
-        cerca(page, "copia-")
+        cerca(page, "serie-")
         documento = pypdfium2.PdfDocument(scarica(page, pulsante(page, PDF))[1])
         pagine = len(documento)
         documento.close()
@@ -196,7 +201,7 @@ def prova_prepara_il_pdf(nav, db, cantina, prepara, ruolo):  # noqa: F811
         senza_scorrimento(page)
         page.get_by_label("Vino", exact=True).fill("falanghina")
         # Trova 99 e da 990 a 999: undici etichette.
-        page.get_by_label("Lotto", exact=True).fill("COPIA-99")
+        page.get_by_label("Lotto", exact=True).fill("SERIE-99")
         _, contenuto = scarica(page, page.get_by_role("button", name="Prepara il PDF", exact=True))
         pagine = qr_nel_pdf(contenuto)
         assert len(pagine) == 1 and pagine[0] == [f"{BASE}/e/{dati['slug']}"] * 11
