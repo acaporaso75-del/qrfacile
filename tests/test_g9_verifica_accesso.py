@@ -1,6 +1,11 @@
 """Seconda lettura dell'accesso: destinazioni fisse per gli inviti, uscita con moduli insoliti, recupero e pagina di verifica."""
 import asyncio
-from urllib.parse import urlsplit
+import re
+from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
+from html import unescape
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import pytest
 from fastapi import Request
@@ -8,6 +13,7 @@ from fastapi import Request
 from qrfacile_app import auth_routes, invitations_ui
 from qrfacile_app.auth_core import COOKIE
 from qrfacile_app.main import app
+from qrfacile_app.services import email_verification
 from qrfacile_app.upload_guard import UploadGuard
 from tests.test_g6_sito_accesso import (  # noqa: F401 - fixture compresa
     AREE,
@@ -78,7 +84,10 @@ def chiuse(stato, monkeypatch):  # noqa: F811
     return elenco
 
 
-def manda(metodo, percorso, pezzi, tipo, pausa=0.0):
+ORIGINE = (b"origin", SITO.encode())
+
+
+def manda(metodo, percorso, pezzi, tipo, pausa=0.0, origine=ORIGINE):
     """La richiesta passa da UploadGuard. Restituisce stato, destinazione e quanti byte del corpo sono stati letti."""
     spedite, letti, coda = [], [], list(pezzi)
 
@@ -94,7 +103,7 @@ def manda(metodo, percorso, pezzi, tipo, pausa=0.0):
 
     ambito = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": metodo, "scheme": "https", "path": percorso,
               "raw_path": percorso.encode(), "root_path": "", "query_string": b"", "client": ("127.0.0.1", 1), "server": ("testserver", 443),
-              "headers": [(b"host", b"testserver"), (b"origin", SITO.encode()), (b"content-type", tipo.encode()), (b"cookie", f"{COOKIE}=buona".encode())]}
+              "headers": [(b"host", b"testserver"), *([origine] if origine else []), (b"content-type", tipo.encode()), (b"cookie", f"{COOKIE}=buona".encode())]}
 
     async def prova():
         async with asyncio.timeout(10):
@@ -162,3 +171,92 @@ def test_a_email_confermata_la_pagina_di_verifica_porta_al_menu(stato, ruolo):  
     stato.utente = utente(ruolo)
     risposta = browser("buona").get("/verify-email-required")
     assert (risposta.status_code, risposta.headers["location"]) == (303, "/app/start")
+
+
+# --- indirizzi scritti in altri modi, da ogni ingresso ----------------------------------------
+
+
+ALTRO_MODO = [f"HTTPS://{ALTRO.upper()}{BASE}", f"hTTps:{ALTRO}", f"https:/{ALTRO}", f"///{ALTRO}{BASE}", f"\\\\{ALTRO}{BASE}", f"\\/{ALTRO}", f"/\\/{ALTRO}",
+              f" //{ALTRO}", f"\t//{ALTRO}", f"/\t/{ALTRO}", f"/\n/{ALTRO}", f"\u00a0//{ALTRO}", f"/%2F{ALTRO}", f"/%5C{ALTRO}", f"%2F%2F{ALTRO}", f"%2f%2F{ALTRO}",
+              f"//{ALTRO}@testserver{BASE}", f"//testserver@{ALTRO}{BASE}", "JavaScript:alert(1)", "data:text/html,x", f"/.//{ALTRO}", f"/..//{ALTRO}",
+              f"/%252f{ALTRO}", f"/\uff0f{ALTRO}", BASE.upper(), f"{BASE.upper()}?a=//{ALTRO}"]
+
+
+def su_questo_sito(indirizzo):
+    """Come lo legge un browser: toglie gli spazi in testa e gli a capo, «\\» vale «/», due o più barre aprono un altro sito."""
+    pulito = indirizzo.strip("".join(map(chr, range(33)))).translate({9: None, 10: None, 13: None}).replace("\\", "/")
+    pulito = re.sub(r"^(https?:)?//+|^https?:/*", lambda m: (m[1] or "https:") + "//", pulito, flags=re.IGNORECASE)
+    parti = urlsplit(urljoin(f"{SITO}/login", pulito))
+    return (parti.scheme, parti.netloc) == ("https", "testserver")
+
+
+def test_il_controllo_della_prova_riconosce_gli_indirizzi_esterni():
+    esterni = [x for x in ALTRO_MODO + SCARTATE if not su_questo_sito(x)]
+    assert {f"/\t/{ALTRO}", f"/\\/{ALTRO}", f"///{ALTRO}{BASE}", f"hTTps:{ALTRO}", f"https:/{ALTRO}", "JavaScript:alert(1)", *SCARTATE[:2]} <= set(esterni)
+    assert su_questo_sito(BASE) and su_questo_sito("/app/start") and su_questo_sito(f"/.//{ALTRO}")
+
+
+@pytest.mark.parametrize("chiesta", ALTRO_MODO + SCARTATE)
+def test_nessun_ingresso_porta_fuori_dal_sito(aperto, stato, monkeypatch, chiesta):  # noqa: F811
+    client = aperto()
+    assert auth_routes.asked_invite(richiesta_col_riferimento(), chiesta) is None
+    risposte = [client.get(f"/{pagina}", params={"next": chiesta}) for pagina in ("login", "register-studio", "register-winery", "register-business")]
+    stato.utente = utente("studio")
+    risposte += [browser("buona").get(p, params={"next": chiesta}) for p in ("/login", "/verify-email-required")]
+
+    # Accesso riuscito, con il database finto.
+    riga = {**utente("studio"), "pass_hash": "x", "last_module": None}
+    cursore = SimpleNamespace(execute=lambda *_a: None, fetchone=lambda: riga)
+    monkeypatch.setattr(auth_routes, "pg", lambda: nullcontext(SimpleNamespace(cursor=lambda **_k: nullcontext(cursore), commit=lambda: None)))
+    monkeypatch.setattr(auth_routes, "_login_rate_limited", lambda *_a: False)
+    monkeypatch.setattr(auth_routes, "_create_session", lambda _id: "nuova")
+    monkeypatch.setattr(auth_routes, "pbkdf2_sha256", SimpleNamespace(verify=lambda *_a: True))
+    entrato = browser().post("/login", data={"email": "ada@example.test", "password": "x", "next": chiesta}, headers={"origin": SITO})
+    assert entrato.status_code == 303
+    for risposta in [*risposte, entrato]:
+        assert risposta.status_code in (200, 303)
+        assert su_questo_sito(risposta.headers.get("location", "/"))
+        for valore in re.findall(r"""name=["']next["'][^>]*value=["']([^"']*)["']""", risposta.text):
+            assert su_questo_sito(unescape(valore)), valore
+        for indirizzo in re.findall(r"""(?:href|action)=["']([^"']*)["']""", risposta.text):
+            for dopo in parse_qs(urlsplit(unescape(indirizzo)).query).get("next", []):
+                assert su_questo_sito(dopo), indirizzo
+
+
+@pytest.mark.parametrize("intestazione", [(b"origin", b"null"), (b"origin", b"https://testserver.example.test"), (b"origin", b"https://testserver:8443"),
+                                          (b"referer", b"https://altro.example.test/logout"), (b"referer", b"https://testserver.example.test/"), None])
+def test_dall_origine_altrui_non_si_legge_e_non_si_esce(chiuse, intestazione):
+    codice, meta, letti = manda("POST", "/logout", [b"a"] * 50, "application/x-www-form-urlencoded", pausa=0.05, origine=intestazione)
+    assert (codice, meta, letti, chiuse) == (403, None, 0, [])
+
+
+# --- il link di verifica, secondo ciò che è scritto nel database ------------------------------
+
+
+def pagina_del_link(monkeypatch, client, riga):
+    comandi = []
+    cursore = SimpleNamespace(execute=lambda comando, _v=(): comandi.append(comando), fetchone=lambda: riga)
+    monkeypatch.setattr(email_verification, "pg", lambda: nullcontext(SimpleNamespace(cursor=lambda **_k: nullcontext(cursore), commit=lambda: None)))
+    risposta = client.get("/verify-email/" + "x" * 43)
+    assert len(comandi) == 1  # solo la lettura: nessun account cambia
+    return risposta
+
+
+@pytest.mark.parametrize("sessione, verificato", [("", 1), ("buona", 1), ("buona", 0)])
+def test_un_link_che_non_vale_piu_non_dice_di_chi_era(stato, monkeypatch, sessione, verificato):  # noqa: F811
+    stato.utente = utente("studio", email_verified=verificato)
+    adesso = datetime.now(timezone.utc)
+
+    def link(di, **altro):
+        return {"id": 1, "user_id": di, "expires_at": adesso + timedelta(hours=1), "used_at": None, "revoked_at": None, **altro}
+
+    def viste(*righe):
+        risposte = [pagina_del_link(monkeypatch, browser(sessione), riga) for riga in righe]
+        return {(r.status_code, r.text, tuple(sorted(r.headers.items()))) for r in risposte}
+
+    # Mai esistito, già usato, sostituito: del proprio account (7) o di un altro (8), la pagina è la stessa.
+    (mai_o_usato,) = viste(None, *(link(di, **{campo: adesso}) for di in (7, 8) for campo in ("used_at", "revoked_at")))
+    (scaduto,) = viste(*(link(di, expires_at=adesso - timedelta(hours=1)) for di in (7, 8)))
+    assert (mai_o_usato[0], scaduto[0]) == (404, 410)
+    if not sessione:
+        assert "ada@example.test" not in mai_o_usato[1] + scaduto[1]
