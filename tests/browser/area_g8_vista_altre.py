@@ -1,6 +1,7 @@
-"""Misure di impaginazione per le prove g8 di crediti, moduli, biglietti e stampa."""
+"""Misure di impaginazione per le prove g8 di crediti, moduli, biglietti e stampa. Biglietti accesi, come nella loro area."""
 from __future__ import annotations
 
+from area_biglietti import MIGRAZIONI, VARIABILI  # noqa: F401 - le legge ambiente.py
 from area_g8_aspetto_scatti import LARGHEZZE
 
 
