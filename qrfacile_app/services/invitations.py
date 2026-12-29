@@ -32,6 +32,9 @@ logger = logging.getLogger("qrfacile.invitations")
 #
 # - Chi crea un invito tiene la cantina FOR SHARE, chi revoca o scollega FOR NO KEY UPDATE: durante una
 #   revoca non nascono inviti che lei non ha visto. Il blocco più forte fermerebbe anche le nuove etichette.
+# - Chi crea o reinvia inviti si mette anche in fila su chi invita (_lock_sender), dopo la cantina e prima degli
+#   inviti: così i numeri degli inviti uguali seguono l'ordine in cui compaiono, e chi ne tiene alcuni, revoche
+#   comprese, non ne vede mai arrivare uno con un numero più basso, da prendere fuori ordine.
 # - Chi tocca gli affidamenti di una persona ne tiene il collegamento: FOR SHARE, o FOR UPDATE se lo cambia.
 # - Gli inviti si prendono FOR UPDATE: FOR NO KEY UPDATE lascerebbe registrare nuove concessioni su un invito
 #   che si sta revocando. Chi accetta un invito reinviato tiene prima, FOR KEY SHARE, quello sostituito.
@@ -90,6 +93,11 @@ def lock_qr(cur, qr_item_id: int) -> None:
     cur.execute("SELECT id FROM qr_items WHERE id=%s FOR NO KEY UPDATE", (qr_item_id,))
 
 
+def _lock_sender(cur, inviter_id: int) -> None:
+    """Un solo nuovo invito o reinvio alla volta per chi invita, fino al commit. Va preso prima degli inviti, mai dopo."""
+    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended('qrf:invite-sender:' || %s::text, 0))", (int(inviter_id),))
+
+
 def _lock_invites(cur, condition: str, params: tuple) -> None:
     cur.execute(f"SELECT id FROM invites WHERE {condition} ORDER BY id FOR UPDATE", params)
     cur.fetchall()
@@ -133,6 +141,7 @@ def _create(cur, *, invite_type: str, inviter: Mapping[str, Any], recipient_emai
         raise HTTPException(404, "Cantina non trovata")
     elif role != "winery" or actor_id != int(winery["owner_user_id"]):
         raise HTTPException(403, "Solo la cantina proprietaria può creare questo invito")
+    _lock_sender(cur, actor_id)
     cur.execute("SELECT count(*) n FROM invites WHERE inviter_user_id=%s AND created_at>now()-interval '1 hour'",(actor_id,))
     if int(cur.fetchone()["n"]) >= 20: raise HTTPException(429,"Troppi inviti: riprova più tardi")
     if label_id:
@@ -141,11 +150,13 @@ def _create(cur, *, invite_type: str, inviter: Mapping[str, Any], recipient_emai
     if wine_id:
         cur.execute("SELECT 1 FROM wine_labels WHERE wine_id=%s AND winery_id=%s LIMIT 1", (wine_id, winery_id))
         if not cur.fetchone(): raise HTTPException(404, "Vino non trovato")
+    # Prima si prendono per id: UPDATE da solo le prenderebbe come le trova. Un reinvio le tiene già.
     cur.execute(
         """UPDATE invites SET status='revoked',revoked_at=now(),revoked_by_user_id=%s
-           WHERE inviter_user_id=%s AND lower(invitee_email)=%s AND invite_type=%s
-             AND winery_id IS NOT DISTINCT FROM %s AND label_id IS NOT DISTINCT FROM %s
-             AND wine_id IS NOT DISTINCT FROM %s AND status='pending'""",
+           WHERE id IN (SELECT id FROM invites
+             WHERE inviter_user_id=%s AND lower(invitee_email)=%s AND invite_type=%s
+               AND winery_id IS NOT DISTINCT FROM %s AND label_id IS NOT DISTINCT FROM %s
+               AND wine_id IS NOT DISTINCT FROM %s AND status='pending' ORDER BY id FOR UPDATE)""",
         (actor_id, actor_id, email, kind, winery_id, label_id, wine_id),
     )
     cur.execute(
@@ -609,6 +620,7 @@ def revoke_or_resend(*, invite_id: int, actor: Mapping[str, Any], resend: bool =
             if resend:
                 cur.execute("SELECT winery_id FROM invites WHERE id=%s", (invite_id,))
                 lock_winery_for_invitation(cur, (cur.fetchone() or {}).get("winery_id"))
+                _lock_sender(cur, actor_id)
             _lock_invites(cur, """id=%s OR (status='pending' AND inviter_user_id=%s AND lower(invitee_email)=
                                   (SELECT lower(o.invitee_email) FROM invites o WHERE o.id=%s))""",
                           (invite_id, actor_id, invite_id))
