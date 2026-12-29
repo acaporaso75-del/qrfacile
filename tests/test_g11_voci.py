@@ -92,8 +92,15 @@ def casa(matrice, dati, *aperta):  # noqa: F811
     return [v[1] for v in voci] or motivi
 
 
-def test_il_codice_visto_dal_browser_dice_quale_pagina_era(matrice, testata):  # noqa: F811
-    dati = testata("finta_g11_due", DUE)
+IN_ELENCO = DUE.replace("""'<a class="btn" href="/casa">Casa</a>'""", 'top_actions(("/casa", "Casa"))') + '''
+
+def top_actions(*voci): return "".join(f'<a class="btn" href="{h}">{t}</a>' for h, t in voci)
+'''
+
+
+@pytest.mark.parametrize("nome, app", [("finta_g11_due", DUE), ("finta_g11_elenco", IN_ELENCO)])  # le pagine vere usano top_actions
+def test_il_codice_visto_dal_browser_dice_quale_pagina_era(matrice, testata, nome, app):  # noqa: F811
+    dati = testata(nome, app)
     assert casa(matrice, dati, 404) == ["manca"] and casa(matrice, dati, 200) == ["scritta"]
     assert casa(matrice, dati, 200, 404) == ["manca"]  # conta l'ultima apertura
     assert "ambiguo: 2 voci" in casa(matrice, dati)[0]  # apertura non registrata

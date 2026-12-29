@@ -3498,7 +3498,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             "_muto": v.get("solo_titolo", False), "_destinazione": v["destinazione"], "_tag": tag,
 "_elenco": v.get("coppia") is not None, "_posti": [posto_scritto(p) for p in v.get("posti") or []], "_modulo": v.get("modulo_tag"), "_nome_ignoto": v.get("nome_ignoto", False) and not v.get("nomi"),
             "_nomi": v.get("nomi", []),
-            "_possibili": possibili, "_solo_possibili": solo_li, "_ramo": v.get("ramo"), "_errore": pagina_di_errore(funzione), "_risposta_di_errore": risposta_di_errore(progetto, v.get("nodo")) if funzione else None, "_indirizzi": v.get("indirizzi", []), "_da_parametro": bool(v.get("da_parametro")),
+            "_possibili": possibili, "_solo_possibili": solo_li, "_ramo": v.get("ramo"), "_errore": pagina_di_errore(funzione), "_risposta_di_errore": risposta_di_errore(progetto, punto) if funzione else None, "_indirizzi": v.get("indirizzi", []), "_da_parametro": bool(v.get("da_parametro")),
             "etichette_certe": not incerto,
             "_scritte": progetto.scritte(funzione, visibile) if funzione and not re.search(r"[^\W\d_]", DIN.sub("", visibile)) else None,
             "testo_dinamico": bool(DIN.search(v.get("nome_accessibile") or v["testo"])), "doppioni": [],
