@@ -380,14 +380,14 @@ def prova_storico_e_stato_pubblico(nav, db, cantina, collegati, etichetta):
         db.execute("UPDATE wine_labels SET title_override='Titolo nuovo', public_enabled=FALSE WHERE id=%s", (etichetta,))
         page.goto(f"/app/label/{etichetta}")
         page.get_by_role("link", name="Storico", exact=True).click()
-        page.get_by_role("button", name="Rollback", exact=True).click()
-        expect(page.get_by_text("Rollback eseguito")).to_be_visible()
+        page.get_by_role("button", name="Ripristina", exact=True).click()
+        expect(page.get_by_text("Versione ripristinata")).to_be_visible()
         riga = db.execute("SELECT title_override, public_enabled FROM wine_labels WHERE id=%s", (etichetta,)).fetchone()
         return riga["title_override"], riga["public_enabled"]
 
-    with nav.controllo("/app/label/…/history", "Rollback", "allo studio torna il titolo, lo stato pubblico resta com'è", "studio"):
+    with nav.controllo("/app/label/…/history", "Ripristina", "allo studio torna il titolo, lo stato pubblico resta com'è", "studio"):
         assert ripristina(nav.altro_accesso(collegati)) == ("Titolo storico", False)
-    with nav.controllo("/app/label/…/history", "Rollback", "alla cantina tornano titolo e stato pubblico"):
+    with nav.controllo("/app/label/…/history", "Ripristina", "alla cantina tornano titolo e stato pubblico"):
         nav.entra(cantina["email"], cantina["parola"])
         nav.page.wait_for_url(re.compile("/app/dashboard"))
         assert ripristina(nav.page) == ("Titolo storico", True)

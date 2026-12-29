@@ -31,7 +31,7 @@ def test_history_offers_the_restore_only_with_the_edit_permission(acl, change): 
     assert form in before and note not in before
     db.execute(change)
     after = client.get("/app/label/91/history")
-    assert after.status_code == 200 and "Snapshot #1" in after.text
+    assert after.status_code == 200 and "Versione #1" in after.text
     assert form not in after.text and note in after.text
 
 

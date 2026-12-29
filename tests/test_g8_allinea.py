@@ -111,14 +111,17 @@ def test_chi_ha_gia_un_account_va_dove_voleva(stato, prossima, arrivo):  # noqa:
 
 @pytest.mark.parametrize("conosciuto", [True, False])
 @pytest.mark.parametrize("prossima", [INVITO, CON_LINK["winery"]])
-def test_con_un_invito_i_link_non_hanno_mai_il_codice(aperto, conosciuto, prossima):  # noqa: F811
+def test_con_un_invito_i_link_portano_dove_si_ritrova(aperto, conosciuto, prossima):  # noqa: F811
     client = aperto("winery")
     if not conosciuto:
         client.cookies.delete(invitations_ui.RESUME_COOKIE)
     risposta = client.get("/register-winery", params={"next": prossima})
     assert risposta.status_code == 200 and risposta.headers["cache-control"] == "no-store"
-    assert indirizzi(risposta.text, "Accedi") == indirizzi(risposta.text, "Ho già un account") == [f"/login?next={INVITO}"]
-    assert LINK not in "".join(re.findall(r"""(?:href|src|action)=["']([^"']*)""", risposta.text))
+    # La ripresa trova l'invito solo nel browser che lo ha aperto: altrove si torna all'indirizzo chiesto, e solo da «Accedi».
+    arrivo = INVITO if conosciuto else prossima
+    assert indirizzi(risposta.text, "Accedi") == indirizzi(risposta.text, "Ho già un account") == [f"/login?next={arrivo}"]
+    altri = [x for x in re.findall(r"""(?:href|src|action)=["']([^"']*)""", risposta.text) if x != f"/login?next={arrivo}"]
+    assert LINK not in "".join(altri) and (LINK in arrivo) is (not conosciuto and prossima != INVITO)
     assert "/register-studio" not in risposta.text  # con un invito non si propone l'altro account
 
 

@@ -165,9 +165,9 @@ def prova_ritorno_a_una_versione_precedente(nav, db, cantina, incarico, collabor
                (dati["l"], cantina["id"]))
     entra(nav, collaboratore)
     page.goto(f"/app/label/{dati['l']}/history")
-    with nav.controllo("/app/label/…/history", "Rollback", "titolo e lotto tornano quelli dello storico, con conferma", RUOLO):
-        page.get_by_role("button", name="Rollback").click()
-        expect(page.get_by_text("Rollback eseguito")).to_be_visible()
+    with nav.controllo("/app/label/…/history", "Ripristina", "titolo e lotto tornano quelli dello storico, con conferma", RUOLO):
+        page.get_by_role("button", name="Ripristina").click()
+        expect(page.get_by_text("Versione ripristinata")).to_be_visible()
         riga = db.execute("SELECT title_override, lot_override, public_enabled FROM wine_labels WHERE id=%s", (dati["l"],)).fetchone()
         assert tuple(riga.values()) == ("Titolo storico", "L-STORICO", False)
 
@@ -183,12 +183,12 @@ def prova_storico_in_sola_vista(nav, db, cantina, incarico, collaboratore):  # n
     # Il permesso viene tolto a pagina gia' aperta: il server rifiuta anche il pulsante rimasto sullo schermo.
     db.execute("UPDATE studio_clients SET can_edit=FALSE, can_create=FALSE WHERE studio_user_id=%s", (collaboratore["id"],))
     db.execute("UPDATE label_collaborators SET can_edit=FALSE, can_media=FALSE WHERE collaborator_user_id=%s", (collaboratore["id"],))
-    with nav.controllo("/app/label/…/history", "Rollback", "in sola vista viene rifiutato e l'etichetta non cambia", RUOLO):
-        page.get_by_role("button", name="Rollback").click()
+    with nav.controllo("/app/label/…/history", "Ripristina", "in sola vista viene rifiutato e l'etichetta non cambia", RUOLO):
+        page.get_by_role("button", name="Ripristina").click()
         expect(page.get_by_role("heading", name="Accesso non consentito")).to_be_visible()
         riga = db.execute("SELECT title_override FROM wine_labels WHERE id=%s", (dati["l"],)).fetchone()
         assert riga["title_override"] == "Titolo nuovo"
-    with nav.controllo("/app/label/…/history", "Rollback in sola vista", "riaprendo lo storico il pulsante non c'e' piu'", RUOLO):
+    with nav.controllo("/app/label/…/history", "Ripristina in sola vista", "riaprendo lo storico il pulsante non c'e' piu'", RUOLO):
         aperta(page.goto(f"/app/label/{dati['l']}/history"))
-        expect(page.get_by_text("Snapshot #")).to_have_count(1)
-        expect(page.get_by_role("button", name="Rollback")).to_have_count(0)
+        expect(page.get_by_text("Versione #")).to_have_count(1)
+        expect(page.get_by_role("button", name="Ripristina")).to_have_count(0)
