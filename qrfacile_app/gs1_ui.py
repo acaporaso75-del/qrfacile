@@ -16,7 +16,7 @@ from qrfacile_app.csrf_core import csrf_input, csrf_token_for_request, require_c
 from qrfacile_app.db import pg
 from qrfacile_app.export_qr_ui import _admin_active_winery_id, _require_export_access, _wine
 from qrfacile_app.gs1 import MAX_WORKBOOK_BYTES, digital_link, enabled, format_workbook, gtin14, match_workbook, workbook_rows
-from qrfacile_app.gs1_print import MAX_PDF_BYTES, crossed_codes, drawing_for, proof_status, render_asset
+from qrfacile_app.gs1_print import MAX_PDF_BYTES, codes_by_page, drawing_for, proof_status, render_asset
 from qrfacile_app.public import _render_label_page
 from qrfacile_app.ui_shell import esc, page, top_actions
 
@@ -29,8 +29,8 @@ FORM_STYLE = """
       <style>
         .printActions { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
         .printHint { margin:7px 0 0; font-size:13px; color:var(--muted); }
-        main form.card { margin-top:16px; }
-        main form.card h2 { margin-top:0; }
+        main form.card, main section.card, main section.card form { margin-top:16px; }
+        main form.card h2, main section.card h2 { margin-top:0; }
       </style>"""
 
 
@@ -130,6 +130,13 @@ def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: 
         f'<option value="{m["id"]}" {"selected" if m["id"] == wine_master_id else ""}>{esc(m["name"])}</option>'
         for m in masters
     )
+    one_wine = f"""
+        <form method="get" action="/app/wine-formats/template">
+          <input type="hidden" name="winery_id" value="{winery_id}">
+          <label for="template-wine">Oppure scarica il modello per un solo vino</label>
+          <select id="template-wine" name="wine_master_id" required>{options}</select>
+          <div class="printActions"><button class="btn">Scarica per questo vino</button></div>
+        </form>""" if masters else ""
     items = "".join(
         f'<li>{esc(row["name"])} · {row["volume_ml"]} ml · '
         + (f'{esc(row["gtin"])} · cifra di controllo valida' if row["gtin"] else 'EAN da inserire')
@@ -154,9 +161,7 @@ def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: 
         <p>La verifica formale controlla le cifre. La verifica del prodotto e dell’assegnatario è separata.</p>
         <div class="printActions"><button class="btn btn-primary">Salva formato</button></div>
       </form>
-      <form class="card" method="post" enctype="multipart/form-data" action="/app/wine-formats/import">
-        {csrf_input(request)}
-        <input type="hidden" name="winery_id" value="{winery_id}">
+      <section class="card">
         <h2>Importa più EAN</h2>
         <ol>
           <li><a href="https://codifico.gs1it.org/">Accedi a Codifico</a> e scarica il file
@@ -165,11 +170,15 @@ def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: 
           usa il modello con i vini già compilati.</li>
           <li>Controlla l’anteprima e conferma gli abbinamenti corretti.</li>
         </ol>
-        <p><a class="btn" href="/app/wine-formats/template?winery_id={winery_id}&amp;wine_master_id={wine_master_id}">Scarica il modello Excel</a></p>
-        <label for="codifico">File Excel .xlsx con GTIN, vino, capacità e unità di misura</label>
-        <input class="input" id="codifico" name="file" type="file" accept=".xlsx" required>
-        <div class="printActions"><button class="btn">Vedi anteprima</button></div>
-      </form>
+        <p><a class="btn" href="/app/wine-formats/template?winery_id={winery_id}">Scarica il modello Excel</a></p>{one_wine}
+        <form method="post" enctype="multipart/form-data" action="/app/wine-formats/import">
+          {csrf_input(request)}
+          <input type="hidden" name="winery_id" value="{winery_id}">
+          <label for="codifico">File Excel .xlsx con GTIN, vino, capacità e unità di misura</label>
+          <input class="input" id="codifico" name="file" type="file" accept=".xlsx" required>
+          <div class="printActions"><button class="btn">Vedi anteprima</button></div>
+        </form>
+      </section>
       <div class="printActions"><a class="btn" href="/app/new-wine?winery_id={winery_id}&amp;wine_master_id={wine_master_id}">Crea lotto</a></div>
     """, user)
 
@@ -506,12 +515,17 @@ def check_proof(request: Request, wine_id: int, file: UploadFile = File(...), cs
     user, _, url, ean = _print_lot(request, wine_id)
     require_csrf(request, csrf_token)
     try:
-        result = proof_status(crossed_codes(file.file.read(MAX_PDF_BYTES + 1)), {"qr": url, "ean": ean})
+        pages = codes_by_page(file.file.read(MAX_PDF_BYTES + 1))
     except ValueError as exc:
         return _page("Controllo bozza PDF", f'<h1>Controllo bozza PDF</h1><p role="alert">{esc(str(exc))}</p>'
                      f'<a href="/app/wine/{wine_id}/stampa">Torna alla stampa</a>', user)
+    results = ""
+    for number, found in enumerate(pages, 1):
+        result = proof_status(found, {"qr": url, "ean": ean})
+        heading = f"<h2>Pagina {number}</h2>" if len(pages) > 1 else ""
+        results += f'{heading}<ul><li>QR GS1 · {result["qr"]}</li><li>EAN-13 · {result["ean"]}</li></ul>'
     return _page("Controllo bozza PDF", f"""
-       <h1>Controllo bozza PDF</h1><ul><li>QR GS1 · {result["qr"]}</li><li>EAN-13 · {result["ean"]}</li></ul>
+       <h1>Controllo bozza PDF</h1>{results}
        <p>Esito della decodifica del file. Verifica la resa anche sul rotolo stampato.</p>
        <a href="/app/wine/{wine_id}/stampa">Torna alla stampa</a>
     """, user)
