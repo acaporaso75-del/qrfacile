@@ -21,8 +21,8 @@ VOCI = [
 ]
 # Con QR Link acceso la pagina dei prezzi ha un altro titolo.
 ARRIVI_QUI = {**ARRIVI, "/pricing": ("Prezzi QRFacile Wine e Link | Crediti per QR dinamici", ARRIVI["/pricing"][1])}
-# Senza il riferimento lasciato dal collegamento ricevuto questa pagina risponde con un errore, uguale per tutti i ruoli.
-ERRORE = "/app/invite/resume"
+# Un invito che non esiste risponde con la pagina d'errore comune, uguale per tutti i ruoli. /app/invite/resume ha la sua: prova_g10_accesso.py.
+ERRORE = "/app/invite/winery/accept/" + "x" * 43
 RICHIESTA = "/support?subject=Preventivo%20retroetichetta"
 POSTA = "mailto:info@enolab.it?subject=QRFacile%20-%20Preventivo%20retroetichetta"
 
@@ -79,7 +79,7 @@ def prova_g7c_dalla_pagina_di_errore(nav, db, ruolo):
     with nav.controllo(ERRORE, "Torna indietro", "si ritrova la pagina di prima", ruolo):
         assert page.goto(ERRORE).status == 404
         expect(page.get_by_role("heading", level=1)).to_be_visible()
-        expect(page.get_by_text("riapri il link ricevuto")).to_be_visible()
+        expect(page.get_by_text("Invito non valido")).to_be_visible()
         page.get_by_role("link", name="Torna indietro", exact=True).click()
         expect(page).to_have_url(f"{BASE}/")
         controlla_contenuto(page, "/")

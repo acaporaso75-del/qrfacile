@@ -4,6 +4,7 @@ import re
 import pytest
 
 from qrfacile_app import auth_routes, invitations_ui
+from tests.test_g8_centro_inviti import centro, riga
 from tests.test_g6_sito_accesso import SITO, browser, stato, utente  # noqa: F401 - fixture compresa
 from tests.test_g8_accesso import ESTERNI, INVITO, LINK, TIPI, aperto  # noqa: F401 - fixture compresa
 from tests.test_g9_accesso import GIA_USATA, RITROVA, accedi, indirizzi
@@ -166,3 +167,34 @@ def test_l_accesso_non_guarda_se_l_email_esiste(stato, monkeypatch):  # noqa: F8
                   for e in ("ada@example.test", "nessuno@example.test"))
     assert (una.status_code, una.text) == (altra.status_code, altra.text)
     assert apri_l_invito(una) == [STUDIO]
+
+
+# --- testi che promettono solo ciò che si trova nella pagina ----------------------------------
+
+
+AZIENDE = "Azienda o professionista: biglietti da visita, QR Link e altri moduli."
+
+
+@pytest.mark.parametrize("aperta", [True, False])
+def test_l_accesso_parla_delle_aziende_solo_se_possono_registrarsi(stato, aperta):  # noqa: F811
+    stato.accesi = {"link"} if aperta else set()
+    testo = browser().get("/login").text
+    assert "Cantina o studio grafico: etichette digitali vino." in testo
+    assert (AZIENDE in testo) is aperta and ("/register-business" in testo) is aperta
+
+
+INVITA = "<a class='btn btn-primary' href='/studio#studio-invite-form'>Invita una cantina</a>"
+
+
+@pytest.mark.parametrize("ruolo", ["studio", "winery", "admin"])
+def test_il_centro_inviti_vuoto_spiega_che_cosa_comparira(monkeypatch, ruolo):
+    """Il collaboratore passa dal controllo dei permessi come studio, e come studio può invitare: vedi prova_g10_accesso.py."""
+    pagina = centro(monkeypatch, ruolo)
+    assert "Nessun invito." in pagina and "Qui troverai gli inviti" in pagina
+    assert (INVITA in pagina) is (ruolo == "studio")  # la cantina ha il modulo qui sopra, l'admin non può invitare
+
+
+@pytest.mark.parametrize("ruolo", ["studio", "winery", "admin"])
+def test_con_un_invito_la_spiegazione_non_c_e(monkeypatch, ruolo):
+    pagina = centro(monkeypatch, ruolo, riga())
+    assert "Nessun invito." not in pagina and "Qui troverai gli inviti" not in pagina and INVITA not in pagina

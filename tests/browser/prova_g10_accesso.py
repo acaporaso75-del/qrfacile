@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import secrets
 
 import pytest
 from aiuti_etichette import testo_pagina
@@ -146,3 +147,27 @@ def prova_g10_la_cantina_torna_indietro_da_un_errore(nav, db, cantina):
         expect(page).to_have_url(f"{BASE}/")
         controlla_contenuto(page, "/")
         assert sessioni(db, cantina) == 1
+
+
+@pytest.mark.parametrize("ruolo", ["studio", "collaboratore", "admin"])
+def prova_g10_centro_inviti_vuoto(nav, db, ruolo):
+    """Chi può invitare arriva al modulo e lo usa davvero; all'amministratore il pulsante non si propone."""
+    page, account, email = nav.page, persona(db, ruolo), f"cantina-{secrets.token_hex(5)}@example.test"
+    entra(nav, account)
+    page.goto(CENTRO)
+    expect(testo_pagina(page)).to_contain_text("Qui troverai gli inviti")
+    nello_schermo(page)
+    invita = page.locator("main").get_by_role("link", name="Invita una cantina", exact=True)
+    if ruolo == "admin":
+        expect(invita).to_have_count(0)
+        return
+    with nav.controllo(CENTRO, "Invita una cantina", "si apre il modulo dell'Area Studio, e l'invito si crea", ruolo, "/studio#studio-invite-form"):
+        invita.click()
+        expect(page).to_have_url(f"{BASE}/studio#studio-invite-form")
+        expect(page.locator("#studio-invite-form")).to_be_in_viewport()
+    page.get_by_label("Email della cantina da invitare", exact=True).fill(email)
+    page.locator("#studio-invite-form").get_by_role("button", name="Invita una cantina", exact=True).click()
+    expect(page.get_by_label("Link di invito")).to_be_visible()
+    assert db.execute("SELECT status FROM invites WHERE invitee_email=%s", (email,)).fetchone()["status"] == "pending"
+    page.goto(CENTRO)
+    expect(testo_pagina(page)).not_to_contain_text("Qui troverai gli inviti")
