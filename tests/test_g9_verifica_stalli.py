@@ -124,6 +124,80 @@ def test_an_acceptance_and_the_disconnection_of_another_studio_both_finish(mondo
     assert mondo.uno("SELECT count(*) FROM studio_clients WHERE studio_user_id=%s", (altro["id"],)) == 0
 
 
+def catena(invito, volte):
+    """L'invito reinviato piu' volte: numeri dal primo all'ultimo."""
+    numeri = [invito.fatto["id"]]
+    for _ in range(volte):
+        invito.mondo.db.execute("UPDATE invites SET last_sent_at=NULL")
+        numeri.append(invitations.revoke_or_resend(invite_id=numeri[-1], actor=invito.titolare, resend=True)["id"])
+    return numeri
+
+
+@pytest.mark.parametrize("precedente", ["annullato", "cancellato"])
+def test_a_chain_of_resends_and_a_disconnection_both_finish(mondo, monkeypatch, precedente):  # noqa: F811
+    invito, altro = Invito(mondo, accettato=False), mondo.persona("studio")
+    legame, numeri = mondo.collega(altro, mondo.mia), catena(invito, 3)
+    if precedente == "cancellato":
+        mondo.db.execute("DELETE FROM invites WHERE id=%s", (numeri[-2],))
+    ricorda, richieste = invitations._remember_link, []
+
+    def con_incontro(cur, **valori):
+        ricorda(cur, **valori)
+        richieste.append(Richiesta(lambda: servizio.revoke_studio_connection(actor=invito.titolare, studio_client_id=legame)))
+        ferma(mondo, richieste[0])
+
+    monkeypatch.setattr(invitations, "_remember_link", con_incontro)
+    assert invitations.decide_invitation_by_id(invite_id=numeri[-1], user=invito.studio, decision="accept")["status"] == "accepted"
+    assert richieste[0].fine()
+    assert mondo.uno("SELECT count(*) FROM studio_clients WHERE studio_user_id=%s", (altro["id"],)) == 0
+    with pytest.raises(HTTPException) as errore:  # un invito gia' sostituito resta senza valore
+        invitations.decide_invitation_by_id(invite_id=numeri[0], user=invito.studio, decision="accept")
+    assert errore.value.status_code == 409
+
+
+def test_the_replaced_invitation_disappears_during_the_acceptance(mondo, local_test_database_url):  # noqa: F811
+    invito = Invito(mondo, accettato=False)
+    numeri = catena(invito, 2)
+    with psycopg.connect(local_test_database_url) as conn:
+        conn.execute("DELETE FROM invites WHERE id=%s", (numeri[1],))
+        richiesta = Richiesta(lambda: invitations.decide_invitation_by_id(invite_id=numeri[2], user=invito.studio, decision="accept"))
+        ferma(mondo, richiesta)
+        assert richiesta.is_alive()
+        conn.commit()
+    assert richiesta.fine()["status"] == "accepted"
+    assert conta(mondo, "label_collaborators") == 1 and conta(mondo, "invitation_grants") == 2
+
+
+def test_the_revocation_restarts_once_before_writing(mondo, monkeypatch):  # noqa: F811
+    """La cantina si scopre aspettando: una sola ripartenza, una sola scrittura, e solo per chi ha invitato."""
+    titolare, studio, estraneo = mondo.mia["titolare"], mondo.persona("studio"), mondo.persona("studio")
+    mondo.db.execute("UPDATE users SET email_verified=1")
+    fatto = invitations.create_invitation(
+        invite_type="winery", inviter=studio, recipient_email=titolare["email"], winery_id=None, permissions=PERMESSI)
+    annota, blocca, richieste, blocchi = invitations._audit, invitations.lock_winery_invitations, [], []
+
+    def durante(cur, azione, *altri):
+        annota(cur, azione, *altri)
+        if azione == "invitation_accepted":
+            for persona in (studio, estraneo):
+                richieste.append(Richiesta(lambda chi=persona: invitations.revoke_invitation_access(invite_id=fatto["id"], actor=chi)))
+            richieste[1].join(30)
+            ferma(mondo, richieste[0])
+
+    def conta_blocchi(cur, **valori):
+        blocchi.append((valori, cur.execute("SELECT count(*) AS n FROM invitation_grants WHERE NOT active").fetchone()["n"]))
+        return blocca(cur, **valori)
+
+    monkeypatch.setattr(invitations, "_audit", durante)
+    monkeypatch.setattr(invitations, "lock_winery_invitations", conta_blocchi)
+    invitations.decide_invitation_by_id(invite_id=fatto["id"], user=titolare, decision="accept")
+    assert richieste[0].fine()["grants_revoked"] == 1
+    assert isinstance(richieste[1].errore, HTTPException) and richieste[1].errore.status_code == 404
+    assert blocchi == [({"winery_id": mondo.mia["id"], "studio_id": studio["id"]}, 0)]
+    assert conta(mondo, "studio_clients") == 0 and conta(mondo, "invitation_grants") == 1
+    assert mondo.uno("SELECT count(*) FROM audit_log WHERE action='invitation_access_revoked'") == 1
+
+
 def test_the_other_operations_together(mondo, monkeypatch, capsys):  # noqa: F811
     """Come la prova a piu' persone, con cio' che manca li': approvazione, pubblicazione, reinvio, rifiuto, annullamento,
     revoca dello studio, impostazioni della cantina, piano consigliato, ingredienti, etichetta con invito."""
@@ -227,6 +301,13 @@ def test_the_other_operations_together(mondo, monkeypatch, capsys):  # noqa: F81
         servizio.assign_studio_to_label(actor=titolare, label_id=etichetta, studio_user_id=caso.choice(studi)["id"])
         return "affidata"
 
+    def lotto(caso):
+        valore = caso.choice(["self", f"studio:{caso.choice(studi)['id']}"])
+        risposta = mondo.client.post(
+            f"/app/wine/{caso.choice(vini)['id']}/management/set", data={"management_value": valore},
+            headers={"origin": "http://testserver", "x-prova": str(titolare["id"])})
+        return f"{risposta.status_code} {'err' if 'err=' in risposta.headers.get('location', '') else 'msg'}"
+
     def approva(caso):
         try:
             with pg() as db:
@@ -259,7 +340,7 @@ def test_the_other_operations_together(mondo, monkeypatch, capsys):  # noqa: F81
             conn.commit()
         return quale
 
-    azioni = {nuova: 5, invita: 4, rispondi: 5, attesa: 2, revoca: 2, legame: 2, singola: 4, approva: 3, pubblica: 2, contorno: 2}
+    azioni = {nuova: 5, invita: 4, rispondi: 5, attesa: 2, revoca: 2, legame: 2, singola: 3, lotto: 4, approva: 3, pubblica: 2, contorno: 2}
 
     def lavora(seme):
         caso = random.Random(seme)
