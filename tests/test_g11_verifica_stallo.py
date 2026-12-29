@@ -180,13 +180,20 @@ def storia(caso, lunga):
         ], [9, 2, 2, 5, 2, 6, 4, 2, 1, 7, 2, 4])[0]
 
 
+# Alla fine di ogni storia: rifiuti che il caso può non incontrare. Un invito già chiuso, poi uno appena spedito.
+CHIUSURA = [("crea", "studio", 0, 2, 0, False), ("reinvia", (0, "pending"), 0),
+            *((nome, (0, "revoked"), chi) for nome in ("reinvia", "annulla", "revoca") for chi in (0, 1, 2)),
+            ("risponde", (0, "revoked"), 1, "accept"), ("due_ore_dopo",), ("spedito", (0, "pending"), True),
+            *(("reinvia", (0, "pending"), chi) for chi in (0, 1, 2))]
+
+
 def test_one_request_at_a_time_gives_the_same_result_as_before(mondo, capsys):  # noqa: F811
     """Stesse azioni, prima con il modulo di partenza e poi con quello nuovo: risposte, righe, permessi e registro uguali."""
     vecchio, esiti, insieme = di_prima(), Counter(), Counter()
     for seme in range(30):
         caso, lati = random.Random(seme), (Lato(mondo, vecchio), Lato(mondo, invitations))
         fatte = []
-        for azione in storia(caso, 30):
+        for azione in [*storia(caso, 30), *CHIUSURA]:
             fatte.append(azione)
             attesa = Counter(r["status"] for r in lati[0].righe("SELECT status FROM invites WHERE id=ANY(%s)", lati[0].inviti()))["pending"]
             risposte = [lato.prova(azione) for lato in lati]
