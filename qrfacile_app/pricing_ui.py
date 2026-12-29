@@ -79,7 +79,7 @@ def _extra_features(pack: dict) -> str:
     if not cleaned:
         cleaned = [
             "Nessun abbonamento obbligatorio",
-            "Export QR pronto per tipografia",
+            "QR pronto da scaricare per la tipografia",
         ]
 
     html = ""

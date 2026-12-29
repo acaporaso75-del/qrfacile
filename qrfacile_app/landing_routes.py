@@ -359,7 +359,7 @@ def wine_home(request: Request):
             <span>Lotti vino</span>
             <span>Etichetta digitale</span>
             <span>Studi grafici collegati</span>
-            <span>Export QR</span>
+            <span>QR da scaricare</span>
           </div>
         </div>
       </div>
@@ -380,7 +380,7 @@ def wine_home(request: Request):
       <section class="moduleActiveGrid">
         <div class="moduleFeature">
           <b>Per cantine</b>
-          <span>Dashboard lotti, controlli di completezza, pubblicazione e gestione del QR nel tempo.</span>
+          <span>Elenco dei lotti, controlli di completezza, pubblicazione e gestione del QR nel tempo.</span>
         </div>
         <div class="moduleFeature">
           <b>Per studi grafici</b>
@@ -392,7 +392,7 @@ def wine_home(request: Request):
         </div>
         <div class="moduleFeature">
           <b>QR per stampa</b>
-          <span>Export PNG, SVG, PDF e ZIP per tipografia, retro etichetta e materiali commerciali.</span>
+          <span>File PNG, SVG, PDF e ZIP per tipografia, retro etichetta e materiali commerciali.</span>
         </div>
       </section>
 
@@ -448,7 +448,7 @@ def wine_home(request: Request):
         </div>
 
         <div class="winePlanActions">
-          <a class="btn btn-primary" href="/pricing">Vedi pricing Wine</a>
+          <a class="btn btn-primary" href="/pricing">Vedi i prezzi di Wine</a>
           <a class="btn" href="/register-winery">Registrati come Cantina</a>
           <a class="btn" href="/app/modules/wine/activate">Apri QRFacile Wine</a>
           <a class="btn" href="/register-studio">Studi Grafici</a>
@@ -769,7 +769,7 @@ def wine_home(request: Request):
         subtitle="Wine",
         body_html=body,
         actions_html=actions,
-        description="Etichetta digitale vino per cantine e studi grafici: ingredienti, allergeni, valori nutrizionali, riciclo, QR dinamico ed export per tipografia.",
+        description="Etichetta digitale vino per cantine e studi grafici: ingredienti, allergeni, valori nutrizionali, riciclo, QR dinamico e file per la tipografia.",
         canonical_path="/wine",
         structured_data={
             "@context": "https://schema.org",
@@ -1107,8 +1107,8 @@ def _coming_soon_module_page(
           <div class="futureEyebrow">Modulo in preparazione</div>
           <h2>Nessuna attivazione pubblica diretta.</h2>
           <p>
-            Questo modulo non ha ancora pricing reale, crediti dedicati o un
-            onboarding pubblico specifico. Puoi richiedere informazioni per
+            Questo modulo non ha ancora prezzi, crediti dedicati o una
+            registrazione pubblica specifica. Puoi richiedere informazioni per
             valutare il caso d'uso più adatto.
           </p>
         </div>
@@ -1341,7 +1341,7 @@ def quiz_home(request: Request):
             ("Formazione", "Percorsi didattici e materiali di supporto."),
             ("Quiz", "Domande, verifiche rapide e contenuti interattivi."),
             ("Feedback", "Raccolta risposte dopo eventi, corsi o visite."),
-            ("Onboarding", "Guide e controlli per nuovi collaboratori."),
+            ("Primi giorni di lavoro", "Guide e controlli per nuovi collaboratori."),
             ("Scuole", "Attività e approfondimenti collegati a materiali fisici."),
             ("Campagne", "Esperienze educative o promozionali misurabili."),
         ],

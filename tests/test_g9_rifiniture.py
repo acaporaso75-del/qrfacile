@@ -16,8 +16,10 @@ from qrfacile_app import (
     checkout_ui,
     error_pages,
     guided_flow,
+    label_compliance_ui,
     label_history_ui,
     label_media_ui,
+    pricing_ui,
     public,
     smartcard_sales,
     wine_compliance_ui,
@@ -120,6 +122,13 @@ def test_un_codice_sbagliato_si_chiama_codice_sbagliato(shield, invio):
     assert "Non hai accesso a questa pagina" not in pagina
 
 
+def test_il_codice_per_approvare_l_etichetta_ha_un_titolo(shield, monkeypatch):
+    monkeypatch.setattr(shield_admin, "pg", lambda: nullcontext(Archivio()))
+    monkeypatch.setattr("qrfacile_app.shield.wine.candidate", lambda *_a: ({"pages": {"it": "a", "en": "b"}}, "impronta"))
+    html = shield_admin.wine_review(richiesta(), "QA", "t", "", "").body.decode()
+    assert re.search(r'<label>Codice del secondo fattore<input class="input" type="password" name="otp" required[^>]*></label>', html)
+
+
 # --- parole semplici --------------------------------------------------------------------------
 
 
@@ -139,6 +148,21 @@ class Archivio:
         return self.risposte.pop(0)
 
     fetchone = fetchall
+
+
+def test_i_dati_dell_etichetta_parlano_italiano_e_non_negano_nulla(monkeypatch):
+    """Dati vecchi solo in parte: si vedono quelli, e per il resto si va sempre al lotto."""
+    monkeypatch.setattr(label_compliance_ui, "require_any_role", lambda *_a: {"id": 1, "role": "winery"})
+    monkeypatch.setattr(label_compliance_ui, "require_label_permission", lambda *_a: None)
+    monkeypatch.setattr(label_compliance_ui, "_cols", lambda _c, nome: {"label_id", "fat"} if nome == "label_nutrition" else set())
+    monkeypatch.setattr(label_compliance_ui, "pg", lambda: nullcontext(Archivio(
+        {"wine_id": 7, "winery_name": "Cantina", "wine_name": "Vino", "label_type": "front", "language": "it", "updated_at": UN_GIORNO}, {"fat": 0})))
+    html = label_compliance_ui.label_compliance_page(richiesta(), 9).body.decode()
+    testo = senza_codice(html)
+    assert "Dati dell’etichetta #9" in testo and "Cantina · Vino · Fronte · Lingua: italiano · aggiornata il 29/12/2025 alle 10:30" in testo
+    assert "Grassi 0 g" in testo and "Energia" not in testo and "Allergeni" not in testo
+    assert html.count('href="/app/wine/7/compliance">Apri i dati obbligatori</a>') == 1
+    assert not re.search(r"compliance|\blang\b|tipo front|\(label\)|Nessun", testo, re.I)
 
 
 @pytest.mark.parametrize("modifica", [True, False])
@@ -215,12 +239,16 @@ def test_un_biglietto_solo(monkeypatch, quanti, frase):
 
 @pytest.mark.parametrize("pagina, nuove", [
     ("/wine", ("QR da scaricare", "Vedi i prezzi di Wine", "Elenco dei lotti", "File PNG, SVG, PDF e ZIP")),
-    ("/pricing", ("QR pronto da scaricare per la tipografia",)),
+    ("/pricing", ()),
     ("/quiz", ("Primi giorni di lavoro",)), ("/register-winery", ("Un’area semplice",))])
 def test_le_vetrine_non_usano_parole_inglesi(stato, pagina, nuove):  # noqa: F811
     testo = senza_codice(browser().get(pagina).text)
     assert [parola for parola in nuove if parola not in testo] == []
     assert re.findall(r"\b(?:pricing|onboarding|export|dashboard)\b", testo, re.I) == []
+
+
+def test_un_pacchetto_senza_descrizione_parla_italiano():
+    assert "QR pronto da scaricare per la tipografia" in senza_codice(pricing_ui._extra_features({}))
 
 
 # --- registrazione della cantina con un invito ------------------------------------------------

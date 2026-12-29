@@ -7,12 +7,14 @@ import secrets
 import pytest
 from aiuti_etichette import entra, prepara  # noqa: F401 - prepara e' una fixture
 from ambiente import BASE
+from area_g9_aspetto_scatti import CAMPI
 from passi_comuni2 import persona
 from playwright.sync_api import expect
 from prova_admin_shield import PAGINA, admin, esegui, incidente  # noqa: F401 - sono fixture
 from prova_amministrazione import output_ai  # noqa: F401 - e' una fixture
 from prova_g8_invito import invito_per, stato_invito
 from prova_g8_vista_vino import CONTRASTO
+from strumenti import vino
 from strumenti_moduli import larghezza_in_piu
 
 pytestmark = pytest.mark.area("g9_rifiniture")
@@ -118,6 +120,44 @@ def prova_g9_codice_sbagliato_nel_pannello(nav, db, admin, incidente):  # noqa: 
         expect(page.get_by_text("Codice sbagliato, scaduto o già usato.")).to_be_visible()
         expect(page.get_by_text("Non hai accesso a questa pagina")).to_have_count(0)
         assert db.execute("SELECT closed_at FROM shield_events WHERE id=%s", (numero,)).fetchone()["closed_at"] is None
+
+
+def prova_g9_codice_per_approvare_l_etichetta(nav, db, admin, vino_completo):  # noqa: F811
+    page, riga = nav.page, vino(db, vino_completo)
+    db.execute("UPDATE qr_items SET status='attiva' WHERE id=%s", (riga["qr_item_id"],))
+    nav.ammetti("Blocked script execution in 'about:srcdoc'")
+    nav.ammetti("403")
+    entra(nav, admin)
+    page.goto(PAGINA)
+    page.locator("input[name=slug]").fill(riga["slug"])
+    page.get_by_role("button", name="Esamina").click()
+    approva = "Approva e fissa le due versioni per questo lotto"
+    misura = page.locator('main form:has(input[name="otp"])').evaluate(CAMPI)
+    assert misura == {"senza_titolo": [], "attaccati": 0}, misura
+    with nav.controllo("/admin/shield/wine", approva, "con un codice sbagliato la pagina lo dice e non approva nulla", "admin"):
+        page.get_by_label("Codice del secondo fattore").fill("abcdef")
+        page.get_by_role("button", name=approva).click()
+        expect(page.get_by_text("Codice sbagliato, scaduto o già usato.")).to_be_visible()
+        assert not db.execute("SELECT 1 FROM shield_wine_labels WHERE qr=%s", (riga["qr_item_id"],)).fetchone()
+
+
+# Il testo scelto, i margini interni e la freccia (20 px) devono stare nel campo: un select taglia senza dirlo.
+SCELTA_INTERA = """e => {
+  const s = getComputedStyle(e), c = document.createElement('canvas').getContext('2d'), t = e.selectedOptions[0].text;
+  c.font = s.font;
+  return e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - 20
+    - c.measureText(t).width - t.length * (parseFloat(s.letterSpacing) || 0);
+}"""
+
+
+def prova_g9_chi_riceve_la_fattura_si_legge(nav, cantina):
+    page = nav.page
+    entra(nav, cantina)
+    page.goto("/app/billing-profile")
+    scelta = page.get_by_label("Chi riceve la fattura")
+    expect(scelta).to_have_value("company")
+    assert scelta.evaluate(SCELTA_INTERA) >= 0
+    assert larghezza_in_piu(nav, page) == 0
 
 
 def prova_g9_registro_ai_leggibile(nav, db, admin, output_ai):  # noqa: F811

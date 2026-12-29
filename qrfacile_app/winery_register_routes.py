@@ -176,8 +176,8 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
     next = safe_local_path(next, fallback="")
     form = registration_form(request, "/register-winery", FORM_FIELDS, err=err, field=field)
     form.private = bool(invite or invited)  # l'indirizzo può contenere il codice dell'invito
-    # Con un invito si torna al riferimento lasciato nel browser: il codice del link non entra mai negli indirizzi.
-    form.login_next = "/app/invite/resume" if invited else next or "/app/modules/wine/activate"
+    # Se questo browser ha aperto l'invito lo ritrova da solo, senza il codice nell'indirizzo. Altrimenti si torna al link chiesto.
+    form.login_next = "/app/invite/resume" if invited and invited.resume else next or "/app/modules/wine/activate"
     login_url = "/login?next=" + quote(form.login_next, safe="/") if next else "/app/modules/wine/activate"
     terms_invalid, terms_error = field_error(form, "terms_accepted")
     privacy_invalid, privacy_error = field_error(form, "privacy_acknowledged")
@@ -463,7 +463,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
               </div>
 
               <div class="p" style="margin-top:12px;line-height:1.65">
-                Una dashboard semplice per creare lotti, gestire dati obbligatori
+                Un’area semplice per creare lotti, gestire dati obbligatori
                 e generare QR dinamici professionali.
               </div>
 

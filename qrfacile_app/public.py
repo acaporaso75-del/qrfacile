@@ -1235,7 +1235,7 @@ body {{
   display:flex;
   align-items:center;
   justify-content:center;
-  background:#f59e0b;
+  background:#b45309;
   color:white;
   font-weight:950;
   flex:0 0 auto;
