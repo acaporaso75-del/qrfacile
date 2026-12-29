@@ -392,7 +392,10 @@ def invitation_center(request:Request,msg:str=""):
             <div class='p'>Lo trovi nella scheda del vino, accanto a «Etichetta #».</div></div>
           <div><label for='invite-preset'>Permessi</label><select class='input' id='invite-preset' name='preset'><option value='view'>Visualizzazione</option><option value='graphic'>Modifica grafica</option><option value='full'>Creazione e modifica</option></select></div>
           <button class='btn btn-primary' style='margin-top:12px'>Crea invito</button></form>{INVITE_FIELDS_SCRIPT}"""
-    body=f"<h1 class='h1'>Centro inviti</h1><div class='p'>Gli inviti che hai mandato e ricevuto. Il link si vede solo quando crei o reinvii un invito.</div>{create}<div style='display:grid;gap:12px;margin-top:16px'>{''.join(cards) or '<div class=\"card\">Nessun invito.</div>'}</div>"
+    # All'admin e alla cantina il pulsante non serve: il primo non può invitare, la seconda ha il modulo qui sopra.
+    start="<a class='btn btn-primary' href='/studio#studio-invite-form'>Invita una cantina</a>" if str(user.get("role"))=="studio" else ""
+    empty=f"<div class='card'><div class='h2'>Nessun invito.</div><div class='p'>Qui troverai gli inviti mandati e ricevuti, con la scadenza e la risposta.</div><div class='row' style='margin-top:12px'>{start}</div></div>"
+    body=f"<h1 class='h1'>Centro inviti</h1><div class='p'>Gli inviti che hai mandato e ricevuto. Il link si vede solo quando crei o reinvii un invito.</div>{create}<div style='display:grid;gap:12px;margin-top:16px'>{''.join(cards) or empty}</div>"
     return HTMLResponse(page(
         title="Centro inviti",
         subtitle="Inviti inviati e ricevuti",

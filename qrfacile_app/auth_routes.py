@@ -906,7 +906,9 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
     wineries, studios = (not invite or invite.account != "studio"), (not invite or invite.account != "winery")
     winery_link = "/register-winery" + ("?next=/app/invite/resume" if invite and invite.resume else "")
     studio_link = "/register-studio" + ("?next=/app/invite/resume" if invite and invite.resume else "")
-    account_note = "Cantina o studio grafico: etichette digitali vino. Azienda o professionista: biglietti da visita, QR Link e altri moduli."
+    account_note = "Cantina o studio grafico: etichette digitali vino."
+    if companies:
+        account_note += " Azienda o professionista: biglietti da visita, QR Link e altri moduli."
     if invite and invite.account:
         account_note = f"Per rispondere all’invito serve un account {'Cantina' if invite.account == 'winery' else 'Studio Grafico'}."
         if not invite.resume:
