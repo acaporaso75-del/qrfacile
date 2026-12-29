@@ -92,8 +92,11 @@ def test_visitatori_e_pubblicazione_come_prima(mondo, due_app):  # noqa: F811
     def stato(valore):
         mondo.db.execute("UPDATE qr_items SET status=%s WHERE id=%s", (valore, vino["qr"]))
 
-    for caso in [*CASI, *[None] * 60]:
-        if caso:
+    for caso in [*CASI, ("allergene", ""), ("allergene", None), *[None] * 60]:
+        if caso and caso[0] == "allergene":
+            scrivi(mondo, vino, BUONO)
+            mondo.db.execute("UPDATE wine_allergens SET custom_text=%s WHERE wine_id=%s", (caso[1], vino["id"]))
+        elif caso:
             scrivi(mondo, vino, caso)
         else:
             caso = a_caso(mondo, vino, r)

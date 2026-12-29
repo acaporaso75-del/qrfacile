@@ -78,6 +78,27 @@ def test_lo_stato_dell_anteprima_non_contraddice_l_elenco(mondo):  # noqa: F811
         assert ("class='watermark'" in html) is (stato == "warning"), caso
 
 
+@pytest.mark.parametrize("testo", ["", "  ", None])
+def test_un_allergene_senza_testo_e_un_dato_da_completare(mondo, testo):  # noqa: F811
+    """Come per i visitatori, che non leggono nessun allergene. La regola di pubblicazione resta quella."""
+    vino, chi = mondo.vino(mondo.mia), mondo.mia["titolare"]
+    scrivi(mondo, vino, (*BUONO[:2], "senza sale", BUONO[3]))
+    mondo.db.execute("UPDATE wine_allergens SET custom_text=%s WHERE wine_id=%s", (testo, vino["id"]))
+    indirizzi = f"/app/wine/{vino['id']}/preview", f"/preview/{vino['slug']}"
+    for indirizzo in indirizzi:
+        assert elenco(whole(mondo, chi, indirizzo)) == ["allergeni", "sale"]
+        assert elenco(whole(mondo, chi, f"{indirizzo}?lang=en"), "en") == ["allergens", "salt"]
+    mondo.db.execute("UPDATE wine_nutrition SET salt=0 WHERE wine_id=%s", (vino["id"],))
+    mondo.invia(chi, f"/app/wine/{vino['id']}/publish")
+    assert mondo.uno("SELECT status FROM qr_items WHERE id=%s", (vino["qr"],)) == "attiva"
+    for lingua, parola in (("it", "allergeni"), ("en", "allergens")):
+        for indirizzo in indirizzi:
+            html = whole(mondo, chi, f"{indirizzo}?lang={lingua}")
+            assert elenco(html, lingua) == [parola] and 'class="statusBadge warning"' in html
+            assert "Pagina attiva" not in html and "Active page" not in html
+        assert not elenco(mondo.client.get(f"/e/{vino['slug']}?lang={lingua}").text, lingua)
+
+
 def test_i_visitatori_non_leggono_l_elenco(mondo, monkeypatch):  # noqa: F811
     """La pagina pubblica non chiede nemmeno il controllo usato dall'anteprima."""
     vino = mondo.vino(mondo.mia)
@@ -149,6 +170,20 @@ def test_le_verifiche_gia_salvate_restano_uguali_e_si_aprono(mondo):  # noqa: F8
         assert mondo.apre(chi, f"/api/compliance-replays/{codice}/download").json()["snapshot"]["advisor"]["actions"]
     assert mondo.apre(chi, f"/api/compliance-replays/compare/{vecchia}/{nuova}").status_code == 200
     assert mondo.db.execute(tutte, (vecchia,)).fetchone() == prima
+
+
+def test_la_nota_dello_storico_e_vera_per_le_voci_vecchie_e_nuove(mondo):  # noqa: F811
+    """Le voci nuove conservano nel piano ciò che manca: la nota parla solo di ciò che la pagina mostra."""
+    vino, chi = mondo.vino(mondo.mia), mondo.mia["titolare"]
+    scrivi(mondo, vino, BUONO)
+    storico.persist_replay(storico.build_replay_snapshot(_read_payload(vino["id"]), actor_user_id=chi["id"]))
+    mondo.invia(chi, f"/app/wine/{vino['id']}/compliance-replays")
+    codici = [riga["r"] for riga in mondo.db.execute("SELECT replay_id::text AS r FROM wine_compliance_replays").fetchall()]
+    assert len(codici) == 2
+    for indirizzo in (f"/app/wine/{vino['id']}/compliance-replays", *(f"/app/compliance-replays/{codice}" for codice in codici)):
+        html = whole(mondo, chi, indirizzo)
+        assert "non conserva" not in html and "—" in html, indirizzo
+        assert "Qui non mostriamo il controllo fatto al momento di pubblicare" in html, indirizzo
 
 
 def test_se_il_controllo_non_si_legge_la_verifica_si_salva_lo_stesso(mondo, monkeypatch):  # noqa: F811
