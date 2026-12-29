@@ -316,6 +316,16 @@ def _print_lot(request, wine_id):
         raise _LotNotReady(user, "Questo lotto non è ancora pubblicato: lo pubblica la cantina. Dopo potrai stampare il codice."
                            if helper else "Prima pubblica questo lotto, poi potrai stampare il codice.",
                            f"/app/wine/{wine_id}/review", "Vai al controllo finale")
+    try:
+        gtin14(code["gtin"])
+    except ValueError as wrong:
+        # Solo la cifra di controllo: un errore di configurazione qui sotto resta un errore.
+        detail = (f"Il codice a barre salvato per questo lotto ({code['gtin']}) non è valido: c’è almeno una cifra sbagliata. "
+                  "Confrontalo con quello ricevuto da GS1. Un codice già salvato non si cambia da qui: "
+                  "scrivi all’Assistenza indicando il lotto e il codice giusto.")
+        if str(user.get("role") or "").lower() == "studio":
+            detail += " Avvisa anche la cantina."
+        raise _LotNotReady(user, detail, "/support", "Scrivi all’assistenza") from wrong
     url = digital_link(getattr(request.app.state, "gs1_base_url", request.app.state.app_base_url),
                        code["gtin"], code["lot"])
     ean = code["gtin"][1:] if code["gtin"].startswith("0") and not code["gtin"].startswith("000000") else None

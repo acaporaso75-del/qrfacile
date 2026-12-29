@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
 from fastapi import HTTPException
-from psycopg import Rollback
+from psycopg import Rollback, errors
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
@@ -21,6 +21,22 @@ MAX_SENDS = 10
 RESEND_INTERVAL = timedelta(seconds=60)
 OUTDATED_INVITE = "Questo invito non è più valido: chiedi alla cantina di mandartene uno nuovo."
 logger = logging.getLogger("qrfacile.invitations")
+
+# ORDINE UNICO DEI BLOCCHI. Chi cambia accessi, etichette o approvazioni prende le righe che gli servono
+# in quest'ordine, saltando quelle che non usa e senza mai tornare indietro:
+#
+#   1. cantina (wineries)             5. collegamenti (studio_clients), per persona
+#   2. QR (qr_items)                  6. etichette (wine_labels), per id
+#   3. inviti (invites), per id       7. affidamenti (label_collaborators)
+#   4. vino (qr_wines)
+#
+# - Chi crea un invito tiene la cantina FOR SHARE, chi revoca o scollega FOR NO KEY UPDATE: durante una
+#   revoca non nascono inviti che lei non ha visto. Il blocco più forte fermerebbe anche le nuove etichette.
+# - Chi tocca gli affidamenti di una persona ne tiene il collegamento: FOR SHARE, o FOR UPDATE se lo cambia.
+# - Gli inviti si prendono FOR UPDATE: FOR NO KEY UPDATE lascerebbe registrare nuove concessioni su un invito
+#   che si sta revocando. Chi accetta un invito reinviato tiene prima, FOR KEY SHARE, quello sostituito.
+# - Chi revoca un invito dello studio non accettato non ne conosce la cantina: se compare mentre aspetta, ricomincia.
+# - Se aspettando un blocco serve una riga che viene prima, si lasciano i blocchi e si ricomincia.
 
 
 def token_hash(raw: str) -> str:
@@ -60,8 +76,18 @@ def _audit(cur, action: str, actor_id: int | None, invite_id: int, metadata: dic
     )
 
 
+def lock_winery_for_invitation(cur, winery_id: int | None) -> dict | None:
+    """Prima di creare un invito: aspetta le revoche in corso nella cantina e ferma quelle successive."""
+    cur.execute("SELECT owner_user_id FROM wineries WHERE id=%s FOR SHARE", (winery_id,))
+    return cur.fetchone()
+
+
+def lock_qr(cur, qr_item_id: int) -> None:
+    """Prima del vino: la nuova etichetta usa anche il suo QR."""
+    cur.execute("SELECT id FROM qr_items WHERE id=%s FOR NO KEY UPDATE", (qr_item_id,))
+
+
 def _lock_invites(cur, condition: str, params: tuple) -> None:
-    """Ordine dei blocchi comune: prima gli inviti per id, poi collegamento, etichette e concessioni."""
     cur.execute(f"SELECT id FROM invites WHERE {condition} ORDER BY id FOR UPDATE", params)
     cur.fetchall()
 
@@ -97,7 +123,7 @@ def _create(cur, *, invite_type: str, inviter: Mapping[str, Any], recipient_emai
     actor_id, role = int(inviter.get("id") or 0), str(inviter.get("role") or "").lower()
     winery = None
     if winery_id is not None:
-        cur.execute("SELECT owner_user_id FROM wineries WHERE id=%s FOR SHARE", (winery_id,)); winery=cur.fetchone()
+        winery = lock_winery_for_invitation(cur, winery_id)
     if kind == "winery" and role == "studio" and winery_id is None:
         pass
     elif not winery:
@@ -282,9 +308,10 @@ def _wine_invitations(cur, wine_id: int) -> set[int]:
 def lock_wine_for_new_label(cur, *, wine_id: int, winery_id: int, person_id: int = 0) -> None:
     """Ferma fino al commit ciò che la nuova etichetta legge: inviti al vino, vino, collegamenti.
 
-    Ordine unico: inviti per id, vino, collegamenti per persona, etichette, affidamenti. Le modifiche in corso
-    si aspettano, quelle successive aspettano noi. `person_id` è chi riceverà l'etichetta, oltre agli invitati.
+    Segue l'ordine unico, dagli inviti in poi: il QR va già preso con lock_qr. Le modifiche in corso si
+    aspettano, quelle successive aspettano noi. `person_id` è chi riceverà l'etichetta, oltre agli invitati.
     """
+    # Questa lettura apre anche la transazione: senza, il blocco qui sotto lascerebbe subito tutte le righe.
     known = _wine_invitations(cur, wine_id)
     while True:
         with cur.connection.transaction():
@@ -306,14 +333,39 @@ def lock_wine_for_new_label(cur, *, wine_id: int, winery_id: int, person_id: int
     )
 
 
+def _require_locked(cur, table: str, condition: str, params: tuple, strength: str) -> None:
+    """Errore se questa transazione non tiene già la riga con almeno questo blocco. Non aspetta mai.
+
+    Chiedere un blocco che si ha già non cambia la riga; prenderlo adesso ne cambia `xmax`, e il punto di
+    ripristino lo annulla. Un blocco condiviso può cambiare `xmax` anche se un altro lo prende nello stesso
+    istante: per questo si riprova.
+    """
+    seen = f"SELECT xmax::text AS holder FROM {table} WHERE {condition}"
+    try:
+        for _ in range(5):
+            with cur.connection.transaction():
+                cur.execute(seen, params)
+                before = cur.fetchone()
+                cur.execute(f"SELECT 1 FROM {table} WHERE {condition} FOR {strength} NOWAIT", params)
+                cur.execute(seen, params)
+                if before and before == cur.fetchone():
+                    return
+                raise Rollback()
+    except errors.LockNotAvailable:
+        pass
+    raise RuntimeError(f"Nuova etichetta senza i blocchi di lock_wine_for_new_label: {table}")
+
+
 def assign_wine_invitees(cur, *, wine_id: int, label_id: int) -> None:
     """Una nuova etichetta spetta anche a chi è stato invitato a tutto il vino.
 
     Non vale se nel frattempo la cantina ha tolto allo studio le etichette di quel vino.
-    Prima di creare l'etichetta va chiamata lock_wine_for_new_label: qui non si blocca altro, sarebbe fuori ordine.
+    Prima di creare l'etichetta va chiamata lock_wine_for_new_label: senza i blocchi su vino e collegamenti
+    non si affida nulla. Qui non si prendono, sarebbe fuori ordine.
     """
+    _require_locked(cur, "qr_wines", "id=%s", (wine_id,), "UPDATE")
     cur.execute(
-        """SELECT g.invitation_id,g.user_id,g.permissions
+        """SELECT g.invitation_id,g.user_id,g.permissions,sc.winery_id
            FROM invitation_grants g
            JOIN wine_labels wl ON wl.id=%s AND wl.wine_id=g.scope_id
            JOIN studio_clients sc ON sc.studio_user_id=g.user_id AND sc.winery_id=wl.winery_id AND sc.can_view
@@ -324,7 +376,10 @@ def assign_wine_invitees(cur, *, wine_id: int, label_id: int) -> None:
            ORDER BY g.id""",
         (label_id, wine_id),
     )
-    for grant in cur.fetchall() or []:
+    grants = cur.fetchall() or []
+    for link in sorted({(grant["winery_id"], grant["user_id"]) for grant in grants}):
+        _require_locked(cur, "studio_clients", "winery_id=%s AND studio_user_id=%s", link, "SHARE")
+    for grant in grants:
         _assign_label(cur, invite_id=grant["invitation_id"], label_id=label_id, user_id=grant["user_id"],
                       perms=normalize_permissions(grant["permissions"]))
 
@@ -447,6 +502,22 @@ def decide_invitation_by_id(*, invite_id: int, user: Mapping[str, Any], decision
     return _decide(user=user, decision=decision, invite_id=int(invite_id))
 
 
+def _lock_own_winery(cur, *, invite: Mapping[str, Any] | None, user_id: int) -> None:
+    """Un invito dello studio non dice ancora quale cantina: è quella di chi accetta, e viene prima dell'invito."""
+    if invite and invite["invite_type"] == "winery" and not invite["winery_id"]:
+        cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s ORDER BY id FOR NO KEY UPDATE", (user_id,))
+
+
+def _lock_replaced_invite(cur, *, invite: Mapping[str, Any] | None) -> None:
+    """Un invito reinviato ricorda quello che sostituisce, che è nato prima: si ferma prima, in ordine di id.
+
+    Accettando, la riga dell'invito cambia due volte e PostgreSQL ferma da sé anche quella sostituita:
+    in quel momento sarebbe fuori ordine.
+    """
+    if invite and invite.get("supersedes_invite_id"):
+        cur.execute("SELECT id FROM invites WHERE id=%s FOR KEY SHARE", (invite["supersedes_invite_id"],))
+
+
 def _already_answered(cur, *, invite: Mapping[str, Any], actor_id: int, email: str, decision: str) -> bool:
     """La stessa persona ripete la stessa risposta, per esempio con un doppio clic: vale la prima.
 
@@ -468,10 +539,15 @@ def _decide(*, user: Mapping[str, Any], decision: str,
     actor_id, email = int(user.get("id") or 0), str(user.get("email") or "").strip().lower()
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            if invite_id is not None:
-                cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (invite_id,))
+            if invite_id is None:
+                cur.execute("SELECT * FROM invites WHERE token_hash=%s", (token_digest,))
             else:
-                cur.execute("SELECT * FROM invites WHERE token_hash=%s FOR UPDATE", (token_digest,))
+                cur.execute("SELECT * FROM invites WHERE id=%s", (invite_id,))
+            found = cur.fetchone()
+            if decision == "accept":
+                _lock_own_winery(cur, invite=found, user_id=actor_id)
+                _lock_replaced_invite(cur, invite=found)
+            cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (found["id"] if found else None,))
             invite = cur.fetchone()
             if not invite: raise HTTPException(404, "Invito non valido")
             invite = dict(invite)
@@ -519,6 +595,9 @@ def revoke_or_resend(*, invite_id: int, actor: Mapping[str, Any], resend: bool =
             row = cur.fetchone()
             if not row or int(row["inviter_user_id"]) != actor_id:
                 raise HTTPException(404, "Invito non trovato")
+            if resend:
+                cur.execute("SELECT winery_id FROM invites WHERE id=%s", (invite_id,))
+                lock_winery_for_invitation(cur, (cur.fetchone() or {}).get("winery_id"))
             _lock_invites(cur, """id=%s OR (status='pending' AND inviter_user_id=%s AND lower(invitee_email)=
                                   (SELECT lower(o.invitee_email) FROM invites o WHERE o.id=%s))""",
                           (invite_id, actor_id, invite_id))
@@ -583,7 +662,8 @@ def _remaining_permissions(rows: list) -> dict[str, bool] | None:
 
 
 def lock_winery_invitations(cur, *, winery_id: int, studio_id: int) -> None:
-    """Primo passo di ogni revoca: mette in fila revoche e accettazioni della stessa cantina."""
+    """Primo passo di ogni revoca: mette in fila revoche, nuovi inviti e accettazioni della stessa cantina."""
+    cur.execute("SELECT id FROM wineries WHERE id=%s FOR NO KEY UPDATE", (winery_id,))
     _lock_invites(cur, "winery_id=%s OR (winery_id IS NULL AND inviter_user_id=%s)", (winery_id, studio_id))
 
 
@@ -794,12 +874,20 @@ def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dic
             invite = cur.fetchone()
             if not invite or int(invite["inviter_user_id"]) != actor_id:
                 raise HTTPException(404, "Invito non trovato")
-            if invite["winery_id"]:
-                lock_winery_invitations(cur, winery_id=int(invite["winery_id"]), studio_id=_linked_studio(invite))
-            cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (invite_id,))
-            invite = cur.fetchone()
-            if not invite:
-                raise HTTPException(404, "Invito non trovato")
+            while True:
+                known = (invite["winery_id"], _linked_studio(invite))
+                with cur.connection.transaction():
+                    if invite["winery_id"]:
+                        lock_winery_invitations(cur, winery_id=int(invite["winery_id"]), studio_id=known[1])
+                    cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (invite_id,))
+                    invite = cur.fetchone()
+                    if not invite:
+                        raise HTTPException(404, "Invito non trovato")
+                    if known == (invite["winery_id"], _linked_studio(invite)):
+                        break
+                    # Mentre aspettavamo, l'invito è stato accettato: solo ora si sa quale cantina e quale studio
+                    # riguarda. La cantina viene prima degli inviti: si lasciano i blocchi e si ricomincia.
+                    raise Rollback()
             if invite["status"] != "accepted":
                 raise HTTPException(409, "Accesso non attivo")
             cur.execute(
