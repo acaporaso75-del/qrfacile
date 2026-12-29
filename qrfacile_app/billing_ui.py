@@ -10,7 +10,7 @@ from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import business_refused, live_refusal, paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
 from qrfacile_app.modules import switches
-from qrfacile_app.ui_shell import business_home, page, top_actions, pill, esc, quote_request_link
+from qrfacile_app.ui_shell import LINK_OFF, business_home, page, top_actions, pill, esc, quote_request_link
 from qrfacile_app.pricing_config import LINK_PACK_KEY, get_purchase_pack, list_billing_packs
 
 router = APIRouter()
@@ -299,17 +299,19 @@ def _link_refusal(cur, user_id: int, role: str) -> str:
     return ""
 
 
-ASK_SUPPORT = """<p class="note" style="margin-top:auto">Per ora questo servizio non si acquista online.
+def _ask_support(pack_key: str, what: str) -> str:
+    """Instead of a payment that would be refused: support opens with the chosen service, the reason stays private."""
+    return f"""<p class="note" style="margin-top:auto">Per ora questo {what} non si acquista online.
       Scrivici: ti diciamo come richiederlo.</p>
-      <a class="btn btn-primary billingPackBtn" href="/support">Chiedi all’assistenza</a>"""
+      <a class="btn btn-primary billingPackBtn" href="/support?subject={esc(pack_key)}">Chiedi all’assistenza</a>"""
 
 
-def _services_to_ask(cur, user_id: int) -> set[str]:
-    """Assisted services that the real checkout would refuse, asked to its own check. Empty in sandbox."""
+def _packs_to_ask(cur, user_id: int) -> set[str]:
+    """Wine packs and assisted services that the real checkout would refuse, asked to its own check. Empty in sandbox."""
     if os.getenv("PAYPAL_MODE", "").strip().lower() != "live":
         return set()
     return {key for key, pack in list_billing_packs()
-            if pack.get("kind") == "assisted_service" and live_refusal(cur, key, user_id)}
+            if pack.get("kind") in ("qr_pack", "assisted_service") and live_refusal(cur, key, user_id)}
 
 
 def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: str = "", refusal: str = "",
@@ -338,7 +340,8 @@ def _pack_card(request: Request, pack_key: str, pack: dict, recommended_pack: st
         credits_line = "Pacchetto operativo"
 
     disabled = bool(pack.get("disabled")) or int(pack.get("amount_cents") or 0) <= 0
-    checkout = ASK_SUPPORT if ask_support else paypal_checkout_form(
+    what = "servizio" if pack.get("kind") == "assisted_service" else "pacchetto"
+    checkout = _ask_support(pack_key, what) if ask_support else paypal_checkout_form(
         request,
         pack=pack_key,
         button_class="btn btn-primary billingPackBtn" if not disabled else "btn billingPackBtn",
@@ -377,7 +380,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
             recommended_pack = _recommended_pack_from_invite(cur, user)
             annual_allowances_html = _annual_allowances(cur, uid)
             link_refusal = _link_refusal(cur, uid, role)
-            services_to_ask = _services_to_ask(cur, uid)
+            packs_to_ask = _packs_to_ask(cur, uid)
 
     if role == "business":
         home = business_home()
@@ -406,11 +409,12 @@ def billing(request: Request, msg: str = "", err: str = ""):
     if recommended_pack:
         data = get_purchase_pack(recommended_pack)
         recommended_label = data.get("name") if data else recommended_pack
+        advice = "" if recommended_pack in packs_to_ask else (
+            "<br>\n          Puoi acquistare questo pacchetto oppure sceglierne un altro.")
         recommended_box = f"""
         <div class="note" style="margin-top:16px;background:rgba(236,253,245,.92);border:1px solid rgba(20,184,166,.18)">
           <b>Piano consigliato dallo Studio:</b> {esc(recommended_label)}
-          <br>
-          Puoi acquistare questo pacchetto oppure sceglierne un altro.
+          {advice}
         </div>
         """
 
@@ -425,7 +429,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
 
     pack_cards = "".join(
         _pack_card(request, k, v, recommended_pack, link_refusal if k == LINK_PACK_KEY else "",
-                   ask_support=k in services_to_ask)
+                   ask_support=k in packs_to_ask)
         for k, v in visible_packs
     )
 
@@ -481,6 +485,37 @@ def billing(request: Request, msg: str = "", err: str = ""):
         <div class="billingEmptyOrders">Nessun ordine ancora presente.</div>
         """
 
+    if role == "business":  # le aziende usano solo i crediti QR Link: niente testi sul vino
+        intro_html = "Qui trovi i tuoi crediti QR Link, gli ordini e i movimenti. Acquisto singolo, nessun rinnovo automatico."
+        wine_balance_html = quote_html = ""
+        notice_html = "<b>A cosa servono:</b> i crediti QR Link creano QR verso siti, PDF e altri contenuti."
+        if not switches.is_enabled("link"):
+            notice_html = f"<b>{LINK_OFF}.</b> Qui puoi comunque vedere saldo, ordini e movimenti."
+        rules_html = """
+          <div><b>Crediti QR Link</b><span>Servono per i QR verso siti, PDF e altri contenuti.</span></div>
+          <div><b>Pagamento</b><span>Il pagamento online carica automaticamente i crediti acquistati.</span></div>"""
+    else:
+        intro_html = """
+            Nuovi crediti QR vino senza scadenza. Prezzi dei QR vino IVA inclusa. Nessun abbonamento obbligatorio
+            e nessun rinnovo automatico. I QR già creati restano online per la durata scelta."""
+        wine_balance_html = f"""
+          <div class="billingHeroCard billingWine">
+            <span>QR vino</span>
+            <b>{int(balances.get("wine", 0))}</b>
+            <small>10 anni = 1 credito · 25 anni = 2 crediti</small>
+          </div>"""
+        notice_html = """
+        <b>Paghi il QR una volta:</b> 1 credito crea un QR vino da 10 anni. 2 crediti creano
+        un QR vino da 25 anni. Non serve rinnovare il pacchetto per mantenerlo online."""
+        quote_html = f"""
+      <p>Studi e gestione multi-cantina: {quote_request_link()}.</p>"""
+        rules_html = """
+              <div><b>Crediti QR vino</b><span>Servono per creare i QR dei lotti: 1 credito = QR da 10 anni, 2 crediti = QR da 25 anni.</span></div>
+              <div><b>Tutte le bottiglie della referenza</b><span>Puoi ristampare lo stesso QR sullo stesso vino, annata e lotto. Per una referenza differente devi creare un nuovo QR.</span></div>
+              <div><b>Crediti QR Link</b><span>Servono per i QR verso siti o altri contenuti non legati al vino.</span></div>
+              <div><b>Pubblicazione</b><span>La pubblicazione può essere bloccata se mancano dati obbligatori.</span></div>
+              <div><b>Pagamento</b><span>Il pagamento online carica automaticamente i crediti acquistati. I servizi assistiti non caricano crediti.</span></div>"""
+
     body = f"""
     <section class="billingWrap">
       <div class="billingHero">
@@ -488,16 +523,11 @@ def billing(request: Request, msg: str = "", err: str = ""):
           <div class="billingEyebrow">Crediti QR</div>
           <h1 class="h1" style="margin:0">Crediti e acquisti</h1>
           <div class="p">
-            Nuovi crediti QR vino senza scadenza. Prezzi dei QR vino IVA inclusa. Nessun abbonamento obbligatorio
-            e nessun rinnovo automatico. I QR già creati restano online per la durata scelta.
+            {intro_html}
           </div>
         </div>
         <div class="billingHeroCards">
-          <div class="billingHeroCard billingWine">
-            <span>QR vino</span>
-            <b>{int(balances.get("wine", 0))}</b>
-            <small>10 anni = 1 credito · 25 anni = 2 crediti</small>
-          </div>
+          {wine_balance_html}
           <div class="billingHeroCard billingGeneric">
             <span>QR Link</span>
             <b>{int(balances.get("generic", 0))}</b>
@@ -507,14 +537,13 @@ def billing(request: Request, msg: str = "", err: str = ""):
       </div>
 
       <div class="billingNotice">
-        <b>Paghi il QR una volta:</b> 1 credito crea un QR vino da 10 anni. 2 crediti creano
-        un QR vino da 25 anni. Non serve rinnovare il pacchetto per mantenerlo online.
+        {notice_html}
       </div>
 
       {subscription_html}
       {annual_allowances_html}
       {recommended_box}
-      <p>Studi e gestione multi-cantina: {quote_request_link()}.</p>
+      {quote_html}
 
       <div class="billingPackGrid">
         {pack_cards}
@@ -527,11 +556,7 @@ def billing(request: Request, msg: str = "", err: str = ""):
           <div>
             <div class="h2">Come funzionano i crediti</div>
             <div class="billingRules">
-              <div><b>Crediti QR vino</b><span>Servono per creare i QR dei lotti: 1 credito = QR da 10 anni, 2 crediti = QR da 25 anni.</span></div>
-              <div><b>Tutte le bottiglie della referenza</b><span>Puoi ristampare lo stesso QR sullo stesso vino, annata e lotto. Per una referenza differente devi creare un nuovo QR.</span></div>
-              <div><b>Crediti QR Link</b><span>Servono per i QR verso siti o altri contenuti non legati al vino.</span></div>
-              <div><b>Pubblicazione</b><span>La pubblicazione può essere bloccata se mancano dati obbligatori.</span></div>
-              <div><b>Pagamento</b><span>Il pagamento online carica automaticamente i crediti acquistati. I servizi assistiti non caricano crediti.</span></div>
+              {rules_html}
             </div>
           </div>
         </div>
