@@ -13,6 +13,7 @@ from qrfacile_app.historic_paths import historic_redirect
 from qrfacile_app.publish_routes import _publication_missing_fields
 from qrfacile_app.services import wine_ingredients
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
+from qrfacile_app.services.nutrition_validation import FIELDS as NUTRITION_FIELDS
 from qrfacile_app.services.recycling_catalog import canonical_recycling_code, normalize_recycling_items
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
@@ -796,7 +797,13 @@ def _render_label_page(
         gate_missing.append("allergeni")
     # ``public_missing`` decides the public page; the preview lists what stops the publication, as the other pages do.
     preview_missing = _preview_missing(locale, publication_problems(compliance_report, gate_missing)) if preview else []
-    is_incomplete = bool(preview_missing if preview else public_missing)
+    # What a visitor cannot read although ``public_missing`` accepts it: a value shown as «—», ingredients made of spaces.
+    # It only brings the notice and the status that go with it: it never decides the publication or the approved copy.
+    unreadable = not preview and capture is None and (
+        any(nut.get(field) is None for field in NUTRITION_FIELDS)
+        or not any(str(name).strip() for name in (*ingredients, extra_ing))
+    )
+    is_incomplete = bool(preview_missing if preview else public_missing or unreadable)
     # Continuity for printed QR codes: a page that is published (status
     # "attiva") is already on bottles, so it is never replaced by an error or
     # by "Etichetta non ancora pubblicata" when data is missing or the
@@ -928,7 +935,7 @@ def _render_label_page(
           <div class="warningText">Anteprima disponibile dopo il salvataggio. Il QR definitivo non è stato ancora creato.</div></div>
         </section>"""
 
-    if continuity_notice:
+    if continuity_notice or unreadable:
         warning_html = f"""
         <section class="warningBox continuityNotice" role="note">
           <div class="warningIcon">i</div>
