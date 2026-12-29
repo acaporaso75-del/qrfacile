@@ -227,7 +227,7 @@ def test_admin_home_names_the_old_orders(monkeypatch, known):
     monkeypatch.setattr(admin_home_ui, "_get_active_winery_id", lambda *a: None)
     monkeypatch.setattr(admin_home_ui, "require_any_role", lambda *a: {"id": 1, "role": "admin", "email": "a@example.test"})
     text = words(admin_home_ui.admin_home(SimpleNamespace(), "").body.decode())
-    assert f"Vecchi ordini di crediti: {'12.00€' if known else 'non disponibile'}" in text
+    assert f"Vecchi ordini di crediti: {'12,00€' if known else 'non disponibile'}" in text
     assert "legacy" not in text.lower() and "credit_orders" not in text
 
 

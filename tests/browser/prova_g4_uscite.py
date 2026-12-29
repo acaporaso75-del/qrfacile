@@ -10,6 +10,7 @@ from ambiente import BASE
 from passi_comuni2 import ACCESSO, persona, tabella_commissioni
 from playwright.sync_api import expect
 from prova_admin2_uscita import PAGINE as PAGINE_ADMIN
+from prova_admin2_uscita import scritta_uscita
 from prova_cantina_uscite import CON_USCITA
 from strumenti import pulsante_uscita
 
@@ -70,9 +71,9 @@ def prova_uscita_dell_amministratore(nav, db, cantina, pagina):
     page, admin, partenza = nav.page, persona(db, "admin"), pagina.replace("…", str(cantina["cantina_id"]))
     entra(nav, admin)
     page.goto(partenza)
-    with nav.controllo(pagina, "Logout", EFFETTO, "admin"):
+    with nav.controllo(pagina, scritta_uscita(pagina), EFFETTO, "admin"):
         prima = cookie_di_accesso(page)
-        pulsante_uscita(page, "Logout", ".topbar-actions").click()
+        pulsante_uscita(page, scritta_uscita(pagina), ".topbar-actions").click()
         expect(page).to_have_url(ACCESSO)
         assert sessioni(db, admin) == 0
         chiusa(page, admin, prima, partenza)

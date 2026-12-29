@@ -49,9 +49,9 @@ def test_admin_queue_formats_database_types(monkeypatch, order_id, expected, vie
     for private_value in ("WH-private-id", "CAP-private-id", "reviewer@example.invalid",
                           "private note from operator"):
         assert private_value not in html
-    assert f"Ricevuto: {received}" in html
+    assert "Ricevuto: 01/12/2026 alle 11:30" in html
     if view == "resolved":
-        assert "resolved_external" in html
+        assert "Revisione: Risolto su PayPal" in html and "resolved_external" not in html
         assert "/admin/paypal-webhooks/14/review" not in html
     else:
         assert "/admin/paypal-webhooks/14/review" in html

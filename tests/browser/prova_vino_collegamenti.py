@@ -203,7 +203,7 @@ def prova_cruscotto_admin_senza_cantina_scelta(nav, amministratore):  # noqa: F8
                 page.goto("/app/dashboard")
                 collegamento_a(page, elemento, "/admin").click()
                 expect(page).to_have_url(re.compile("/admin$"))
-                expect(page.get_by_role("heading", name="Admin Console")).to_be_visible()
+                expect(page.get_by_role("heading", name="Pannello di amministrazione")).to_be_visible()
 
 
 @pytest.mark.parametrize("export", [False, True], ids=["senza-export", "con-export"])

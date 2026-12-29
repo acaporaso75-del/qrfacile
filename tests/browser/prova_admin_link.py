@@ -9,6 +9,8 @@ import pytest
 from ambiente import VINO, crea_account
 from passi_admin_studio import COMMISSIONI, arrivato, entra, nome, segui, uscito
 from playwright.sync_api import expect
+from prova_admin2_uscita import scritta_uscita
+from strumenti import pulsante_uscita
 
 pytestmark = pytest.mark.area("admin_link")
 IN_ALTO = ".topbar-actions"
@@ -47,8 +49,10 @@ def prova_link_in_alto(nav, db, admin, pagina):
         with nav.controllo(pagina, elemento, f"apre la pagina giusta: {nome(arrivo)}", "admin"):
             assert arrivato(segui(nav.page, pagina, elemento, IN_ALTO), arrivo)
     if pagina in CON_USCITA:
-        with nav.controllo(pagina, "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
-            assert uscito(segui(nav.page, pagina, "Logout", ".topbar-actions"), db, admin)
+        with nav.controllo(pagina, scritta_uscita(pagina), "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
+            nav.page.goto(pagina)
+            pulsante_uscita(nav.page, scritta_uscita(pagina), ".topbar-actions").click()
+            assert uscito(nav.page, db, admin)
 
 
 def prova_link_della_scheda_cliente(nav, db, admin, cantina):
@@ -92,8 +96,8 @@ def prova_reset_delle_ricerche(nav, admin, cantina):
         page.locator("main input[name=q]").fill(testo)
         page.get_by_role("button", name="Cerca", exact=True).click()
         expect(page.locator("main")).to_contain_text(testo)
-        with nav.controllo(pagina, "Reset", "ricerca svuotata e risultati tolti", "admin"):
-            page.locator("main form[method=get]").get_by_role("link", name="Reset").click()
+        with nav.controllo(pagina, "Svuota ricerca", "ricerca svuotata e risultati tolti", "admin"):
+            page.locator("main form[method=get]").get_by_role("link", name="Svuota ricerca").click()
             arrivato(page, arrivo)
             expect(page.locator("main input[name=q]")).to_have_value("")
             expect(page.locator("main")).not_to_contain_text(testo)

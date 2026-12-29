@@ -114,18 +114,18 @@ def prova_ricerca_admin(nav, db, cantina, amministratore):  # noqa: F811
     with nav.controllo("/app/labels/search", "Apri Admin", "senza cantina scelta si va dove sceglierla", "admin"):
         page.goto("/app/labels/search")
         collegamento_a(page, "Apri Admin", "/admin").click()
-        expect(page.get_by_role("heading", name="Admin Console")).to_be_visible()
+        expect(page.get_by_role("heading", name="Pannello di amministrazione")).to_be_visible()
     db.execute("UPDATE users SET admin_active_winery_id=%s WHERE id=%s", (cantina["cantina_id"], amministratore["id"]))
     nav.ammetti("403")
     with nav.controllo("/app/labels/search", "Admin", "dalla ricerca si torna alla console", "admin"):
         page.goto("/app/labels/search")
         collegamento_a(page, "Admin", "/admin").click()
-        expect(page.get_by_role("heading", name="Admin Console")).to_be_visible()
+        expect(page.get_by_role("heading", name="Pannello di amministrazione")).to_be_visible()
     with nav.controllo("/app/labels/search", "Scegli la cantina attiva", "cantina diversa da quella attiva: spiegato, e si va a sceglierla", "admin"):
         page.goto(f"/app/labels/search?winery_id={altra['cantina_id']}")
         expect(testo_pagina(page)).to_contain_text("Cantina non attiva")
         collegamento_a(page, "Scegli la cantina attiva", "/admin").click()
-        expect(page.get_by_role("heading", name="Admin Console")).to_be_visible()
+        expect(page.get_by_role("heading", name="Pannello di amministrazione")).to_be_visible()
     with nav.controllo("/app/labels/search", "Torna all'elenco etichette", "si torna alla cantina attiva", "admin"):
         page.goto(f"/app/labels/search?winery_id={altra['cantina_id']}")
         collegamento_a(page, "Torna all'elenco etichette", "/app/labels/search").click()

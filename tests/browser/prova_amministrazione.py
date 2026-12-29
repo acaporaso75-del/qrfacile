@@ -356,7 +356,7 @@ def prova_revisione_di_un_evento_paypal(nav, db, admin, scelta):
         expect(scheda(page)).to_have_count(0)
         assert salvato() == (True, admin["id"], scelta, "visto nel pannello di prova")
         page.locator(".topbar-actions").get_by_role("link", name="Gestiti").click()
-        expect(scheda(page)).to_contain_text(scelta)
+        expect(scheda(page)).to_contain_text({"resolved_external": "Risolto su PayPal", "false_positive": "Falso positivo"}[scelta])
     with nav.controllo(pagina, "Registra revisione", "da una pagina vecchia dice che è già gestito", "admin"):
         nav.ammetti("404")
         scheda(vecchia).get_by_label("Nota operativa").fill("altra nota")

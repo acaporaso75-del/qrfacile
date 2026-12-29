@@ -60,7 +60,7 @@ BARRA = {
     "studio": {**VINO_COMUNE, "🎨 Area Studio Inviti e cantine": ("/studio", "Area Studio"),
                "⚙️ Profilo Studio Dati e impostazioni": ("/studio/settings", "Profilo Studio"),
                "💶 Bonus Maturazione e pagamenti": ("/studio/commissions", "Riepilogo Commissioni")},
-    "admin": {**VINO_COMUNE, "📊 Statistiche Console admin": ("/admin", "Admin Console"),
+    "admin": {**VINO_COMUNE, "📊 Statistiche Console admin": ("/admin", "Pannello di amministrazione"),
               "🧾 QR storici Vecchie pagine": ("/admin/legacy", "Pagine dei QR storici"),
               "🔓 Sblocchi Richieste pubblicazione": ("/admin/override-requests", "Richieste sblocco pubblicazione"),
               "🛠️ Pagamenti studi Approva o rifiuta": ("/admin/payouts", "Admin · Pagamenti agli studi")},

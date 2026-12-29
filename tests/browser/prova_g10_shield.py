@@ -123,7 +123,7 @@ def prova_g10_incassi_reali_e_di_prova(nav, db, admin, cantina):  # noqa: F811
     for ambiente, centesimi in (("live", 1100), ("sandbox", 2200), ("manual", 3300), ("unknown", 4400)):
         db.execute("""INSERT INTO orders (user_id, billing_winery_id, pack, amount_cents, status, paid_at, created_at, payment_environment)
                       VALUES (%s,%s,'start',%s,'paid',1,1,%s)""", (cantina["id"], cantina["cantina_id"], centesimi, ambiente))
-    somme = {r["a"]: f"{r['n'] / 100:.2f}€" for r in db.execute(
+    somme = {r["a"]: f"{r['n'] / 100:.2f}€".replace(".", ",") for r in db.execute(
         "SELECT payment_environment AS a, sum(amount_cents) AS n FROM orders WHERE status='paid' GROUP BY 1").fetchall()}
     assert len(set(somme.values())) == 4, somme
     entra(nav, admin)

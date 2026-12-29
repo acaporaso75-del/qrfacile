@@ -251,7 +251,7 @@ def test_paid_revenue_is_partitioned_by_payment_environment():
     assert "payment_environment='manual'" in admin
     assert "PAYPAL_MODE" in paypal
     assert "Incassi reali verificati" in admin
-    assert "migrazione ambiente pagamenti non applicata" in admin
+    assert "manca un aggiornamento del database" in admin
     assert 'out["revenue_live_eur"] = 0.0' not in admin
 
 
