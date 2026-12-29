@@ -122,10 +122,17 @@ def one_studio(labels):  # noqa: F811
     return labels
 
 
-@pytest.mark.parametrize("fields", [{"studio_work_mode": "self"}, {"studio_work_mode": "self", "assigned_studio_user_id": 3}, {}])
+@pytest.mark.parametrize("fields", [{"studio_work_mode": "self"}, {"studio_work_mode": "self", "assigned_studio_user_id": 0}, {}])
 def test_winery_that_works_alone_does_not_get_a_studio(one_studio, fields):
     assert create_label(one_studio, **fields).status_code == 303
     assert label_state(one_studio) == (2, [])
+
+
+@pytest.mark.parametrize("fields", [{"studio_work_mode": "self"}, {}])
+def test_a_studio_left_in_the_menu_is_asked_about(one_studio, fields):
+    answer = create_label(one_studio, assigned_studio_user_id=3, **fields)
+    assert answer.status_code == 422 and "il lavoro è rimasto alla cantina" in answer.text
+    assert label_state(one_studio) == (1, [])
 
 
 def test_winery_can_still_choose_its_only_studio(one_studio):

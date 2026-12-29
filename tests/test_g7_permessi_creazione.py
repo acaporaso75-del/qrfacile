@@ -5,7 +5,7 @@ import time
 import psycopg
 import pytest
 from test_g4_accesso_vino_nuovo import PERSONE, assegnazioni, mondo  # noqa: F401 - mondo e' una fixture condivisa
-from test_g5_admin_cantina import conta
+from test_g5_admin_cantina import attiva, conta
 
 from qrfacile_app import premium_ui
 from qrfacile_app.services import collaboration_management as servizio
@@ -52,6 +52,8 @@ def altra(mondo, local_test_database_url):  # noqa: F811
 
 def crea_etichetta(mondo, vino, persona, chi="winery"):  # noqa: F811
     autore = mondo.mia["titolare"] if chi == "winery" else mondo.persona("admin")
+    if chi == "admin":
+        attiva(mondo, autore, mondo.mia)
     return mondo.invia(autore, "/app/new-label/create", wine_id=vino["id"], studio_work_mode="connected",
                        assigned_studio_user_id=persona["id"], title_override="Retro")
 
