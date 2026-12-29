@@ -143,7 +143,8 @@ def _check_energy(payload: Mapping[str, Any]) -> list[ComplianceResult]:
             "Devono essere valorizzati sia kJ sia kcal.",
             field="nutrition.energy",
             remediation="Inserire entrambi i valori energetici e verificare l'unità di riferimento.",
-            evidence={"energy_kj": nutrition.get("energy_kj"), "energy_kcal": nutrition.get("energy_kcal")},
+            # As text, like the other results: a NUMERIC column gives a Decimal, which cannot be written in JSON.
+            evidence={"energy_kj": None if kj is None else str(kj), "energy_kcal": None if kcal is None else str(kcal)},
         )]
 
     if kj < 0 or kcal < 0:

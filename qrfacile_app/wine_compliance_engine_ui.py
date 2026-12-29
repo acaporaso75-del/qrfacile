@@ -18,6 +18,7 @@ from qrfacile_app.publish_routes import _can_publish, _load_wine
 from qrfacile_app.services import wine_ingredients
 from qrfacile_app.services.collaboration_access import require_wine_access, require_studio_wine_assignment
 from qrfacile_app.services.recycling_catalog import normalize_recycling_items
+from qrfacile_app.services.wine_compliance_advisor import gate_rules
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 from qrfacile_app.ui_shell import esc, page
 
@@ -121,16 +122,14 @@ def _evidence_html(value) -> str:
     return esc(str(value))
 
 
-# Engine rules whose error means that the data is not there, and the gate fields they talk about.
+# Engine rules whose error means that the data is not there.
 _ABSENT_RULES = {"QRF-CORE-001", "QRF-ELABEL-ING-001", "QRF-ELABEL-NUT-001"}
-_GATE_RULES = {"ingredienti": "QRF-ELABEL-ING-001", "allergeni": "QRF-ELABEL-ALL-001", "riciclabilità": "QRF-PACK-001",
-               "energia kJ": "QRF-ELABEL-NUT-001", "energia kcal": "QRF-ELABEL-NUT-001"}
 
 
 def _outcome(item: dict, missing: list[str]) -> tuple[str, str]:
     """Words and colour of one check: what stops the publication is never shown as a simple advice."""
     status, rule = str(item.get("status") or ""), str(item.get("rule_id") or "")
-    if status != "PASS" and rule in {_GATE_RULES.get(field, "QRF-ELABEL-NUT-004") for field in missing}:
+    if status != "PASS" and rule in gate_rules(missing):
         return "Manca", "err"
     if status == "ERROR":
         return ("Manca" if rule in _ABSENT_RULES else "Da correggere"), "err"

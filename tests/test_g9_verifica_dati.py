@@ -88,8 +88,7 @@ def test_ogni_pagina_conta_come_la_pubblicazione(mondo):  # noqa: F811
     for caso in CASI:
         attesi = scrivi(mondo, vino, caso)
         pagine = letti(mondo, chi, vino)
-        if caso[2] != "senza kcal":  # provato a parte, qui sotto
-            pagine["api"] = api(mondo, chi, vino)
+        pagine["api"] = api(mondo, chi, vino)
         for pagina, trovati in pagine.items():
             atteso = len(attesi) if pagina == "report" else [n.lower() for n in attesi] if pagina in ("cruscotto", "scheda") else attesi
             if trovati != atteso:
@@ -101,7 +100,6 @@ def test_ogni_pagina_conta_come_la_pubblicazione(mondo):  # noqa: F811
     assert not diversi, diversi
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError, reason="Con un solo valore energetico in una colonna NUMERIC il riepilogo non risponde (già così prima)")
 def test_riepilogo_con_un_solo_valore_energetico(mondo):  # noqa: F811
     vino = mondo.vino(mondo.mia)
     scrivi(mondo, vino, ("due", "scritto", "senza kcal", "vetro"))
@@ -124,8 +122,6 @@ NEGATIVI = ("energia negativa", "grassi negativi")
 def test_i_passi_della_pagina_immagini_dicono_lo_stesso(mondo):  # noqa: F811
     vino, chi, diversi = mondo.vino(mondo.mia), mondo.mia["titolare"], []
     for caso in CASI:
-        if caso[2] in NEGATIVI:
-            continue
         attesi = {PASSI[n] for n in scrivi(mondo, vino, caso)}
         trovati = passi_da_fare(mondo, chi, vino)
         if trovati != attesi:
@@ -133,14 +129,11 @@ def test_i_passi_della_pagina_immagini_dicono_lo_stesso(mondo):  # noqa: F811
     assert not diversi, diversi
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="La pagina immagini segna completi i valori nutrizionali negativi (già così prima)")
 @pytest.mark.parametrize("valori", NEGATIVI)
 def test_valori_negativi_nella_pagina_immagini(mondo, valori):  # noqa: F811
     vino = mondo.vino(mondo.mia)
     scrivi(mondo, vino, ("due", "scritto", valori, "vetro"))
     trovati = passi_da_fare(mondo, mondo.mia["titolare"], vino)
-    if trovati not in (set(), {"nutrizione"}):
-        raise RuntimeError(trovati)
     assert trovati == {"nutrizione"}
 
 

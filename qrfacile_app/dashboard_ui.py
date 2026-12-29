@@ -352,7 +352,7 @@ def _compliance_badge_html(r: dict, can_edit: bool = True) -> str:
         </div>
         """
 
-    detail = ", ".join(missing[:4])
+    detail = ", ".join(missing)
     return f"""
     <div class="dashboardCompliance dashboardComplianceRed">
       <span class="dashboardComplianceDot"></span>
