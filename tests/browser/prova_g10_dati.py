@@ -70,8 +70,12 @@ def prova_g10_spazi_dei_dati(nav, al_lavoro):  # noqa: F811
         expect(page.locator(".qrfScoreBig")).to_have_text("Mancano 4 dati obbligatori")
         page.locator(".complianceOverrideRequest summary").click()
         expect(page.locator("#f-reason")).to_be_visible()
-        spazi = {coppia: distanza(page, *coppia) for coppia in (
-            ("#qrf-score-widget", ".complianceHeroCardTitle"), (".note:has(+ .nutritionEstimator)", ".nutritionEstimator"),
-            ("#f-reason", ".complianceOverrideRequest .btn"))}
+        coppie = [("#qrf-score-widget", ".complianceHeroCardTitle"), ("#f-reason", ".complianceOverrideRequest .btn")]
+        spazi = {coppia: distanza(page, *coppia) for coppia in coppie}
+        # I valori nutrizionali stanno in un'altra scheda della stessa pagina.
+        page.locator('.qrfWizardStep[href$="#nutrizione"]').click()
+        expect(page.locator(".nutritionEstimator")).to_be_visible()
+        avviso = (".note:has(+ .nutritionEstimator)", ".nutritionEstimator")
+        spazi[avviso] = distanza(page, *avviso)
         assert all(10 <= spazio <= 40 for spazio in spazi.values()), spazi
         senza_scorrere(page)
