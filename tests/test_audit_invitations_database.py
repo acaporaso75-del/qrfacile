@@ -366,9 +366,11 @@ def link_rows(db):
 
 
 def new_label(db, label, wine):
-    db.execute("INSERT INTO wine_labels VALUES (%s,100,%s)", (label, wine))
+    """Come fa la pagina Nuova etichetta: prima i blocchi, poi l'etichetta, poi chi è invitato al vino."""
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            invitations.lock_wine_for_new_label(cur, wine_id=wine, winery_id=100)
+            cur.execute("INSERT INTO wine_labels VALUES (%s,100,%s)", (label, wine))
             invitations.assign_wine_invitees(cur, wine_id=wine, label_id=label)
         conn.commit()
 
