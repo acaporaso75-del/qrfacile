@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import re
 from pathlib import Path
 from urllib.parse import quote_plus
+from uuid import uuid4
 
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from PIL import Image, ImageOps
@@ -83,7 +85,17 @@ def _save_logo(upload, qr_item_id: int) -> str:
     target = Path(get_uploads_dir()) / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     image.info.clear()
-    image.save(target, format="PNG", optimize=True)
+    # The same picture has the same name: the logo in use may be this very file.
+    temporary = target.with_name(f".logo-{uuid4().hex}.tmp")
+    try:
+        with temporary.open("xb") as handle:
+            image.save(handle, format="PNG", optimize=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     return relative
 
 
