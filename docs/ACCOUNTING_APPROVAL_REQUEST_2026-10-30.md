@@ -10,16 +10,28 @@ perimetro contabile e fiscale descritto.
 Vendita B2B self-service, nella prima fase limitata a cantine italiane con
 profilo fiscale completo.
 
+| Pacchetto | Crediti Wine | Imponibile | IVA 22% | Totale |
+| --- | ---: | ---: | ---: | ---: |
+| Start | 20 | €23,77 | €5,23 | €29,00 |
+| Cantina | 60 | €64,75 | €14,25 | €79,00 |
+| Business | 200 | €163,11 | €35,89 | €199,00 |
+
+Prezzi confermati dal titolare il 2026-12-29. Le offerte mostrano il totale IVA
+inclusa e, prima del pagamento, imponibile e IVA. I nuovi crediti non scadono;
+non esistono abbonamento né addebito automatico.
+Un QR creato usa 1 credito per 10 anni oppure 2 crediti per 25 anni e resta attivo
+per la durata scelta anche senza un nuovo acquisto.
+
+### Offerta precedente, superata
+
+Prezzi netti + IVA 22% validi fino all'aggiornamento; le unità non usate
+scadevano dopo 12 mesi. Chi ha acquistato allora conserva quelle condizioni.
+
 | Pacchetto | Unità Wine | Imponibile | IVA 22% | Totale |
 | --- | ---: | ---: | ---: | ---: |
 | Start | 15 | €99,00 | €21,78 | €120,78 |
 | Cantina | 50 | €179,00 | €39,38 | €218,38 |
 | Business | 100 | €299,00 | €65,78 | €364,78 |
-
-Le offerte mostrano la dicitura `Prezzo netto + IVA 22%`. Le unità non usate
-scadono dopo 12 mesi; il rinnovo è manuale e non esiste addebito automatico.
-Un QR creato usa 1 unità per 10 anni oppure 2 unità per 25 anni e resta attivo
-per la durata scelta anche senza un nuovo acquisto.
 
 ## Flusso ordine implementato
 
@@ -60,6 +72,8 @@ Confermare o correggere esplicitamente:
 ## Risposta da compilare
 
 Stato della bozza: **PRECOMPILATA — IN ATTESA DEL COMMERCIALISTA**.
+
+Il parere aziendale seguente è del 2026-10-30 e riguarda l'offerta precedente.
 
 Parere aziendale del CEO: **APPROVATO**. Angelo Caporaso, CEO Enolab, in data
 2026-10-30 (Europe/Rome), conferma il perimetro e le proposte operative del
