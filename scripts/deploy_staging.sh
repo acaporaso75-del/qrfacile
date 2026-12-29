@@ -10,6 +10,8 @@ Usage: deploy_staging.sh --sha SHA --root PATH --service UNIT --port PORT --envi
 Creates and verifies a fresh database/filesystem backup, builds an isolated
 release from SHA, swaps only the requested application root, verifies /healthz,
 and automatically restores the previous release if any post-swap check fails.
+Before the backup and again before the swap, it stops without touching the
+service unless the running service is the release installed in PATH.
 EOF
 }
 
@@ -40,6 +42,42 @@ wait_for_release() {
     sleep 1
   done
   return 1
+}
+
+refuse_rollback_source() {
+  die "$1. Servizio e cartella attiva non sono stati toccati. $2, poi rilancia lo script"
+}
+
+# The rollback puts back $root at $old_sha: check that this is what is running.
+# Call it only before the cutover trap, so that a refusal never stops the service.
+require_rollback_source() {
+  local pid cwd current
+  current="$(as_repo_owner git -C "$root" rev-parse HEAD)" || die "SHA installato non leggibile in $root"
+  [[ "$current" == "$old_sha" ]] || refuse_rollback_source \
+    "la versione in $root è cambiata durante la preparazione: era $old_sha, ora è $current" \
+    "Controlla chi altro sta lavorando sullo staging"
+
+  pid="$(systemctl show --property=MainPID --value "$service")" || die "stato di $service non leggibile"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || refuse_rollback_source \
+    "$service non è attivo, quindi la versione di ritorno non è verificabile" \
+    "Avvialo con 'systemctl start $service'; se non parte, rimetti prima in $root l'ultima versione funzionante"
+
+  # /healthz only repeats a configured SHA: the process directory shows which code runs.
+  cwd="$(readlink -- "/proc/$pid/cwd")" || refuse_rollback_source \
+    "la cartella del processo $pid di $service non è leggibile" \
+    "Controlla con 'systemctl status $service' che il servizio resti attivo"
+  if [[ "$cwd" != "$root" ]]; then
+    if [[ ! -d "$cwd" || -d "$cwd/qrfacile_app" ]]; then
+      refuse_rollback_source "$service lavora in $cwd e non in $root" \
+        "Controlla 'systemctl show -p WorkingDirectory,DropInPaths $service' e riporta il servizio su $root"
+    fi
+    # The unit is not in this repository and may use absolute paths instead.
+    printf 'DEPLOY_AVVISO %s lavora in %s: vale solo la versione dichiarata da /healthz\n' "$service" "$cwd" >&2
+  fi
+
+  release_healthy "$old_sha" || refuse_rollback_source \
+    "/healthz sulla porta $port non conferma la versione installata $old_sha" \
+    "Se dichiara un'altra versione, allinea $root e QRFACILE_RELEASE_SHA e riavvia; se non risponde o dà errore, ripara prima il servizio"
 }
 
 restore_after_cutover_failure() {
@@ -141,6 +179,7 @@ old_sha="$(as_repo_owner git -C "$root" rev-parse HEAD)"
 [[ "$old_sha" =~ ^[0-9a-f]{40}$ ]] || die "SHA installato non valido"
 [[ -z "$(as_repo_owner git -C "$root" status --short)" ]] || die "checkout staging non pulito"
 as_repo_owner git -C "$root" cat-file -e "$sha^{commit}" || die "SHA target non presente nel repository"
+require_rollback_source
 
 timestamp="$(date +%Y%m%d_%H%M%S)"
 backup_root="${parent}/qrfacile-backups/staging"
@@ -274,6 +313,8 @@ and verifies /healthz on port $port against the previous SHA.
 EOF
 chmod 0600 "$backup_dir/ROLLBACK_PLAN.txt"
 
+# The preparation takes minutes: check again while cleanup can still remove the candidate.
+require_rollback_source
 trap - EXIT
 activate_candidate
 printf 'DEPLOY_OK environment=%s release=%s backup=%s rollback=%s\n' \
