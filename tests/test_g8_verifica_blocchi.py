@@ -133,7 +133,7 @@ def test_everything_together(mondo, monkeypatch, capsys):  # noqa: F811
     chi = threading.local()
     monkeypatch.setattr(auth_core, "get_current_user", lambda request: persone[int(request.headers["x-prova"])])
     persone = {p["id"]: dict(p) for p in (titolare, *studi)}
-    esiti, fine, penna = Counter(), time.monotonic() + 8, threading.Lock()
+    esiti, fine, penna = Counter(), time.monotonic() + 35, threading.Lock()
 
     def segna(*voce):
         with penna:

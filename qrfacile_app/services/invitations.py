@@ -33,6 +33,9 @@ logger = logging.getLogger("qrfacile.invitations")
 # - Chi crea un invito tiene la cantina FOR SHARE, chi revoca o scollega FOR NO KEY UPDATE: durante una
 #   revoca non nascono inviti che lei non ha visto. Il blocco più forte fermerebbe anche le nuove etichette.
 # - Chi tocca gli affidamenti di una persona ne tiene il collegamento: FOR SHARE, o FOR UPDATE se lo cambia.
+# - Gli inviti si prendono FOR UPDATE: FOR NO KEY UPDATE lascerebbe registrare nuove concessioni su un invito
+#   che si sta revocando. Chi accetta un invito reinviato tiene prima, FOR KEY SHARE, quello sostituito.
+# - Chi revoca un invito dello studio non accettato non ne conosce la cantina: se compare mentre aspetta, ricomincia.
 # - Se aspettando un blocco serve una riga che viene prima, si lasciano i blocchi e si ricomincia.
 
 
@@ -85,7 +88,7 @@ def lock_qr(cur, qr_item_id: int) -> None:
 
 
 def _lock_invites(cur, condition: str, params: tuple) -> None:
-    cur.execute(f"SELECT id FROM invites WHERE {condition} ORDER BY id FOR NO KEY UPDATE", params)
+    cur.execute(f"SELECT id FROM invites WHERE {condition} ORDER BY id FOR UPDATE", params)
     cur.fetchall()
 
 
@@ -165,7 +168,7 @@ def get_invitation(raw: str, *, lock: bool = False, include_terminal: bool = Tru
             cur.execute(
                 """SELECT i.*, w.name winery_name, u.email inviter_email
                    FROM invites i LEFT JOIN wineries w ON w.id=i.winery_id
-                   JOIN users u ON u.id=i.inviter_user_id WHERE i.token_hash=%s LIMIT 1""" + (" FOR NO KEY UPDATE OF i" if lock else ""),
+                   JOIN users u ON u.id=i.inviter_user_id WHERE i.token_hash=%s LIMIT 1""" + (" FOR UPDATE OF i" if lock else ""),
                 (digest,),
             )
             row = cur.fetchone()
@@ -505,6 +508,16 @@ def _lock_own_winery(cur, *, invite: Mapping[str, Any] | None, user_id: int) -> 
         cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s ORDER BY id FOR NO KEY UPDATE", (user_id,))
 
 
+def _lock_replaced_invite(cur, *, invite: Mapping[str, Any] | None) -> None:
+    """Un invito reinviato ricorda quello che sostituisce, che è nato prima: si ferma prima, in ordine di id.
+
+    Accettando, la riga dell'invito cambia due volte e PostgreSQL ferma da sé anche quella sostituita:
+    in quel momento sarebbe fuori ordine.
+    """
+    if invite and invite["supersedes_invite_id"]:
+        cur.execute("SELECT id FROM invites WHERE id=%s FOR KEY SHARE", (invite["supersedes_invite_id"],))
+
+
 def _already_answered(cur, *, invite: Mapping[str, Any], actor_id: int, email: str, decision: str) -> bool:
     """La stessa persona ripete la stessa risposta, per esempio con un doppio clic: vale la prima.
 
@@ -527,13 +540,14 @@ def _decide(*, user: Mapping[str, Any], decision: str,
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             if invite_id is None:
-                cur.execute("SELECT id,invite_type,winery_id FROM invites WHERE token_hash=%s", (token_digest,))
+                cur.execute("SELECT id,invite_type,winery_id,supersedes_invite_id FROM invites WHERE token_hash=%s", (token_digest,))
             else:
-                cur.execute("SELECT id,invite_type,winery_id FROM invites WHERE id=%s", (invite_id,))
+                cur.execute("SELECT id,invite_type,winery_id,supersedes_invite_id FROM invites WHERE id=%s", (invite_id,))
             found = cur.fetchone()
             if decision == "accept":
                 _lock_own_winery(cur, invite=found, user_id=actor_id)
-            cur.execute("SELECT * FROM invites WHERE id=%s FOR NO KEY UPDATE", (found["id"] if found else None,))
+                _lock_replaced_invite(cur, invite=found)
+            cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (found["id"] if found else None,))
             invite = cur.fetchone()
             if not invite: raise HTTPException(404, "Invito non valido")
             invite = dict(invite)
@@ -865,7 +879,7 @@ def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dic
                 with cur.connection.transaction():
                     if invite["winery_id"]:
                         lock_winery_invitations(cur, winery_id=int(invite["winery_id"]), studio_id=known[1])
-                    cur.execute("SELECT * FROM invites WHERE id=%s FOR NO KEY UPDATE", (invite_id,))
+                    cur.execute("SELECT * FROM invites WHERE id=%s FOR UPDATE", (invite_id,))
                     invite = cur.fetchone()
                     if not invite:
                         raise HTTPException(404, "Invito non trovato")
