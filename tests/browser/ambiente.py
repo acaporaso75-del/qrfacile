@@ -25,6 +25,7 @@ from urllib.parse import parse_qsl, urlsplit
 import psycopg
 import pytest
 from finto_smtp import FintoSmtp
+from g8_motori import adatta_permessi, avvia, controlla_motore, file_esiti, motore_scelto, opzioni_vista
 from passlib.hash import pbkdf2_sha256
 from playwright.sync_api import expect, sync_playwright
 from psycopg.rows import dict_row
@@ -32,6 +33,7 @@ from psycopg.rows import dict_row
 RADICE = Path(__file__).resolve().parents[2]
 QUI = Path(__file__).resolve().parent
 USCITA = Path(os.environ.get("PROVE_USCITA", RADICE / "prove-uscita")).resolve()
+MOTORE = motore_scelto()
 PORTA = 8000
 BASE = f"http://127.0.0.1:{PORTA}"
 # Unico sito "esterno" raggiungibile dal browser: e' un server locale finto.
@@ -160,8 +162,8 @@ def pytest_runtest_makereport(item, call):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    (USCITA / "results.json").write_text(
-        json.dumps({"commit": os.environ.get("GITHUB_SHA", ""), "uscita_pytest": int(exitstatus),
+    (USCITA / file_esiti(MOTORE)).write_text(
+        json.dumps({"commit": os.environ.get("GITHUB_SHA", ""), "uscita_pytest": int(exitstatus), "motore": MOTORE,
                     "schema": "schema di prova, non quello di produzione",
                     "controlli": REGISTRO.righe}, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -294,10 +296,11 @@ def sito_finto():
 
 @pytest.fixture(scope="session")
 def chromium(sito_finto):
+    """Il browser delle prove: nonostante il nome, che alcune aree ridefiniscono, e' quello scelto con PROVE_MOTORE."""
     # Le regole DNS coprono anche i reindirizzamenti, che le rotte di Playwright non vedono.
     regole = f"MAP {urlsplit(SITO_FINTO).hostname} 127.0.0.1:{PORTA_SITO}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"
     with sync_playwright() as p:
-        browser = p.chromium.launch(args=[f"--host-resolver-rules={regole}"])
+        browser = avvia(p, MOTORE, regole)
         yield browser
         browser.close()
 
@@ -323,7 +326,10 @@ class Navigazione:
         self.page = self.contesto.new_page()
 
     def nuovo_contesto(self):
-        contesto = self.browser.new_context(locale="it-IT", base_url=BASE, accept_downloads=True, **VISTE[self.vista])
+        controlla_motore(self.browser, MOTORE)
+        contesto = self.browser.new_context(locale="it-IT", base_url=BASE, accept_downloads=True,
+                                            **opzioni_vista(VISTE[self.vista], MOTORE))
+        adatta_permessi(contesto, MOTORE)
         contesto.route(re.compile(r"^https?://(?!127\.0\.0\.1:8000/|listino\.example\.test/)"), self._esterna)
         contesto.add_init_script(SPIA_DEI_CLIC)
         contesto.on("page", self._ascolta)

@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       aree: ${{ steps.aree.outputs.aree }}
+      motori: ${{ steps.motori.outputs.motori }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,6 +44,20 @@ jobs:
           echo "$aree"
           test "$aree" != '[]'
           echo "aree=$aree" >> "$GITHUB_OUTPUT"
+      # Firefox e WebKit: sempre sui rami integrati; sugli altri solo se cambia questo file
+      # oppure se il messaggio del commit ha la riga "Motori: tutti".
+      - id: motori
+        env:
+          RAMO: ${{ github.ref_name }}
+        run: |
+          motori='[]'
+          if [[ "$RAMO" == autopilot/*integrazione* ]] \
+            || git log -1 --format=%B | grep -qx 'Motori: tutti' \
+            || ! git diff --quiet origin/autopilot/integrazione-golive...HEAD -- .github/workflows/autopilot-browser.yml; then
+            motori='["firefox","webkit"]'
+          fi
+          echo "$motori"
+          echo "motori=$motori" >> "$GITHUB_OUTPUT"
 
   area:
     needs: elenco
@@ -53,7 +68,7 @@ jobs:
       fail-fast: false
       matrix:
         area: ${{ fromJSON(needs.elenco.outputs.aree) }}
-    services:
+    services: &servizi
       postgres:
         image: postgres:16
         env:
@@ -67,15 +82,17 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
+    env: &variabili
       APP_ENV: test
       PROVE_DATABASE_URL: postgresql://postgres:qrfacile_test_only@127.0.0.1:5432/qrfacile_test_browser # pragma: allowlist secret
       PROVE_GRUPPO_SENZA_RETE: senzarete
     steps:
-      - uses: actions/checkout@v7
+      - &codice
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - &python
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -85,7 +102,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
           python -m pip install -q -r requirements.txt pytest playwright
           python -m playwright install --with-deps chromium
-      - name: Block the app from reaching any external service
+      - &senza_rete
+        name: Block the app from reaching any external service
         run: |
           sudo groupadd "$PROVE_GRUPPO_SENZA_RETE"
           for comando in iptables ip6tables; do
@@ -114,6 +132,70 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: prove-${{ matrix.area }}
+          path: ${{ runner.temp }}/prove
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Le aree piu' importanti anche con altri due motori. WebKit e' il motore su cui si basa Safari, ma qui
+  # gira su Linux: non e' Safari vero. Gli esiti hanno nomi diversi e non entrano nella matrice dei pulsanti.
+  motori:
+    needs: elenco
+    if: needs.elenco.outputs.motori != '[]'
+    name: motore ${{ matrix.motore }} ${{ matrix.area }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        motore: ${{ fromJSON(needs.elenco.outputs.motori) }}
+        area:
+          - primo_qr
+          - ruoli
+          - studio
+          - collaboratore
+          - accesso
+          - vino_azioni # pubblicazione
+          - g7_ruoli_b_pagina_pubblica
+          - export
+          - biglietti
+          - biglietti_pubblici
+          - g6_voci_salto # menu dal telefono a 390 px
+    services: *servizi
+    env: *variabili
+    steps:
+      - *codice
+      - *python
+      - name: Install dependencies
+        env:
+          MOTORE: ${{ matrix.motore }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
+          python -m pip install -q -r requirements.txt pytest playwright
+          python -m playwright install --with-deps "$MOTORE"
+      - *senza_rete
+      # Chromium riceve una regola DNS per il sito finto; gli altri motori no, quindi ci pensa il sistema.
+      - name: Send the fake external site to this computer
+        run: |
+          echo "127.0.0.2 listino.example.test" | sudo tee -a /etc/hosts
+          sudo iptables -t nat -I OUTPUT 1 -d 127.0.0.2 -p tcp --dport 80 -j REDIRECT --to-ports 8100
+      # Qui tutto pytest, e quindi anche il browser, gira nel gruppo senza uscita di rete.
+      - name: Run the browser checks for this area with this engine
+        timeout-minutes: 12
+        env:
+          AREA: ${{ matrix.area }}
+          PROVE_MOTORE: ${{ matrix.motore }}
+          PYTHONPATH: "tests/browser:."
+          PROVE_USCITA: ${{ runner.temp }}/prove
+        run: >-
+          sudo -E setpriv --reuid="$(id -u)" --regid="$PROVE_GRUPPO_SENZA_RETE" --clear-groups
+          env "PATH=$PATH" "HOME=$HOME" "PYTHONPATH=$PYTHONPATH"
+          python -m pytest -c tests/browser/pytest.ini --rootdir . -p ambiente -p no:cacheprovider -v -o faulthandler_timeout=90 -ra --durations=5 "tests/browser/prova_${AREA}.py"
+      - name: Save the results and the evidence of failures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: motore-${{ matrix.motore }}-${{ matrix.area }}
           path: ${{ runner.temp }}/prove
           if-no-files-found: warn
           retention-days: 14
