@@ -5,13 +5,14 @@ Se una di queste diventa visibile la prova fallisce: da quel momento va premuta 
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from qrfacile_app import wine_flow_ui, wine_hub_ui
+from qrfacile_app import ui_shell, wine_flow_ui, wine_hub_ui
 from qrfacile_app.main import app
 from qrfacile_app.modules import switches
 from qrfacile_app.modules.content_types.gallery import GalleryType
@@ -104,3 +105,31 @@ def test_segnala_contenuto_di_page_py_e_solo_nei_qr_link():
 def test_torna_alla_bozza_di_page_py_porta_a_un_qr_link_solo_dalla_galleria():
     verso_link = {file for file, usi in chiamate("draft_preview_page").items() if any("/app/link/" in u["return_href"] for u in usi)}
     assert verso_link == {"gallery.py"}
+
+
+# ------------------------------------------------------------------ salto al contenuto delle pagine con il menu
+
+
+def test_senza_ruolo_la_pagina_e_sempre_quella_pubblica():
+    """Il salto delle pagine con il menu laterale (page_app) esiste solo quando page() riceve il ruolo di chi e' entrato."""
+    assert {file: len(usi) for file, usi in chiamate("page_app").items()} == {"ui_shell.py": 1}
+    ospite, entrato = (ui_shell.page("Titolo", "Sotto", "<p>Testo</p>", role=ruolo) for ruolo in ("", "winery"))
+    assert '<main class="publicMain" id="main-content"' in ospite and 'id="menu"' not in ospite
+    assert '<main class="content" id="main-content"' in entrato and 'id="menu"' in entrato
+
+
+def test_le_pagine_con_un_ruolo_scritto_nel_codice_chiedono_l_accesso(monkeypatch):
+    """Dove il ruolo non viene dalla persona entrata ma e' una parola fissa, il visitatore viene mandato all'accesso."""
+    monkeypatch.setattr(switches, "is_enabled", lambda _chiave: True)
+    fissi = {file for file, usi in chiamate("page").items() if any(u.get("role", "").startswith("'") for u in usi)}
+    percorsi = {n.args[0].value for file in CODICE.rglob("*.py") if file.name in fissi
+                for n in ast.walk(ast.parse(file.read_text(encoding="utf-8-sig")))
+                if isinstance(n, ast.Call) and ast.unparse(n.func) == "router.get" and isinstance(n.args[0], ast.Constant)}
+    assert {"/admin", "/admin/credits", "/admin/modules", "/admin/shield", "/studio/commissions"} <= percorsi, percorsi
+    ospite, aperti = TestClient(app), {}
+    for percorso in sorted(percorsi):
+        risposta = ospite.get(re.sub(r"\{[^}]*\}", "1", percorso), follow_redirects=False)
+        if risposta.status_code not in (302, 303, 307) or not risposta.headers["location"].startswith("/login"):
+            aperti[percorso] = 'id="menu"' in risposta.text
+    # La segnalazione e' pubblica e ha una cornice sua; Shield, quando e' spento, risponde che la pagina non esiste.
+    assert set(aperti) <= {"/segnala/{slug}", "/admin/shield", "/admin/shield/wine"} and not any(aperti.values()), aperti

@@ -1,7 +1,7 @@
-"""«Vai al contenuto principale» da sola tastiera, nelle pagine con il menu laterale e in quelle di accesso, per ogni ruolo.
+"""«Vai al contenuto principale» da sola tastiera, per ogni ruolo.
 
-Il sito pubblico ha un salto uguale scritto a parte: qui si controlla che il contenuto sia quello di queste pagine
-(``main.content``) e non quello del sito (``main.publicMain``).
+Il salto e' scritto due volte: nelle pagine con il menu laterale (``main.content``), che vede solo chi e' entrato, e in
+quelle pubbliche (``main.publicMain``), le sole che vede il visitatore. Ogni controllo verifica in quale delle due si trova.
 """
 from __future__ import annotations
 
@@ -35,15 +35,17 @@ def prova_salto_al_contenuto(nav, db, cantina, prepara, ruolo):  # noqa: F811
         if dati and ruolo != "cantina":
             da_lavoro(db, account, cantina, dati["l"])
         entra(nav, account)
+    contenuto, menu = ("main#main-content.publicMain", 0) if ruolo == "visitatore" else ("main#main-content.content", 1)
     for modello in PAGINE[ruolo]:
         indirizzo = modello.format(**dati)
         pagina = percorso(indirizzo)
         with nav.controllo(pagina, SALTO, "da sola tastiera: primo elemento, si vede e porta il fuoco sul contenuto", ruolo, "#main-content"):
             page.goto(indirizzo)
+            expect(page.locator("#menu.sidebar")).to_have_count(menu)
             con_tab(page, page.locator("a.skipLink"), 1)
             page.keyboard.press("Enter")
             expect(page).to_have_url(f"{BASE}{indirizzo}#main-content")
-            expect(page.locator("main#main-content.content")).to_be_focused()
+            expect(page.locator(contenuto)).to_be_focused()
             page.keyboard.press("Tab")
             assert page.evaluate("!!document.activeElement.closest('main#main-content')"), "Tab esce dal contenuto"
         assert nav.clic[-1]["pagina"] == pagina and nav.clic[-1]["ancora"] == "main-content"
