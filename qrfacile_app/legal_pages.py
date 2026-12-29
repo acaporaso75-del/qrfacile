@@ -1,7 +1,7 @@
 from html import escape
 from urllib.parse import quote
 
-from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, QR_PACKS, get_purchase_pack, wine_pack_label
+from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, QR_PACKS, wine_pack_label
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
@@ -892,25 +892,42 @@ def trust(request: Request):
     ))
 
 
-# Richieste con cui le altre pagine aprono il supporto (parametro subject): ogni altro testo viene ignorato.
-SUPPORT_REQUESTS = frozenset({
-    "Pacchetto Studio multi-cantina",
-    "Preventivo retroetichetta",
-    "Preventivo retroetichetta - Mercato generale",
-    "Preventivo retroetichetta - Preparazione GDO",
-    "Preventivo retroetichetta - Progetto su misura",
-    "Retroetichetta - Liquori e distillati",
-    "Retroetichetta - Birra",
-    "Retroetichetta - Bevande analcoliche",
-})
-# Servizi assistiti dei crediti: subject è il codice del pacchetto, qui diventa il nome che si legge nella scheda.
-SUPPORT_SERVICES = {key: get_purchase_pack(key)["name"]
-                    for key in ("assistenza_start", "assistenza_completa", "assistenza_continuativa")}
+# Oggetti con cui le altre pagine aprono il supporto (parametro subject): ogni altro valore viene ignorato.
+# Un pacchetto o un piano arriva con il suo codice; i nomi sono scritti qui e una prova segnala quelli che mancano.
+SUPPORT_REQUESTS = {
+    **{text: text for text in (
+        "Pacchetto Studio multi-cantina",
+        "Preventivo retroetichetta",
+        "Preventivo retroetichetta - Mercato generale",
+        "Preventivo retroetichetta - Preparazione GDO",
+        "Preventivo retroetichetta - Progetto su misura",
+        "Retroetichetta - Liquori e distillati",
+        "Retroetichetta - Birra",
+        "Retroetichetta - Bevande analcoliche",
+    )},
+    "start": "Pacchetto QR vino Start",
+    "pro": "Pacchetto QR vino Cantina",
+    "plus": "Pacchetto QR vino Business",
+    "generic_10": "Pacchetto QR Link",
+    "assistenza_start": "Avvio assistito base",
+    "assistenza_completa": "Avvio assistito cantina",
+    "assistenza_continuativa": "Assistenza QRFACILE Continuativa",
+    "pass_link": "Piano Link dinamico",
+    "pass_marketing": "Piano Marketing",
+    "pass_vcard": "Piano Biglietti",
+    "pass_menu": "Piano Menù",
+    "pass_events": "Piano Eventi",
+    "pass_quiz": "Piano Quiz",
+    "pass_warehouse": "Piano Magazzino",
+    "pass_ai": "Grafica AI",
+    "pass_business": "Piano Business",
+    "pass_professional": "Piano Professional",
+}
 
 
 @router.get("/support", response_class=HTMLResponse)
 def support(request: Request, subject: str = ""):
-    known = subject if subject in SUPPORT_REQUESTS else SUPPORT_SERVICES.get(subject, "")
+    known = SUPPORT_REQUESTS.get(subject, "")
     request_html = f"<p><b>Richiesta: {escape(known)}</b><br>Premi l’indirizzo email qui sotto: l’oggetto è già scritto.</p>" if known else ""
     email_href = f"mailto:info@enolab.it?subject=QRFacile%20-%20{quote(known or 'Assistenza')}"
     body = """
