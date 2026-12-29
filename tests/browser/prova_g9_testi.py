@@ -75,13 +75,16 @@ def prova_g9_retro_senza_permesso_sui_formati(nav, db, cantina, prepara, ruolo):
     torna_al_lotto(nav, vino, ruolo, "senza permesso sui formati")
 
 
-def prova_g9_retro_prima_di_pubblicare(nav, db, cantina, prepara):  # noqa: F811
+@pytest.mark.parametrize("ruolo", ["cantina", *INTERNI])
+def prova_g9_retro_prima_di_pubblicare(nav, db, cantina, prepara, ruolo):  # noqa: F811
     page, dati = nav.page, prepara("foto")
-    vino = f"/app/wine/{dati['w']}"
+    account, vino = cantina if ruolo == "cantina" else persona(db, ruolo), f"/app/wine/{dati['w']}"
     db.execute("INSERT INTO wine_gs1_lots (wine_id, gtin, lot) VALUES (%s,%s,'L01')", (dati["w"], "0" + ean(cantina["id"])))
-    entra(nav, cantina)
-    apri_retro(nav, vino, "Prima pubblica questo lotto")
-    with nav.controllo(RETRO, FINALE, "lotto non pubblicato: si apre il controllo finale"):
+    if ruolo != "cantina":
+        da_lavoro(db, account, cantina, dati["l"])
+    entra(nav, account)
+    apri_retro(nav, vino, "potrai stampare il codice")
+    with nav.controllo(RETRO, FINALE, "lotto non pubblicato: si apre il controllo finale", ruolo):
         page.locator("main").get_by_role("link", name=FINALE, exact=True).click()
         expect(page).to_have_url(f"{BASE}{vino}/review")
         expect(testo_pagina(page)).to_contain_text(CONTROLLO)
