@@ -1273,3 +1273,134 @@ def test_le_etichette_non_ricavabili_sono_visibili(matrice, bottega):
     matrice.applica_esiti(copia, {"voci": {}, "non_abbinati": {}})
     assert "### etichette non ricavabili dal codice" in matrice.in_markdown(copia)
     assert re.search(rf"\| {titolo['id']} \|.*{matrice.SENZA_ELENCO}", matrice.in_da_provare(copia))
+
+
+# --- varianti senza ripetizioni e ruoli ricavati da una funzione -------------------------------------------------
+
+
+def test_varianti_provate_scritte_una_volta_sola(con_esiti, matrice):
+    copia, abbina = con_esiti
+    (salva,) = elementi(copia, "Salva ora")
+    salva.update(_testo="Salva " + matrice.din("quando"), testo_dinamico=True)
+    poi = ("/cose/…", "Salva poi", "POST /cose/…/salva")
+
+    def riga_di(*righe):
+        esiti, scarti = abbina(*righe)
+        assert not scarti
+        archivio = {"voci": {}, "non_abbinati": {}}
+        matrice.unisci_archivio(archivio, esiti, [], GIRO, set())
+        copia["sha_codice"] = SHA_PROVA
+        matrice.applica_esiti(copia, archivio)
+        (riga,) = [r for r in matrice.in_da_provare(copia).splitlines() if r.startswith(f"- {salva['id']} ")]
+        return riga.split(" · ")[-1]
+
+    ora = [_osservata("prova_salva", "Salva ora", "salvato", SALVA, ruolo=r) for r in ("cantina", "studio")]
+    assert riga_di(*ora) == "provata solo per «Salva ora»"
+    # Se un ruolo ha premuto altro, si vede quale: nessuna variante passa a un ruolo che non l'ha premuta.
+    assert riga_di(*ora, _osservata("prova_salva", "Salva ora", "salvato", poi, ruolo="studio")) == (
+        "provata solo per «Salva ora» (cantina); «Salva ora», «Salva poi» (studio)")
+
+
+REGOLE = '''
+from finto_auth.auth_core import get_current_user, require_any_role
+
+
+def clienti(): ...
+
+
+def ruoli_apertura():
+    return ("admin", "winery", "studio") if clienti() else ("admin",)
+
+
+def ruoli_dal_database():
+    ruoli = leggi()
+    return ruoli
+
+
+def ruoli_con_filtro():
+    if clienti():
+        return leggi()
+    return ("admin",)
+
+
+def proprietario(request):
+    return require_any_role(request, ruoli_apertura())
+
+
+def utente_o_niente(request):
+    try:
+        return get_current_user(request)
+    except HTTPException as errore:
+        if errore.status_code == 303:
+            return None
+        raise
+
+
+def utente_e_basta(request):
+    try:
+        return get_current_user(request)
+    except HTTPException:
+        raise
+
+
+def scheda(request): return proprietario(request)
+def da_database(request): return require_any_role(request, ruoli_dal_database())
+def con_filtro(request): return require_any_role(request, ruoli_con_filtro())
+
+
+def invito(request):
+    utente = utente_o_niente(request)
+    return "Accetta" if utente else "Accedi"
+
+
+def pagina_invito(request): return invito(request)
+
+
+def respinge(request):
+    if not utente_o_niente(request):
+        raise HTTPException(403)
+    return "ok"
+
+
+def rimanda(request):
+    if not utente_o_niente(request):
+        return RedirectResponse("/login")
+    return "ok"
+
+
+def guarda_il_ruolo(request):
+    utente = utente_o_niente(request)
+    return "ok" if utente and utente["role"] == "admin" else "no"
+
+
+def controlla_altrove(request):
+    return altra_porta(request, utente_o_niente(request))
+
+
+def altra_porta(request, utente): return porta_interna(utente)
+def porta_interna(utente): return ultima_porta(utente)
+def ultima_porta(utente): return _require_admin(utente)
+
+
+def obbligatoria(request): return utente_e_basta(request)
+def nessun_controllo(request): return "ok"
+'''
+
+
+@pytest.fixture(scope="module")
+def ruoli_di(matrice):
+    progetto = matrice.Progetto({"finto_auth.auth_core": ("finto_auth/auth_core.py", "def get_current_user(r): ...\ndef require_any_role(r, ruoli): ...\n"),
+                                 "finto_auth.pagine": ("finto_auth/pagine.py", REGOLE)})
+    funzioni = progetto.moduli["finto_auth.pagine"].funzioni
+    return lambda nome: matrice.ruoli_dal_codice(progetto, funzioni[nome], "/app/" + nome)[0]
+
+
+def test_ruoli_scritti_in_una_funzione(ruoli_di):
+    assert ruoli_di("scheda") == ["cantina", "studio", "collaboratore", "admin"], "tutti i ruoli scritti, mai il visitatore"
+    assert ruoli_di("da_database") is None and ruoli_di("con_filtro") is None, "un elenco non scritto nel codice resta da determinare"
+
+
+def test_accesso_facoltativo_solo_se_nessuno_e_respinto(matrice, ruoli_di):
+    assert ruoli_di("pagina_invito") == ruoli_di("invito") == list(matrice.RUOLI)
+    for dubbio in ("respinge", "rimanda", "guarda_il_ruolo", "controlla_altrove", "obbligatoria", "nessun_controllo"):
+        assert ruoli_di(dubbio) is None, dubbio
