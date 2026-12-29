@@ -121,6 +121,14 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
           python -m pip install -q -r requirements.txt pytest 'httpx2>=2.12.0'
+      - name: Starting code (expected red, only shown)
+        if: matrix.gruppo == 1
+        run: |
+          git fetch -q --depth 1 origin 6aa22199a4da1e283230487c57228b944ea46474
+          git checkout -q FETCH_HEAD -- qrfacile_app
+          QRFACILE_TEST_DATABASE_URL="$BASE/qrfacile_test_a" pytest -q tests/test_g11_stallo.py 2>&1 | grep -E "^FAILED|^E .*(Error|deadlock)|passed|failed" || true
+          git checkout -q HEAD -- qrfacile_app
+          git diff --exit-code HEAD
       - name: Repeat the load tests
         run: |
           psql "$BASE/postgres" -qc 'CREATE DATABASE qrfacile_test_b'

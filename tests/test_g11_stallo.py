@@ -122,8 +122,8 @@ def test_two_equal_invitations_already_there_are_taken_in_order(mondo, altra):  
     nuovo = Richiesta(lambda: crea(lotto, lotto.arrivato))
     ferme(mondo, 2, nuovo)
     altra.commit()
-    assert esito(annulla) == primo
-    assert in_attesa(mondo) == [esito(nuovo)]
+    fatti = esito(annulla), esito(nuovo)
+    assert fatti[0] == primo and in_attesa(mondo) == [fatti[1]]
 
 
 def test_the_disconnection_meets_the_studio_sending_again(mondo, monkeypatch):  # noqa: F811
@@ -141,8 +141,8 @@ def test_the_disconnection_meets_the_studio_sending_again(mondo, monkeypatch):  
     reinvio = cambia(studio, primo, True)
     ferme(mondo, 1, reinvio)
     sosta.riparte()
-    assert scollega.fine()["pending_invite_ids"] == [secondo]
     assert esito(reinvio) == 409
+    assert scollega.fine()["pending_invite_ids"] == [secondo]
     assert in_attesa(mondo) == []
 
 
