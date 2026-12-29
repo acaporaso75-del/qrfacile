@@ -74,11 +74,21 @@ def prova_g7_email_confermata(nav, db, posta, account):
     assert sessioni(db, account) == 1
 
 
-def prova_g7_registrazione_azienda_dalla_testata(nav):
+def registrazione_azienda(nav, indirizzo, ruolo):
     page = nav.page
-    page.goto("/login")
-    with nav.controllo("/login", "Registrati come Azienda", "in alto: si apre il modulo per creare un account aziendale", "visitatore"):
+    page.goto(indirizzo)
+    with nav.controllo("/login", "Registrati come Azienda", "in alto: si apre il modulo per creare un account aziendale", ruolo):
         page.locator(".topbar-actions").get_by_role("link", name="Registrati come Azienda", exact=True).click()
         expect(page).to_have_url(f"{BASE}/register-business")
         expect(page.get_by_role("heading", name="Crea il tuo account aziendale")).to_be_visible()
         expect(page.get_by_label("Email", exact=True)).to_be_editable()
+
+
+def prova_g7_registrazione_azienda_dalla_testata(nav):
+    registrazione_azienda(nav, "/login", "visitatore")
+
+
+def prova_g7_registrazione_azienda_con_un_account_aperto(nav, db, account):
+    """Dopo una nuova password la pagina di accesso resta, anche se in quel browser c'e' gia' una sessione."""
+    registrazione_azienda(nav, "/login?reset=1", account["ruolo"])
+    assert sessioni(db, account) == 1

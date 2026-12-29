@@ -2472,9 +2472,7 @@ def test_la_pagina_dell_azione_riuscita_e_quella_dell_errore(matrice, tmp_path_f
     registro = 'INFO: "POST /app/inviti/7/rimanda HTTP/1.1" 200 OK\nINFO: "GET /app/inviti HTTP/1.1" 200 OK'
     esiti, _ = matrice.abbina(dati, {"commit": SHA_PROVA, "controlli": [riga]}, matrice.Prove({"p": PROVE_VETRINA}), matrice.richieste_da_log(registro), GIRO)
     voci = {e["id"]: e["funzione"] for e in dati["elementi"]}
-    assert funzione is None or [voci[i] for i in esiti] == [funzione]
-    if funzione is None:
-        assert "pagina_del_link" not in [voci[i] for i in esiti]
+    assert [voci[i] for i in esiti] == ([funzione] if funzione else []), "senza l'apertura registrata non si sceglie"
 
 
 def _progetto_finto(matrice, tmp_path_factory, nome, testo):

@@ -4206,13 +4206,15 @@ def _voce_certa(riga, clic, sito, viste):
 def _per_esito_della_pagina(candidate, riga, clic):
     """Fra la pagina di un'azione riuscita e quella che ne spiega l'errore sceglie il codice con cui la pagina e' stata aperta nello stesso controllo.
 
-    Lo stesso indirizzo puo' mostrare l'una o l'altra. Se il browser non ha registrato l'apertura, resta il dubbio.
+    Lo stesso indirizzo puo' mostrare l'una o l'altra. Se il browser non ha registrato l'apertura non si sceglie: anche un testo certo potrebbe stare nell'altra.
     """
     if {c[0].get("_errore") for c in candidate} != {True, False}:
         return candidate
     prima = list(itertools.takewhile(lambda r: r["richiesta"] != clic["destinazione"], riga.get("risposte", ())))
     aperte = [r["stato"] for r in prima if r["richiesta"].partition(" ")[2] == clic["pagina"] and not 300 <= r["stato"] < 400]
-    return [c for c in candidate if c[0]["_errore"] is (aperte[-1] >= 400)] if aperte else candidate
+    if not aperte:
+        raise LookupError("ambiguo: la pagina dell'azione riuscita e quella dell'errore hanno lo stesso pulsante")
+    return [c for c in candidate if c[0]["_errore"] is (aperte[-1] >= 400)]
 
 
 def _per_risposta(candidate, riga, clic):
