@@ -8,6 +8,10 @@ Questo documento raccoglie decisioni esterne necessarie prima di rendere la PR R
 
 ## 1. Offerta commerciale da approvare
 
+> Prezzi superati il 2026-12-29: vale la sezione «Aggiornamento dei prezzi del
+> 2026-12-29» più sotto. La tabella e le condizioni seguenti restano come storico
+> dell'approvazione del 2026-10-30.
+
 | Pacchetto | Unità Wine | Prezzo netto | IVA 22% | Totale Italia ordinario |
 | --- | ---: | ---: | ---: | ---: |
 | Start | 15 | €99,00 | €21,78 | €120,78 |
@@ -43,6 +47,30 @@ Non pubblicare senza evidenza aggiornata affermazioni assolute quali “il servi
 - Condizioni o modifiche richieste: nessuna
 - Riferimento documento/e-mail/verbale: autorizzazioni esplicite nella chat QRFacile del 2026-10-30, inclusa la richiesta di mostrare `+ IVA 22%` nelle offerte
 - Firma o evidenza equivalente: dichiarazione diretta di Angelo Caporaso nella chat QRFacile
+
+### Aggiornamento dei prezzi del 2026-12-29
+
+| Pacchetto | Crediti Wine | Imponibile | IVA 22% | Totale |
+| --- | ---: | ---: | ---: | ---: |
+| Start | 20 | €23,77 | €5,23 | €29,00 |
+| Cantina | 60 | €64,75 | €14,25 | €79,00 |
+| Business | 200 | €163,11 | €35,89 | €199,00 |
+
+- Decisione: prezzi confermati, IVA inclusa
+- Confermati da: Angelo Caporaso, CEO Enolab
+- Data e fuso orario: 2026-12-29, Europe/Rome
+- Evidenza: risposta «Confermo i prezzi» nella chat QRFacile, alla domanda sui prezzi Wine online di 29, 79 e 199 € IVA inclusa
+- Perimetro della conferma: i soli tre prezzi. Non rinnova le altre approvazioni di questo documento
+
+Condizioni già pubblicate nella pagina prezzi e nei Termini, riportate qui per
+allineamento e diverse da quelle del 2026-10-30:
+
+- prezzi esposti IVA inclusa, con imponibile, IVA e totale prima del pagamento;
+- nuovi crediti senza scadenza, senza abbonamento e senza rinnovo automatico;
+- gli acquisti precedenti conservano le condizioni originarie.
+
+Il parere contabile della sezione 2 è precedente a questi prezzi: il
+professionista deve verificarli.
 
 ## 2. Approvazione contabile e fiscale
 
