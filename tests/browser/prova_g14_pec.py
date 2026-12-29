@@ -1,0 +1,98 @@
+"""Giro 14, PEC: gruppi di compilazione automatica letti nel browser; registrazione e impostazioni salvano PEC ed email distinte.
+
+La compilazione automatica vera, con un profilo salvato nel browser, qui non è provata.
+"""
+from __future__ import annotations
+
+import re
+
+import pytest
+from aiuti_etichette import entra
+from playwright.sync_api import expect
+from prova_accesso import nuova
+from prova_g12_accesso import nello_schermo
+
+pytestmark = pytest.mark.area("g14_pec")
+IMPOSTAZIONI = "/app/winery/settings"
+FATTURA = "section-billing billing "
+
+
+def gruppi(modulo, provincia="province", citta="city"):
+    attesi = {"pec": "section-pec email", "billing_address": FATTURA + "address-line1", citta: FATTURA + "address-level2",
+              "billing_cap": FATTURA + "postal-code", provincia: FATTURA + "address-level1"}
+    for nome, valore in attesi.items():
+        expect(modulo.locator(f"input[name={nome}]")).to_have_attribute("autocomplete", valore)
+
+
+def scrivi(modulo, valori):
+    for nome, valore in valori.items():
+        modulo.locator(f"input[name={nome}]").fill(valore)
+
+
+REGISTRAZIONI = {
+    "cantina": ("/register-winery", "Crea account Cantina", "name", "city", "province", "wineries", "owner_user_id"),
+    "studio": ("/register-studio", "Crea account Studio", "company_name", "billing_city", "billing_province", "studios", "user_id"),
+}
+
+
+@pytest.mark.parametrize("tipo", list(REGISTRAZIONI))
+def prova_g14_registrazione_con_pec(nav, db, tipo):
+    percorso, crea, nome, citta, provincia, tabella, chiave = REGISTRAZIONI[tipo]
+    page, dati = nav.page, nuova()
+    pec = dati["email"].replace("@", "@pec.")
+    page.goto(percorso)
+    modulo = page.locator(f'form[action="{percorso}"]')
+    if tipo == "cantina":
+        modulo.locator("details.register-fiscal > summary").click()
+    expect(modulo.locator("input[name=email]")).to_have_attribute("autocomplete", "email")
+    gruppi(modulo, provincia, citta)
+    scrivi(modulo, {"email": dati["email"], "password": dati["parola"], "password_confirm": dati["parola"] + "x", nome: dati["nome"],
+                    "vat": "12345678903", "sdi": "ABC1234", "pec": pec, "billing_address": "Via Vigna 1", citta: "Benevento",
+                    "billing_cap": "82100", provincia: "BN"})
+    if tipo == "studio":
+        scrivi(modulo, {"contact_name": "Ada Prova", "contact_phone": "+39 333 0000000"})
+
+    def invia():
+        for casella in ("terms_accepted", "privacy_acknowledged"):
+            modulo.locator(f"input[name={casella}]").check()
+        modulo.get_by_role("button", name=crea, exact=True).click()
+
+    with nav.controllo(percorso, crea, "password diverse: PEC, email e gruppi restano al loro posto", "visitatore"):
+        invia()
+        expect(page.locator("#password_confirm-error")).to_have_text("Le password non coincidono")
+        expect(modulo.locator("input[name=email]")).to_have_value(dati["email"])
+        expect(modulo.locator("input[name=pec]")).to_have_value(pec)
+        gruppi(modulo, provincia, citta)
+        nello_schermo(page)
+    with nav.controllo(percorso, crea, "account creato: PEC ed email salvate distinte", "visitatore"):
+        scrivi(modulo, {"password": dati["parola"], "password_confirm": dati["parola"]})
+        invia()
+        expect(page).to_have_url(re.compile(r"/login\?created=1"))
+        righe = db.execute(f"""SELECT t.pec, t.billing_address, t.billing_cap FROM users u JOIN {tabella} t ON t.{chiave}=u.id
+                               WHERE u.email=%s""", (dati["email"],)).fetchall()
+        assert righe == [{"pec": pec, "billing_address": "Via Vigna 1", "billing_cap": "82100"}]
+
+
+def prova_g14_impostazioni_cantina(nav, db, cantina):
+    page, pec = nav.page, f"cantina-{cantina['codice']}@pec.example.test"
+    entra(nav, cantina)
+    page.goto(IMPOSTAZIONI)
+    modulo = page.locator("#profilo-fiscale form")
+    gruppi(modulo)
+    expect(modulo.locator("input[name=name]")).to_have_attribute("autocomplete", FATTURA + "organization")
+    scrivi(modulo, {"vat": "12345678901", "pec": pec, "billing_address": "Via Vigna 1", "city": "Benevento", "billing_cap": "82100",
+                    "province": "BN"})
+    salva = modulo.get_by_role("button", name="Salva profilo fiscale", exact=True)
+    nav.ammetti("422")
+    with nav.controllo(IMPOSTAZIONI, "Salva profilo fiscale", "partita IVA sbagliata: PEC e gruppi restano al loro posto"):
+        salva.click()
+        expect(page.get_by_text("La partita IVA non è valida: controlla le 11 cifre.")).to_be_visible()
+        expect(modulo.locator("input[name=pec]")).to_have_value(pec)
+        gruppi(modulo)
+        nello_schermo(page)
+    with nav.controllo("/app/winery/settings/fiscal", "Salva profilo fiscale", "PEC salvata, email di accesso invariata"):
+        scrivi(modulo, {"vat": "12345678903"})
+        salva.click()
+        expect(page.get_by_text("Profilo fiscale aggiornato")).to_be_visible()
+        assert db.execute("SELECT w.pec, u.email FROM wineries w JOIN users u ON u.id=w.owner_user_id WHERE w.id=%s",
+                          (cantina["cantina_id"],)).fetchone() == {"pec": pec, "email": cantina["email"]}
