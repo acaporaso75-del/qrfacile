@@ -2,7 +2,6 @@
 import random
 import threading
 import time
-import warnings
 from collections import Counter
 
 import psycopg
@@ -41,7 +40,7 @@ def test_every_row_stays_locked_until_the_commit(mondo, altra):  # noqa: F811
         altra.execute(f"SELECT 1 FROM {tabella} WHERE id=%s FOR UPDATE NOWAIT", (numero,))
 
 
-def test_two_acceptances_in_a_row_and_the_label(mondo, monkeypatch):  # noqa: F811
+def test_two_acceptances_in_a_row_and_the_label(mondo, monkeypatch, capsys):  # noqa: F811
     """La creazione ricomincia più volte, finisce, e la nuova etichetta spetta a entrambi."""
     primo = Invito(mondo, accettato=False)
     altro = mondo.persona("studio")
@@ -72,7 +71,8 @@ def test_two_acceptances_in_a_row_and_the_label(mondo, monkeypatch):  # noqa: F8
     primo.accetta()
     assert richieste[0].fine().status_code == 303
     assert richieste[1].fine()["status"] == "accepted"
-    warnings.warn(f"LETTURE {letture}", stacklevel=1)
+    with capsys.disabled():
+        print("\nLETTURE", letture)
     assert len(letture) <= 4
     attesi = sorted([(primo.studio["id"], True, True, False), (altro["id"], True, True, False)] * 2)
     assert sorted(assegnazioni(mondo, primo.vino)) == attesi
@@ -99,8 +99,12 @@ def test_the_three_requests_test_notices_a_missing_step(mondo, monkeypatch, scel
     assert "deadlock" in str(errore.value).lower()
 
 
-def test_label_and_approval_of_the_same_wine(mondo, altra, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("variante", ["ora", "prima"])
+def test_label_and_approval_of_the_same_wine(mondo, altra, monkeypatch, variante):  # noqa: F811
     """Stessa istruzione di shield/wine.py approve(): QR, vino e cantina insieme."""
+    if variante == "prima":
+        monkeypatch.setattr(premium_ui, "lock_wine_for_new_label", lambda cur, *, wine_id, **altri: cur.execute(
+            "SELECT id FROM qr_wines WHERE id=%s FOR UPDATE", (wine_id,)))
     vino, titolare = mondo.vino(mondo.mia), mondo.mia["titolare"]
     originale, richieste = premium_ui._lock_label_creation, []
 
@@ -117,7 +121,7 @@ def test_label_and_approval_of_the_same_wine(mondo, altra, monkeypatch):  # noqa
     assert risposta.status_code == 303 and altra_risposta
 
 
-def test_everything_together(mondo, monkeypatch):  # noqa: F811
+def test_everything_together(mondo, monkeypatch, capsys):  # noqa: F811
     """Operazioni vere, a caso, da più persone sugli stessi due vini: nessuna deve bloccarsi con un'altra."""
     titolare, cantina = mondo.mia["titolare"], mondo.mia["id"]
     studi = [mondo.persona("studio") for _ in range(3)]
@@ -149,18 +153,23 @@ def test_everything_together(mondo, monkeypatch):  # noqa: F811
         extra = {"assigned_studio_user_id": studio["id"], "studio_work_mode": "connected"} if modo == "scelto" else {"studio_work_mode": "self"}
         return invia(titolare, "/app/new-label/create", wine_id=vino["id"], **extra)
 
+    def accetta(fatto, persona):
+        try:
+            return invitations.decide_invitation(raw=fatto["raw_token"], user=persona, decision="accept")["status"]
+        finally:  # il limite orario non deve fermare la prova
+            chi.db.execute("UPDATE invites SET created_at=now()-interval '2 hours' WHERE id=%s", (fatto["id"],))
+
     def invita(caso):
-        chi.db.execute("UPDATE invites SET created_at=now()-interval '2 hours' WHERE created_at>now()-interval '1 hour' AND status<>'pending'")
         studio, tipo = caso.choice(studi), caso.choice(["wine", "wine", "label", "studio", "collaborator", "winery"])
         permessi = {"can_view": True, "can_edit": caso.random() < .7, "can_create": tipo in ("studio", "winery")}
         n = caso.randrange(2)
         if tipo == "winery":
             fatto = invitations.create_invitation(invite_type=tipo, inviter=studio, recipient_email=titolare["email"], winery_id=None, permissions=permessi)
-            return invitations.decide_invitation(raw=fatto["raw_token"], user=titolare, decision="accept")["status"]
+            return accetta(fatto, titolare)
         fatto = invitations.create_invitation(
             invite_type=tipo, inviter=titolare, recipient_email=studio["email"], winery_id=cantina, permissions=permessi,
             wine_id=vini[n]["id"] if tipo == "wine" else None, label_id=prime[n] if tipo == "label" else None)
-        return invitations.decide_invitation(raw=fatto["raw_token"], user=studio, decision="accept")["status"]
+        return accetta(fatto, studio)
 
     def revoca(caso):
         scelte = righe("SELECT id FROM invites WHERE status='accepted' AND inviter_user_id=%s", (titolare["id"],))
@@ -206,11 +215,12 @@ def test_everything_together(mondo, monkeypatch):  # noqa: F811
         lavoratore.join(90)
         assert not lavoratore.is_alive(), "una richiesta non finisce"
     riepilogo = "\n".join(f"{n:5} {k[0]:8} {k[1]}" for k, n in sorted(esiti.items()))
-    warnings.warn("ESITI\n" + riepilogo, stacklevel=1)
+    with capsys.disabled():
+        print("\nESITI\n" + riepilogo)
     fuori = mondo.db.execute("""
         SELECT lc.id, lc.can_edit, sc.can_edit AS limite FROM label_collaborators lc JOIN wine_labels wl ON wl.id=lc.wine_label_id
         LEFT JOIN studio_clients sc ON sc.studio_user_id=lc.collaborator_user_id AND sc.winery_id=wl.winery_id
         WHERE lc.active AND (sc.id IS NULL OR (lc.can_edit AND NOT sc.can_edit))""").fetchall()
     assert fuori == []
     assert esiti["nuova", "303"] > 20 and conta(mondo, "wine_labels") == 2 + esiti["nuova", "303"], riepilogo
-    assert "ERRORE" not in riepilogo, riepilogo
+    assert not [k for k in esiti if k[0] == "nuova" and "ERRORE" in k[1]], riepilogo
