@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-from urllib.parse import quote_plus
+from typing import Any, Mapping
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from psycopg.rows import dict_row
 
 from qrfacile_app.services.collaboration_access import require_label_permission
 from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
+from qrfacile_app.db import pg
 from qrfacile_app.g6_parole import LABEL_ASSIGNED, MANAGED_BY_WINERY
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.services.collaboration_management import (
@@ -17,18 +19,36 @@ from qrfacile_app.services.collaboration_management import (
     revoke_studio_connection,
     update_studio_connection_profile,
 )
+from qrfacile_app.wine_hub_ui import _admin_active_winery_id, _self_managed_text, _with_notice
 
 router = APIRouter(tags=["collaboration-management"])
 
 
 def _return(url: str, *, msg: str = "", err: str = "") -> RedirectResponse:
     url = safe_local_path(url)
-    sep = "&" if "?" in url else "?"
     if msg:
-        url = f"{url}{sep}msg={quote_plus(msg)}"
+        url = _with_notice(url, "msg", msg)
     elif err:
-        url = f"{url}{sep}err={quote_plus(err)}"
+        url = _with_notice(url, "err", err)
     return RedirectResponse(url, status_code=303)
+
+
+def _return_self_managed(actor: Mapping[str, Any], label_id: int, label: Mapping[str, Any], return_to: str = "") -> RedirectResponse:
+    """Dopo «Gestisco io» su un'etichetta: la frase dice anche se un invito in attesa può farvi entrare qualcuno.
+
+    La pagina degli accessi mostra soltanto la conferma semplice: l'avviso si legge nella scheda del lotto, se chi ha
+    premuto può aprirla. Un amministratore con un'altra cantina scelta non può, e resta sulla pagina degli accessi.
+    """
+    wine_id, winery_id = int(label["wine_id"]), int(label["winery_id"])
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            text = _self_managed_text(cur, {"wine_id": wine_id, "winery_id": winery_id}, int(label_id))
+            lot_opens = str(actor.get("role") or "").strip().lower() != "admin" or _admin_active_winery_id(cur, int(actor["id"])) == winery_id
+    access_center = f"/app/wine/{wine_id}/access-center"
+    url = return_to or access_center
+    if text != MANAGED_BY_WINERY and lot_opens and url.split("#")[0].split("?")[0] == access_center:
+        url = f"/app/wine/{wine_id}"
+    return _return(url, msg=text)
 
 
 @router.post("/app/label/{label_id}/acl/assign")
@@ -81,7 +101,7 @@ def safe_label_clear(request: Request, label_id: int, csrf_token: str = Form("")
             "new_studio": None,
         },
     )
-    return _return(f"/app/wine/{result['label']['wine_id']}/access-center", msg=MANAGED_BY_WINERY)
+    return _return_self_managed(actor, label_id, result["label"])
 
 
 @router.post("/app/label/{label_id}/management/set")
@@ -108,7 +128,7 @@ def safe_label_management_set(
             request=request,
             metadata={"old_studio": result["old_studio"], "new_studio": None},
         )
-        return _return(return_to or f"/app/wine/{result['label']['wine_id']}/access-center", msg=MANAGED_BY_WINERY)
+        return _return_self_managed(actor, label_id, result["label"], return_to)
     if value.startswith("studio:"):
         try:
             studio_user_id = int(value.split(":", 1)[1])

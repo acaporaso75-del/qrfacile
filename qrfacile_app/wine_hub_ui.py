@@ -524,6 +524,7 @@ _NOTICES = {
     "Gestione interna attivata": MANAGED_BY_WINERY,
     **{text: text for text in _SELF_MANAGED.values()},
 }
+_LOT_ASSIGNED = _NOTICES["studio_assegnato"]
 _NOT_CONNECTED = "Questo studio o collaboratore non è collegato alla cantina. Scegline un altro o invitalo di nuovo."
 _BAD_CHOICE = "Scelta non valida. Scegli dall'elenco chi lavora sul lotto e premi «Salva»."
 _ERRORS = {
@@ -533,6 +534,9 @@ _ERRORS = {
     "Studio non collegato alla cantina": _NOT_CONNECTED,
     "Scelta gestione non valida": _BAD_CHOICE,
 }
+# Le sole frasi con cui si torna al cruscotto dopo aver scelto chi lavora sul lotto.
+MANAGEMENT_NOTICES = frozenset({*_SELF_MANAGED.values(), _LOT_ASSIGNED, LABEL_ASSIGNED})
+MANAGEMENT_ERRORS = frozenset({_NOT_CONNECTED, _BAD_CHOICE})
 
 
 def _known_text(texts: dict[str, str], value: str, unknown: str = "") -> str:
@@ -654,30 +658,35 @@ def _assign_wine_management(cur, link: dict | None, label_ids: list[int], studio
     return None
 
 
-def _self_managed_text(cur, wine: dict) -> str:
-    """Che cosa dire dopo «Gestisco io». Si legge dopo il commit, senza blocchi: conta anche chi è arrivato nel frattempo."""
+def _self_managed_text(cur, wine: dict, label_id: int | None = None) -> str:
+    """Che cosa dire dopo «Gestisco io» sul lotto, o su una sola etichetta: allora contano solo lei e gli inviti che la riguardano.
+
+    Si legge dopo il commit, senza blocchi: conta anche chi è arrivato nel frattempo.
+    """
     wine_id = int(wine["wine_id"])
     cur.execute(
         """
         SELECT EXISTS (
           SELECT 1 FROM label_collaborators lc JOIN wine_labels wl ON wl.id=lc.wine_label_id
-          WHERE wl.wine_id=%s AND lc.active=TRUE AND lc.can_view=TRUE
+          WHERE wl.wine_id=%s AND (%s::bigint IS NULL OR wl.id=%s::bigint) AND lc.active=TRUE AND lc.can_view=TRUE
         ) AS found
         """,
-        (wine_id,),
+        (wine_id, label_id, label_id),
     )
     assigned = bool((cur.fetchone() or {}).get("found"))
     invited = False
-    if {"label_id", "wine_id", "status", "expires_at"} <= _columns(cur, "invites"):
+    if {"invite_type", "label_id", "wine_id", "status", "expires_at"} <= _columns(cur, "invites"):
         cur.execute(
             """
             SELECT EXISTS (
               SELECT 1 FROM invites i
               WHERE i.winery_id=%s AND i.status='pending' AND i.expires_at>now()
-                AND (i.wine_id=%s OR i.label_id IN (SELECT id FROM wine_labels WHERE wine_id=%s))
+                AND ((i.invite_type='wine' AND i.wine_id=%s)
+                     OR (i.invite_type='label' AND i.label_id IN (
+                         SELECT id FROM wine_labels WHERE wine_id=%s AND (%s::bigint IS NULL OR id=%s::bigint))))
             ) AS found
             """,
-            (int(wine["winery_id"]), wine_id, wine_id),
+            (int(wine["winery_id"]), wine_id, wine_id, label_id, label_id),
         )
         invited = bool((cur.fetchone() or {}).get("found"))
     return _SELF_MANAGED[assigned, invited]
@@ -801,7 +810,7 @@ def wine_management_set(
                     metadata={"old_studio_ids": old_studio_ids, "new_studio_id": studio_user_id, "label_ids": label_ids},
                 )
                 return RedirectResponse(
-                    _with_notice(redirect_to, "msg", "Studio o collaboratore assegnato al lotto"),
+                    _with_notice(redirect_to, "msg", _LOT_ASSIGNED),
                     status_code=303,
                 )
 
@@ -911,7 +920,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
             ("/app/start", "Menu"),
             ("/app/dashboard", "Dashboard"),
             ("/app/labels/search", "Ricerca avanzata"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 
