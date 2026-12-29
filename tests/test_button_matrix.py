@@ -2621,6 +2621,87 @@ def test_inviti_acquisti_e_cruscotto_per_ruolo(monkeypatch):
     assert "resume if listed(conn, 'wine', uid, slug) else ''" in ast.unparse(ast.parse((SCRIPT.parents[1] / "qrfacile_app/export_qr_ui.py").read_text(encoding="utf-8-sig")))
 
 
+def test_acquista_nei_prezzi_e_solo_della_cantina_quando_la_pagina_lo_dice(monkeypatch, matrice, vera):
+    """TOLTE_SOLO_CON: la riga vale solo con la funzione che mette l'assistenza al posto del pulsante."""
+    from qrfacile_app import pricing_ui
+
+    ((chiave, (tolti, file, nome)),) = matrice.TOLTE_SOLO_CON.items()
+    (voce,) = [e for e in vera["elementi"] if (e["file"], e["destinazione"], e["testo"], e["metodo"]) == (*chiave, "POST")]
+    if not hasattr(pricing_ui, nome):
+        assert set(tolti) <= set(voce["ruoli"])
+        return
+    assert not set(tolti) & set(voce["ruoli"]) and "cantina" in voce["ruoli"]
+    monkeypatch.setenv("PAYPAL_MODE", "sandbox")
+    for ruolo in ("studio", "collaborator", "admin", "business"):
+        assert "/support" in getattr(pricing_ui, nome)("start", ruolo)
+    assert getattr(pricing_ui, nome)("start", "winery") == ""
+
+
+PREZZI = '''
+from fastapi import APIRouter, HTTPException, Request
+
+router = APIRouter()
+COOKIE = "sessione"
+
+
+def get_current_user(request): ...
+def chi_c_e(request):
+    try:
+        return get_current_user(request)
+    except HTTPException:
+        return None
+
+
+def senza_sessione(request):
+    """Risponde guardando solo il cookie."""
+    return not request.cookies.get(COOKIE)
+
+
+def modulo(request, prezzo):
+    if senza_sessione(request):
+        return f\'<form action="/entra"><button>Compra {prezzo}</button></form>\'
+    return f\'<form method="post" action="/compra"><button>Compra {prezzo}</button></form>\'
+
+
+def modulo_severo(request, prezzo):
+    if senza_sessione(request):
+        return f\'<a href="/entra">Entra {prezzo}</a>\'
+    raise HTTPException(403)
+
+
+def modulo_chiuso(request, prezzo):
+    if senza_sessione(request):
+        raise HTTPException(403)
+    return f"<p>{prezzo}</p>"
+
+
+def saluto(request): return "Ciao" if chi_c_e(request) else "Accedi"
+
+
+@router.get("/app/prezzi")
+def prezzi(request: Request): return saluto(request) + modulo(request, 3)
+
+
+@router.get("/app/severi")
+def severi(request: Request): return saluto(request) + modulo_severo(request, 3)
+
+
+@router.get("/app/chiusi")
+def chiusi(request: Request): return saluto(request) + modulo_chiuso(request, 3)
+'''
+
+
+@pytest.mark.parametrize("nome, sessione", [("lo_stesso", True), ("un_altro", False)])
+def test_il_cookie_che_sceglie_un_testo_non_respinge_nessuno(matrice, tmp_path_factory, nome, sessione):
+    """prezzi: due moduli, uno per chi ha il cookie e uno per chi non lo ha. Se uno dei due rami respinge, i ruoli restano da determinare."""
+    testo = PREZZI if sessione else PREZZI.replace("not request.cookies.get(COOKIE)", "not request.cookies.get(COOKIE) or bloccato(request)")
+    dati = _progetto_finto(matrice, tmp_path_factory, f"prezzi_{nome}", testo)
+    tutti = ["visitatore", *TUTTI_DENTRO]
+    assert rotta(dati, "GET", "/app/prezzi")["ruoli"] == (tutti if sessione else matrice.SCONOSCIUTO), "una risposta scritta in altro modo resta in dubbio"
+    for percorso in ("/app/severi", "/app/chiusi"):
+        assert rotta(dati, "GET", percorso)["ruoli"] == matrice.SCONOSCIUTO, percorso
+
+
 def test_la_cantina_apre_il_nuovo_lotto_senza_scegliersi(vera):
     import ast
 

@@ -2019,6 +2019,12 @@ TOLTE_A = {
 }
 
 
+def tolte_qui(progetto):
+    """TOLTE_A, piu' le righe legate a una funzione che questa app ha."""
+    ci_sono = {(f.modulo.file, f.nome) for f in progetto.funzioni}
+    return {**TOLTE_A, **{k: ruoli for k, (ruoli, file, nome) in TOLTE_SOLO_CON.items() if (file, nome) in ci_sono}}
+
+
 def chiavi_di_tolte_a(file, destinazione, testo, funzione):
     """Le righe di TOLTE_A che riguardano una voce, dalla piu' precisa."""
     scritta = mostra(destinazione or "")
@@ -2026,6 +2032,11 @@ def chiavi_di_tolte_a(file, destinazione, testo, funzione):
     return ((file, scritta, testo), (file, via, testo), (file, via, funzione), (file, via), (file, "*", funzione), ("*", via, testo))
 
 
+# Righe di TOLTE_A che valgono solo se l'app ha questa funzione: senza, la pagina mostra ancora quel pulsante.
+TOLTE_SOLO_CON = {
+    # nei prezzi chi e' entrato e non e' una cantina trova l'assistenza al posto di «Acquista»
+    ("qrfacile_app/checkout_ui.py", "/paypal/start", "Acquista"): (("studio", "collaboratore", "admin", "business"), "qrfacile_app/pricing_ui.py", "_instead_of_buying"),
+}
 AREE_PRIVATE = ("/app", "/admin", "/api", "/studio", "/internal", "/paypal")
 
 
@@ -2208,6 +2219,27 @@ def altro_cookie(progetto, nodo):
     return bool(sessione and valori) and all(isinstance(v, ast.Constant) and v.value not in sessione for v in valori)
 
 
+def sceglie_il_testo_dal_cookie(progetto, f, raggiunte):
+    """Vero per "return not request.cookies.get(COOKIE)", se chi la chiama la usa solo per scegliere tra due testi: if ...: return f"...".
+
+    Non apre la sessione e non respinge nessuno, e nemmeno chi la chiama lo fa nel resto della funzione. Ogni altra forma o ogni altro uso lascia il dubbio.
+    """
+    corpo = [x for x in f.nodo.body if not (isinstance(x, ast.Expr) and isinstance(x.value, ast.Constant))]
+    if len(corpo) != 1 or not isinstance(corpo[0], ast.Return) or ast.unparse(corpo[0]) != "return not request.cookies.get(COOKIE)":
+        return False
+    usi = [x for g in raggiunte for x in g.nodi if isinstance(x, (ast.Name, ast.Attribute)) and progetto.funzione(x) is f]
+    for x in usi:
+        chiamata = x.genitore
+        sopra = getattr(chiamata, "genitore", None)
+        if not (isinstance(chiamata, ast.Call) and chiamata.func is x and isinstance(sopra, ast.If) and sopra.test is chiamata and not sopra.orelse and len(sopra.body) == 1
+                and isinstance(sopra.body[0], ast.Return) and isinstance(sopra.body[0].value, ast.JoinedStr)):
+            return False
+        casa = progetto.ambito(x)[1]
+        if any(isinstance(y, ast.Raise) or (getattr(y, "id", "") or getattr(y, "attr", "")) in ("RedirectResponse", "HTTPException") for y in casa.nodi):
+            return False
+    return bool(usi)
+
+
 def mostra_a_tutti(progetto, funzione):
     """Vero se la pagina guarda chi e' entrato solo per scegliere cosa mostrare, senza respingere nessuno.
 
@@ -2220,7 +2252,7 @@ def mostra_a_tutti(progetto, funzione):
     if not facoltative:
         return False
     for f in raggiunte:
-        if f in facoltative:
+        if f in facoltative or sceglie_il_testo_dal_cookie(progetto, f, raggiunte):
             continue
         nomi = [x for x in f.nodi if isinstance(x, (ast.Name, ast.Attribute)) and not altro_cookie(progetto, x)]
         usi = [x for x in nomi if progetto.funzione(x) in facoltative]
@@ -2976,6 +3008,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         interne -= fuori  # logout_form() la usano anche altre pagine
     cambiati = sostituiti(progetto)
     cercate = {c for c, *_ in cambiati if solo_cercata(progetto, c)}
+    tolte = tolte_qui(progetto)
     collegate, elementi, vive = defaultdict(int), [], raggiungibili(progetto, gestori)
     larghe, senza_uso = pagine_per_interfaccia(progetto, gestori), {}
     # Lo stesso elemento con una destinazione valida e una no dipende da una condizione.
@@ -3050,7 +3083,7 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             fonte += f"; una condizione sul ruolo la toglie a {', '.join(r for r in ruoli if r not in ammessi)}"
             ruoli = [r for r in ruoli if r in ammessi]
         nome = funzione.nome if funzione else ""
-        tolti = next((TOLTE_A[k] for k in chiavi_di_tolte_a(v["file"], v["destinazione"], pulito(v["testo"]), nome) if k in TOLTE_A), ())
+        tolti = next((tolte[k] for k in chiavi_di_tolte_a(v["file"], v["destinazione"], pulito(v["testo"]), nome) if k in tolte), ())
         if ruoli and set(tolti) & set(ruoli):
             ruoli, fonte = [x for x in ruoli if x not in tolti], f"{fonte}; la pagina non la mostra a {', '.join(tolti)}"
         visibile = v.get("nome_accessibile") or v["testo"]
