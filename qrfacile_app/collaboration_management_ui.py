@@ -9,6 +9,7 @@ from qrfacile_app.services.collaboration_access import require_label_permission
 from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
+from qrfacile_app.g6_parole import LABEL_ASSIGNED, MANAGED_BY_WINERY
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.services.collaboration_management import (
     assign_studio_to_label,
@@ -60,7 +61,7 @@ def safe_label_assign(
             "new_studio": result["new_studio"],
         },
     )
-    return _return(f"/app/wine/{result['label']['wine_id']}/access-center", msg="Etichetta assegnata")
+    return _return(f"/app/wine/{result['label']['wine_id']}/access-center", msg=LABEL_ASSIGNED)
 
 
 @router.post("/app/label/{label_id}/acl/clear")
@@ -80,7 +81,7 @@ def safe_label_clear(request: Request, label_id: int, csrf_token: str = Form("")
             "new_studio": None,
         },
     )
-    return _return(f"/app/wine/{result['label']['wine_id']}/access-center", msg="Gestione interna attivata")
+    return _return(f"/app/wine/{result['label']['wine_id']}/access-center", msg=MANAGED_BY_WINERY)
 
 
 @router.post("/app/label/{label_id}/management/set")
@@ -107,7 +108,7 @@ def safe_label_management_set(
             request=request,
             metadata={"old_studio": result["old_studio"], "new_studio": None},
         )
-        return _return(return_to or f"/app/wine/{result['label']['wine_id']}/access-center", msg="Gestione interna attivata")
+        return _return(return_to or f"/app/wine/{result['label']['wine_id']}/access-center", msg=MANAGED_BY_WINERY)
     if value.startswith("studio:"):
         try:
             studio_user_id = int(value.split(":", 1)[1])
@@ -127,7 +128,7 @@ def safe_label_management_set(
                 "new_studio": result["new_studio"],
             },
         )
-        return _return(return_to or f"/app/wine/{result['label']['wine_id']}/access-center", msg="Studio assegnato")
+        return _return(return_to or f"/app/wine/{result['label']['wine_id']}/access-center", msg=LABEL_ASSIGNED)
     raise HTTPException(422, "Scelta non valida. Torna indietro e scegli dall'elenco chi lavora sull'etichetta.")
 
 
