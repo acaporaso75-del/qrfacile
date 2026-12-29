@@ -84,6 +84,7 @@ def assign_studio_to_label(
                 FROM studio_clients /* security-review: selection-only */
                 WHERE winery_id=%s AND studio_user_id=%s AND can_view=TRUE
                 LIMIT 1
+                FOR SHARE
                 """,
                 (int(label["winery_id"]), int(studio_user_id)),
             )
@@ -175,6 +176,7 @@ def update_studio_connection_profile(
     if profile not in profiles:
         raise HTTPException(422, "Profilo non valido")
     can_view, can_edit, can_create = profiles[profile]
+    limits = PERMISSION_PROFILES["view" if profile == "view" else "graphic"]
     role, uid = _actor_role(actor), _actor_id(actor)
 
     with pg() as conn:
@@ -184,6 +186,7 @@ def update_studio_connection_profile(
                 SELECT sc.id, sc.winery_id, sc.studio_user_id, w.owner_user_id
                 FROM studio_clients sc JOIN wineries w ON w.id=sc.winery_id
                 WHERE sc.id=%s LIMIT 1
+                FOR UPDATE OF sc
                 """,
                 (int(studio_client_id),),
             )
@@ -198,6 +201,19 @@ def update_studio_connection_profile(
                 (can_view, can_edit, can_create, int(studio_client_id)),
             )
             updated = dict(cur.fetchone())
+            # Il profilo è il limite massimo degli affidamenti già dati: li riduce, non li allarga mai.
+            cur.execute(
+                """
+                UPDATE label_collaborators lc
+                SET can_edit=lc.can_edit AND %s, can_media=lc.can_media AND %s,
+                    can_export=lc.can_export AND %s, updated_at=now()
+                FROM wine_labels wl
+                WHERE lc.wine_label_id=wl.id AND wl.winery_id=%s
+                  AND lc.collaborator_user_id=%s AND lc.active=TRUE
+                """,
+                (limits["can_edit"], limits["can_media"], limits["can_export"],
+                 int(updated["winery_id"]), int(updated["studio_user_id"])),
+            )
         conn.commit()
     return updated
 
