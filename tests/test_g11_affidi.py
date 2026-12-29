@@ -9,7 +9,7 @@ from test_g10_lotto import FATTO, INVITO, RESTA
 from test_g4_accesso_vino_nuovo import mondo  # noqa: F401 - fixture condivisa
 from test_g9_affidamento import Lotto, parole
 
-from qrfacile_app import dashboard_ui
+from qrfacile_app import dashboard_ui, wine_hub_ui
 from qrfacile_app.services import invitations
 
 INVENTATO = "Scrivi subito a questo indirizzo"
@@ -251,6 +251,70 @@ def test_an_invitation_with_only_its_own_number_is_still_waiting(mondo, tipo):  
     dal_cruscotto(lotto, "self")
     invita(lotto, tipo, etichetta=lotto.etichette[1] if tipo == "label" else None, vino=lotto.vino if tipo == "wine" else None)
     assert in_attesa(lotto) == (True, True, False)
+
+
+# ---------------------------------------------------------------- scheda dell'etichetta e ricerca
+
+
+def altrove(lotto, etichetta):
+    """Dove risulta un invito in attesa: scheda dell'etichetta, riga della ricerca, filtro «in attesa», filtro «Gestisco io»."""
+    def cerca(filtro):
+        html = lotto.mondo.apre(lotto.titolare, f"/app/labels/search?work={filtro}").text
+        righe = re.findall(r'(?s)class="labelManagement labelManagement-(\w+)">.*?href="/app/label/(\d+)/acl"', html)
+        return {numero: stato for stato, numero in righe}
+
+    pagina = parole(lotto.mondo.apre(lotto.titolare, f"/app/label/{etichetta}").text)
+    numero = str(etichetta)
+    return "Invito in attesa" in pagina, cerca("all")[numero] == "pending", numero in cerca("pending"), numero in cerca("self")
+
+
+IN_ATTESA, LIBERA = (True, True, True, False), (False, False, False, True)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("tipo, conta", [("wine", True), ("label", True), ("studio", False), ("collaborator", False), ("winery", False)])
+def test_label_page_and_search_count_the_same_invitations(mondo, tipo, conta):  # noqa: F811
+    """Tutti i tipi, ognuno con anche i numeri del vino e dell'etichetta: vale la regola del messaggio e del cruscotto."""
+    lotto = Lotto(mondo)
+    dal_cruscotto(lotto, "self")
+    assert altrove(lotto, lotto.etichette[0]) == LIBERA
+    invita(lotto, tipo, etichetta=lotto.etichette[0], vino=lotto.vino)
+    assert altrove(lotto, lotto.etichette[0]) == (IN_ATTESA if conta else LIBERA)
+    # Solo l'invito al vino riguarda anche l'altra etichetta.
+    assert altrove(lotto, lotto.etichette[1]) == (IN_ATTESA if tipo == "wine" else LIBERA)
+
+
+@pytest.mark.integration
+def test_an_invitation_for_the_wine_is_waiting_on_all_its_labels(mondo):  # noqa: F811
+    lotto, altro = Lotto(mondo), mondo.vino(mondo.mia)
+    libera = mondo.etichetta(altro)
+    dal_cruscotto(lotto, "self")
+    invito = invita(lotto, "wine", vino=lotto.vino)
+    assert [altrove(lotto, e) for e in (*lotto.etichette, libera)] == [IN_ATTESA, IN_ATTESA, LIBERA]
+    mondo.db.execute("UPDATE invites SET expires_at=now()-interval '1 minute' WHERE id=%s", (invito["id"],))
+    assert altrove(lotto, lotto.etichette[0]) == LIBERA
+
+
+# ---------------------------------------------------------------- frasi per la cantina
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("ruolo", ["studio", "collaborator"])
+def test_who_only_works_there_never_reads_the_winery_sentences(mondo, ruolo):  # noqa: F811
+    lotto, persona = Lotto(mondo), mondo.persona(ruolo)
+    mondo.collega(persona, mondo.mia)
+    mondo.etichetta(lotto.vino, persona)
+    scheda_lotto = f"/app/wine/{lotto.vino['id']}"
+    codici = {"msg": ["gestione_interna", "studio_assegnato", "etichetta_assegnata", "Studio assegnato"],
+              "err": ["studio_non_collegato", "scelta_non_valida"]}
+    for nome, frasi in (("msg", wine_hub_ui.MANAGEMENT_NOTICES), ("err", wine_hub_ui.MANAGEMENT_ERRORS)):
+        for frase in (*frasi, *codici[nome]):
+            for pagina in (scheda_lotto, scheda_lotto + "/access-center"):
+                risposta = mondo.apre(persona, f"{pagina}?{nome}={quote(frase)}")
+                assert risposta.status_code == 200 and not CONFERMA.search(risposta.text), (pagina, frase)
+    # Le altre conferme restano, e la cantina continua a leggere le sue.
+    assert "Invito accettato" in parole(mondo.apre(persona, scheda_lotto + "?msg=invito_accettato").text)
+    assert FATTO in parole(mondo.apre(lotto.titolare, scheda_lotto + "?msg=gestione_interna").text)
 
 
 # ---------------------------------------------------------------- parole

@@ -133,13 +133,16 @@ def _columns(cur, table: str) -> set[str]:
 
 
 def _pending_invites_for_label(cur, label_id: int) -> int:
-    if not {"label_id", "status"} <= _columns(cur, "invites"):
+    """Inviti che, accettati, affidano questa etichetta: a lei o a tutto il vino. È la regola del cruscotto."""
+    if not {"invite_type", "wine_id", "label_id", "status"} <= _columns(cur, "invites"):
         return 0
     cur.execute(
         """
         SELECT COUNT(*)::int AS cnt
-        FROM invites
-        WHERE label_id=%s AND status='pending' AND expires_at > now()
+        FROM invites i
+        JOIN wine_labels wl ON wl.id=%s AND wl.winery_id=i.winery_id
+        WHERE i.status='pending' AND i.expires_at > now()
+          AND ((i.invite_type='wine' AND i.wine_id=wl.wine_id) OR (i.invite_type='label' AND i.label_id=wl.id))
         """,
         (int(label_id),),
     )

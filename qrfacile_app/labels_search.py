@@ -391,7 +391,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
 
             invite_cols = set() if role == "studio" else _columns(cur, "invites")
             only_studio_id = uid if role == "studio" else None
-            has_pending = {"label_id", "status"} <= invite_cols
+            has_pending = {"invite_type", "wine_id", "label_id", "status"} <= invite_cols
             pending_select = "0::int AS pending_invite_count"
             pending_join = ""
             pending_exists = "FALSE"
@@ -401,14 +401,16 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
               LEFT JOIN LATERAL (
                 SELECT COUNT(*)::int AS pending_invite_count
                 FROM invites i
-                WHERE i.label_id = wl.id AND i.status = 'pending' AND i.expires_at > now()
+                WHERE i.winery_id = wl.winery_id AND i.status = 'pending' AND i.expires_at > now()
+                      AND ((i.invite_type = 'wine' AND i.wine_id = wl.wine_id) OR (i.invite_type = 'label' AND i.label_id = wl.id))
               ) pinv ON TRUE
                 """
                 pending_exists = """
                 EXISTS (
                     SELECT 1
                     FROM invites i
-                    WHERE i.label_id = wl.id AND i.status = 'pending' AND i.expires_at > now()
+                    WHERE i.winery_id = wl.winery_id AND i.status = 'pending' AND i.expires_at > now()
+                      AND ((i.invite_type = 'wine' AND i.wine_id = wl.wine_id) OR (i.invite_type = 'label' AND i.label_id = wl.id))
                 )
                 """
 
