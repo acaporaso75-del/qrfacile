@@ -238,7 +238,7 @@ def test_studio_sees_only_its_own_name_in_the_hub(site, monkeypatch):
         assert "Studio Mio" in page and "Studio Altro" in page and "terzo@example.invalid" in page
     site.user.update({"id": 3, "role": "studio"})
     page = site.get("/app/wine/71")
-    assert "Studio assegnato: Studio Mio" in page
+    assert "Studio o collaboratore assegnato: Studio Mio" in page
     assert not [name for name in others if name in page]
 
 

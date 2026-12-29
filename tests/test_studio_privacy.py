@@ -83,7 +83,7 @@ def test_studio_does_not_see_other_studios(site, actor, path):
 
 @pytest.mark.parametrize("path,own", [
     ("/app/label/91/acl", "Studio Mio · studio@example.invalid"),
-    ("/app/labels/search", "Studio assegnato: Studio Mio"),
+    ("/app/labels/search", "Studio o collaboratore assegnato: Studio Mio"),
     ("/app/dashboard", "Studio Mio"),
     ("/app/label/91", "Studio Mio"),
 ])
