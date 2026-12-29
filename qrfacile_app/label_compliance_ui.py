@@ -185,6 +185,52 @@ def label_compliance_page(request: Request, label_id: int):
     if not rec_rows:
         rec_rows = "<tr><td colspan='5' class='muted'>Nessun dato riciclo</td></tr>"
 
+    if nut or ingredients or allergens or recycle:
+        data_html = f"""
+  <div class="card" style="margin-top:14px">
+    <div class="section-title">Valori nutrizionali (label)</div>
+    <div class="grid" style="margin-top:10px">
+      <div class="card"><b>Energia</b><div class="muted">{cell(nut.get("energy_kj"))} kJ / {cell(nut.get("energy_kcal"))} kcal</div></div>
+      <div class="card"><b>Grassi</b><div class="muted">{cell(nut.get("fat"))} g</div></div>
+      <div class="card"><b>Saturi</b><div class="muted">{cell(nut.get("saturates"))} g</div></div>
+      <div class="card"><b>Carboidrati</b><div class="muted">{cell(nut.get("carbs"))} g</div></div>
+      <div class="card"><b>Zuccheri</b><div class="muted">{cell(nut.get("sugars"))} g</div></div>
+      <div class="card"><b>Proteine</b><div class="muted">{cell(nut.get("protein"))} g</div></div>
+      <div class="card"><b>Sale</b><div class="muted">{cell(nut.get("salt"))} g</div></div>
+      <div class="card"><b>Aggiornato</b><div class="muted">{cell(_fmt_ts(int(nut.get("updated_at") or 0)))}</div></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="section-title">Ingredienti</div>
+    <div class="p">{ing_html}</div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="section-title">Allergeni</div>
+    <div class="p">{all_html}</div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="section-title">Riciclabilità (label)</div>
+    <div style="overflow-x:auto"><table>
+      <thead>
+        <tr>
+          <th>Componente</th><th>Prodotto</th><th>Codice</th><th>Extra</th><th>Note</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rec_rows}
+      </tbody>
+    </table></div>
+  </div>"""
+    else:
+        # Nothing is written on the label itself: the mandatory data belong to the lot, so an empty box here would be untrue.
+        data_html = f"""<div class="card" style="margin-top:14px">
+    <div class="p">I dati obbligatori si scrivono una volta sola, nel lotto, e valgono per tutte le sue etichette.</div>
+    <a class="btn btn-primary" style="margin-top:14px" href="/app/wine/{int(label['wine_id'])}/compliance">Apri i dati obbligatori</a>
+  </div>"""
+
     html_out = f"""<!doctype html>
 <html lang="it">
 <head>
@@ -223,43 +269,7 @@ td:last-child{{border-top-right-radius:12px;border-bottom-right-radius:12px}}
   <div class="h1">Compliance etichetta #{int(label_id)}</div>
   <div class="p">{ui.esc(winery_name)} · {ui.esc(wine_name)} · tipo {ui.esc(lt)} · lang {ui.esc(lang)} · agg. {ui.esc(upd)}</div>
 
-  <div class="card" style="margin-top:14px">
-    <div class="section-title">Valori nutrizionali (label)</div>
-    <div class="grid" style="margin-top:10px">
-      <div class="card"><b>Energia</b><div class="muted">{cell(nut.get("energy_kj"))} kJ / {cell(nut.get("energy_kcal"))} kcal</div></div>
-      <div class="card"><b>Grassi</b><div class="muted">{cell(nut.get("fat"))} g</div></div>
-      <div class="card"><b>Saturi</b><div class="muted">{cell(nut.get("saturates"))} g</div></div>
-      <div class="card"><b>Carboidrati</b><div class="muted">{cell(nut.get("carbs"))} g</div></div>
-      <div class="card"><b>Zuccheri</b><div class="muted">{cell(nut.get("sugars"))} g</div></div>
-      <div class="card"><b>Proteine</b><div class="muted">{cell(nut.get("protein"))} g</div></div>
-      <div class="card"><b>Sale</b><div class="muted">{cell(nut.get("salt"))} g</div></div>
-      <div class="card"><b>Aggiornato</b><div class="muted">{cell(_fmt_ts(int(nut.get("updated_at") or 0)))}</div></div>
-    </div>
-  </div>
-
-  <div class="card" style="margin-top:14px">
-    <div class="section-title">Ingredienti</div>
-    <div class="p">{ing_html}</div>
-  </div>
-
-  <div class="card" style="margin-top:14px">
-    <div class="section-title">Allergeni</div>
-    <div class="p">{all_html}</div>
-  </div>
-
-  <div class="card" style="margin-top:14px">
-    <div class="section-title">Riciclabilità (label)</div>
-    <table>
-      <thead>
-        <tr>
-          <th>Componente</th><th>Prodotto</th><th>Codice</th><th>Extra</th><th>Note</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rec_rows}
-      </tbody>
-    </table>
-  </div>
+  {data_html}
 
 </div>
 </body>

@@ -99,14 +99,15 @@ def dashboard(
     body = f"""<section class="card"><h1 class="h1">QRFACILE Shield</h1>
     <p>{mode()} · Copertura parziale</p><p>ClamAV · {esc(av_status)}</p>
     <p>Antiphishing · {urls} · Marta · {marta}</p>
-    <form method="get"><select class="input" name="days">"""
+    <form method="get"><label>Periodo<select class="input" name="days">"""
     for n, label in [(1, "Oggi"), (7, "7 giorni"), (30, "30 giorni")]:
         body += (
             f'<option value="{n}" {"selected" if days == n else ""}>{label}</option>'
         )
-    body += f"""</select><input name="q" class="input" placeholder="Evento, codice o QR" value="{esc(q)}">
-    <input name="severity" class="input" placeholder="P1 – P4" value="{esc(severity)}">
-    <button class="btn">Filtra</button> <a class="btn" href="?days={days}&amp;export=true">Esporta conteggi</a></form></section>
+    body += f"""</select></label>
+    <label>Cerca<input name="q" class="input" placeholder="Evento, codice o QR" value="{esc(q)}"></label>
+    <label>Gravità<input name="severity" class="input" placeholder="P1 – P4" value="{esc(severity)}"></label>
+    <div class="row" style="margin-top:12px"><button class="btn">Filtra</button> <a class="btn" href="?days={days}&amp;export=true">Esporta conteggi</a></div></form></section>
     <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">"""
     for label, value in metrics.items():
         body += f'<div class="card">{label.replace("_", " ").capitalize()}<h2>{value if value is not None else "—"}</h2></div>'
@@ -117,15 +118,15 @@ def dashboard(
     for v in history:
         body += f"<p>QR {v['qr']} · v{v['id']} · {v['ts']:%d/%m %H:%M} · {esc(v['kind'])} · {esc(v['reason'])}</p>"
     body += f"""<h2>Riesame con secondo fattore</h2><form method="post" action="/admin/shield/action">{csrf_input(request)}
-      <input class="input" name="event" placeholder="ID incidente" required>
-      <select class="input" name="action"><option value="close">Chiudi</option><option value="retry">Riprova consegna</option>
+      <label>Incidente<input class="input" name="event" placeholder="ID incidente" required></label>
+      <label>Azione<select class="input" name="action"><option value="close">Chiudi</option><option value="retry">Riprova consegna</option>
       <option value="scan">Nuova scansione</option><option value="check">Ricontrolla QR</option>
       <option value="restore">Ripristina versione Link</option><option value="allow">Autorizza URL per 24 ore</option>
-      <option value="block">Blocca URL</option></select>
-      <input class="input" type="number" name="version" value="0" aria-label="Versione">
-      <input class="input" name="target" autocomplete="off" placeholder="URL per la regola">
-      <input class="input" type="password" name="otp" required autocomplete="one-time-code" placeholder="Codice OTP">
-      <button class="btn">Esegui</button></form></section>"""
+      <option value="block">Blocca URL</option></select></label>
+      <label>Versione (solo per il ripristino)<input class="input" type="number" name="version" value="0"></label>
+      <label>Indirizzo (solo per autorizzare o bloccare)<input class="input" name="target" autocomplete="off" placeholder="URL per la regola"></label>
+      <label>Codice del secondo fattore<input class="input" type="password" name="otp" required autocomplete="one-time-code" placeholder="Codice OTP"></label>
+      <button class="btn" style="margin-top:12px">Esegui</button></form></section>"""
     from . import wine
 
     if wine.enabled():
@@ -133,8 +134,8 @@ def dashboard(
         <p>Riesamina e fissa le informazioni pubbliche di un lotto nelle due lingue.
         Le modifiche successive richiederanno una nuova approvazione.</p>
         <form method="post" action="/admin/shield/wine">{csrf_input(request)}
-        <input class="input" name="slug" required placeholder="Codice etichetta">
-        <button class="btn">Esamina</button></form></section>"""
+        <label>Codice dell’etichetta<input class="input" name="slug" required placeholder="Codice etichetta"></label>
+        <button class="btn" style="margin-top:12px">Esamina</button></form></section>"""
     work = os.getenv("SHIELD_WORKLIST_PATH", "")
     if work.startswith("/marta/") and not any(c in work for c in ("\\", "?", "#")):
         body += f'<a class="btn" href="{esc(work)}">Worklist Marta</a>'

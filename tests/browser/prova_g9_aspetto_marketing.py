@@ -6,7 +6,7 @@ from aiuti_etichette import Errori
 from area_g9_aspetto_scatti import foto
 from grafica_comuni2 import scegli_grafica, tabelle_della_grafica
 from prova_marketing import COMPLETI, app_con_indirizzo_https, campagna_pubblicata, entra  # noqa: F401 - fixture: vuole un indirizzo https
-from strumenti_moduli import accendi
+from strumenti_moduli import accendi, compila
 
 pytestmark = pytest.mark.area("g9_aspetto_marketing")
 RUOLO = "cantina"
@@ -49,6 +49,7 @@ def prova_g9_grafica_ai(nav, db, cantina):
         scegli_grafica(db, cantina, "link")
         foto(nav, errori, RUOLO, "ai-tre-proposte", "/app/ai/link", aperti=True)
         foto(nav, errori, RUOLO, "ai-personalizza", "/app/ai/link/prova?choice=1", aperti=True)
+        compila(page, {"label": "Vedi il catalogo", "target": "https://sito.example.test/catalogo"})
         page.get_by_role("button", name="Salva e prova la pagina →", exact=True).click()
         page.get_by_role("heading", name="3 di 4 · Prova la pagina").wait_for()
         foto(nav, errori, RUOLO, "ai-prova", "/app/ai/link/prova", aperti=True)
