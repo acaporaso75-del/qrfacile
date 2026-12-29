@@ -31,6 +31,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.auth_routes import _lock_login_rate_limit
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
+from qrfacile_app.guided_flow import saved_problems
 from qrfacile_app.services.transactional_email import send_email_message
 from qrfacile_app.ui_shell import page, top_actions, esc
 from qrfacile_app.audit import audit_log
@@ -462,6 +463,11 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         for k, v in PRESETS.items()
     ])
 
+    # Done only when nothing stops the publication; the QR can be downloaded anyway.
+    problems = saved_problems(wine_id)
+    data_done = " done" if problems == [] else ""
+    data_text = "Stato non disponibile" if problems is None else ("Da completare" if problems else "Completati")
+
     # Sending by email is for the winery: the studio downloads the file.
     email_link = email_panel = ""
     if role != "studio":
@@ -531,11 +537,11 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
       </div>
 
       <div class="exportFlow">
-        <div class="exportStep done">
+        <div class="exportStep{data_done}">
           <span>1</span>
           <div>
             <b>Dati del vino</b>
-            <small>Completati o verificati</small>
+            <small>{data_text}</small>
           </div>
         </div>
 
@@ -782,7 +788,7 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         }}
 
         .exportStep.done span {{
-          background:#10b981;
+          background:#0f766e;
           color:#fff;
         }}
 
