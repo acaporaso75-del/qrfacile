@@ -272,6 +272,8 @@ def invitation_center(request:Request,msg:str=""):
         elif manage and status=="pending":
             actions=resend_form+f"<form method='post' action='/app/invitations/{item['id']}/revoke'>{csrf_input(request)}<button class='btn'>Revoca</button></form>"
         elif manage and status=="accepted" and not item["access_closed"]: actions=f"<form method='post' action='/app/invitations/{item['id']}/access/revoke'>{csrf_input(request)}<button class='btn'>Revoca accesso</button></form>"
+        elif sent and not manage and status in ("pending","expired"):
+            actions="<div class='note'>Da qui non puoi reinviarlo. Se serve ancora, l’invito lo manda la cantina dal suo Centro inviti.</div>"
         elif not sent and status=="pending":
             # Senza il riferimento lasciato dal link ricevuto l'invito non si può aprire: meglio dirlo.
             if resume_id==int(item["id"]): actions="<a class='btn btn-primary' href='/app/invite/resume'>Apri</a>"

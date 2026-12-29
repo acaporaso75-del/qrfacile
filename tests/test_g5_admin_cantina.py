@@ -69,10 +69,10 @@ def test_the_owner_has_nothing_to_choose(mondo):  # noqa: F811
 
 def test_a_missing_name_keeps_the_chosen_winery(mondo):  # noqa: F811
     admin = mondo.persona("admin")
-    attiva(mondo, admin, mondo.mia)
-    risposta = mondo.invia(admin, VINO_NUOVO, winery_id=mondo.altra["id"], name="  ")
+    attiva(mondo, admin, mondo.altra)
+    risposta = mondo.invia(admin, VINO_NUOVO, winery_id=mondo.mia["id"], name="  ")
     html = whole(mondo, admin, risposta.headers["location"])
-    assert "Nome obbligatorio" in html and proposta(html) == str(mondo.altra["id"])
+    assert "Nome obbligatorio" in html and proposta(html) == str(mondo.mia["id"])
 
 
 @pytest.mark.parametrize("role", ["admin", "studio", "collaborator"])
@@ -88,15 +88,15 @@ def test_the_new_lot_never_chooses_the_winery(mondo, role):  # noqa: F811
 def test_from_the_lot_the_new_wine_stays_in_the_same_winery(mondo, role):  # noqa: F811
     persona = mondo.persona(role)
     if role == "admin":
-        attiva(mondo, persona, mondo.mia)
+        attiva(mondo, persona, mondo.altra)
     else:
         for cantina in (mondo.mia, mondo.altra):
             mondo.collega(persona, cantina)
-    html = re.search(r"(?s)<main\b.*</main>", whole(mondo, persona, f"{LOTTO}?winery_id={mondo.altra['id']}"))[0]
+    html = re.search(r"(?s)<main\b.*</main>", whole(mondo, persona, f"{LOTTO}?winery_id={mondo.mia['id']}"))[0]
     indirizzi = set(re.findall(r"""href=["'](/app/new-wine-master[^"']*)""", html))
     assert indirizzi
     for indirizzo in indirizzi:
-        assert proposta(whole(mondo, persona, indirizzo)) == str(mondo.altra["id"])
+        assert proposta(whole(mondo, persona, indirizzo)) == str(mondo.mia["id"])
 
 
 # ---------------------------------------------------------------- etichetta senza il permesso di creare
@@ -109,8 +109,8 @@ def pulsante(html):
 @ROLES
 def test_new_label_is_off_without_the_permission_to_create(mondo, role):  # noqa: F811
     persona, vino = mondo.persona(role), mondo.vino(mondo.mia)
-    mondo.etichetta(vino, persona)
     legame = mondo.collega(persona, mondo.mia, crea=False)
+    mondo.etichetta(vino, persona)
     for indirizzo in (ETICHETTA, f"{ETICHETTA}?wine_id={vino['id']}"):
         html = whole(mondo, persona, indirizzo)
         assert CHIEDI in html and " disabled" in pulsante(html)
@@ -125,8 +125,8 @@ def test_new_label_is_off_without_the_permission_to_create(mondo, role):  # noqa
 def test_new_label_lists_only_the_lots_the_save_accepts(mondo, role):  # noqa: F811
     persona = mondo.persona(role)
     for cantina, crea in ((mondo.mia, False), (mondo.altra, True)):
-        mondo.etichetta(mondo.vino(cantina, f"Vino di {cantina['nome']}"), persona)
         mondo.collega(persona, cantina, crea=crea)
+        mondo.etichetta(mondo.vino(cantina, f"Vino di {cantina['nome']}"), persona)
     html = whole(mondo, persona, ETICHETTA)
     assert "Vino di Cantina Altra" in html and "Vino di Cantina Mia" not in html and " disabled" not in pulsante(html)
 

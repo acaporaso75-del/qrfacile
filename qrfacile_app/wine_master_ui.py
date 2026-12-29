@@ -6,6 +6,7 @@ from psycopg.rows import dict_row
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries, winery_id_for_owner
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
+from qrfacile_app.export_qr_ui import _admin_active_winery_id
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
 router = APIRouter()
@@ -58,10 +59,17 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
     # Only the wineries the save accepts, among those this person may still see.
     offered = [wid for wid in allowed_view if wid in set(allowed_create)]
     wlist = []
+    # The winery asked for, or the active one of the admin, or the only one there is: never the first of several.
+    chosen = int(winery_id or 0)
     if offered:
         with pg() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 wlist = _wineries(cur, offered)
+                if not chosen and role == "admin":
+                    chosen = _admin_active_winery_id(cur, int(u["id"])) or 0
+                elif not chosen and len(offered) == 1:
+                    chosen = offered[0]
+    choose = "" if chosen in offered else "<option value='' selected>— Scegli la cantina —</option>"
 
     actions = top_actions(("/app/start", "Menu"), ("/app/dashboard", "Dashboard"), ("/logout", "Logout"))
     body = """
@@ -74,7 +82,7 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
     <form class="card" method="post" action="/app/new-wine-master" style="margin-top:14px;max-width:900px">
       <label>Cantina</label>
       <select aria-label="Cantina" name="winery_id" required>
-        {''.join([f"<option value='{int(w['winery_id'])}' {'selected' if int(w['winery_id'])==int(winery_id or 0) else ''}>{esc(w.get('name') or '')}</option>" for w in wlist])}
+        {choose}{''.join([f"<option value='{int(w['winery_id'])}' {'selected' if int(w['winery_id'])==chosen else ''}>{esc(w.get('name') or '')}</option>" for w in wlist])}
       </select>
 
       <label style="margin-top:12px">Nome etichetta/prodotto</label>
@@ -112,7 +120,7 @@ def new_wine_master_post(request: Request, winery_id: int = Form(...), name: str
 
     nm = (name or "").strip()
     if not nm:
-        return RedirectResponse("/app/new-wine-master?err=Nome%20obbligatorio", status_code=303)
+        return RedirectResponse(f"/app/new-wine-master?winery_id={int(winery_id)}&err=Nome%20obbligatorio", status_code=303)
 
     ts = now()
 
