@@ -100,10 +100,13 @@ def _list(items: list[str], empty: str, bold: bool = False) -> str:
 _ERRORS = {"verifica_non_registrata": "Pubblicazione non riuscita: non siamo riusciti a registrare la verifica. Riprova tra poco."}
 
 
-def _error_text(code: str, problems: list[dict]) -> str:
+def _error_text(code: str, problems: list[dict], can_edit: bool = True) -> str:
     if code == "dati_mancanti":
         # Rebuilt from the saved data, so it always matches the list below it.
-        return "Pubblicazione non riuscita. " + problems_sentence(problems) if problems else ""
+        if not problems:
+            return ""
+        sentence = problems_sentence(problems) if can_edit else "Mancano: " + ", ".join(p["label"] for p in problems) + "."
+        return "Pubblicazione non riuscita. " + sentence
     return _ERRORS.get(code, "Operazione non riuscita. Riprova.") if code else ""
 
 
@@ -176,7 +179,7 @@ def review(request: Request, wine_id: int, err: str = ""):
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px"><a class="btn" href="/app/wine/{wine_id}/compliance">{"Torna a correggere" if can_edit else "Guarda i dati"}</a><a class="btn" target="_blank" rel="noopener" href="/app/wine/{int(wine_id)}/preview">Anteprima</a>{primary}</div>
       <script>document.querySelectorAll('[data-preview-width]').forEach(button => button.addEventListener('click', () => {{ document.querySelector('[data-preview-frame-wrap]').style.maxWidth = button.dataset.previewWidth; }}));</script>
     </section>"""
-    return HTMLResponse(page(title="QRFACILE · Controllo finale", subtitle="Passo 6 di 7", body_html=body, actions_html="", err=_error_text(err, problems), user_email=user.get("email", ""), role=role, credits={}))
+    return HTMLResponse(page(title="QRFACILE · Controllo finale", subtitle="Passo 6 di 7", body_html=body, actions_html="", err=_error_text(err, problems, can_edit), user_email=user.get("email", ""), role=role, credits={}))
 
 
 @router.get("/app/wine/{wine_id}/complete", response_class=HTMLResponse)
