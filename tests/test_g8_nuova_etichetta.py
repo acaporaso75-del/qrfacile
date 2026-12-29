@@ -10,7 +10,7 @@ from test_g7_nuovo_lotto import campi, modo, tendina_studio
 from qrfacile_app.g5_persona import ADMIN_CHOOSE
 
 pytestmark = pytest.mark.integration
-PRIMA = "Prima scegli la cantina"
+PRIMA = "Prima scegli la"
 AMBIGUO = "Hai scelto uno studio nel menu, ma il lavoro è rimasto alla cantina."
 
 

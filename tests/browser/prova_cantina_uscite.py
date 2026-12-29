@@ -1,4 +1,4 @@
-"""Cantina: «Menu» e «Logout» di ogni pagina, piu' i collegamenti di accesso, registrazione e verifica dell'email."""
+"""Cantina: «Menu» ed «Esci» di ogni pagina, piu' i collegamenti di accesso, registrazione e verifica dell'email."""
 from __future__ import annotations
 
 import re
@@ -34,7 +34,7 @@ def prova_uscita(nav, db, cantina, prepara, pagina):  # noqa: F811
     altra.goto(partenza)
     page.goto(partenza)
     # Anche il doppio clic deve chiudere la sessione senza errori: si prova sulla pagina piu' usata.
-    with nav.controllo(pagina, "Logout", "sessione chiusa nel database e ritorno alla pagina di accesso"):
+    with nav.controllo(pagina, "Esci", "sessione chiusa nel database e ritorno alla pagina di accesso"):
         pulsante_di_uscita(page).click(click_count=2 if pagina == "/app/start" else 1)
         expect(page).to_have_url(re.compile("/login"))
         expect(page.get_by_role("button", name="Entra", exact=True)).to_be_visible()

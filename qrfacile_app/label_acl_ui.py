@@ -167,7 +167,7 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
     actions = top_actions(
         (f"/app/label/{int(label_id)}", "← Etichetta"),
         ("/app/dashboard", "Dashboard"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     badge = pill("Pubblica", "green") if bool(label.get("public_enabled")) else pill("Bozza", "warn")

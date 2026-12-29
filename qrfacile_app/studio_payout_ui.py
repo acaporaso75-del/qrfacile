@@ -13,6 +13,11 @@ router = APIRouter()
 MIN_PAYOUT = 200.0
 
 
+def _euro(amount) -> str:
+    """L'importo come si scrive in Italia: 1234.5 diventa 1.234,50€."""
+    return f"{amount:,.2f}€".translate(str.maketrans(",.", ".,"))
+
+
 def _balances(cur, user_id: int) -> dict:
     cur.execute("""
         SELECT
@@ -58,7 +63,7 @@ def studio_commissions(request: Request, msg: str = "", err: str = ""):
 
     actions = f"""
         <a class="btn" href="/app/start">Menu</a>
-        {logout_form("Logout")}
+        {logout_form("Esci")}
     """
 
     summary = f"""
@@ -70,28 +75,28 @@ def studio_commissions(request: Request, msg: str = "", err: str = ""):
             <div class="card">
                 {pill("In maturazione")}
                 <div style="font-size:22px;font-weight:900;margin-top:10px">
-                    {balances["maturing"]:.2f}€
+                    {_euro(balances["maturing"])}
                 </div>
             </div>
 
             <div class="card">
                 {pill("Disponibile","green")}
                 <div style="font-size:22px;font-weight:900;margin-top:10px">
-                    {balances["available"]:.2f}€
+                    {_euro(balances["available"])}
                 </div>
             </div>
 
             <div class="card">
                 {pill("Richiesto")}
                 <div style="font-size:22px;font-weight:900;margin-top:10px">
-                    {balances["requested"]:.2f}€
+                    {_euro(balances["requested"])}
                 </div>
             </div>
 
             <div class="card">
                 {pill("Pagato")}
                 <div style="font-size:22px;font-weight:900;margin-top:10px">
-                    {balances["paid"]:.2f}€
+                    {_euro(balances["paid"])}
                 </div>
             </div>
 
@@ -105,7 +110,7 @@ def studio_commissions(request: Request, msg: str = "", err: str = ""):
         payout_section = f"""
         <div class="card" style="margin-top:14px">
             <div class="h2">Richiedi pagamento</div>
-            <div class="p">Importo disponibile: <b>{balances["available"]:.2f}€</b></div>
+            <div class="p">Importo disponibile: <b>{_euro(balances["available"])}</b></div>
 
             <form method="post" action="/studio/request-payout" style="margin-top:14px">
                 <label>IBAN</label>

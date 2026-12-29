@@ -89,8 +89,8 @@ def prova_link_dell_area_studio(nav, db, persona):
             assert in_vista(segui(nav.page, "/studio", "Invita una cantina"), "studio-invite-form")
     with nav.controllo("/studio", "Centro inviti", "apre l'elenco di tutti gli inviti", ruolo):
         assert arrivato(segui(nav.page, "/studio", "Centro inviti"), ("/app/invitations", "Centro inviti", "Gli inviti che hai mandato e ricevuto"))
-    with nav.controllo("/studio", "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
-        assert uscito(segui(nav.page, "/studio", "Logout", ".topbar-actions"), db, persona)
+    with nav.controllo("/studio", "Esci", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
+        assert uscito(segui(nav.page, "/studio", "Esci", ".topbar-actions"), db, persona)
 
 
 def prova_link_del_profilo_studio(nav, db, persona):
@@ -104,8 +104,8 @@ def prova_link_del_profilo_studio(nav, db, persona):
     for elemento, arrivo, zona in link:
         with nav.controllo("/studio/settings", elemento, f"apre la pagina giusta: {nome(arrivo)}", ruolo):
             assert arrivato(segui(nav.page, "/studio/settings", elemento, zona), arrivo)
-    with nav.controllo("/studio/settings", "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
-        assert uscito(segui(nav.page, "/studio/settings", "Logout", ".topbar-actions"), db, persona)
+    with nav.controllo("/studio/settings", "Esci", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
+        assert uscito(segui(nav.page, "/studio/settings", "Esci", ".topbar-actions"), db, persona)
 
 
 def prova_invito_storico(nav, db, posta, persona):
@@ -205,8 +205,8 @@ def prova_link_del_workspace(nav, db, persona, cantina, bozza, etichetta):
     with nav.controllo("/studio", "Apri cantina", "apre la cantina giusta", ruolo):
         arrivo = segui(nav.page, "/studio", "Apri cantina", f'.studioClientCard:has-text("{cantina["nome"]}")')
         assert arrivato(arrivo, (da, "QRFACILE · Studio · Cantina", cantina["nome"]))
-    with nav.controllo(pagina, "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
-        assert uscito(segui(nav.page, da, "Logout", ".topbar-actions"), db, persona)
+    with nav.controllo(pagina, "Esci", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", ruolo):
+        assert uscito(segui(nav.page, da, "Esci", ".topbar-actions"), db, persona)
 
 
 def prova_suggerimento_del_pacchetto(nav, db, persona, cantina, etichetta):
@@ -263,8 +263,8 @@ def prova_link_delle_commissioni(nav, db, grafico):
     entra(nav, grafico)
     with nav.controllo("/studio/commissions", "Menu", "apre il Centro Moduli", grafico["ruolo"]):
         assert arrivato(segui(nav.page, "/studio/commissions", "Menu", ".topbar-actions"), "menu")
-    with nav.controllo("/studio/commissions", "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", grafico["ruolo"]):
-        assert uscito(segui(nav.page, "/studio/commissions", "Logout", ".topbar-actions"), db, grafico)
+    with nav.controllo("/studio/commissions", "Esci", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", grafico["ruolo"]):
+        assert uscito(segui(nav.page, "/studio/commissions", "Esci", ".topbar-actions"), db, grafico)
 
 
 def prova_richiesta_di_pagamento(nav, db, grafico):
@@ -301,7 +301,7 @@ def prova_richiesta_di_pagamento(nav, db, grafico):
         richiedi.click()
         expect(page.get_by_text("Richiesta inviata")).to_be_visible()
         assert stato() == ([(210.5, "IBAN-DI-PROVA", "Studio Prova", "requested")], ["requested", "maturing", "requested"])
-        expect(page.locator(".card .card", has_text="Richiesto")).to_contain_text("210.50€")
+        expect(page.locator(".card .card", has_text="Richiesto")).to_contain_text("210,50€")
         expect(richiedi).to_have_count(0)
     page.go_back()
     expect(page.get_by_text("Soglia non raggiunta")).to_be_visible()

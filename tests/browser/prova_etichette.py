@@ -105,10 +105,10 @@ def prova_uscita_dalle_pagine_etichetta(nav, db, cantina, stato):
             ("/app/label/…/history", L + "/history"), ("/app/label/…/image", L + "/image"),
             ("/app/winery/logo", "/app/winery/logo"), ("/app/winery/settings", "/app/winery/settings"),
         ):
-            with errori.voce(partenza), nav.controllo(pagina, "Logout", "sessione chiusa: la pagina torna a chiedere l'accesso"):
+            with errori.voce(partenza), nav.controllo(pagina, "Esci", "sessione chiusa: la pagina torna a chiedere l'accesso"):
                 entra(nav, cantina)
                 page.goto(partenza.format(**dati))
-                uscita = collegamento_a(page, "Logout", "/logout", "main" if page.locator("main").count() else "body")
+                uscita = collegamento_a(page, "Esci", "/logout", "main" if page.locator("main").count() else "body")
                 accanto = page.locator(".topbar a:not(.menuJump):visible").filter(has_not_text="Menu").last
                 stesso_aspetto(uscita, accanto)
                 uscita.click()
@@ -228,7 +228,7 @@ def prova_lo_studio_non_gestisce_l_etichetta(nav, db, cantina, nuovo_studio, pre
     with nav.controllo("/app/label/…/acl", "permesso mancante", "lo studio non ha i pulsanti e il server rifiuta", "studio"):
         page.goto(f"/app/label/{dati['l']}/acl")
         expect(testo_pagina(page)).to_contain_text("Il tuo accesso")
-        expect(page.locator("main button")).to_have_text(["Logout"])  # solo l'uscita, nessun pulsante di gestione
+        expect(page.locator("main button")).to_have_text(["Esci"])  # solo l'uscita, nessun pulsante di gestione
         nav.ammetti("403")
         for azione in ("assign", "clear"):
             stato_risposta = page.evaluate(

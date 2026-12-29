@@ -47,7 +47,7 @@ def accedi(nav, account):
 VINO_COMUNE = {
     "🏠 Menu Area operativa": ("/app/start", "Centro Moduli"),
     "📋 Dashboard Etichette e lotti": ("/app/dashboard", "QRFACILE · Dashboard"),
-    "🍷 Nuova etichetta Prodotto": ("/app/new-wine-master", "Nuova etichetta"),
+    "🍷 Nuovo vino Prodotto": ("/app/new-wine-master", "Nuovo vino"),
     "🍾 Nuovo lotto Usa 1 QR vino": ("/app/new-wine", "Nuovo lotto"),
     "🔗 QR Link 3 gratuiti": ("/app/link", "I miei QR"),
     "💳 Crediti Pacchetti": ("/app/billing", "Crediti e acquisti"),
@@ -59,7 +59,7 @@ BARRA = {
                 "🏷️ Logo cantina Pagina pubblica": ("/app/winery/logo", "Logo cantina")},
     "studio": {**VINO_COMUNE, "🎨 Area Studio Inviti e cantine": ("/studio", "Area Studio"),
                "⚙️ Profilo Studio Dati e impostazioni": ("/studio/settings", "Profilo Studio"),
-               "💶 Bonus Maturazione e pagamenti": ("/studio/commissions", "Riepilogo Commissioni")},
+               "💶 Commissioni Maturazione e pagamenti": ("/studio/commissions", "Riepilogo Commissioni")},
     "admin": {**VINO_COMUNE, "📊 Statistiche Console admin": ("/admin", "Pannello di amministrazione"),
               "🧾 QR storici Vecchie pagine": ("/admin/legacy", "Pagine dei QR storici"),
               "🔓 Sblocchi Richieste pubblicazione": ("/admin/override-requests", "Richieste sblocco pubblicazione"),
@@ -80,7 +80,7 @@ def prova_menu_laterale(nav, persona, ruolo):
     page.goto(partenza)
     trovati = nomi(page, ".sidebar")
     assert set(trovati) == set(voci), f"menu diverso: {set(trovati) ^ set(voci)}"
-    stesso_aspetto(pulsante_uscita(page, "Logout", ".sidebar"), page.locator(".sidebarButtons a"))
+    stesso_aspetto(pulsante_uscita(page, "Esci", ".sidebar"), page.locator(".sidebarButtons a"))
     for indice, nome in enumerate(trovati):
         arrivo, testo = voci[nome]
         with nav.controllo(partenza, nome, f"apre {arrivo}", ruolo, destinazione=arrivo):
@@ -100,8 +100,8 @@ def prova_salto_e_uscita(nav, db, persona, ruolo):
         premi(page, page.locator("a.skipLink"))
         expect(page).to_have_url(f"{BASE}/app/start#main-content")
         expect(page.locator("#main-content")).to_be_focused()
-    with nav.controllo("/app/start", "Logout", "sessione cancellata; Indietro e l'indirizzo diretto non riaprono l'area", ruolo):
-        pulsante_uscita(page, "Logout", ".sidebar").click()
+    with nav.controllo("/app/start", "Esci", "sessione cancellata; Indietro e l'indirizzo diretto non riaprono l'area", ruolo):
+        pulsante_uscita(page, "Esci", ".sidebar").click()
         expect(page).to_have_url(f"{BASE}/login")
         controlla_contenuto(page, "/login")
         assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (account["id"],)).fetchone()["n"] == 0

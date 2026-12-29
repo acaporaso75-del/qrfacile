@@ -50,8 +50,8 @@ def prova_g7c_attiva_wine_crediti_e_uscita(nav, db, entrata):  # noqa: F811
         expect(page).to_have_url(f"{BASE}/app/business-cards")
         expect(page.get_by_role("heading", name="Biglietti da visita digitali").first).to_be_visible()
     page.goto(CENTRO)
-    with nav.controllo(CENTRO, "Logout", "sessione cancellata e si arriva all'accesso"):
-        pulsante_uscita(page, "Logout", ".topbar-actions").click()
+    with nav.controllo(CENTRO, "Esci", "sessione cancellata e si arriva all'accesso"):
+        pulsante_uscita(page, "Esci", ".topbar-actions").click()
         expect(page).to_have_url(f"{BASE}/login")
         controlla_contenuto(page, "/login")
         assert sessioni(db, entrata) == 0

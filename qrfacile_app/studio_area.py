@@ -196,7 +196,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
         ("/app/start", "Menu"),
         ("/app/billing", "Crediti"),
         ("/studio/settings", "Profilo Studio"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     total_wineries = len(wineries)
@@ -633,7 +633,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
     actions = top_actions(
         ("/studio", "← Studio"),
         ("/app/dashboard", "Dashboard"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     label_total = len(labels)

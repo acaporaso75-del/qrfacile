@@ -198,8 +198,8 @@ def prova_uscita_dai_crediti(nav, db, cantina, azienda, ruolo):
     page, account = nav.page, cantina if ruolo == "cantina" else azienda
     entra(nav, account)
     page.goto("/app/billing")
-    with nav.controllo("/app/billing", "Logout", "sessione chiusa e pagina non più raggiungibile", ruolo):
-        pulsante_uscita(page, "Logout", ".topbar").click()
+    with nav.controllo("/app/billing", "Esci", "sessione chiusa e pagina non più raggiungibile", ruolo):
+        pulsante_uscita(page, "Esci", ".topbar").click()
         expect(page).to_have_url(re.compile("/login"))
         assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (account["id"],)).fetchone()["n"] == 0
         page.goto("/app/billing")

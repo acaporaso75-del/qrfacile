@@ -254,7 +254,7 @@ def prova_uscita(nav, db, cantina):
     nav.entra(cantina["email"], cantina["parola"])
     expect(page).to_have_url(FATTO)
     vecchi = nav.contesto.cookies()
-    with nav.controllo("/app/dashboard", "Logout / Esci", "sessione cancellata e ritorno al login"):
+    with nav.controllo("/app/dashboard", "Esci", "sessione cancellata e ritorno al login"):
         page.locator('form[method="post"][action="/logout"] button:visible').first.click()
         expect(page).to_have_url(re.compile("/login"))
         assert sessioni(db, cantina["id"]) == 0

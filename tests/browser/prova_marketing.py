@@ -197,9 +197,9 @@ def prova_uscita_dalle_pagine_private(nav, db, cantina, pagina, indirizzo):
     entra(nav, cantina)
     partenza = indirizzo.format(slug=campagna_pubblicata(nav, db, cantina, DATI)["slug"])
     page.goto(partenza)
-    with nav.controllo(pagina, "Logout", "sessione chiusa: né Indietro né l'indirizzo riaprono la pagina"):
+    with nav.controllo(pagina, "Esci", "sessione chiusa: né Indietro né l'indirizzo riaprono la pagina"):
         with page.expect_response(lambda r: r.request.method == "POST" and r.url == f"{BASE}/logout") as risposta:
-            pulsante_uscita(page, "Logout", ".sidebar").click()
+            pulsante_uscita(page, "Esci", ".sidebar").click()
         assert risposta.value.status == 303
         expect(page).to_have_url(f"{BASE}/login")
         assert db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (cantina["id"],)).fetchone()["n"] == 0

@@ -9,8 +9,6 @@ import pytest
 from ambiente import VINO, crea_account
 from passi_admin_studio import COMMISSIONI, arrivato, entra, nome, segui, uscito
 from playwright.sync_api import expect
-from prova_admin2_uscita import scritta_uscita
-from strumenti import pulsante_uscita
 
 pytestmark = pytest.mark.area("admin_link")
 IN_ALTO = ".topbar-actions"
@@ -49,10 +47,8 @@ def prova_link_in_alto(nav, db, admin, pagina):
         with nav.controllo(pagina, elemento, f"apre la pagina giusta: {nome(arrivo)}", "admin"):
             assert arrivato(segui(nav.page, pagina, elemento, IN_ALTO), arrivo)
     if pagina in CON_USCITA:
-        with nav.controllo(pagina, scritta_uscita(pagina), "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
-            nav.page.goto(pagina)
-            pulsante_uscita(nav.page, scritta_uscita(pagina), ".topbar-actions").click()
-            assert uscito(nav.page, db, admin)
+        with nav.controllo(pagina, "Esci", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
+            assert uscito(segui(nav.page, pagina, "Esci", ".topbar-actions"), db, admin)
 
 
 def prova_link_della_scheda_cliente(nav, db, admin, cantina):
@@ -62,8 +58,8 @@ def prova_link_della_scheda_cliente(nav, db, admin, cantina):
                                    ("Crediti", "crediti-admin", IN_ALTO), ("Torna ad Admin", "admin", "section")):
         with nav.controllo(pagina, elemento, f"apre la pagina giusta: {nome(arrivo)}", "admin"):
             assert arrivato(segui(nav.page, da, elemento, zona), arrivo)
-    with nav.controllo(pagina, "Logout", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
-        assert uscito(segui(nav.page, da, "Logout", ".topbar-actions"), db, admin)
+    with nav.controllo(pagina, "Esci", "sessione chiusa: la pagina non si riapre, nemmeno con Indietro", "admin"):
+        assert uscito(segui(nav.page, da, "Esci", ".topbar-actions"), db, admin)
 
 
 def prova_link_dello_stato_del_sistema(nav, admin):

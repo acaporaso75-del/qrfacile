@@ -264,7 +264,7 @@ def label_hub(request: Request, label_id: int):
         (f"/app/wine/{int(label['wine_id'])}", "← Vino"),
         ("/app/dashboard", "Dashboard"),
         ("/app/labels/search", "Ricerca"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     # ======================

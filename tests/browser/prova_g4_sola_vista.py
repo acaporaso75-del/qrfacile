@@ -20,7 +20,7 @@ COMANDI = """() => [...document.querySelectorAll('main :is(button, input:not([ty
 
 
 def solo_guardare(cantina):
-    return f"Qui puoi solo guardare: se vuoi modificare, chiedi alla cantina {cantina['nome']} il permesso di modifica."
+    return f"Qui puoi solo guardare: se vuoi modificare, chiedi alla {cantina['nome']} il permesso di modifica."
 
 
 @pytest.fixture(params=list(RUOLI))
@@ -94,7 +94,7 @@ def prova_g4_chi_guarda(nav, db, cantina, persona, affidato):
         expect(testo_pagina(page)).to_contain_text(CONTROLLO, use_inner_text=True, ignore_case=True)
     with nav.controllo("/app/label/…/image", "pagina in sola vista", "nessun modulo e si legge a chi chiedere", ruolo):
         page.goto(f"/app/label/{dati['l']}/image")
-        expect(page.get_by_text(f"Chiedilo alla cantina {cantina['nome']}.")).to_be_visible()
+        expect(page.get_by_text(f"Chiedilo alla {cantina['nome']}.")).to_be_visible()
         expect(page.locator("input[type=file]")).to_have_count(0)
 
 

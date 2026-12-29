@@ -264,7 +264,7 @@ def bulk_clone_form(request: Request, label_id: int = 0):
           <a class="btn" href="/app/dashboard">Torna alla dashboard</a>
         </div>
       </section>""",
-        actions_html=top_actions(("/app/start", "Menu"), ("/logout", "Logout")),
+        actions_html=top_actions(("/app/start", "Menu"), ("/logout", "Esci")),
         role=user["role"],
         user_email=user.get("email", ""),
     ))

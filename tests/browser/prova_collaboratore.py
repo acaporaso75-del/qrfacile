@@ -143,7 +143,7 @@ def prova_uscita(nav, db, incarico, collaboratore, pagina, partenza):  # noqa: F
     page, dati = nav.page, incarico("bozza")
     entra(nav, collaboratore)
     page.goto(partenza.format(**dati))
-    with nav.controllo(pagina, "Logout", "sessione chiusa: né Indietro né l'indirizzo riaprono la pagina", RUOLO):
+    with nav.controllo(pagina, "Esci", "sessione chiusa: né Indietro né l'indirizzo riaprono la pagina", RUOLO):
         comando_logout(page, "main" if page.locator("main").count() else "body").click()
         expect(page).to_have_url(re.compile("/login"))
         assert sessioni(db, collaboratore) == 0
@@ -236,17 +236,17 @@ def prova_invito_accettato_e_revocato(nav, db, cantina, altra_cantina, collabora
         expect(testo_pagina(interno)).not_to_contain_text(altra_cantina["nome"])
     if not attesi[2]:
         nav.ammetti("403")
-    with nav.controllo("/app/new-wine-master", "Crea etichetta", "creata" if attesi[2] else "senza il permesso di creare: rifiutata e niente salvato", RUOLO):
+    with nav.controllo("/app/new-wine-master", "Crea il vino", "creata" if attesi[2] else "senza il permesso di creare: rifiutata e niente salvato", RUOLO):
         interno.goto("/app/new-wine-master")
         if attesi[2]:
             interno.get_by_label("Cantina", exact=True).select_option(str(cantina["cantina_id"]))
-            interno.get_by_label("Nome etichetta/prodotto", exact=True).fill("Fiano di Prova")
-            interno.get_by_role("button", name="Crea etichetta", exact=True).click()
+            interno.get_by_label("Nome del vino", exact=True).fill("Fiano di Prova")
+            interno.get_by_role("button", name="Crea il vino", exact=True).click()
             expect(interno).not_to_have_url(re.compile("/app/new-wine-master"))
         else:
             # Niente modulo, e il server rifiuta comunque un invio completo.
             expect(interno.get_by_text(CHIEDI)).to_be_visible()
-            expect(interno.get_by_role("button", name="Crea etichetta", exact=True)).to_have_count(0)
+            expect(interno.get_by_role("button", name="Crea il vino", exact=True)).to_have_count(0)
             rifiutata(interno, "/app/new-wine-master", {"winery_id": str(cantina["cantina_id"]), "name": "Fiano di Prova"})
         creati = db.execute("SELECT count(*) AS n FROM wines_master WHERE winery_id=%s", (cantina["cantina_id"],)).fetchone()["n"]
         assert creati == int(attesi[2])

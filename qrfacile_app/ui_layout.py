@@ -76,7 +76,7 @@ def error_page(code: int, title: str, detail: str, back_href: str = "/app/dashbo
           <div class="p" style="margin-top:10px">{esc(detail)}</div>
           <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
             <a class="btn btn-primary" href="{esc(back_href)}">Torna</a>
-            {logout_form("Logout")}
+            {logout_form("Esci")}
           </div>
         </div>
         """

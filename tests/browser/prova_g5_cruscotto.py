@@ -193,11 +193,11 @@ def prova_g5_nuova_etichetta_con_piu_cantine(nav, db, cantina, altra_cantina, ru
     page.goto(CASA)
     page.locator(".dashboardHeroActions").get_by_role("link", name="Nuovo vino", exact=True).click()
     expect(page).to_have_url(re.compile(f"{nuova}$"))
-    with nav.controllo(nuova, "Crea etichetta", "si sceglie solo la cantina che lo permette e il vino e' suo", ruolo):
+    with nav.controllo(nuova, "Crea il vino", "si sceglie solo la cantina che lo permette e il vino e' suo", ruolo):
         assert page.get_by_label("Cantina", exact=True).locator("option").all_inner_texts() == [cantina["nome"]]
         nello_schermo(page)
-        page.get_by_label("Nome etichetta/prodotto", exact=True).fill("Fiano di Prova")
-        page.get_by_role("button", name="Crea etichetta", exact=True).click()
+        page.get_by_label("Nome del vino", exact=True).fill("Fiano di Prova")
+        page.get_by_role("button", name="Crea il vino", exact=True).click()
         expect(page).to_have_url(re.compile(r"/app/new-wine\?winery_id="))
         creati = db.execute("SELECT winery_id FROM wines_master WHERE winery_id = ANY(%s)",
                             ([cantina["cantina_id"], altra_cantina["cantina_id"]],)).fetchall()
@@ -207,5 +207,5 @@ def prova_g5_nuova_etichetta_con_piu_cantine(nav, db, cantina, altra_cantina, ru
     with nav.controllo(nuova, "pagina senza permesso", "nessun modulo: dice a chi chiedere il permesso", ruolo):
         expect(page.get_by_text("chiedi alla cantina il permesso di creare")).to_be_visible()
         expect(page.locator("main select, main input:not([type=hidden])")).to_have_count(0)
-        expect(page.get_by_role("button", name="Crea etichetta", exact=True)).to_have_count(0)
+        expect(page.get_by_role("button", name="Crea il vino", exact=True)).to_have_count(0)
         nello_schermo(page)

@@ -113,9 +113,9 @@ def test_report_speaks_italian_and_keeps_the_proofs_closed():
     html = without_code(wine_compliance_engine_ui._report_html(REPORT))
     shown, closed = html.split("<details", 1)
     assert re.findall(r"ceBadge \w+'>([^<]+)<", shown) == ["A posto", "Da controllare", "Manca"]
-    for word in ("PASS", "WARNING", "ERROR", "Score", "Master count", "R-1", "Evidenza"):
+    for word in ("PASS", "WARNING", "ERROR", "Score", "Master count", "Ingredienti dall’elenco", "R-1", "Evidenza"):
         assert word not in shown, word
-    assert "Master count" in closed and "R-1" in closed and not closed.startswith(" open")
+    assert "Ingredienti dall’elenco" in closed and "Master count" not in closed and "R-1" in closed and not closed.startswith(" open")
     assert "Regolamento di prova" in shown and "non costituisce certificazione automatica" in shown
 
 

@@ -117,8 +117,8 @@ def prova_g6_nuova_etichetta_e_scheda(nav, scena, ruolo):
         page.locator(".dashboardHeroActions").get_by_role("link", name="Nuovo vino", exact=True).click()
         expect(page).to_have_url(re.compile("/app/new-wine-master$"))
         expect(testo_pagina(page)).to_contain_text(NUOVO_VINO)
-        expect(page.get_by_label("Nome etichetta/prodotto", exact=True)).to_be_editable()
-        expect(page.get_by_role("button", name="Crea etichetta", exact=True)).to_be_enabled()
+        expect(page.get_by_label("Nome del vino", exact=True)).to_be_editable()
+        expect(page.get_by_role("button", name="Crea il vino", exact=True)).to_be_enabled()
     for numero, punto in ((dati["w"], "h2"), (dati["bozza"], ".dashboardThumbBox img")):
         page.goto(CASA)
         expect(testo_pagina(page)).to_contain_text(CRUSCOTTO)

@@ -260,7 +260,7 @@ td:last-child{{border-top-right-radius:12px;border-bottom-right-radius:12px}}
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <a class="pill" href="/app/label/{int(label_id)}">← Etichetta</a>
       <a class="pill" href="/app/labels/search">Ricerca avanzata</a>
-      {logout_form("Logout", "pill")}
+      {logout_form("Esci", "pill")}
     </div>
   </div>
 

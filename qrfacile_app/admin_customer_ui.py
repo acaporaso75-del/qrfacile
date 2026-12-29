@@ -373,7 +373,7 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
         ("/admin", "Admin"),
         ("/app/dashboard", "Dashboard"),
         ("/admin/credits", "Crediti"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     body = f"""

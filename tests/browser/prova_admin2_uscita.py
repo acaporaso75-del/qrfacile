@@ -1,4 +1,4 @@
-"""Pagine di amministrazione: Menu e uscita della testata nei casi difficili, doppio clic, altra scheda e sessione scaduta."""
+"""Pagine di amministrazione: Menu ed Esci della testata nei casi difficili, doppio clic, altra scheda e sessione scaduta."""
 from __future__ import annotations
 
 import re
@@ -11,11 +11,6 @@ from strumenti import pulsante_uscita
 
 pytestmark = pytest.mark.area("admin2_uscita")
 PAGINE = ("/admin", "/admin/credits", "/admin/customer/…", "/admin/legacy", "/admin/override-requests", "/admin/payouts")
-CON_ESCI = {"/admin", "/admin/credits", "/admin/override-requests"}
-
-
-def scritta_uscita(pagina: str) -> str:
-    return "Esci" if pagina in CON_ESCI else "Logout"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -35,8 +30,8 @@ def prova_uscita_con_due_clic(nav, db, cantina, admin, pagina):
     page.goto(via)
     altra = page.context.new_page()
     altra.goto("/admin")
-    with nav.controllo(pagina, scritta_uscita(pagina), "due clic: sessione chiusa e nessuna pagina di amministrazione si riapre", "admin"):
-        pulsante_uscita(page, scritta_uscita(pagina), ".topbar-actions").dblclick()
+    with nav.controllo(pagina, "Esci", "due clic: sessione chiusa e nessuna pagina di amministrazione si riapre", "admin"):
+        pulsante_uscita(page, "Esci", ".topbar-actions").dblclick()
         expect(page).to_have_url(ACCESSO)
         assert sessioni(db, admin) == 0
         page.go_back()

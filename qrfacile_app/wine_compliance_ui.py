@@ -12,7 +12,7 @@ from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
-from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc
+from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc, winery_word
 from qrfacile_app.guided_flow import (
     MANDATORY_DATA, STEPS, completed_steps, mandatory_missing, render_guided_stepper, saved_problems, without_problems,
 )
@@ -761,7 +761,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         top_actions(
             (f"/app/wine/{int(wine_id)}", "Scheda vino"),
             ("/app/dashboard", "Dashboard"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 
@@ -844,7 +844,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
     else:
         # Same page to read: no form, and the fields are locked section by section
         # so that the buttons to move between sections keep working.
-        view_note = f'<div class="note" style="margin-top:14px">Qui puoi solo guardare: se vuoi modificare, chiedi alla cantina {winery_name} il permesso di modifica.</div>'
+        view_note = f'<div class="note" style="margin-top:14px">Qui puoi solo guardare: se vuoi modificare, chiedi alla {winery_word(winery_name)}{winery_name} il permesso di modifica.</div>'
         intro = "Qui trovi ingredienti, allergeni, valori nutrizionali, riciclabilità e contenuti pubblici del"
         guide = "Scorri le sezioni fino al controllo finale."
         locked, unlocked = '<fieldset disabled class="complianceReadOnly">', "</fieldset>"
@@ -859,7 +859,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
           <h1 class="h1">Dati obbligatori</h1>
           <div class="p">
             {intro}
-            lotto <b>{wine_name}</b> della cantina <b>{winery_name}</b>.
+            lotto <b>{wine_name}</b> della {winery_word(winery_name)}<b>{winery_name}</b>.
           </div>
 
           <div class="complianceMeta">

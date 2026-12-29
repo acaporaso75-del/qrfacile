@@ -56,11 +56,11 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
         # Whoever works for a winery is not doing anything wrong: a winery must connect them first.
         helper = role == "studio"
         how_to = """
-          <div class="p">Per creare un'etichetta devi essere collegato a una cantina. """ + CONNECT_A_WINERY + """</div>
+          <div class="p">Per creare un vino devi essere collegato a una cantina. """ + CONNECT_A_WINERY + """</div>
           <a class="btn btn-primary" href="/studio" style="margin-top:14px">Vai ad Area Studio</a>""" if helper else ""
         return HTMLResponse(page(
-            title="QRFACILE · Nuova etichetta",
-            subtitle="Nuova etichetta",
+            title="QRFACILE · Nuovo vino",
+            subtitle="Nuovo vino",
             body_html=f"<div class='card'><div class='h2'>Nessuna cantina disponibile</div>{how_to}</div>",
             err="" if helper else "Nessuna cantina",
             user_email=str(u.get("email") or ""),
@@ -99,13 +99,13 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
     </script>
     """
 
-    actions = top_actions(("/app/start", "Menu"), ("/app/dashboard", "Dashboard"), ("/logout", "Logout"))
+    actions = top_actions(("/app/start", "Menu"), ("/app/dashboard", "Dashboard"), ("/logout", "Esci"))
     body = """
-    <div class="h1" style="margin-top:14px">Nuova etichetta</div>
-    <div class="note" style="margin-top:14px">Per creare una nuova etichetta chiedi alla cantina il permesso di creare.</div>
+    <div class="h1" style="margin-top:14px">Nuovo vino</div>
+    <div class="note" style="margin-top:14px">Per creare un nuovo vino chiedi alla cantina il permesso di creare.</div>
     """ if not wlist else f"""
-    <div class="h1" style="margin-top:14px">Nuova etichetta</div>
-    <div class="p">Crea una nuova etichetta/prodotto. I lotti verranno creati dopo.</div>
+    <div class="h1" style="margin-top:14px">Nuovo vino</div>
+    <div class="p">Aggiungi un vino. I lotti verranno creati dopo.</div>
 
     <form class="card" method="post" action="/app/new-wine-master" style="margin-top:14px;max-width:900px">
       <label>Cantina</label>
@@ -113,23 +113,23 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
         {choose}{''.join([f"<option value='{int(w['winery_id'])}' {'selected' if int(w['winery_id'])==chosen else ''}>{esc(w.get('name') or '')}</option>" for w in wlist])}
       </select>
 
-      <label style="margin-top:12px">Nome etichetta/prodotto</label>
-      <input aria-label="Nome etichetta/prodotto" class="input" name="name" placeholder="es. Falanghina del Sannio DOC" required>
+      <label style="margin-top:12px">Nome del vino</label>
+      <input aria-label="Nome del vino" class="input" name="name" placeholder="es. Falanghina del Sannio DOC" required>
 
       <div class="note" style="margin-top:12px">
-        Nota: questa è la scheda etichetta/prodotto. Ogni lotto collegato genererà il proprio QR definitivo.
+        Nota: questa è la scheda del vino. Ogni lotto collegato genererà il proprio QR definitivo.
       </div>
 
       <div class="row" style="margin-top:14px">
-        <button class="btn btn-primary" type="submit">Crea etichetta</button>
+        <button class="btn btn-primary" type="submit">Crea il vino</button>
         <a class="btn" id="new-master-lot" href="{lot_href}">Crea subito un lotto</a>
       </div>
     </form>
     {lot_script}
     """
     return HTMLResponse(page(
-        title="QRFACILE · Nuova etichetta",
-        subtitle="Nuova etichetta",
+        title="QRFACILE · Nuovo vino",
+        subtitle="Nuovo vino",
         body_html=body,
         actions_html=actions,
         msg=msg,
@@ -180,4 +180,4 @@ def new_wine_master_post(request: Request, winery_id: int = Form(...), name: str
                 wine_master_id = int(cur.fetchone()["id"])
             conn.commit()
 
-    return RedirectResponse(f"/app/new-wine?winery_id={int(winery_id)}&wine_master_id={wine_master_id}&msg=Etichetta%20creata", status_code=303)
+    return RedirectResponse(f"/app/new-wine?winery_id={int(winery_id)}&wine_master_id={wine_master_id}&msg=Vino%20salvato", status_code=303)
