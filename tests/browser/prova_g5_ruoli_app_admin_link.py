@@ -31,10 +31,13 @@ prova_link_del_collaboratore = solo(prova_collaboratore_vino.prova_link_del_coll
 
 
 @pytest.fixture(autouse=True)
-def testi_per_l_amministratore(monkeypatch):
-    """Dove la cantina trova «Invita uno studio» l'amministratore trova la vista di tutti i collegamenti."""
+def testi_per_l_amministratore(monkeypatch, cantina):  # noqa: F811
+    """Dove la cantina trova «Invita uno studio» l'amministratore trova la vista di tutti i collegamenti.
+
+    «Crea subito un lotto» porta con se' la cantina scelta, che per la cantina e' sempre la sua."""
+    con_la_cantina = {"Crea subito un lotto": f"/app/new-wine?winery_id={cantina['cantina_id']}"}
     for prove in (prova_vino_collegamenti, prova_etichette, prova_tipografia):
         for caso, (*inizio, voci) in list(prove.CASI.items()):
             monkeypatch.setitem(prove.CASI, caso, (*inizio, [
-                (nome, href, VISTA_ADMIN if testo == STUDI else testo, *resto)
+                (nome, con_la_cantina.get(nome, href), VISTA_ADMIN if testo == STUDI else testo, *resto)
                 for nome, href, testo, *resto in voci if href not in ALTROVE]))
