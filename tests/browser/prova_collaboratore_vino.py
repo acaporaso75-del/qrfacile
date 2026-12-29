@@ -53,7 +53,7 @@ CASI = {
     ]),
     "nuovo-vino": ("bozza", "/app/new-wine-master", "/app/new-wine-master", [
         ("Menu", "/app/start", MENU, ""), ("Dashboard", "/app/dashboard", CRUSCOTTO, ""),
-        ("Crea subito un lotto", "/app/new-wine", NUOVO_LOTTO, ""),
+        ("Crea subito un lotto", "/app/new-wine?winery_id={cantina_id}", NUOVO_LOTTO, ""),
     ]),
     "scheda": ("bozza", S, "/app/wine/…", [
         ("Piano di correzione", S + "/compliance-advisor", PIANO, ""), ("Storico verifiche", S + "/compliance-replays", STORICO_VERIFICHE, ""),
@@ -120,9 +120,9 @@ CON_CREAZIONE = ("cruscotto", "cruscotto-senza-risultati", "nuovo-lotto", "nuovo
 
 
 @pytest.mark.parametrize("caso", list(CASI))
-def prova_link_del_collaboratore(nav, incarico, collaboratore, caso):  # noqa: F811
+def prova_link_del_collaboratore(nav, incarico, cantina, collaboratore, caso):  # noqa: F811
     stato, partenza, pagina, voci = CASI[caso]
-    dati, page = incarico(stato, crea=caso in CON_CREAZIONE), nav.page
+    dati, page = {**incarico(stato, crea=caso in CON_CREAZIONE), "cantina_id": cantina["cantina_id"]}, nav.page
     entra(nav, collaboratore)
     with Errori() as errori:
         for elemento, href, testo, verso in voci:
