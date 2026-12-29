@@ -70,8 +70,12 @@ def prova_ogni_contatto(nav, scheda, lingua):
                     with page.expect_event("requestfailed", lambda r, attesa=destinazione: r.url == attesa):
                         elemento.click()
                 expect(page).to_have_url(partenza)
-                # Si riparte dalla pagina riaperta: in Firefox, dopo un indirizzo di posta, il clic seguente si perdeva.
+                # Si riparte da una scheda nuova: in Firefox, dopo un indirizzo di posta, quella vecchia non riceve
+                # piu' i clic nemmeno riaprendo la pagina.
+                vecchia, page = page, nav.contesto.new_page()
+                siti_finti(page)
                 page.goto(partenza)
+                vecchia.close()
 
 
 @pytest.mark.parametrize("lingua", ["it", "en"])

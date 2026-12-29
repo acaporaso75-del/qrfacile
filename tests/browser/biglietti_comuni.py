@@ -134,11 +134,12 @@ def _doppio_invio_trattenuto(page, pulsante, percorso):
 
     page.route(BASE + percorso, trattieni)
     pulsante.hover()
-    # Firefox puo' dare la posizione di prima dello scorrimento: si aspetta che il pulsante sia davvero sullo schermo.
+    # In Firefox la pagina puo' tornare al campo appena compilato: si scorre finche' il pulsante resta sullo schermo.
     for _ in range(50):
         riquadro = pulsante.bounding_box()
         if 0 <= riquadro["y"] and riquadro["y"] + riquadro["height"] <= page.evaluate("innerHeight"):
             break
+        pulsante.scroll_into_view_if_needed()
         page.wait_for_timeout(100)
     else:
         raise AssertionError(f"il pulsante non arriva sullo schermo: {riquadro}")
