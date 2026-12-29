@@ -124,3 +124,21 @@ def test_refused_file_says_what_to_do(folder, send, data, content_type, expected
     for words in expected:
         assert words in message
     assert "Assistenza" not in message
+
+@pytest.mark.parametrize("call", [1, 2], ids=["primo file", "secondo file"])
+def test_failed_flush_to_disk_leaves_no_new_file_and_is_logged(folder, send, monkeypatch, caplog, call):
+    send(picture("red"))
+    before, calls, original = contents(folder), [], media.os.fsync
+
+    def failing(descriptor):
+        calls.append(descriptor)
+        if len(calls) == call:
+            raise OSError(errno.ENOSPC, "errore simulato")
+        return original(descriptor)
+
+    monkeypatch.setattr(media.os, "fsync", failing)
+    message, saved = send(picture("blue"))
+    assert len(calls) == call and saved is None
+    assert contents(folder) == before
+    assert "Spazio insufficiente" in message
+    assert [record for record in caplog.records if record.name.startswith("qrfacile")]
