@@ -92,7 +92,7 @@ def _estimated_minutes(item: Mapping[str, Any], priority: str) -> int:
 def build_compliance_advice(report: Mapping[str, Any]) -> dict[str, Any]:
     """``publication_missing`` in the report are the fields missed by the publication gate.
 
-    Without it (archive, gate not readable) the plan only knows the results of the engine.
+    Without it (gate not readable, copies archived before) the plan only knows the results of the engine.
     """
     missing = report.get("publication_missing")
     refused = gate_rules(missing or [])

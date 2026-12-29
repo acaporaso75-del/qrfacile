@@ -11,6 +11,7 @@ from typing import Any, Mapping
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
+from qrfacile_app.guided_flow import saved_missing_fields
 from qrfacile_app.services.wine_compliance_advisor import build_compliance_advice
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 
@@ -47,9 +48,11 @@ def build_replay_snapshot(
     actor_user_id: int | None = None,
     reason: str = "manual",
     created_at: datetime | None = None,
+    publication_missing: list[str] | None = None,
 ) -> dict[str, Any]:
+    """``publication_missing`` goes only into the plan, which then counts as its page; None if it was not read."""
     report = run_explainable_wine_compliance(payload)
-    advisor = build_compliance_advice(report)
+    advisor = build_compliance_advice({**report, "publication_missing": publication_missing})
     timestamp = (created_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
     wine = payload.get("wine") or {}
 
@@ -158,7 +161,10 @@ def create_and_persist_replay(
     actor_user_id: int | None = None,
     reason: str = "manual",
 ) -> dict[str, Any]:
-    snapshot = build_replay_snapshot(payload, actor_user_id=actor_user_id, reason=reason)
+    snapshot = build_replay_snapshot(
+        payload, actor_user_id=actor_user_id, reason=reason,
+        publication_missing=saved_missing_fields(int(payload["wine"]["wine_id"])),
+    )
     stored = persist_replay(snapshot)
     return {**stored, "snapshot": snapshot, "integrity_valid": True}
 
