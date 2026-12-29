@@ -8,6 +8,7 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role, get_current_user
 from qrfacile_app.db import pg
+from qrfacile_app.modules.admin_ui import readable_time
 from qrfacile_app.services.transactional_email import send_text_email
 from qrfacile_app.ui_shell import page, top_actions, esc, logout_form, pill
 
@@ -18,15 +19,6 @@ INVITE_TTL_DAYS = 14
 
 def now_epoch() -> int:
     return int(time.time())
-
-
-def _fmt_ts(ts: int | None) -> str:
-    if not ts:
-        return "-"
-    try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
-    except Exception:
-        return "-"
 
 
 def _clean_email(email: str) -> str:
@@ -178,7 +170,7 @@ def _studio_invite_public_page(
     if inv:
         studio_email = inv.get("studio_email") or "-"
         winery_name = inv.get("winery_name") or "-"
-        expires_at = _fmt_ts(int(inv.get("expires_at") or 0))
+        expires_at = readable_time(inv.get("expires_at"))
         perms_html = f"""
         <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
           {pill("vista", "green" if inv.get("can_view") else "muted")}

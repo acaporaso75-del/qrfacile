@@ -1,4 +1,3 @@
-import time
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import HTMLResponse
 from psycopg.rows import dict_row
@@ -15,15 +14,6 @@ router = APIRouter()
 
 # Ciò che dà il profilo scritto nel modulo di assegnazione ("graphic").
 _GRANTED = permission_words(PERMISSION_PROFILES["graphic"]).replace("può", "Può", 1)
-
-
-def _fmt_ts(ts: int | None) -> str:
-    if not ts:
-        return "-"
-    try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
-    except Exception:
-        return "-"
 
 
 def _load_label(cur, label_id: int) -> dict:
@@ -194,7 +184,7 @@ def label_acl(request: Request, label_id: int, msg: str = "", err: str = ""):
                 <td class="muted" style="font-size:12px">
                   {esc(permission_words(c))}
                 </td>
-                <td style="white-space:nowrap" class="muted">{esc(_fmt_ts(None))}</td>
+                <td style="white-space:nowrap" class="muted">-</td>
               </tr>
             """)
         current_html = f"""
