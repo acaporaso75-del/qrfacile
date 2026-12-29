@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -52,6 +53,9 @@ def prova_g13_la_pagina_di_reinvia_dice_il_vero(nav, db, posta, cantina, bozza, 
 
 def prova_g13_oggi_in_shield_comincia_a_mezzanotte_italiana(nav, db):
     page, admin = nav.page, crea_account(db, "admin")
+    # A ridosso della mezzanotte si aspetta: la prova deve stare tutta nello stesso giorno italiano.
+    if (resta := 3600 - time.time() % 3600) < 60:
+        time.sleep(resta + 1)
     mezzanotte = datetime.now(ZoneInfo("Europe/Rome")).replace(hour=0, minute=0, second=0, microsecond=0)
     dentro, fuori = uuid.uuid4(), uuid.uuid4()
     tipo = f"G13_{uuid.uuid4().hex[:8]}"

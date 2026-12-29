@@ -51,8 +51,11 @@ def dashboard(
     if days not in (1, 7, 30) or len(q) > 60:
         raise HTTPException(422)
     with pg() as db:
+        # Mezzanotte italiana, qualunque sia il fuso del database: i giorni si tolgono prima di tornare all'istante.
         since = db.execute(
-            "SELECT date_trunc('day',now())-%s*interval '1 day' AS t", (days - 1,)
+            """SELECT (date_trunc('day',now() AT TIME ZONE 'Europe/Rome')-%s*interval '1 day')
+               AT TIME ZONE 'Europe/Rome' AS t""",
+            (days - 1,),
         ).fetchone()["t"]
         metrics = db.execute(
             """SELECT count(*) AS scansioni,count(*) FILTER(WHERE state='CLEAN') AS puliti,
