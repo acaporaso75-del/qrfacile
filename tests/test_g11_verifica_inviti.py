@@ -549,8 +549,11 @@ def test_the_other_remembered_invitation_survives(persona, caso):
     assert persona.entra(link).headers["location"] == link
     pagina = persona.client.get(link)
     assert pagina.status_code == {"annullato": 410, "scaduto": 410, "inventato": 404, "riferimento": 200}[caso]
-    assert (persona.accetta().status_code == 303) is (caso == "riferimento")
-    assert persona.stato(numero) != "accepted"
+    # Solo la pagina dell'invito ricordato offre di rispondere, e la risposta riguarda quello.
+    assert ("/app/invite/decide" in pagina.text) is (caso == "riferimento")
+    assert (persona.stato(altro), ricordato(persona.client)) == ("pending", altro)
+    assert persona.accetta().status_code == 303
+    assert persona.stato(altro) == "accepted" and persona.stato(numero) != "accepted"
 
 
 @pytest.mark.parametrize("valore", ["", "1", "1.falso", "999999.0", "x.y", "\u0661.a"])
