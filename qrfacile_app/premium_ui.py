@@ -336,6 +336,9 @@ def _assign_connected_studio_to_label(cur, label_id: int, winery_id: int, studio
     - la cantina resta proprietaria;
     - lo studio può lavorare operativamente;
     - la pubblicazione resta sempre cantina/admin.
+
+    Il collegamento letto qui è già fermo fino al commit: _lock_label_creation per chi crea,
+    _hold_chosen_studio per lo studio scelto.
     """
     cur.execute(
         """
@@ -1549,6 +1552,23 @@ def _lock_label_creation(cur, user: dict, wine: dict, chosen_studio_id: int = 0)
     )
 
 
+def _hold_chosen_studio(cur, winery_id: int, studio_user_id: int) -> bool:
+    """Hold until commit the link of the studio that receives the new label; tell whether it is there.
+
+    _lock_label_creation holds it only if it already existed. It may appear right after, and be changed or
+    removed before we finish. Call it before writing the label: links come before labels in the lock order.
+    """
+    cur.execute(
+        """
+        SELECT 1 FROM studio_clients /* security-review: selection-only */
+        WHERE winery_id=%s AND studio_user_id=%s
+        FOR SHARE
+        """,
+        (int(winery_id), int(studio_user_id)),
+    )
+    return cur.fetchone() is not None
+
+
 def _admin_needs_winery(cur, user: dict, wine: dict) -> bool:
     """The label page opens to an admin only for the active winery: ask for it before creating anything."""
     return ((user.get("role") or "").lower().strip() == "admin"
@@ -2194,6 +2214,11 @@ def new_label_create(
             if existing_id:
                 conn.rollback()
                 return RedirectResponse(f"/app/label/{existing_id}", status_code=303)
+            if role != "studio" and work_mode == "connected" and not _hold_chosen_studio(
+                cur, int(wine["winery_id"]), int(assigned_studio_user_id or 0)
+            ):
+                conn.rollback()
+                return form_again(CHOOSE_STUDIO, chosen_id)
             cur.execute(
                 """
                 INSERT INTO wine_labels
