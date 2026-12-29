@@ -126,7 +126,7 @@ def override_requests_page(request: Request, status: str = "pending"):
         top_actions(
             ("/admin", "Admin"),
             ("/app/dashboard", "Dashboard"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 
@@ -374,7 +374,7 @@ def override_requests_page(request: Request, status: str = "pending"):
 
         .overrideInfoGrid {{
           display:grid;
-          grid-template-columns:repeat(3,minmax(0,1fr));
+          grid-template-columns:repeat(2,minmax(0,1fr));
           gap:10px;
           margin-top:16px;
         }}
@@ -385,6 +385,11 @@ def override_requests_page(request: Request, status: str = "pending"):
           border-radius:18px;
           padding:12px;
           min-width:0;
+        }}
+
+        /* L'email ha tutta la riga: in un terzo di riga si spezzava. */
+        .overrideInfoGrid div:first-child {{
+          grid-column:1/-1;
         }}
 
         .overrideInfoGrid span,

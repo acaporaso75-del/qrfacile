@@ -306,10 +306,10 @@ def test_every_paid_order_is_counted_once_under_its_true_name(mondo):  # noqa: F
                 mondo.db.execute("""INSERT INTO orders (user_id,billing_winery_id,pack,amount_cents,status,created_at,payment_environment)
                                     VALUES (%s,%s,'start',%s,%s,1,%s)""", (*chi, importo, stato, ambiente))
     testo = re.sub(r"\s+", " ", words(mondo.apre(mondo.persona("admin"), "/admin").text))
-    for frase in ("Incassi reali verificati 30.03€", "Pagamenti di prova, non sono soldi veri: 40.04€",
-                  "Registrati a mano: 80.08€", "Vecchi ordini, non si sa se reali o di prova: 160.16€"):
+    for frase in ("Incassi reali verificati 30,03€", "Pagamenti di prova, non sono soldi veri: 40,04€",
+                  "Registrati a mano: 80,08€", "Vecchi ordini, non si sa se reali o di prova: 160,16€"):
         assert testo.count(frase) == 1, testo
     # Un ordine senza ambiente indicato non finisce mai tra quelli reali.
     mondo.db.execute("INSERT INTO orders (user_id,billing_winery_id,pack,amount_cents,status,created_at) VALUES (%s,%s,'start',100,'paid',1)", chi)
     testo = re.sub(r"\s+", " ", words(mondo.apre(mondo.persona("admin"), "/admin").text))
-    assert "Incassi reali verificati 30.03€" in testo and "reali o di prova: 161.16€" in testo
+    assert "Incassi reali verificati 30,03€" in testo and "reali o di prova: 161,16€" in testo

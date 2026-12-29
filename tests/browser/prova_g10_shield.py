@@ -68,7 +68,7 @@ def prova_g10_due_approvazioni_insieme(nav, dsn, db, admin, etichetta):  # noqa:
             expect(page.get_by_role("heading", name="QRFACILE Shield").or_(
                 page.get_by_role("heading", name="Operazione non completata"))).to_be_visible(timeout=15_000)
         (rifiutata,) = [p for p in pagine if p.get_by_role("heading", name="Operazione non completata").count()]
-        expect(rifiutata.get_by_text("Nel frattempo hai già approvato questa etichetta")).to_be_visible()
+        expect(rifiutata.get_by_text("hai già approvato questa etichetta da un’altra pagina")).to_be_visible()
         assert larghezza_in_piu(nav, rifiutata) == 0
         assert approvate(db, etichetta) == 1
         assert [r["repeats"] for r in db.execute("SELECT repeats FROM shield_events WHERE qr=%s AND reason='WINE_APPROVED'",
@@ -123,7 +123,7 @@ def prova_g10_incassi_reali_e_di_prova(nav, db, admin, cantina):  # noqa: F811
     for ambiente, centesimi in (("live", 1100), ("sandbox", 2200), ("manual", 3300), ("unknown", 4400)):
         db.execute("""INSERT INTO orders (user_id, billing_winery_id, pack, amount_cents, status, paid_at, created_at, payment_environment)
                       VALUES (%s,%s,'start',%s,'paid',1,1,%s)""", (cantina["id"], cantina["cantina_id"], centesimi, ambiente))
-    somme = {r["a"]: f"{r['n'] / 100:.2f}€" for r in db.execute(
+    somme = {r["a"]: f"{r['n'] / 100:.2f}€".replace(".", ",") for r in db.execute(
         "SELECT payment_environment AS a, sum(amount_cents) AS n FROM orders WHERE status='paid' GROUP BY 1").fetchall()}
     assert len(set(somme.values())) == 4, somme
     entra(nav, admin)

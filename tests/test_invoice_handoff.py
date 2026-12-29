@@ -286,7 +286,7 @@ def test_admin_page_lists_paid_orders_with_download_and_resend(monkeypatch):
     assert "/admin/invoices/77/easyfatt.DefXml" in html
     assert 'action="/admin/invoices/77/send"' in html and 'name="csrf_token"' in html
     assert 'action="/admin/invoices/79/reconcile"' in html and 'action="/admin/invoices/79/send"' not in html
-    assert "Cantina Prova &amp; Figli S.r.l." in html and "€ 120.78" in html
+    assert "Cantina Prova &amp; Figli S.r.l." in html and "€ 120,78" in html
     assert "Invio e-mail non riuscito" in html
     assert "/admin/invoices/78/easyfatt.DefXml" not in html
     assert "fattura manuale" in html

@@ -150,9 +150,9 @@ def test_real_and_test_takings_cannot_be_confused(monkeypatch):
     monkeypatch.setattr(admin_home_ui, "_get_active_winery_id", lambda *a: None)
     monkeypatch.setattr(admin_home_ui, "require_any_role", lambda *a: {"id": 1, "role": "admin", "email": "a@example.test"})
     testo = re.sub(r"\s+", " ", words(admin_home_ui.admin_home(SimpleNamespace(), "").body.decode()))
-    for frase in ("Incassi reali verificati 11.00€", "Pagamenti di prova, non sono soldi veri: 22.00€", "Registrati a mano: 33.00€",
-                  "Vecchi ordini, non si sa se reali o di prova: 44.00€",
-                  "Vecchi ordini di crediti: 55.00€ (non si sa se reali o di prova)"):
+    for frase in ("Incassi reali verificati 11,00€", "Pagamenti di prova, non sono soldi veri: 22,00€", "Registrati a mano: 33,00€",
+                  "Vecchi ordini, non si sa se reali o di prova: 44,00€",
+                  "Vecchi ordini di crediti: 55,00€ (non si sa se reali o di prova)"):
         assert frase in testo
     assert not re.search(r"\b(?:live|sandbox|kpi)\b", testo, re.I)
 
