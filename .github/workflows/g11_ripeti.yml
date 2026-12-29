@@ -1,0 +1,129 @@
+name: Ripetizioni g11 (temporaneo)
+
+# Passo temporaneo: misura due instabilita' e prova l'installazione con l'archivio lento o assente. Da togliere.
+on:
+  push:
+    branches: ["autopilot/g11-ci"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g11-ripeti-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installazione:
+    name: installazione ${{ matrix.caso }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        caso: [vicino_fermo, tutti_fermi]
+    env:
+      MOTORE: webkit
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - env:
+          CASO: ${{ matrix.caso }}
+        run: |
+          cat -A /etc/apt/apt-mirrors.txt
+          python -m pip install -q pyyaml
+          python -c "import yaml; print(yaml.safe_load(open('.github/workflows/autopilot-browser.yml'))['jobs']['area']['steps'][2]['run'])" > "$RUNNER_TEMP/installa.sh"
+          # Un indirizzo che non risponde al posto dell'archivio; il nome "azure" resta perche' il passo lo cerca.
+          echo "192.0.2.1 azure.archive.ubuntu.com" | sudo tee -a /etc/hosts
+          if [ "$CASO" = tutti_fermi ]; then echo "192.0.2.1 archive.ubuntu.com security.ubuntu.com" | sudo tee -a /etc/hosts; fi
+          inizio=$SECONDS; esito=0
+          bash -e "$RUNNER_TEMP/installa.sh" || esito=$?
+          echo "ESITO $CASO: $esito dopo $((SECONDS - inizio)) s"; cat /etc/apt/apt-mirrors.txt
+          if [ "$CASO" = tutti_fermi ]; then test "$esito" != 0; else test "$esito" = 0; fi
+
+  ripeti:
+    name: ripeti ${{ matrix.cosa }} ${{ matrix.giro }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        cosa: [accesso_disco, accesso_memoria, rimuovi]
+        giro: [1, 2, 3, 4, 5, 6]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: qrfacile_test_browser
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: qrfacile_test_only # pragma: allowlist secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d qrfacile_test_browser"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          ${{ matrix.cosa == 'accesso_memoria' && '--tmpfs /var/lib/postgresql/data' || '--label disco' }}
+    env:
+      APP_ENV: test
+      COSA: ${{ matrix.cosa }}
+      MOTORE: ${{ matrix.cosa == 'rimuovi' && 'webkit' || 'chromium' }}
+      PGPASSWORD: qrfacile_test_only # pragma: allowlist secret
+      PROVE_GRUPPO_SENZA_RETE: senzarete
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Misure
+        run: |
+          for v in "log_min_duration_statement=300" "log_lock_waits=on" "deadlock_timeout='300ms'"; do
+            psql -h 127.0.0.1 -U postgres -qc "ALTER SYSTEM SET $v"
+          done
+          psql -h 127.0.0.1 -U postgres -qc "SELECT pg_reload_conf()"
+          nohup bash -c 'while sleep 1; do echo "$(date +%T) $(grep -E "Dirty|Writeback:" /proc/meminfo | tr -s " \n" " ") io $(sed -n 2p /proc/pressure/io) cpu $(sed -n 1p /proc/pressure/cpu) steal $(sed -n 1p /proc/stat)"; done' > "$RUNNER_TEMP/misure.txt" 2>&1 &
+      - name: Installa
+        run: |
+          python -m pip install -q pyyaml
+          python -c "import yaml; print(yaml.safe_load(open('.github/workflows/autopilot-browser.yml'))['jobs']['area']['steps'][2]['run'])" > "$RUNNER_TEMP/installa.sh"
+          bash -e "$RUNNER_TEMP/installa.sh"
+      - run: sudo groupadd "$PROVE_GRUPPO_SENZA_RETE"
+      # Qui si ripete per contare: ogni fallimento resta nel conto e rende rosso il lavoro.
+      - name: Ripeti
+        run: |
+          if [ "$COSA" = rimuovi ]; then
+            volte=30; export PROVE_MOTORE=webkit AREA=primo_qr; prove=(tests/browser/prova_primo_qr.py -k "rimuovere or spostare")
+          else
+            volte=8; export AREA=g8_vista_cruscotto; prove=(tests/browser/prova_g8_vista_cruscotto.py)
+          fi
+          export PYTHONPATH="tests/browser:."
+          rossi=0
+          for n in $(seq "$volte"); do
+            psql -h 127.0.0.1 -U postgres -qc "CREATE DATABASE qrfacile_test_r$n"
+            export PROVE_USCITA="$RUNNER_TEMP/prove/$n" PROVE_DATABASE_URL="postgresql://postgres:$PGPASSWORD@127.0.0.1:5432/qrfacile_test_r$n"
+            mkdir -p "$PROVE_USCITA"
+            echo "GIRO $n $(date +%T)"
+            if ! pytest -c tests/browser/pytest.ini --rootdir . -p ambiente -p no:cacheprovider -q --tb=line --durations=3 "${prove[@]}"; then
+              rossi=$((rossi + 1)); else find "$PROVE_USCITA" -name '*.png' -delete; fi
+          done
+          echo "TOTALE $COSA: $volte giri, $rossi rossi"
+          test "$rossi" = 0
+      - if: ${{ always() }}
+        run: |
+          echo "== momenti con il disco occupato"; awk '/full avg10=/ {split($0,a,"full avg10="); split(a[2],b," "); if (b[1]+0 > 10) print}' "$RUNNER_TEMP/misure.txt" | cut -c1-220 | head -60
+          docker logs "$(docker ps -qf ancestor=postgres:16)" 2>&1 | grep -E "duration:|still waiting|acquired" | cut -c1-260 | tee "$RUNNER_TEMP/prove/lente.txt" | head -80
+          cp "$RUNNER_TEMP/misure.txt" "$RUNNER_TEMP/prove/"
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ripeti-${{ matrix.cosa }}-${{ matrix.giro }}
+          path: ${{ runner.temp }}/prove
+          retention-days: 7

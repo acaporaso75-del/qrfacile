@@ -96,12 +96,54 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install dependencies
+      # Il 29/12/2026 l'archivio di Ubuntu piu' vicino e' sceso a 20-90 kB al secondo: nessun comando era fermo, ma i
+      # pacchetti non finivano prima del limite del lavoro. Ogni comando ha quindi un tempo massimo e tre tentativi;
+      # il secondo usa un altro archivio e riprende i file a meta'. Se non basta il lavoro resta rosso. Si ripete
+      # solo l'installazione, mai le prove. Un solo apt per volta: insieme ad apt girano solo pip e il browser.
+      - &installa
+        name: Install dependencies
+        timeout-minutes: 10
+        env:
+          MOTORE: ${{ matrix.motore || 'chromium' }}
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
-          python -m pip install -q -r requirements.txt pytest playwright
-          python -m playwright install --with-deps chromium
+          # Uso: con_limite SECONDI UTENTE COMANDO..., dove UTENTE e' "sudo" oppure "env" (chi lancia il lavoro).
+          con_limite() {
+            local secondi=$1 utente=$2 tentativo
+            shift 2
+            for tentativo in 1 2 3; do
+              if "$utente" timeout -k 10 "$secondi" "$@"; then return 0; fi
+              echo "::warning::Installazione, tentativo $tentativo di 3 non riuscito (limite $secondi s): ${*:1:6}"
+              if [ "$1" = apt-get ]; then altro_archivio "$tentativo"; fi
+            done
+            echo "::error::Installazione non riuscita dopo 3 tentativi: ${*:1:6}"
+            return 1
+          }
+          # Al secondo tentativo l'archivio vicino passa in fondo alla lista, al terzo torna primo.
+          altro_archivio() {
+            local da=1 a=9
+            if [ "$1" != 1 ]; then da=9 a=1; fi
+            sudo sed -i "/azure/s/priority:$da\$/priority:$a/" /etc/apt/apt-mirrors.txt
+          }
+          attendi() { local esito=0 lavoro; for lavoro in "$@"; do wait "$lavoro" || esito=1; done; return "$esito"; }
+          rete=(-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o DPkg::Lock::Timeout=30)
+
+          con_limite 60 sudo apt-get update -qq "${rete[@]}" & elenchi=$!
+          con_limite 60 env python -m pip install -q playwright & playwright=$!
+          attendi "$elenchi" "$playwright"
+
+          # Playwright dice quali pacchetti servono al motore; se non lo dice piu' il lavoro si ferma qui.
+          comando=$(python -m playwright install-deps --dry-run "$MOTORE")
+          read -ra pacchetti <<< "$(sed -n 's/.*--no-install-recommends \([^"]*\).*/\1/p' <<< "$comando")"
+          if [ "${#pacchetti[@]}" -lt 5 ]; then echo "::error::Elenco dei pacchetti non riconosciuto: $comando"; exit 1; fi
+          pacchetti+=(libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev)
+
+          # Prima si scarica soltanto: interrompere uno scaricamento non lascia pacchetti installati a meta'.
+          con_limite 100 sudo apt-get install -y --no-install-recommends --download-only "${rete[@]}" "${pacchetti[@]}" & scarica=$!
+          con_limite 100 env python -m playwright install "$MOTORE" & browser=$!
+          attendi "$scarica" "$browser"
+          sudo timeout -k 10 150 apt-get install -y --no-install-recommends --no-download "${pacchetti[@]}"
+          # Pillow si compila dal sorgente e ha bisogno dei pacchetti qui sopra.
+          con_limite 150 env python -m pip install -q -r requirements.txt pytest playwright
       - &senza_rete
         name: Block the app from reaching any external service
         run: |
@@ -162,6 +204,7 @@ jobs:
           - g6_voci_salto # menu dal telefono a 390 px
           - g8_motori
           - g9_prove_stabili
+          - g11_clic_fermo # Safari non corregge da solo la posizione quando la pagina si allunga
         # In WebKit su Linux, dopo un clic del mouse su un pulsante, Maiusc+Tab resta fermo su quel pulsante: succede
         # anche in una pagina senza codice nostro. Per WebKit g8_motori ripete le altre prove di g6_voci_salto e
         # rifa' quella con la sezione scelta da tastiera. Chromium e Firefox le eseguono tutte come sono.
@@ -173,14 +216,7 @@ jobs:
     steps:
       - *codice
       - *python
-      - name: Install dependencies
-        env:
-          MOTORE: ${{ matrix.motore }}
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
-          python -m pip install -q -r requirements.txt pytest playwright
-          python -m playwright install --with-deps "$MOTORE"
+      - *installa
       - *senza_rete
       # Chromium riceve una regola DNS per il sito finto; gli altri motori no, quindi ci pensa il sistema.
       - name: Send the fake external site to this computer
