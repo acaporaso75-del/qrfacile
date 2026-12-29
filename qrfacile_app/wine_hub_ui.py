@@ -192,6 +192,10 @@ def _workflow_snapshot(wine: dict, assets: dict, published: bool, missing_fields
     return {"completed": completed, "missing": missing, "publishable": publishable, "percent": percent, "state": state, "next_step": next_step}
 
 
+# Righe mostrate nell'elenco della scheda: lo stato della gestione conta comunque tutte le etichette.
+LABELS_SHOWN = 80
+
+
 def _labels_for_wine(cur, wine_id: int, role: str, user_id: int) -> list[dict]:
     """
     winery/admin: tutte le etichette del vino
@@ -217,7 +221,6 @@ def _labels_for_wine(cur, wine_id: int, role: str, user_id: int) -> list[dict]:
               AND lc.active=TRUE
               AND lc.can_view=TRUE
             ORDER BY wl.id DESC
-            LIMIT 80
             """,
             (int(wine_id), int(user_id)),
         )
@@ -238,7 +241,6 @@ def _labels_for_wine(cur, wine_id: int, role: str, user_id: int) -> list[dict]:
         JOIN qr_items qi ON qi.id = wl.qr_item_id
         WHERE wl.wine_id=%s
         ORDER BY wl.id DESC
-        LIMIT 80
         """,
         (int(wine_id),),
     )
@@ -980,7 +982,10 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
     back_card = _asset_card("back", assets.get("back"), int(wine_id), wine_name, can_edit)
 
     if labels:
-        labels_html = "".join(_label_row(r, role) for r in labels)
+        labels_html = "".join(_label_row(r, role) for r in labels[:LABELS_SHOWN])
+        if len(labels) > LABELS_SHOWN:
+            whose = " fra quelle assegnate a te" if role == "studio" else ""
+            labels_html += f'''<div class="note">Qui ci sono solo le {LABELS_SHOWN} etichette più recenti{whose}. Per le altre usa la ricerca avanzata.</div>'''
     else:
         empty_msg = f"Per aggiungerne una {ADD_LABEL_HINT}." if can_add_label else NOT_ASSIGNED
 
