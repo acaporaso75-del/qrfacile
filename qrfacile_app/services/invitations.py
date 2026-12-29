@@ -32,9 +32,9 @@ logger = logging.getLogger("qrfacile.invitations")
 #
 # - Chi crea un invito tiene la cantina FOR SHARE, chi revoca o scollega FOR NO KEY UPDATE: durante una
 #   revoca non nascono inviti che lei non ha visto. Il blocco più forte fermerebbe anche le nuove etichette.
-# - Chi crea, reinvia o chiude inviti si mette anche in fila su chi invita (_lock_sender), dopo la cantina e il QR
-#   e prima degli inviti. Così, dopo aver preso gli inviti di quel mittente, non ne compare uno nato prima, da
-#   prendere fuori ordine. Un invito nuovo per un'etichetta o un vino appena nati non serve a nessun altro: basta la cantina.
+# - Chi crea o reinvia inviti si mette anche in fila su chi invita (_lock_sender), dopo la cantina e prima degli
+#   inviti: così i numeri degli inviti uguali seguono l'ordine in cui compaiono, e chi ne tiene alcuni, revoche
+#   comprese, non ne vede mai arrivare uno con un numero più basso, da prendere fuori ordine.
 # - Chi tocca gli affidamenti di una persona ne tiene il collegamento: FOR SHARE, o FOR UPDATE se lo cambia.
 # - Gli inviti si prendono FOR UPDATE: FOR NO KEY UPDATE lascerebbe registrare nuove concessioni su un invito
 #   che si sta revocando. Chi accetta un invito reinviato tiene prima, FOR KEY SHARE, quello sostituito.
@@ -94,7 +94,7 @@ def lock_qr(cur, qr_item_id: int) -> None:
 
 
 def _lock_sender(cur, inviter_id: int) -> None:
-    """Un solo nuovo invito, reinvio o chiusura alla volta per chi invita, fino al commit. Prima degli inviti, mai dopo."""
+    """Un solo nuovo invito o reinvio alla volta per chi invita, fino al commit. Va preso prima degli inviti, mai dopo."""
     cur.execute("SELECT pg_advisory_xact_lock(hashtextextended('qrf:invite-sender:' || %s::text, 0))", (int(inviter_id),))
 
 
@@ -150,14 +150,15 @@ def _create(cur, *, invite_type: str, inviter: Mapping[str, Any], recipient_emai
     if wine_id:
         cur.execute("SELECT 1 FROM wine_labels WHERE wine_id=%s AND winery_id=%s LIMIT 1", (wine_id, winery_id))
         if not cur.fetchone(): raise HTTPException(404, "Vino non trovato")
-    same = """inviter_user_id=%s AND lower(invitee_email)=%s AND invite_type=%s
-             AND winery_id IS NOT DISTINCT FROM %s AND label_id IS NOT DISTINCT FROM %s
-             AND wine_id IS NOT DISTINCT FROM %s AND status='pending'"""
-    replaced = (actor_id, email, kind, winery_id, label_id, wine_id)
-    # UPDATE da solo prenderebbe le righe come le trova; un reinvio le tiene già e qui non aspetta.
-    _lock_invites(cur, same, replaced)
-    cur.execute(f"UPDATE invites SET status='revoked',revoked_at=now(),revoked_by_user_id=%s WHERE {same}",
-                (actor_id, *replaced))
+    # Prima si prendono per id: UPDATE da solo le prenderebbe come le trova. Un reinvio le tiene già.
+    cur.execute(
+        """UPDATE invites SET status='revoked',revoked_at=now(),revoked_by_user_id=%s
+           WHERE id IN (SELECT id FROM invites
+             WHERE inviter_user_id=%s AND lower(invitee_email)=%s AND invite_type=%s
+               AND winery_id IS NOT DISTINCT FROM %s AND label_id IS NOT DISTINCT FROM %s
+               AND wine_id IS NOT DISTINCT FROM %s AND status='pending' ORDER BY id FOR UPDATE)""",
+        (actor_id, actor_id, email, kind, winery_id, label_id, wine_id),
+    )
     cur.execute(
         """INSERT INTO invites(legacy_token,token_hash,invite_type,inviter_user_id,inviter_role,
                invitee_email,target_role,winery_id,wine_id,label_id,studio_id,permissions_json,
@@ -686,7 +687,6 @@ def _remaining_permissions(rows: list) -> dict[str, bool] | None:
 def lock_winery_invitations(cur, *, winery_id: int, studio_id: int) -> None:
     """Primo passo di ogni revoca: mette in fila revoche, nuovi inviti e accettazioni della stessa cantina."""
     cur.execute("SELECT id FROM wineries WHERE id=%s FOR NO KEY UPDATE", (winery_id,))
-    _lock_sender(cur, studio_id)  # gli inviti dello studio a una cantina non ancora indicata
     _lock_invites(cur, "winery_id=%s OR (winery_id IS NULL AND inviter_user_id=%s)", (winery_id, studio_id))
 
 

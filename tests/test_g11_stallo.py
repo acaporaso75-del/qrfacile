@@ -115,7 +115,7 @@ def test_two_equal_invitations_already_there_are_taken_in_order(mondo, altra):  
     lotto = Lotto(mondo)
     primo, secondo = crea(lotto, lotto.arrivato)["id"], crea(lotto, lotto.scelto)["id"]
     mondo.db.execute("UPDATE invites SET invitee_email=%s WHERE id=%s", (lotto.arrivato["email"], secondo))
-    invitations.record_delivery(invite_id=primo, sent=True)  # l'esito dell'email riscrive la riga in fondo
+    mondo.db.execute("UPDATE invites SET invitee_email=upper(invitee_email) WHERE id=%s", (primo,))  # ora è scritto per ultimo
     altra.execute("SELECT 1 FROM invites WHERE id=%s FOR UPDATE", (primo,))
     annulla = cambia(lotto.titolare, primo, False)
     attende(mondo, annulla, altra)
@@ -124,6 +124,18 @@ def test_two_equal_invitations_already_there_are_taken_in_order(mondo, altra):  
     altra.commit()
     fatti = esito(annulla), esito(nuovo)
     assert fatti[0] == primo and in_attesa(mondo) == [fatti[1]]
+
+
+def test_an_invitation_written_meanwhile_is_still_replaced(mondo, altra):  # noqa: F811
+    """Si annota l'esito dell'email mentre nasce un invito uguale: il primo viene sostituito comunque."""
+    lotto = Lotto(mondo)
+    primo = crea(lotto, lotto.arrivato)["id"]
+    altra.execute("UPDATE invites SET last_sent_at=now() WHERE id=%s", (primo,))
+    nuovo = Richiesta(lambda: crea(lotto, lotto.arrivato))
+    attende(mondo, nuovo, altra)
+    altra.commit()
+    numero = esito(nuovo)
+    assert numero != primo and in_attesa(mondo) == [numero]
 
 
 def test_the_disconnection_meets_the_studio_sending_again(mondo, monkeypatch):  # noqa: F811
@@ -178,6 +190,7 @@ def test_who_invites_somebody_else_does_not_wait(mondo, monkeypatch):  # noqa: F
 def test_many_requests_on_the_same_invitations(mondo, capsys):  # noqa: F811
     """Dieci richieste insieme sugli inviti di una sola persona: nuovi, reinviati, annullati, accettati ed email inviate."""
     lotto = Lotto(mondo)
+    lotto.etichette += [mondo.etichetta(lotto.vino) for _ in range(6)]
     esiti, penna, fine = Counter(), threading.Lock(), time.monotonic() + 6
 
     def scelto(db, caso):
@@ -185,7 +198,7 @@ def test_many_requests_on_the_same_invitations(mondo, capsys):  # noqa: F811
         return caso.choice(righe)["id"] if righe else 0
 
     def nuovo(db, caso):
-        numero = crea(lotto, lotto.arrivato, caso.randrange(2))["id"]
+        numero = crea(lotto, lotto.arrivato, caso.randrange(8))["id"]
         # Il limite orario non deve fermare la prova.
         db.execute("UPDATE invites SET created_at=now()-interval '2 hours' WHERE id=%s", (numero,))
 
