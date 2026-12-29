@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 from starlette.background import BackgroundTask
 
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.checkout_ui import business_refused
 from qrfacile_app.csrf_core import csrf_token_for_request, require_csrf
 from qrfacile_app.db import pg
 from qrfacile_app.annual_packages import fulfill_legacy_plan, wine_quote, grant_annual_units, load_order_product, validate_capture
@@ -785,7 +786,7 @@ def paypal_start(
             raise HTTPException(403)
     elif sku and not pass_checkout.checkout_enabled(PAYPAL_MODE):
         raise HTTPException(403,"Piani non acquistabili in questo ambiente")
-    if not sku and role == "business" and (pack != LINK_PACK_KEY or not is_enabled("link_sales_it")):
+    if not sku and business_refused(role, pack, is_enabled):
         # Business customers need the billing profile flow (invoice in Danea).
         raise HTTPException(403, "Acquisto non ancora disponibile per questo account")
 

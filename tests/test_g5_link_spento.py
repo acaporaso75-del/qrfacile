@@ -195,6 +195,8 @@ def test_link_pack_says_why_the_checkout_would_refuse(monkeypatch, link, role, c
     monkeypatch.setattr(paypal_ui, "PAYPAL_WEBHOOK_ID", hook)
     cur = Cursor(**{**OPEN, **change})
     reason = billing_ui._link_refusal(cur, 5, role)
+    if role == "admin" and "legal_acceptances" in change:
+        expected = "account amministratore"  # an admin never sees the conditions, so there is no link to them
     assert expected in reason and bool(reason) == bool(expected)
     monkeypatch.setattr(paypal_ui, "_live_checkout_gate", lambda *a: None)
     assert billing_ui._link_refusal(cur, 5, role) == ""
