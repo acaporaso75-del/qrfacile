@@ -82,14 +82,14 @@ def test_sandbox_page_and_payment_refuse_the_same_companies(monkeypatch, role, p
     monkeypatch.setattr(switches, "is_enabled", lambda key: sales)
     state = _install(monkeypatch, switches={"link_sales_it": sales}, profile=COMPANY, role=role)
     request = _request("/paypal/start", "POST")
-    token = paypal_ui.csrf_token_for_request(request)
+    fields = dict(billing_winery_id=0, csrf_token=paypal_ui.csrf_token_for_request(request), fiscal_confirmation="IT_ORDINARY")
     if refused:
         with pytest.raises(HTTPException) as error:
-            paypal_ui.paypal_start(request, pack, csrf_token=token)
+            paypal_ui.paypal_start(request, pack, **fields)
         assert (error.value.status_code, error.value.detail) == (403, "Acquisto non ancora disponibile per questo account")
         assert state["queries"] == [] and state["posts"] == []
     else:
-        assert paypal_ui.paypal_start(request, pack, csrf_token=token).status_code == 303
+        assert paypal_ui.paypal_start(request, pack, **fields).status_code == 303
     if pack == "generic_10":
         monkeypatch.setenv("PAYPAL_MODE", "sandbox")
         assert billing_ui._link_refusal(None, 5, role) == ("Vendite Link non attive." if refused else "")

@@ -24,6 +24,11 @@ def _not_signed_in(request: Request) -> bool:
     return not request.cookies.get(COOKIE)
 
 
+def business_refused(role: str, pack: str, is_enabled) -> bool:
+    """Companies buy only the Link pack, and only while its sales are on. One rule for the pages and for /paypal/start."""
+    return role == "business" and (pack != LINK_PACK_KEY or not is_enabled("link_sales_it"))
+
+
 def live_refusal(cur, pack: str, uid: int) -> str:
     """Why the real checkout would refuse this Link pack or plan (HTML), asked to its own check; empty when it would not."""
     from qrfacile_app.modules import switches

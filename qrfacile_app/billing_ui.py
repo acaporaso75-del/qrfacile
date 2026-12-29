@@ -7,7 +7,7 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
-from qrfacile_app.checkout_ui import live_refusal, paypal_checkout_form, paypal_checkout_script
+from qrfacile_app.checkout_ui import business_refused, live_refusal, paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
 from qrfacile_app.modules import switches
 from qrfacile_app.ui_shell import business_home, page, top_actions, pill, esc, quote_request_link
@@ -294,7 +294,7 @@ def _link_refusal(cur, user_id: int, role: str) -> str:
     """Why /paypal/start would refuse the Link pack to this user; empty when it would not."""
     if os.getenv("PAYPAL_MODE", "").strip().lower() == "live":
         return live_refusal(cur, LINK_PACK_KEY, user_id)
-    if role == "business" and not switches.is_enabled("link_sales_it"):
+    if business_refused(role, LINK_PACK_KEY, switches.is_enabled):
         return "Vendite Link non attive."
     return ""
 
