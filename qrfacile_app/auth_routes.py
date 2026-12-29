@@ -1099,9 +1099,36 @@ def login_post(
     return resp
 
 
+def _no_active_session(request: Request) -> bool:
+    """True solo se è certo: con il database fermo si offre comunque l'uscita."""
+    try:
+        get_current_user(request)
+    except HTTPException:
+        return True
+    except Exception:
+        return not request.cookies.get(COOKIE)
+    return False
+
+
 @router.get("/logout", response_class=HTMLResponse)
-def logout_page():
+def logout_page(request: Request):
     """Segnalibri e vecchie pagine arrivano qui: la visita non chiude la sessione, chiede conferma."""
+    if _no_active_session(request):
+        return HTMLResponse(page_public(
+            title="QRFACILE · Uscita",
+            subtitle="Uscita",
+            body_html="""
+        <div class="card" style="max-width:560px;margin:0 auto">
+          <h1 class="h1">Non c’è un accesso attivo</h1>
+          <div class="p" style="margin-top:10px">Su questo dispositivo non risulti collegato a nessun account.</div>
+          <div class="row" style="margin-top:16px;gap:10px;flex-wrap:wrap">
+            <a class="btn btn-primary" href="/login">Accedi</a>
+          </div>
+        </div>
+        """,
+            actions_html=top_actions(("/", "Home"), ("/support", "Assistenza")),
+            robots="noindex,nofollow",
+        ), headers={"Cache-Control": "no-store"})
     return HTMLResponse(page_public(
         title="QRFACILE · Uscita",
         subtitle="Uscita",
