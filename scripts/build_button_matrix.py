@@ -2171,7 +2171,7 @@ def solo_cercata(progetto, costante):
     """Vero se la costante serve solo a trovare un testo da sostituire: nessuna pagina la scrive."""
     m = progetto.moduli[costante[0]]
     usi = [x for x in m.nodi if isinstance(x, ast.Name) and x.id == costante[1] and isinstance(x.ctx, ast.Load)]
-    altrove = any(costante[1] in altro.importati for altro in progetto.moduli.values())
+    altrove = any(tuple(da) == tuple(costante) for altro in progetto.moduli.values() for da in altro.importati.values())  # anche con un altro nome
     return bool(usi) and not altrove and all(isinstance(x.genitore, ast.Call) and getattr(x.genitore.func, "attr", "") == "replace" and x.genitore.args[0] is x for x in usi)
 
 

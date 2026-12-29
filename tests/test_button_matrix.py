@@ -2670,6 +2670,14 @@ def base(): return leggi()
     assert elementi(dati, "Vecchio")[0]["in_uso"].startswith("no: testo che la pagina cerca")
 
 
+def test_due_costanti_con_lo_stesso_nome_sono_diverse(matrice):
+    """L'importazione della costante di un modulo non dice nulla di quella che ha lo stesso nome in un altro."""
+    uso = "def f(h): return h.replace(BOTTONE, 'x')\n"
+    progetto = matrice.Progetto({"a": ("a.py", "BOTTONE = '<a href=\"/\">A</a>'\n" + uso), "b": ("b.py", "BOTTONE = '<a href=\"/\">B</a>'\n" + uso),
+                                 "c": ("c.py", "from b import BOTTONE\n\ndef g(): return BOTTONE\n")})
+    assert matrice.solo_cercata(progetto, ("a", "BOTTONE")) and not matrice.solo_cercata(progetto, ("b", "BOTTONE"))
+
+
 PREZZI = '''
 from fastapi import APIRouter, HTTPException, Request
 
