@@ -16,7 +16,7 @@ from qrfacile_app.services.wine_compliance_replay import (
     list_verified_replays,
 )
 from qrfacile_app.ui_shell import esc, page
-from qrfacile_app.wine_compliance_engine_ui import ARCHIVE_NOTE, _load_payload, _report_html
+from qrfacile_app.wine_compliance_engine_ui import ARCHIVE_NOTE, _load_payload, _report_html, italian_datetime
 
 router = APIRouter(tags=["wine-compliance-replay"])
 
@@ -25,23 +25,13 @@ def _authorize_replay(request: Request, replay_id: str) -> tuple[dict, dict]:
     user = require_any_role(request, ("admin", "studio", "winery"))
     replay = get_replay(replay_id)
     if not replay:
-        raise HTTPException(404, "Replay non trovato")
+        raise HTTPException(404, "Verifica non trovata")
     _load_payload(int(replay["wine_id"]), user)
     return user, replay
 
 
 def _serialize(value):
     return json.loads(json.dumps(value, ensure_ascii=False, default=str))
-
-
-def _display_datetime(value) -> str:
-    try:
-        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(
-            str(value).replace("Z", "+00:00")
-        )
-        return parsed.strftime("%d/%m/%Y %H:%M")
-    except (TypeError, ValueError):
-        return str(value or "")
 
 
 @router.post("/api/wines/{wine_id}/compliance-replays", response_class=JSONResponse)
@@ -97,22 +87,23 @@ def compliance_replay_compare(request: Request, left_replay_id: str, right_repla
     user, left = _authorize_replay(request, left_replay_id)
     _, right = _authorize_replay(request, right_replay_id)
     if int(left["wine_id"]) != int(right["wine_id"]):
-        raise HTTPException(400, "È possibile confrontare solo replay dello stesso vino")
+        raise HTTPException(400, "È possibile confrontare solo verifiche dello stesso vino")
     _load_payload(int(left["wine_id"]), user)
     return JSONResponse(_serialize(compare_replays(left, right)))
 
 
-def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "") -> str:
+def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "", wine_name: str = "") -> str:
     rows = []
     for item in items:
         valid = "Integra" if item.get("integrity_valid") is True else "Non integra"
         # The check of the publication is not in the archive: an engine error is enough to say no, never to say yes.
         publishable = "—" if item.get("publishable") else "No"
+        completeness = "—" if item.get("score") is None else f"{item['score']}/100"
         replay_id = str(item.get("replay_id") or "")
         rows.append(f"""
         <tr>
-          <td>{esc(_display_datetime(item.get('created_at')))}</td>
-          <td>{esc(str(item.get('score')))}</td>
+          <td>{esc(italian_datetime(item.get('created_at')))}</td>
+          <td>{esc(completeness)}</td>
           <td>{esc(publishable)}</td>
           <td>{esc(str(item.get('catalog_version') or ''))}</td>
           <td>{esc(valid)}</td>
@@ -121,6 +112,7 @@ def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "") -> st
         </tr>
         """)
     empty = "<tr><td colspan='7'>Non sono ancora presenti verifiche storiche.</td></tr>" if not rows else ""
+    wine_html = f"del vino <b>{esc(wine_name)}</b>" if wine_name else "di questo vino"
     return f"""
     <style>
       .rpTable{{width:100%;border-collapse:collapse;background:var(--card)}}
@@ -130,17 +122,17 @@ def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "") -> st
     </style>
     <div class='card'>
       <div class='h1'>Storico verifiche di conformità</div>
-      <div class='p'>Consulta le fotografie verificabili delle precedenti verifiche del vino {wine_id}.</div>
+      <div class='p'>Qui trovi le verifiche salvate {wine_html}.</div>
       <form method='post' action='/app/wine/{wine_id}/compliance-replays'>
         {csrf_html}
         <button class='btn btn-primary' type='submit'>Salva verifica corrente nello storico</button>
       </form>
-      <div class='p'>Crea una fotografia verificabile dello stato di conformità attuale.</div>
+      <div class='p'>Conserva l’esito di oggi, con la data: potrai riaprirlo quando vuoi.</div>
     </div>
     <div class='card' style='margin-top:14px'>
       <div class='p'>{ARCHIVE_NOTE}</div>
       <table class='rpTable'>
-        <thead><tr><th>Data</th><th>Score</th><th>Pubblicabile</th><th>Versione regole</th><th>Integrità</th><th>Dettaglio</th><th>Funzioni avanzate</th></tr></thead>
+        <thead><tr><th>Data</th><th>Completezza</th><th>Pubblicabile</th><th>Versione regole</th><th>Integrità</th><th>Dettaglio</th><th>Funzioni avanzate</th></tr></thead>
         <tbody>{''.join(rows)}{empty}</tbody>
       </table>
     </div>
@@ -150,12 +142,12 @@ def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "") -> st
 @router.get("/app/wine/{wine_id}/compliance-replays", response_class=HTMLResponse)
 def compliance_replay_history(request: Request, wine_id: int, saved: int = 0):
     user = require_any_role(request, ("admin", "studio", "winery"))
-    _load_payload(wine_id, user)
+    wine = _load_payload(wine_id, user).get("wine") or {}
     items = list_verified_replays(wine_id)
-    body = _history_html(wine_id, items, csrf_html=csrf_input(request))
+    body = _history_html(wine_id, items, csrf_html=csrf_input(request), wine_name=str(wine.get("wine_name") or "").strip())
     return HTMLResponse(page(
         title="Storico verifiche di conformità",
-        subtitle="Fotografie verificabili delle verifiche precedenti",
+        subtitle="Le verifiche salvate, con data ed esito",
         body_html=body,
         msg="Verifica salvata nello storico" if saved == 1 else "",
         user_email=str(user.get("email") or ""),
@@ -204,10 +196,10 @@ def compliance_replay_detail_page(request: Request, replay_id: str):
     body = f"""
     <div class='card'>
       <div class='h1'>Dettaglio verifica di conformità</div>
-      <div class='p'>Data: {esc(str(created_at))} · Integrità: <b>{esc(integrity)}</b></div>
+      <div class='p'>Data: {esc(italian_datetime(created_at))} · Integrità: <b>{esc(integrity)}</b></div>
       <details><summary>Dettagli tecnici</summary>
-        <div>ID verifica: <code>{esc(str(replay.get('replay_id') or ''))}</code></div>
-        <div>Hash: <code>{esc(str(replay.get('content_hash') or ''))}</code></div>
+        <div>Codice della verifica: <code>{esc(str(replay.get('replay_id') or ''))}</code></div>
+        <div>Impronta di controllo: <code>{esc(str(replay.get('content_hash') or ''))}</code></div>
         <a href='/api/compliance-replays/{esc(replay_id)}/download'>Esporta JSON</a>
       </details>
     </div>

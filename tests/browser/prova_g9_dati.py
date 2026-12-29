@@ -6,9 +6,10 @@ import re
 from zoneinfo import ZoneInfo
 
 import pytest
-from aiuti_etichette import DATI, RIGA_NUTRIZIONE, arrivo, collegamento_a, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
+from aiuti_etichette import DATI, RIGA_NUTRIZIONE, Errori, arrivo, collegamento_a, prepara, testo_pagina  # noqa: F401 - prepara e' una fixture
 from ambiente import BASE, VINO
 from area_g7_ruoli_b_comuni import al_lavoro  # noqa: F401 - al_lavoro e' una fixture
+from area_g8_aspetto_scatti import scatta
 from playwright.sync_api import expect
 from prova_primo_qr import compila_nutrizione
 from strumenti import scarica, vino
@@ -34,6 +35,8 @@ def prova_g9_valori_nutrizionali_una_riga(nav, db, al_lavoro, ruolo):  # noqa: F
     w = dati["w"]
     db.execute("DELETE FROM wine_nutrition WHERE wine_id=%s", (w,))
     page.goto(f"/app/wine/{w}/review")
+    with Errori() as errori:
+        scatta(nav, errori, ruolo, "controllo-finale")
     expect(righe(page)).to_have_count(1)
     expect(page.get_by_text("Prima di pubblicare completa: valori nutrizionali.", exact=True)).to_be_visible()
     senza_scorrere(page)
@@ -98,6 +101,8 @@ def prova_g9_storico(nav, db, al_lavoro, ruolo):  # noqa: F811
         expect(celle.nth(1)).to_have_text(f"{riga[0]['score']}/100")
         expect(page.locator(".rpTable th").nth(1)).to_have_text("Completezza")
         expect(testo_pagina(page)).to_contain_text(VINO)
+        with Errori() as errori:
+            scatta(nav, errori, ruolo, "storico")
         assert not re.search("Score|Hash|Replay", page.locator("main").inner_text(), re.I)
         senza_scorrere(page)
     with nav.controllo(STORICO, "Esporta JSON", "si scarica il file di questa verifica", ruolo):
@@ -108,6 +113,8 @@ def prova_g9_storico(nav, db, al_lavoro, ruolo):  # noqa: F811
         expect(page).to_have_url(f"{BASE}/app/compliance-replays/{codice}")
         expect(page.get_by_text(f"Data: {data}")).to_be_visible()
         expect(page.get_by_text(f"Verifica del {data}.")).to_be_visible()
+        with Errori() as errori:
+            scatta(nav, errori, ruolo, "storico-dettaglio")
         assert "UTC" not in page.locator("main").inner_text()
         senza_scorrere(page)
     with nav.controllo(DETTAGLIO, "Dettagli tecnici", "il codice della verifica compare solo su richiesta", ruolo):

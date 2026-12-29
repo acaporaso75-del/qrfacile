@@ -9,6 +9,8 @@ from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.db import pg
 from qrfacile_app.guided_flow import (
     completed_steps,
+    data_names,
+    data_rows,
     only_name_missing,
     problems_sentence,
     publication_problems,
@@ -106,7 +108,7 @@ def _error_text(code: str, problems: list[dict], can_edit: bool = True) -> str:
         # Rebuilt from the saved data, so it always matches the list below it.
         if not problems:
             return ""
-        sentence = problems_sentence(problems) if can_edit else "Mancano: " + ", ".join(p["label"] for p in problems) + "."
+        sentence = problems_sentence(problems) if can_edit else f"Mancano: {data_names(problems)}."
         return "Pubblicazione non riuscita. " + sentence
     return _ERRORS.get(code, "Operazione non riuscita. Riprova.") if code else ""
 
@@ -114,7 +116,7 @@ def _error_text(code: str, problems: list[dict], can_edit: bool = True) -> str:
 def _check_rows(wine_id: int, items: list[dict], can_edit: bool = True) -> str:
     if not can_edit:
         # The links lead to the correction and the details say how to make it: neither is for who can only view.
-        return _list([item["label"][:1].upper() + item["label"][1:] for item in items], "", bold=True)
+        return _list([item["label"][:1].upper() + item["label"][1:] + (f' ({item["what"]})' if item.get("what") else "") for item in items], "", bold=True)
     # The page of the lot cannot change the name: that row opens the support page.
     links = {**step_links(wine_id), "wine": "/support"}
     return "<ul>" + "".join(
@@ -127,7 +129,7 @@ def _check_rows(wine_id: int, items: list[dict], can_edit: bool = True) -> str:
 def _view_only_text(problems: list[dict]) -> str:
     if only_name_missing(problems):
         return "Manca il nome del vino. Avvisa la cantina: può chiedere all’assistenza di aggiungerlo."
-    return "Mancano: " + ", ".join(p["label"] for p in problems) + ". Per completare serve il permesso di modifica: chiedilo alla cantina."
+    return f"Mancano: {data_names(problems)}. Per completare serve il permesso di modifica: chiedilo alla cantina."
 
 
 @router.get("/app/wine/{wine_id}/review", response_class=HTMLResponse)
@@ -154,7 +156,7 @@ def review(request: Request, wine_id: int, err: str = ""):
     elif problems:
         summary = problems_sentence(problems)
         if published:
-            summary = "Il vino è pubblicato, ma mancano dati obbligatori. Completa: " + ", ".join(p["label"] for p in problems) + "."
+            summary = f"Il vino è pubblicato, ma mancano dati obbligatori. Completa: {data_names(problems)}."
         primary = f'<a class="btn btn-primary" href="{step_links(wine_id)[problems[0]["step"]]}">Completa i dati</a>'
     elif published:
         summary = "Tutti i dati obbligatori sono presenti e il vino è pubblicato."
@@ -165,7 +167,7 @@ def review(request: Request, wine_id: int, err: str = ""):
     else:
         summary = "Tutti i dati obbligatori sono presenti."
         primary = '<div class="note">Solo la cantina proprietaria può pubblicare.</div>'
-    result_rows = _check_rows(wine_id, problems, can_edit) if problems else ""
+    result_rows = _check_rows(wine_id, data_rows(problems), can_edit) if problems else ""
     if warnings:
         result_rows += "<p><b>Da verificare (non blocca la pubblicazione):</b></p>" + _check_rows(wine_id, warnings, can_edit)
     recycle = payload.get("recycle") or {}
@@ -203,7 +205,7 @@ def complete(request: Request, wine_id: int, msg: str = ""):
     published = str(qr.get("status") or "").lower() == "attiva"
     problems = publication_problems(ctx["report"], ctx.get("missing") or [])
     can_edit = ctx.get("can_edit", True)
-    names = esc(", ".join(p["label"] for p in problems))
+    names = esc(data_names(problems))
     if not published and not can_edit:
         content = f'<div class="note"><b>Etichetta non ancora pubblicata.</b> Nel controllo finale vedi i dati e l’anteprima; la pubblica la cantina.</div><a class="btn btn-primary" href="/app/wine/{wine_id}/review">Vai al controllo finale</a>'
     elif not published:
