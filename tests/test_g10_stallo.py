@@ -163,3 +163,18 @@ def test_a_link_born_meanwhile_is_held_until_the_end(mondo, altra, terza):  # no
     assert accetta.fine()["status"] == "accepted" and profilo.fine()
     assert mondo.db.execute("SELECT can_view,can_edit,can_media FROM label_collaborators WHERE collaborator_user_id=%s AND active",
                             (lotto.arrivato["id"],)).fetchall() == [{"can_view": True, "can_edit": False, "can_media": False}]
+
+
+def test_no_grant_stays_open_without_a_link(mondo):  # noqa: F811
+    """Due etichette per invito: ritirata la prima e revocata la seconda, il collegamento finisce e con lui le concessioni."""
+    lotto = Lotto(mondo)
+    inviti = [invitations.create_invitation(
+        invite_type="label", inviter=lotto.titolare, recipient_email=lotto.arrivato["email"], winery_id=mondo.mia["id"],
+        label_id=numero, permissions={"can_view": True, "can_edit": False}) for numero in lotto.etichette]
+    for invito in inviti:
+        invitations.decide_invitation(raw=invito["raw_token"], user=lotto.arrivato, decision="accept")
+    servizio.clear_label_collaboration(actor=lotto.titolare, label_id=lotto.etichette[0])
+    assert mondo.uno("SELECT count(*) FROM studio_clients WHERE studio_user_id=%s", (lotto.arrivato["id"],)) == 1
+    invitations.revoke_invitation_access(invite_id=inviti[1]["id"], actor=lotto.titolare)
+    assert mondo.uno("SELECT count(*) FROM studio_clients WHERE studio_user_id=%s", (lotto.arrivato["id"],)) == 0
+    assert mondo.uno("SELECT count(*) FROM invitation_grants WHERE active AND user_id=%s", (lotto.arrivato["id"],)) == 0

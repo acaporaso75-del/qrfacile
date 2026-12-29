@@ -124,7 +124,6 @@ jobs:
       - name: Starting code and probe (expected red, only shown)
         if: matrix.gruppo == 1
         run: |
-          pytest -q tests/g10_stallo_sonda.py 2>&1 | grep -E "^E |passed|failed" || true
           git fetch -q --depth 1 origin 8e953ce380265c6c0d1b43cf686e00eb888547e0
           git checkout -q FETCH_HEAD -- qrfacile_app
           pytest -q tests/test_g10_stallo.py 2>&1 | grep -E "^FAILED|passed|failed" || true
@@ -134,6 +133,7 @@ jobs:
         run: |
           # Solo per capire: se restano righe fuori posto, mostra tutte le colonne invece del solo numero.
           sed -i 's/SELECT lc.id FROM label_collaborators lc JOIN wine_labels wl/SELECT lc.*, sc.id AS legame, sc.can_view AS legame_vede, sc.can_edit AS legame_modifica, sc.created_at AS legame_nato, wl.created_at AS etichetta_nata FROM label_collaborators lc JOIN wine_labels wl/' tests/test_g9_verifica_stalli.py
+          sed -i 's/SELECT g.id FROM invitation_grants g JOIN invites i/SELECT g.*, i.invite_type, i.audit_metadata, i.accepted_at FROM invitation_grants g JOIN invites i/' tests/test_g9_verifica_stalli.py
           git diff --stat
           for prova in test_g9_verifica_affidamento.py::test_many_people_on_one_lot test_g9_verifica_stalli.py::test_the_other_operations_together; do
             verdi=0; rosse=0

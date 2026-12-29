@@ -831,7 +831,7 @@ def _close_wine(cur, *, actor_id: int, wine_id: int, user_id: int) -> tuple[bool
     return True, False, sorted(int(row["id"]) for row in cur.fetchall())
 
 
-def _drop_unused_link(cur, *, winery_id: int, user_id: int) -> bool:
+def _drop_unused_link(cur, *, actor_id: int, winery_id: int, user_id: int) -> bool:
     """Riduce, o toglie quando non serve più, il collegamento nato da inviti a etichette o vini. True se tolto."""
     cur.execute(
         f"""UPDATE studio_clients sc SET can_edit=FALSE
@@ -855,7 +855,15 @@ def _drop_unused_link(cur, *, winery_id: int, user_id: int) -> bool:
            RETURNING sc.id""",
         (winery_id, user_id),
     )
-    return cur.fetchone() is not None
+    if not cur.fetchone():
+        return False
+    # Restano le concessioni di etichette già ritirate a mano: senza collegamento non reggono più nulla.
+    cur.execute(
+        """UPDATE invitation_grants g SET active=FALSE,revoked_at=now(),revoked_by_user_id=%s
+           FROM invites i WHERE g.invitation_id=i.id AND g.active AND g.user_id=%s AND i.winery_id=%s""",
+        (actor_id, user_id, winery_id),
+    )
+    return True
 
 
 def _historic_scope(invite: Mapping[str, Any]) -> tuple[str, int] | None:
@@ -950,7 +958,7 @@ def revoke_invitation_access(*, invite_id: int, actor: Mapping[str, Any]) -> dic
                 retained = retained or any(result[1] for result in results)
                 pending += [number for result in results for number in result[2]]
             if (invite["winery_id"] and invite["invite_type"] in {"label", "wine", "collaborator"}
-                    and _drop_unused_link(cur, winery_id=int(invite["winery_id"]), user_id=_linked_studio(invite))):
+                    and _drop_unused_link(cur, actor_id=actor_id, winery_id=int(invite["winery_id"]), user_id=_linked_studio(invite))):
                 closed, retained = True, False
             _audit(cur, "invitation_access_revoked" if closed or retained else "invitation_access_already_closed",
                    actor_id, invite_id, {"grant_count": len(grants), "access_retained": retained, "historic": historic,
