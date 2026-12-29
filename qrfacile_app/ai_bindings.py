@@ -166,6 +166,16 @@ def link_closed(request, key):
     return not request or get_current_user(request).get("role") != "admin"
 
 
+def wine_closed(request, key):
+    """The pages that create wines refuse a company account."""
+    return key == "wine" and bool(request) and get_current_user(request).get("role") == "business"
+
+
+def listed(conn, key, uid, slug):
+    """Whether this account finds the page in the list of its AI graphics."""
+    return conn.execute(f"SELECT 1 FROM ({targets(key)}) t WHERE t.uid=%s AND t.slug=%s", (uid, slug)).fetchone() is not None
+
+
 def steps(request, conn, key, uid):
     from .module_plan_ui import action
     create = {
@@ -193,6 +203,8 @@ def steps(request, conn, key, uid):
                 result = '<p>La prova è terminata. <a href="/app/piani">Consulta i piani</a></p>'
     if link_closed(request, key):
         return result, f"<p>{LINK_OFF}: per ora non si possono creare nuove mini pagine.</p>"
+    if wine_closed(request, key):
+        return result, "<p>I vini si creano con un account cantina, studio o collaboratore.</p>"
     # The first item hides «Applica grafica»: only a missing or expired plan belongs there.
     first = '<a class="btn" href="/app/new-wine-master">Crea la prima etichetta</a> ' if key == "wine" else ""
     return result, f"""<p>{tip}</p>{first}<a class="btn primary" href="{path}">{label} →</a>

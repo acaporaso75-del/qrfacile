@@ -970,8 +970,14 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
     </section>
     """
 
+    from .ai_bindings import listed
     from .ai_design import resume_link
-    body = resume_link("wine") + body
+    resume = resume_link("wine")
+    if resume:
+        # Only who finds this wine in the page behind the link: its winery, once published.
+        with pg() as conn:
+            resume = resume if listed(conn, "wine", uid, slug) else ""
+    body = resume + body
     return HTMLResponse(page(
         title="QRFacile · Scarica il QR",
         subtitle="File per la tipografia",
