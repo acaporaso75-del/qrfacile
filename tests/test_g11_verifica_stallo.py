@@ -61,9 +61,12 @@ class Lato:
     def inviti(self):
         return [r["id"] for r in self.righe("SELECT id FROM invites WHERE inviter_user_id=ANY(%s) ORDER BY id", [p["id"] for p in self.gente])]
 
-    def quale(self, k):
+    def quale(self, scelta):
+        """L'invito in questa posizione fra quelli nello stato indicato; se non ce ne sono, fra tutti."""
+        k, stato = scelta
         numeri = self.inviti()
-        return numeri[k % len(numeri)] if numeri else 0
+        adatti = [r["id"] for r in self.righe("SELECT id FROM invites WHERE id=ANY(%s) AND status=%s ORDER BY id", numeri, stato)] or numeri
+        return adatti[k % len(adatti)] if adatti else 0
 
     def crea(self, tipo, chi, a_chi, n, modifica, maiuscolo=False):
         email = self.gente[a_chi]["email"]
@@ -73,6 +76,16 @@ class Lato:
             label_id=(self.etichette[n] if n < 3 else 10**9) if tipo == "label" else None,
             wine_id=(self.vini[n % 2]["id"] if n < 3 else 10**9) if tipo == "wine" else None,
             permissions={"can_view": True, "can_edit": modifica, "can_create": modifica})
+
+    def crea_uguale(self, k):
+        """Un altro invito identico a uno che c'è già: stessa persona, stesso scopo."""
+        righe = self.righe("SELECT * FROM invites WHERE id=%s", self.quale(k))
+        if righe:
+            riga = righe[0]
+            self.modulo.create_invitation(
+                invite_type=riga["invite_type"], inviter=next(p for p in self.gente if p["id"] == riga["inviter_user_id"]),
+                recipient_email=riga["invitee_email"], winery_id=riga["winery_id"], label_id=riga["label_id"], wine_id=riga["wine_id"],
+                permissions=PERMESSI)
 
     def reinvia(self, k, chi):
         self.modulo.revoke_or_resend(invite_id=self.quale(k), actor=self.gente[chi], resend=True)
@@ -151,7 +164,9 @@ class Lato:
 def storia(caso, lunga):
     """Azioni a caso, comprese quelle da rifiutare."""
     for _ in range(lunga):
-        k, studio = caso.randrange(60), caso.choice([1, 1, 2])
+        n, studio = caso.randrange(60), caso.choice([1, 1, 2])
+        # Di solito un invito nello stato adatto; ogni tanto uno qualsiasi, da rifiutare.
+        attesa, accettato, annullato = ((n, stato if caso.random() < .8 else "") for stato in ("pending", "accepted", "revoked"))
         # Quasi sempre risponde o agisce una persona plausibile; ogni tanto quella sbagliata.
         chi = caso.choice([0, 0, 0, 0, 1, 2, 3])
         yield caso.choices([
@@ -159,15 +174,16 @@ def storia(caso, lunga):
              caso.random() < .2),
             ("crea", "winery", studio, 0, 0, caso.random() < .5),
             ("crea", caso.choice(["label", "studio", "winery", "altro"]), chi, studio, caso.choice([0, 3]), True),
-            ("reinvia", k, chi), ("annulla", k, chi), ("risponde", k, caso.choice([0, 1, 1, 2]), caso.choice(["accept", "accept", "reject"])),
-            ("revoca", k, chi), ("spedito", k, caso.random() < .5), ("scade", k), ("ricompare", k), ("due_ore_dopo",),
-        ], [9, 2, 2, 6, 2, 6, 2, 2, 1, 4, 2])[0]
+            ("reinvia", attesa, chi), ("annulla", attesa, chi), ("risponde", attesa, caso.choice([0, 1, 1, 2]), caso.choice(["accept", "accept", "reject"])),
+            ("revoca", accettato, chi), ("spedito", attesa, caso.random() < .5), ("scade", attesa), ("ricompare", annullato), ("due_ore_dopo",),
+            ("crea_uguale", attesa),
+        ], [9, 2, 2, 5, 2, 6, 4, 2, 1, 7, 2, 4])[0]
 
 
 def test_one_request_at_a_time_gives_the_same_result_as_before(mondo, capsys):  # noqa: F811
     """Stesse azioni, prima con il modulo di partenza e poi con quello nuovo: risposte, righe, permessi e registro uguali."""
     vecchio, esiti, insieme = di_prima(), Counter(), Counter()
-    for seme in range(24):
+    for seme in range(30):
         caso, lati = random.Random(seme), (Lato(mondo, vecchio), Lato(mondo, invitations))
         fatte = []
         for azione in storia(caso, 30):
@@ -178,7 +194,7 @@ def test_one_request_at_a_time_gives_the_same_result_as_before(mondo, capsys):  
             prima, dopo = (lato.stato() for lato in lati)
             assert prima == dopo, (seme, fatte)
             esiti[azione[0], risposte[0][0]] += 1
-            if azione[0] == "crea" and risposte[0][0] == "ok":
+            if azione[0].startswith("crea") and risposte[0][0] == "ok":
                 insieme[attesa + 1 - sum(r[1] == "pending" for r in dopo["inviti"])] += 1
     with capsys.disabled():
         print("\nCONFRONTO", dict(sorted(esiti.items(), key=str)), "sostituiti per volta:", dict(sorted(insieme.items())))
@@ -186,7 +202,7 @@ def test_one_request_at_a_time_gives_the_same_result_as_before(mondo, capsys):  
     for voce in [("crea", "ok"), ("crea", 403), ("crea", 404), ("crea", 422), ("reinvia", "ok"), ("reinvia", 404), ("reinvia", 409), ("reinvia", 429),
                  ("annulla", "ok"), ("annulla", 409), ("risponde", "ok"), ("risponde", 403), ("risponde", 409), ("revoca", "ok"), ("revoca", 409)]:
         assert esiti[voce], voce
-    assert insieme[0] and insieme[1] and any(insieme[n] for n in insieme if n > 1), insieme
+    assert insieme[0] and insieme[1] and sum(insieme[n] for n in insieme if n > 1) > 4, insieme
 
 
 def test_the_hourly_limit_is_the_same_as_before(mondo):  # noqa: F811
@@ -195,9 +211,9 @@ def test_the_hourly_limit_is_the_same_as_before(mondo):  # noqa: F811
     for modulo in (di_prima(), invitations):
         lato = Lato(mondo, modulo)
         risposte = [lato.prova(("crea", "label", 0, 1, n % 3, False)) for n in range(18)]
-        risposte += [lato.prova(("reinvia", 17, 0)), lato.prova(("crea", "studio", 0, 2, 0, False))]
+        risposte += [lato.prova(("reinvia", (17, ""), 0)), lato.prova(("crea", "studio", 0, 2, 0, False))]
         pieno = lato.stato()
-        risposte += [lato.prova(("crea", "studio", 0, 1, 0, False)), lato.prova(("reinvia", 19, 0)), lato.prova(("crea", "winery", 1, 0, 0, False))]
+        risposte += [lato.prova(("crea", "studio", 0, 1, 0, False)), lato.prova(("reinvia", (19, ""), 0)), lato.prova(("crea", "winery", 1, 0, 0, False))]
         dopo = lato.stato()
         assert dopo["inviti"][:20] == pieno["inviti"] and len(dopo["inviti"]) == 21
         lato.due_ore_dopo()
@@ -278,7 +294,8 @@ def test_an_answer_that_comes_first_is_not_overwritten(mondo, monkeypatch, rispo
     assert nuovo.is_alive()
     sosta.riparte()
     risponde.fine()
-    assert in_attesa(mondo) == [nuovo.fine()["id"]]
+    numero = nuovo.fine()["id"]
+    assert in_attesa(mondo) == [numero]
     riga = mondo.db.execute("SELECT status,revoked_at,revoked_by_user_id FROM invites WHERE id=%s", (primo,)).fetchone()
     assert riga == {"status": stato, "revoked_at": None, "revoked_by_user_id": None}
 
@@ -478,7 +495,8 @@ def test_many_senders_together(mondo, posta, capsys):  # noqa: F811
         invitations.decide_invitation_by_id(invite_id=riga["id"], user=persona, decision=caso.choice(["accept", "accept", "reject"]))
 
     def revoca(db, caso):
-        riga = scelto(db, caso, "status='accepted'")
+        riga = scelto(db, caso, """status='accepted' AND EXISTS (
+            SELECT 1 FROM invitation_grants g WHERE g.invitation_id=invites.id AND g.active)""")
         invitations.revoke_invitation_access(invite_id=riga["id"], actor=persone[riga["inviter_user_id"]])
 
     def scollega(db, caso):
