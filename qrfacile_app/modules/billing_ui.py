@@ -25,12 +25,6 @@ from qrfacile_app.ui_shell import esc, page
 router = APIRouter()
 PATH = "/app/billing-profile"
 ROLES = ("admin", "winery", "studio", "collaborator", "business")
-COUNTRY_NAMES = {
-    "IT": "Italia", "AT": "Austria", "BE": "Belgio", "BG": "Bulgaria", "CY": "Cipro", "CZ": "Repubblica Ceca", "DE": "Germania",
-    "DK": "Danimarca", "EE": "Estonia", "ES": "Spagna", "FI": "Finlandia", "FR": "Francia", "GR": "Grecia", "HR": "Croazia",
-    "HU": "Ungheria", "IE": "Irlanda", "LT": "Lituania", "LU": "Lussemburgo", "LV": "Lettonia", "MT": "Malta", "NL": "Paesi Bassi",
-    "PL": "Polonia", "PT": "Portogallo", "RO": "Romania", "SE": "Svezia", "SI": "Slovenia", "SK": "Slovacchia",
-}
 TYPE_LABELS = {"company": "Azienda o professionista con Partita IVA", "private": "Privato", "association": "Associazione o ente"}
 
 
@@ -68,10 +62,10 @@ def billing_profile_get(request: Request, msg: str = "", err: str = "", next: st
         f'<option value="{k}"{" selected" if kind == k else ""}>{esc(v)}</option>' for k, v in TYPE_LABELS.items()
     )
     country = profile.get("country") or "IT"
-    countries = ["IT", *sorted((c for c in EU_VAT_RATES if c != "IT"), key=lambda c: COUNTRY_NAMES.get(c, c))]
+    countries = ["IT", *sorted(c for c in EU_VAT_RATES if c != "IT")]
     if country not in countries:
         countries.append(country)
-    options = "".join(f'<option value="{c}"{" selected" if c == country else ""}>{esc(COUNTRY_NAMES.get(c, c))}</option>' for c in countries)
+    options = "".join(f'<option value="{c}"{" selected" if c == country else ""}>{c}</option>' for c in countries)
     vies = ""
     if profile.get("country") and profile.get("country") != "IT" and profile.get("vat_number"):
         state = {True: "verificata su VIES", False: "non risulta valida su VIES"}.get(profile.get("vies_valid"), "non ancora verificata")
@@ -94,7 +88,7 @@ def billing_profile_get(request: Request, msg: str = "", err: str = "", next: st
           <select id="bp-country" name="country">{options}</select>
           <p class="muted" style="font-size:14px;margin:2px 0 0">Per altri Paesi scrivi a info@qrfacile.it.</p></div>
         {_field("name", "Nome e cognome o ragione sociale", profile.get("name"), autocomplete="organization")}
-        {_field("vat_number", "Partita IVA (aziende)", profile.get("vat_number"), "Per aziende UE fuori dall'Italia viene verificata su VIES, l'archivio europeo delle Partite IVA.")}
+        {_field("vat_number", "Partita IVA (aziende)", profile.get("vat_number"), "Per aziende UE fuori dall'Italia viene verificata su VIES.")}
         {_field("fiscal_code", "Codice fiscale (privati e associazioni)", profile.get("fiscal_code"))}
         {_field("address", "Indirizzo", profile.get("address"), autocomplete="street-address")}
         {_field("postcode", "CAP", profile.get("postcode"), autocomplete="postal-code")}

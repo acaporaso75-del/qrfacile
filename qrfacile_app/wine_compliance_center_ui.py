@@ -118,7 +118,7 @@ def _compact_compliance_html(
         .wineComplianceIssues li{{display:flex;gap:12px;align-items:flex-start;border-top:1px solid rgba(2,8,23,.07);padding-top:12px}}
         .wineComplianceIssues li div{{display:grid;gap:3px}}
         .wineComplianceIssues li span:not(.wineComplianceIssueStatus){{color:#64748b;font-size:13px}}
-        .wineComplianceIssueStatus{{display:inline-flex;flex:none;white-space:nowrap;min-width:72px;justify-content:center;padding:5px 8px;border-radius:999px;font-size:11px;font-weight:900}}
+        .wineComplianceIssueStatus{{display:inline-flex;min-width:72px;justify-content:center;padding:5px 8px;border-radius:999px;font-size:11px;font-weight:900}}
         .wineComplianceIssueStatus.error{{background:#fee2e2;color:#991b1b}}
         .wineComplianceIssueStatus.warning{{background:#fef3c7;color:#92400e}}
         @media(max-width:760px){{.wineComplianceGrid{{grid-template-columns:1fr}}}}

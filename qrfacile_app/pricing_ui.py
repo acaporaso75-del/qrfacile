@@ -744,12 +744,6 @@ def pricing_page(request: Request):
                if switches.is_enabled("link") else "Prezzi QRFacile Wine | Etichette digitali per il vino"),
         subtitle="Prezzi",
         area=page_after_login(user) if user else "",
-        # I pacchetti sono per le cantine: a chi non è entrato si mette in evidenza la loro registrazione.
-        actions_html="" if user else (
-            '<a class="btn" href="/login">Accedi</a> '
-            "<a class='btn btn-primary' href='/register-winery'>Registrati come Cantina</a> "
-            "<a class='btn' href='/register-studio'>Registrati come Studio Grafico</a>"
-        ),
         body_html=body,
         description=("Confronta i pacchetti di crediti Wine e Link per professionisti. Per acquisti dall’estero richiedi un preventivo."
                      if switches.is_enabled("link") else

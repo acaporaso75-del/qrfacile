@@ -98,7 +98,7 @@ def paypal_webhooks_page(request: Request, view: str = "open"):
     </div>
     """
     body = guidance + (
-        "".join(cards) or '<div class="card" style="margin-top:14px"><p>Nessun evento in questa vista.</p></div>'
+        "".join(cards) or '<div class="card"><p>Nessun evento in questa vista.</p></div>'
     )
     return HTMLResponse(page(
         title="QRFACILE · Eventi PayPal",

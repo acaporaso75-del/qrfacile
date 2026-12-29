@@ -108,7 +108,7 @@ def _history_html(wine_id: int, items: list[dict], *, csrf_html: str = "", wine_
           <td role='cell' data-title='Versione regole'>{esc(str(item.get('catalog_version') or ''))}</td>
           <td role='cell' data-title='Integrità'>{esc(valid)}</td>
           <td role='cell'><a class='btn' href='/app/compliance-replays/{esc(replay_id)}'>Apri dettaglio</a></td>
-          <td role='cell'><details><summary>Dettagli tecnici</summary><div><code>{esc(replay_id)}</code></div><div class='rpHash'>{esc(str(item.get('content_hash') or ''))}</div><a class='btn' style='margin-top:8px' href='/api/compliance-replays/{esc(replay_id)}/download'>Esporta JSON</a></details></td>
+          <td role='cell'><details><summary>Dettagli tecnici</summary><div><code>{esc(replay_id)}</code></div><div class='rpHash'>{esc(str(item.get('content_hash') or ''))}</div><a href='/api/compliance-replays/{esc(replay_id)}/download'>Esporta JSON</a></details></td>
         </tr>
         """)
     empty = "<tr><td colspan='7'>Non sono ancora presenti verifiche storiche.</td></tr>" if not rows else ""
@@ -207,10 +207,10 @@ def compliance_replay_detail_page(request: Request, replay_id: str):
       <details style='overflow-wrap:anywhere'><summary>Dettagli tecnici</summary>
         <div>Codice della verifica: <code>{esc(str(replay.get('replay_id') or ''))}</code></div>
         <div>Impronta di controllo: <code>{esc(str(replay.get('content_hash') or ''))}</code></div>
-        <a class='btn' style='margin-top:8px' href='/api/compliance-replays/{esc(replay_id)}/download'>Esporta JSON</a>
+        <a href='/api/compliance-replays/{esc(replay_id)}/download'>Esporta JSON</a>
       </details>
     </div>
-    <div style='margin-top:14px'>{report_html}</div>
+    {report_html}
     """
     return HTMLResponse(page(
         title="Dettaglio verifica di conformità",
