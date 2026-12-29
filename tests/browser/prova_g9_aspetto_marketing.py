@@ -49,6 +49,8 @@ def prova_g9_grafica_ai(nav, db, cantina):
         scegli_grafica(db, cantina, "link")
         foto(nav, errori, RUOLO, "ai-tre-proposte", "/app/ai/link", aperti=True)
         foto(nav, errori, RUOLO, "ai-personalizza", "/app/ai/link/prova?choice=1", aperti=True)
+        page.get_by_role("button", name="Salva e prova la pagina →", exact=True).click()
+        page.get_by_role("heading", name="3 di 4 · Prova la pagina").wait_for()
         foto(nav, errori, RUOLO, "ai-prova", "/app/ai/link/prova", aperti=True)
         page.get_by_role("button", name="Genera il QR di prova · 0 €", exact=True).click()
         page.get_by_role("heading", name="4 di 4 · QR pronto").wait_for()

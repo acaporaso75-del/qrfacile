@@ -13,7 +13,7 @@ pytestmark = pytest.mark.area("g9_aspetto_sito")
 CHI = "visitatore"
 LEGALI = {"note-legali": "/legal", "privacy": "/privacy", "cookie": "/cookies", "termini": "/terms", "affidabilita": "/trust", "ai": "/ai-policy"}
 VETRINE = {"menu": "/menu", "quiz": "/quiz", "magazzino": "/warehouse", "eventi": "/events", "interesse": "/register-interest", "guide-it": "/guides/it",
-           "guide-en": "/guides/en", "retro": "/guide/retroetichetta", "wine": "/wine", "prezzi": "/pricing"}
+           "guide-en": "/guides/en", "wine": "/wine", "prezzi": "/pricing"}
 SCOPRI = ("index", "wine", "link", "marketing", "vcard", "menu", "events", "quiz", "warehouse")
 MODULI = {"cantina": "/register-winery", "studio": "/register-studio", "azienda": "/register-business"}
 

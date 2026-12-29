@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 from aiuti_etichette import Errori, entra
-from area_g9_aspetto_scatti import foto
+from area_g9_aspetto_scatti import CAMPI, foto
 from prova_admin_shield import PAGINA, admin, incidente  # noqa: F401 - sono fixture
 from prova_amministrazione import output_ai  # noqa: F401 - e' una fixture
 from strumenti import vino
@@ -43,6 +43,10 @@ def prova_g9_shield(nav, db, admin, incidente, vino_completo):  # noqa: F811
         foto(nav, errori, RUOLO, "shield-senza-risultati", f"{PAGINA}?q=nessuno")
         foto(nav, errori, RUOLO, "shield-conteggi", f"{PAGINA}?days=7&export=true")
         page.goto(PAGINA)
+        for numero, modulo in enumerate(page.locator("main form:has(input:not([type=hidden]))").all()):
+            with errori.voce(f"modulo {numero} di Shield"):
+                misura = modulo.evaluate(CAMPI)
+                assert misura == {"senza_titolo": [], "attaccati": 0}, misura
         page.locator("input[name=slug]").fill(riga["slug"])
         page.get_by_role("button", name="Esamina").click()
         page.get_by_role("heading", name="Verifica entrambe le lingue prima di approvare").wait_for()

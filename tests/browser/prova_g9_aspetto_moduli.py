@@ -19,6 +19,10 @@ def prova_g9_modulo_dalla_bozza_al_qr(nav, db, cantina, modulo):
         foto(nav, errori, RUOLO, f"{modulo}-vuoto", f"/app/{modulo}")
         foto(nav, errori, RUOLO, f"{modulo}-nuovo", f"/app/{modulo}/new", aperti=True)
         numero = nuova_bozza(page, modulo, "Proposte della casa per la primavera")
+        if modulo == "events":  # senza le conferme la pagina degli inviti non si apre
+            page.get_by_label("Abilita conferme su invito e preferenze anonime").check()
+            page.get_by_role("button", name="Salva la bozza", exact=True).click()
+            page.get_by_text("Bozza salvata.").wait_for()
         foto(nav, errori, RUOLO, f"{modulo}-salvato")
         foto(nav, errori, RUOLO, f"{modulo}-anteprima", f"/app/{modulo}/{numero}/preview")
         pubblica(page, modulo, numero)

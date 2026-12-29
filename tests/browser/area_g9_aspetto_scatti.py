@@ -54,3 +54,28 @@ def foto(nav, errori, ruolo: str, nome: str, indirizzo: str = "", *, stato: int 
     if file.exists():
         misure = json.loads(file.read_text(encoding="utf-8")) | page.evaluate(ALTRE_MISURE)
         file.write_text(json.dumps(misure, ensure_ascii=False, indent=1), encoding="utf-8")
+        with errori.voce(f"{ruolo} · {nome} · {larghezza} px · pulsanti sopra i testi"):
+            assert not misure["coperti"], misure["coperti"][:5]
+
+
+# Campi e pulsanti senza un titolo visibile, oppure attaccati a quello che li precede (meno di 6 px).
+CAMPI = r"""modulo => {
+  const visibile = e => e.checkVisibility() && e.getBoundingClientRect().height > 1, alto = e => e.getBoundingClientRect();
+  const campi = [...modulo.querySelectorAll('input:not([type=hidden]), select, textarea')].filter(visibile);
+  const testo = l => [...l.childNodes].filter(n => n.nodeType === 3 || n.localName === 'span').map(n => n.textContent).join('').trim();
+  const file = [...modulo.querySelectorAll('input:not([type=hidden]), select, textarea, button, a.btn')].filter(visibile).map(alto);
+  const attaccati = file.filter((r, i) => i && r.top >= file[i - 1].bottom - 1 && r.top - file[i - 1].bottom < 6).length;
+  return {senza_titolo: campi.filter(c => ![...c.labels].some(l => visibile(l) && testo(l))).map(c => c.name), attaccati};
+}"""
+# Distanza fra una casella e la prima riga della sua frase: deve starle accanto, sulla stessa riga.
+CASELLA = r"""casella => {
+  const l = casella.closest('label'), n = [...l.childNodes].find(n => n.nodeType === 3 && n.data.trim()), r = document.createRange();
+  r.selectNodeContents(n);
+  const riga = [...r.getClientRects()].find(q => q.width > 1), c = casella.getBoundingClientRect();
+  return {stessa_riga: Math.min(riga.bottom, c.bottom) - Math.max(riga.top, c.top) > 4, distanza: Math.round(riga.left - c.right), larga: Math.round(c.width)};
+}"""
+
+
+def casella_accanto(casella) -> None:
+    misura = casella.evaluate(CASELLA)
+    assert misura["stessa_riga"] and 0 <= misura["distanza"] <= 16 and misura["larga"] <= 32, misura

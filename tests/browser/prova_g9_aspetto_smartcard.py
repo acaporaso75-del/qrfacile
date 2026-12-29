@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 from aiuti_etichette import Errori
-from area_g9_aspetto_scatti import foto
+from area_g9_aspetto_scatti import casella_accanto, foto
 from biglietti_comuni import ELENCO, accedi, crea_biglietto, immagine
 from finto_paypal import chromium, paypal, su_paypal  # noqa: F401 - fixture comprese
 from playwright.sync_api import expect
@@ -20,6 +20,8 @@ def prova_g9_smartcard(nav, db, cantina):
         slug = crea_biglietto(db, cantina, photo=immagine("#d9c3ae"))
         foto(nav, errori, RUOLO, "smartcard-offerta", ELENCO, aperti=True)
         foto(nav, errori, RUOLO, "biglietto-aperto", f"{ELENCO}/{slug}", aperti=True)
+        with errori.voce("casella «Rimuovi fotografia»"):
+            casella_accanto(nav.page.locator("input[name=remove_photo]"))
         attiva_prova(db, cantina)
         foto(nav, errori, RUOLO, "smartcard-prova-attiva", ELENCO, aperti=True)
         foto(nav, errori, RUOLO, "smartcard-kit", f"{ELENCO}/{slug}/social", aperti=True)
@@ -31,6 +33,9 @@ def prova_g9_ordini(nav, paypal, cliente):  # noqa: F811
     nav.ammetti("status of 4")
     with Errori() as errori:
         foto(nav, errori, RUOLO, "smartcard-acquisto", ELENCO, aperti=True)
+        for casella in page.locator("input[name=fiscal_confirmation]").all():
+            with errori.voce("casella della conferma prima di pagare"):
+                casella_accanto(casella)
         pulsante, secondo = prepara(page), prepara(altra)
         pulsante.click()
         su_paypal(page, "9,90")
