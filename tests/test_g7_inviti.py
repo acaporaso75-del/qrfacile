@@ -10,7 +10,7 @@ from qrfacile_app.collaboration_access_ui import _access_html
 from qrfacile_app.g6_parole import LABEL_ASSIGNED, MANAGED_BY_WINERY
 from tests.test_g6_ruoli_ai_inviti import invite, request_of
 
-RITORNO = "/login?next=/app/invite/resume"
+RITORNO = '<input type="hidden" name="ritorno" value="invito">'  # dove porta lo prova test_g8_accesso.py
 DESTINATARIO = "destinatario@example.invalid"
 
 

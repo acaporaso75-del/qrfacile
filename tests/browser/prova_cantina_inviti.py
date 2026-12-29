@@ -209,7 +209,7 @@ def prova_accedi_e_accetta(nav, db, cantina, invitato):
         page.get_by_label("Email", exact=True).fill(invitato["email"])
         page.get_by_label("Password", exact=True).fill(secrets.token_urlsafe(16))
         page.get_by_role("button", name="Entra", exact=True).press("Enter")
-        expect(page.get_by_role("alert")).to_contain_text("Credenziali non valide")
+        expect(page.get_by_role("alert")).to_contain_text("Email o password sbagliate")
         assert invito(db, invitato["numero"])["status"] == "pending"
     page.get_by_label("Email", exact=True).fill(invitato["email"])
     page.get_by_label("Password", exact=True).fill(invitato["parola"])

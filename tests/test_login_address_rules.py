@@ -136,7 +136,7 @@ def sessions(db):
 @pytest.mark.integration
 def test_errors_from_one_address_do_not_close_the_account_elsewhere(db, site):
     for _ in range(10):
-        assert "Credenziali non valide" in login(site, OFFICE, WRONG).text
+        assert "Email o password sbagliate" in login(site, OFFICE, WRONG).text
     refused = login(site, OFFICE)
     assert limited(refused) and sessions(db) == 0
     assert "/forgot-password" in refused.text

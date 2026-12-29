@@ -78,7 +78,7 @@ def prova_recupero_password_da_collegato(nav, db, posta):  # noqa: F811
     page.goto("/app/start")
     expect(page).to_have_url(re.compile("/login"))
     nav.entra(account["email"], account["parola"])
-    expect(page.get_by_role("alert")).to_contain_text("Credenziali non valide")
+    expect(page.get_by_role("alert")).to_contain_text("Email o password sbagliate")
     nav.entra(account["email"], nuova_parola)
     expect(page).to_have_url(re.compile("/(app|studio|admin)"))
     assert nav.collegato()
