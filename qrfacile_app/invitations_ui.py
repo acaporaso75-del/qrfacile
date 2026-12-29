@@ -12,8 +12,9 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from qrfacile_app.auth_core import get_current_user, require_any_role
-from qrfacile_app.auth_routes import page_after_login, signed_in_user
+from qrfacile_app.auth_routes import invite_link_left, page_after_login, signed_in_user
 from qrfacile_app.csrf_core import csrf_input, require_csrf
+from qrfacile_app.error_pages import wants_json
 from qrfacile_app.services.invitations import create_invitation, get_invitation, record_delivery, revoke_invitation_access, revoke_or_resend, token_hash
 from qrfacile_app.services.transactional_email import send_text_email
 from qrfacile_app.ui_shell import esc, logout_form, page, page_public, pill, top_actions
@@ -170,6 +171,37 @@ def _landing(request: Request, invite: dict, token: str | None) -> HTMLResponse:
     return response
 
 
+def _not_remembered(request: Request, *, answered: bool = False) -> HTMLResponse:
+    if wants_json(request): raise HTTPException(404,"Riferimento invito scaduto: riapri il link ricevuto")
+    return _not_remembered_page(request,answered=answered)
+
+
+def _not_remembered_page(request: Request, *, answered: bool) -> HTMLResponse:
+    """Questo browser non ricorda alcun invito: la pagina, uguale per tutti gli inviti, dice come ritrovarlo."""
+    user=_current_user_or_none(request)
+    company=str((user or {}).get("role") or "").lower()=="business"
+    link=invite_link_left(request) if answered else ""
+    lost="<div class='note note-err'>La tua risposta non è stata registrata: la pagina è rimasta aperta troppo a lungo.</div>" if answered else ""
+    if link:
+        title,text,buttons="Riapri l’invito","Riaprilo da qui e rispondi di nuovo.",f"<a class='btn btn-primary' href='{esc(link)}'>Riapri l’invito</a>"
+    else:
+        title="Riapri il link dell’invito"
+        text=("Per sicurezza questo browser ricorda un invito solo per poco tempo, e ora non ne ricorda nessuno. Cerca il messaggio con l’invito e apri di nuovo il link. "
+              "Se non lo trovi, guarda anche nella cartella Spam oppure chiedi a chi ti ha invitato di mandartene uno nuovo.")
+        if not user:
+            text+=" Se hai già un account, accedi: nel Centro inviti vedi chi ti ha invitato."
+            buttons="<a class='btn btn-primary' href='/login?next=/app/invitations'>Accedi</a>"
+        elif company: buttons=""  # il Centro inviti non è per gli account azienda
+        else:
+            text+=" Nel Centro inviti vedi chi ti ha invitato."
+            buttons="<a class='btn btn-primary' href='/app/invitations'>Centro inviti</a>"
+    body=f"""<section style='max-width:760px;margin:32px auto'><div class='card'><h1 class='h1'>{title}</h1>{lost}
+      <div class='p' style='margin-top:10px'>{text}</div>
+      <div class='row' style='margin-top:18px'>{buttons}<a class='btn' href='/support'>Assistenza</a></div></div></section>"""
+    return HTMLResponse(page_public(title="QRFACILE · Invito",subtitle="Invito",body_html=body,robots="noindex,nofollow",
+        actions_html=top_actions(("/", "Home"), ("/support", "Assistenza"))),status_code=404,headers={"Vary":"Cookie","Cache-Control":"private, no-store"})
+
+
 @router.get("/app/invite/{invite_type}/accept/{token}", response_class=HTMLResponse)
 def typed_invitation_landing(request: Request, invite_type: str, token: str):
     invite = get_invitation(token)
@@ -181,7 +213,7 @@ def typed_invitation_landing(request: Request, invite_type: str, token: str):
 @router.get("/app/invite/resume", response_class=HTMLResponse)
 def resume_invitation(request: Request):
     invite_id = _resume_id(request)
-    if not invite_id: raise HTTPException(404,"Riferimento invito scaduto: riapri il link ricevuto")
+    if not invite_id: return _not_remembered(request)
     from qrfacile_app.db import pg
     with pg() as conn:
         with conn.cursor() as cur:
@@ -206,7 +238,7 @@ def _invite_by_id(invite_id: int) -> dict:
 def invitation_decide(request: Request, decision: str=Form(...), csrf_token: str=Form("")):
     require_csrf(request,csrf_token); user=require_any_role(request,("studio","winery","admin"))
     invite_id=_resume_id(request)
-    if not invite_id: raise HTTPException(404,"Riferimento invito scaduto: riapri il link ricevuto")
+    if not invite_id: return _not_remembered(request,answered=True)
     invite=_invite_by_id(invite_id)
     # The token is not retained in session/DB; use a transactional id-based decision path.
     from qrfacile_app.services.invitations import decide_invitation_by_id
@@ -360,7 +392,10 @@ def invitation_center(request:Request,msg:str=""):
             <div class='p'>Lo trovi nella scheda del vino, accanto a «Etichetta #».</div></div>
           <div><label for='invite-preset'>Permessi</label><select class='input' id='invite-preset' name='preset'><option value='view'>Visualizzazione</option><option value='graphic'>Modifica grafica</option><option value='full'>Creazione e modifica</option></select></div>
           <button class='btn btn-primary' style='margin-top:12px'>Crea invito</button></form>{INVITE_FIELDS_SCRIPT}"""
-    body=f"<h1 class='h1'>Centro inviti</h1><div class='p'>Gli inviti che hai mandato e ricevuto. Il link si vede solo quando crei o reinvii un invito.</div>{create}<div style='display:grid;gap:12px;margin-top:16px'>{''.join(cards) or '<div class=\"card\">Nessun invito.</div>'}</div>"
+    # All'admin e alla cantina il pulsante non serve: il primo non può invitare, la seconda ha il modulo qui sopra.
+    start="<a class='btn btn-primary' href='/studio#studio-invite-form'>Invita una cantina</a>" if str(user.get("role"))=="studio" else ""
+    empty=f"<div class='card'><div class='h2'>Nessun invito.</div><div class='p'>Qui troverai gli inviti mandati e ricevuti, con la scadenza e la risposta.</div><div class='row' style='margin-top:12px'>{start}</div></div>"
+    body=f"<h1 class='h1'>Centro inviti</h1><div class='p'>Gli inviti che hai mandato e ricevuto. Il link si vede solo quando crei o reinvii un invito.</div>{create}<div style='display:grid;gap:12px;margin-top:16px'>{''.join(cards) or empty}</div>"
     return HTMLResponse(page(
         title="Centro inviti",
         subtitle="Inviti inviati e ricevuti",

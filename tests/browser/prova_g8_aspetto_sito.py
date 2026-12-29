@@ -4,10 +4,11 @@ from __future__ import annotations
 import pytest
 from aiuti_etichette import Errori, entra, prepara  # noqa: F401 - prepara e' una fixture
 from area_g8_aspetto_scatti import scatta
+from playwright.sync_api import expect
 
 pytestmark = pytest.mark.area("g8_aspetto_sito")
 PAGINE = {
-    "home": "/", "prezzi": "/pricing", "login": "/login", "login-sessione-scaduta": "/login?next=/app/start",
+    "home": "/", "prezzi": "/pricing", "login": "/login", "login-sessione-scaduta": "/login?expired=1",
     "password-dimenticata": "/forgot-password", "registra-cantina": "/register-winery", "registra-studio": "/register-studio",
     "registra-azienda": "/register-business", "wine": "/wine", "link": "/link", "guide": "/guide", "supporto": "/support",
     "demo-etichetta": "/demo/public-label",
@@ -18,6 +19,8 @@ def prova_g8_pagine_del_sito(nav):
     with Errori() as errori:
         for nome, indirizzo in PAGINE.items():
             scatta(nav, errori, "visitatore", nome, indirizzo)
+            avviso = nav.page.get_by_text("La sessione è scaduta. Accedi di nuovo.", exact=True)
+            expect(avviso).to_be_visible() if nome == "login-sessione-scaduta" else expect(avviso).to_have_count(0)
 
 
 def prova_g8_messaggi_di_errore(nav):

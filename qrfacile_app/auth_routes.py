@@ -535,6 +535,7 @@ def asked_invite(request: Request | None, next: str) -> SimpleNamespace | None:
 
     ``account``: «studio» o «winery», il solo tipo di account che può rispondere; vuoto se non si sa.
     ``resume``: vero se questo browser ha già aperto l'invito e lo ritrova senza il codice del link.
+    ``link``: la pagina dell'invito, se il suo indirizzo è già in quello chiesto; altrimenti vuoto.
     """
     asked = _INVITE_PAGE.fullmatch(safe_local_path(next, fallback=""))
     if not asked:
@@ -543,7 +544,19 @@ def asked_invite(request: Request | None, next: str) -> SimpleNamespace | None:
 
     opened = opened_invite_type(request, asked["token"] or "") if request else ""
     kind = opened or asked["kind"] or ""  # il tipo scritto nel link lo conosce già chi lo ha
-    return SimpleNamespace(account="" if not kind else "winery" if kind == "winery" else "studio", resume=bool(opened))
+    link = f"/app/invite/{asked['kind']}/accept/{asked['token']}" if asked["token"] else ""
+    return SimpleNamespace(account="" if not kind else "winery" if kind == "winery" else "studio", resume=bool(opened), link=link)
+
+
+def invite_link_left(request: Request) -> str:
+    """Il link dell'invito, se si arriva proprio dalla sua pagina su questo sito; altrimenti vuoto."""
+    try:
+        source = urlsplit(request.headers.get("referer") or "")
+    except ValueError:
+        return ""
+    own = {(request.headers.get("host") or "").strip().lower(), urlsplit(_base_url(request)).netloc.lower()}
+    invite = asked_invite(None, source.path) if source.netloc and source.netloc.lower() in own else None
+    return invite.link if invite else ""
 
 
 def _login_path(request: Request | None) -> str:
@@ -825,6 +838,9 @@ def reset_password_post(
 def login_get(request: Request, expired: str = "", created: str = "", reset: str = "", err: str = "", next: str = ""):
     # Dopo una registrazione o una nuova password il messaggio può riguardare un altro account: il modulo resta.
     user = None if created == "1" or reset == "1" else signed_in_user(request)
+    left = invite_link_left(request) if next == INVITE_RESUME else ""
+    if left and not asked_invite(request, next).resume:
+        next = left  # la pagina dell'invito è rimasta aperta troppo a lungo: si torna al suo link
     if user:
         area = page_after_login(user, next)
         # La pagina chiesta e quella di verifica dell'email dicono già da sole dove si è e con quale account.
@@ -886,18 +902,22 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
                 ">
                   Registrati come Azienda o Professionista
                 </a>""" if companies else ""
-    # Con un invito si propone solo l'account che può rispondere; il codice del link non passa mai da qui.
+    # Con un invito si propone solo l'account che può rispondere; il codice del link non passa mai nelle registrazioni.
     wineries, studios = (not invite or invite.account != "studio"), (not invite or invite.account != "winery")
     winery_link = "/register-winery" + ("?next=/app/invite/resume" if invite and invite.resume else "")
     studio_link = "/register-studio" + ("?next=/app/invite/resume" if invite and invite.resume else "")
-    account_note = "Cantina o studio grafico: etichette digitali vino. Azienda o professionista: biglietti da visita, QR Link e altri moduli."
+    account_note = "Cantina o studio grafico: etichette digitali vino."
+    if companies:
+        account_note += " Azienda o professionista: biglietti da visita, QR Link e altri moduli."
     if invite and invite.account:
         account_note = f"Per rispondere all’invito serve un account {'Cantina' if invite.account == 'winery' else 'Studio Grafico'}."
         if not invite.resume:
-            account_note += " Dopo la registrazione riapri il link ricevuto."
+            account_note += " Prima di registrarti apri l’invito: così dopo lo ritrovi." if invite.link else " Dopo la registrazione riapri il link ricevuto."
     elif invite:
         account_note = ("Se ti ha invitato una cantina scegli Studio Grafico; se ti ha invitato uno studio scegli Cantina. "
                         "Dopo la registrazione riapri il link ricevuto.")
+    # Il codice resta solo nel link dell'invito, che è già nell'indirizzo chiesto: non passa nelle registrazioni.
+    invite_button = f'<a class="btn btn-primary" href="{esc(invite.link)}" style="margin-top:14px">Apri l’invito</a>' if invite and invite.link and not invite.resume else ""
     pill_style = "border-radius:999px;text-align:center;white-space:nowrap;padding-left:14px;padding-right:14px"
     winery_button = f'<a class="btn btn-primary" href="{esc(winery_link)}" style="{pill_style}">Registrati come Cantina</a>' if wineries else ""
     studio_button = f'<a class="btn" href="{esc(studio_link)}" style="{pill_style}">Registrati come Studio Grafico</a>' if studios else ""
@@ -999,6 +1019,7 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
               <div class="p" style="margin-top:8px;line-height:1.55">
                 """ + account_note + """
               </div>
+              """ + invite_button + """
 
               <div class="login-register-grid" style="
                 margin-top:17px;
