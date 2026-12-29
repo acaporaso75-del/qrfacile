@@ -17,7 +17,9 @@ sostituire lo staging Wine. Vedere [candidato e prossimo gate](#candidato-link-e
 
 ## 1. Switch spento = nulla cambia
 - [ ] `/`, `/link`, `/pricing`: Link "In arrivo", nessun prezzo Link, nessun link a `/register-business`.
-- [ ] `/register-business`, `/app/link` → 404 per un utente non admin.
+- [ ] `/app/link` → 404 per un utente non admin.
+- [ ] `/register-business` → 200 con la spiegazione e senza modulo; un invio (POST) → 303 alla stessa pagina,
+      senza creare alcun account.
 - [ ] QR Link beta già stampati: `/d/<slug>` → 302 alla destinazione; `/e/<slug>` beta → 301 a `/d/`.
       Chi prepara il collaudo deve ritrovare entrambe le tappe del vecchio
       QR prima e dopo la migrazione, usando i gestori reali e una base

@@ -1,17 +1,47 @@
 from __future__ import annotations
 
+import logging
 import os
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 
 from qrfacile_app.auth_core import COOKIE
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.ui_shell import LINK_OFF, esc
-from qrfacile_app.pricing_config import get_purchase_pack, euro, italian_price_breakdown
+from qrfacile_app.pricing_config import LINK_PACK_KEY, get_purchase_pack, euro, italian_price_breakdown
+
+
+logger = logging.getLogger("qrfacile.checkout")
+NOT_NOW = "Acquisti temporaneamente non disponibili."
+# The checkout answers in technical words when online sales are not set up: customers read these instead.
+PLAIN_REASONS = {
+    "Acquisto Live non disponibile":
+        'L’acquisto online ora non è disponibile. Per informazioni <a href="/support">scrivi all’assistenza</a>.',
+}
 
 
 def _not_signed_in(request: Request) -> bool:
     return not request.cookies.get(COOKIE)
+
+
+def live_refusal(cur, pack: str, uid: int) -> str:
+    """Why the real checkout would refuse this Link pack or plan (HTML), asked to its own check; empty when it would not."""
+    from qrfacile_app.modules import switches
+    from qrfacile_app.paypal_ui import _live_checkout_gate
+
+    try:
+        _live_checkout_gate(cur, pack, uid)
+    except HTTPException as exc:
+        if exc.detail in PLAIN_REASONS:
+            return PLAIN_REASONS[exc.detail]
+        reason = f"{esc(str(exc.detail))}."
+        if pack in (LINK_PACK_KEY, "pass_link") and switches.is_enabled("link") and switches.is_enabled("link_sales_it"):
+            reason += ' <a href="/app/link">Apri QRFacile Link →</a>'
+        return reason
+    except Exception as exc:  # the page stays open; only the kind of error is logged, never its data
+        logger.error("Controllo dell'acquisto non riuscito: %s", type(exc).__name__)
+        return NOT_NOW
+    return ""
 
 
 def paypal_checkout_form(
@@ -25,11 +55,14 @@ def paypal_checkout_form(
     disabled_label: str = "Non acquistabile online",
     style: str = "",
     link_on: bool = True,
+    refusal: str = "",
 ) -> str:
     live = os.getenv("PAYPAL_MODE", "").strip().lower() == "live"
     if pack == "generic_10" and live and not link_on:
         # In vendita reale il pagamento sarebbe rifiutato e le condizioni di Link non si possono aprire.
         return f'<p class="note" style="margin-top:auto">{LINK_OFF}: per ora il pacchetto non si può acquistare.</p>'
+    if refusal:
+        return f'<p class="note" style="margin-top:auto">{refusal}</p>'
     winery_input = (
         f'<input type="hidden" name="billing_winery_id" value="{int(billing_winery_id)}">'
         if billing_winery_id else ""

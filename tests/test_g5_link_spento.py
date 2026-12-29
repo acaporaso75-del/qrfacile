@@ -150,14 +150,42 @@ def test_plan_without_payment_notices(monkeypatch, link):
     monkeypatch.setattr(paypal_ui, "PAYPAL_WEBHOOK_ID", "")
     with pytest.raises(HTTPException):
         paypal_ui._live_checkout_gate(Cursor(**OPEN), "pass_menu", 5)
-    assert module_plan_ui.refusal(Cursor(**OPEN), 5, "menu")
+    for sku in ("menu", "link"):
+        reason = module_plan_ui.refusal(Cursor(**OPEN), 5, sku)
+        assert "acquisto online ora non è disponibile" in reason and 'href="/support"' in reason
+        assert "Live" not in reason and "/app/link" not in reason
+
+
+class Broken(Cursor):
+    def execute(self, query, _params=None):
+        raise RuntimeError("ditta-segreta@example.test")
+
+
+def test_a_failed_check_keeps_the_plans_page_open(monkeypatch, link, caplog):
+    link(True)
+    monkeypatch.setenv("CSRF_SECRET", "c" * 32)
+    pages = [nullcontext(SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchall=lambda: []))), nullcontext(Broken())]
+    monkeypatch.setattr(module_plan_ui, "pg", lambda: pages.pop(0))
+    monkeypatch.setattr(module_plan_ui, "owner", lambda request: 5)
+    monkeypatch.setattr(module_plan_ui, "checkout_enabled", lambda mode: True)
+    monkeypatch.setenv("PAYPAL_MODE", "sandbox")
+    app = FastAPI()
+    app.include_router(module_plan_ui.router)
+    page = TestClient(app).get("/app/piani?sku=menu")
+    assert page.status_code == 200 and "Piani mensili" in page.text
+    assert "Acquisti temporaneamente non disponibili." in page.text and "data-paypal-submit" not in page.text
+    monkeypatch.setenv("PAYPAL_MODE", "live")
+    monkeypatch.setattr(paypal_ui, "PAYPAL_WEBHOOK_ID", "prova")
+    assert billing_ui._link_refusal(Broken(), 5, "business") == "Acquisti temporaneamente non disponibili."
+    assert "RuntimeError" in caplog.text and caplog.text.count("non riuscito") == 2
+    assert "ditta-segreta" not in caplog.text
 
 
 @pytest.mark.parametrize("change, sales, hook, expected", [
     ({}, True, "prova", ""),
     ({"module_switches": {"n": 1}}, False, "prova", "Vendite Link non attive"),
     ({"legal_acceptances": {"n": 0}}, True, "prova", 'href="/app/link"'),
-    ({}, True, "", "Acquisto Live non disponibile"),
+    ({}, True, "", "acquisto online ora non è disponibile"),
 ])
 @pytest.mark.parametrize("role", ["business", "winery", "studio", "admin"])
 def test_link_pack_says_why_the_checkout_would_refuse(monkeypatch, link, role, change, sales, hook, expected):
