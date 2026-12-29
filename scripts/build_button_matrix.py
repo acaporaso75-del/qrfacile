@@ -76,7 +76,7 @@ FILE_SCRITTURA = {"write_bytes", "write_text", "unlink", "rmtree"}
 CSRF_NOMI = {"csrf_input", "csrf_token_for_request", "CSRF_FIELD"}
 AUTENTICAZIONE = re.compile(r"get_current_user|current_user|^_?require_|session_user|COOKIE$")
 PASSANTI = {"esc", "_esc", "str", "int", "quote", "escape", "e", "h", "quote_plus"}
-MASSIMO = 80
+MASSIMO = 160  # la testata comune riceve l'area da quattro pagine, con una ventina di destinazioni ciascuna
 SENZA_CHIUSURA = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 # Nomi di metodi troppo comuni per attribuirli a una classe del progetto.
 METODI_COMUNI = {n for t in (dict, list, set, str, bytes, Path) for n in dir(t)} | {"execute", "commit", "close", "digest"}
@@ -2003,6 +2003,12 @@ TOLTE_A = {
     # l'azienda non arriva mai ai vini. Vale in ogni file che scrive page_after_login(user) in questi due pulsanti
     **{("*", via, testo): (ruolo,) for testo in ("La tua area", "Vai alla tua area")
        for via, ruolo in (("/app/start", "cantina"), ("/app/dashboard", "business"), ("/verify-email-required", "admin"))},
+    # testata predefinita: chi e' entrato ha «La tua area», il visitatore i tre pulsanti (test_g8_ruoli.py la legge in ogni pagina e per ogni ruolo)
+    **{("qrfacile_app/ui_shell.py", via, "_public_actions"): ("cantina", "studio", "collaboratore", "admin", "business")
+       for via in ("/login", "/register-winery", "/register-studio")},
+    **{("qrfacile_app/ui_shell.py", prima + via, "La tua area"): ("visitatore", *tolti, *senza)
+       for via, tolti in (("/app/start", ("cantina",)), ("/app/dashboard", ("business",)), ("/app/link", ()))
+       for prima, senza in (("", ()), ("/verify-email-required?next=", ("admin",)))},
     ("qrfacile_app/invitations_ui.py", "/logout", "_company_note"): ("visitatore", "cantina", "studio", "collaboratore", "admin"),
     # chi puo' sempre modificare non trova mai i testi di chi guarda soltanto; chi non pubblica non trova i pulsanti di chi pubblica
     ("qrfacile_app/wine_flow_ui.py", "/app/wine/{wine_id}/publish", "review"): ("studio", "collaboratore"),
