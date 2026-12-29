@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -1657,14 +1658,11 @@ def test_un_rifiuto_a_un_ruolo_non_previsto_conferma_l_elenco(con_esiti, matrice
 
 
 @pytest.fixture(scope="module")
-def vera(matrice):
-    """La matrice dell'app vera, senza esiti."""
-    from qrfacile_app.main import app  # noqa: F401  (prima dell'app servono le variabili di prova)
-
-    radice = SCRIPT.parents[1]
-    progetto = matrice.Progetto.da_cartella(radice, "qrfacile_app")
-    rotte, avvisi = matrice.carica_rotte(radice, progetto)
-    return matrice.costruisci(radice, progetto, rotte, avvisi, sha="abc")
+def vera(tmp_path_factory):
+    """La matrice dell'app vera, senza esiti. In un processo a parte: lo script spegne i log e cambia le variabili d'ambiente."""
+    uscita = tmp_path_factory.mktemp("vera") / "MATRICE"
+    subprocess.run([sys.executable, str(SCRIPT), str(uscita)], check=True, capture_output=True, timeout=300)
+    return json.loads(uscita.with_suffix(".json").read_text(encoding="utf-8"))
 
 
 CON_ACCESSO = ["cantina", "studio", "collaboratore", "admin"]
@@ -1677,6 +1675,10 @@ TUTTI_DENTRO = [*CON_ACCESSO, "business"]
     ("GET", "/app/marketing/{slug}", TUTTI_DENTRO), ("GET", "/app/business-cards/{slug}/social", TUTTI_DENTRO),
     ("GET", "/app/quiz/{draft_id}/preview", TUTTI_DENTRO), ("GET", "/app/wine-formats", CON_ACCESSO),
     ("GET", "/app/wine/{wine_id}/stampa", CON_ACCESSO), ("GET", "/app/wine/{wine_id}/retro", CON_ACCESSO),
+    # EDITOR.owner(...): la regola sta in un metodo di un oggetto creato da una funzione
+    ("GET", "/app/warehouse/qr/{slug}", TUTTI_DENTRO), ("GET", "/app/events/{draft_id}/invites", TUTTI_DENTRO),
+    # le pagine Wine rifiutano l'account azienda: vale per ogni pulsante che ci porta
+    ("GET", "/app/dashboard", CON_ACCESSO), ("GET", "/app/new-wine-master", CON_ACCESSO), ("GET", "/app/wine/{wine_id}/export", CON_ACCESSO),
     ("GET", "/app/labels/printpack.pdf", CON_ACCESSO), ("GET", "/app/new-label", CON_ACCESSO),
     # qui un secondo controllo chiede un ruolo preciso: require_any_role da solo direbbe troppo
     ("POST", "/app/wine/{wine_id}/stampa/profilo", ["cantina"]), ("POST", "/app/wine/{wine_id}/export/send", ["cantina", "admin"]),
@@ -1795,10 +1797,62 @@ def test_pulsanti_che_la_pagina_non_mostra_a_un_ruolo(monkeypatch, matrice, vera
     for testo in ("/export/send", "#invio-tipografia"):
         assert testo in ast.unparse(invio) and ast.unparse(pagina).count(testo) == ast.unparse(invio).count(testo)
 
-    voci = [e for e in vera["elementi"] if (e["file"], (e["destinazione"] or "").split("?")[0]) in matrice.TOLTE_A]
-    assert {(e["file"], e["destinazione"].split("?")[0]) for e in voci} == set(matrice.TOLTE_A), "ogni riga riguarda ancora una voce"
-    for e in voci:
-        assert not set(e["ruoli"]) & set(matrice.TOLTE_A[e["file"], e["destinazione"].split("?")[0]]) and e["ruoli"]
+
+
+def test_ogni_riga_di_tolte_a_riguarda_ancora_una_voce(matrice, vera):
+    usate = set()
+    for e in vera["elementi"]:
+        via = (e["destinazione"] or "").split("?")[0]
+        for chiave in ((e["file"], via), (e["file"], via, e["testo"]), (e["file"], via, e["funzione"]), (e["file"], "*", e["funzione"])):
+            if chiave in matrice.TOLTE_A and e["ruoli"] != matrice.SCONOSCIUTO:
+                usate.add(chiave)
+                assert not set(e["ruoli"]) & set(matrice.TOLTE_A[chiave]) and e["ruoli"], e["id"]
+    assert usate == set(matrice.TOLTE_A)
+
+
+def test_ruoli_a_cui_la_pagina_non_mostra_un_pulsante(monkeypatch):
+    """Le righe di TOLTE_A che dipendono da un permesso, da un filtro o dagli esempi pubblici."""
+    import ast
+
+    from fastapi import HTTPException
+
+    from qrfacile_app import ai_bindings, ai_design, ai_studio, auth_core, ui_shell, wine_flow_ui
+
+    # «Guarda» c'e' solo senza permesso di modifica: la cantina e l'admin lo hanno sempre
+    monkeypatch.setattr(auth_core, "pg", lambda: _Finto())
+    for ruolo in ("winery", "admin"):
+        assert wine_flow_ui._can_edit(71, {"id": 7, "role": ruolo})
+
+    def negato(*_a):
+        raise HTTPException(403)
+
+    monkeypatch.setattr(wine_flow_ui, "require_studio_wine_assignment", negato)
+    assert not wine_flow_ui._can_edit(71, {"id": 7, "role": "studio"})
+
+    def codice(nome):
+        return ast.parse((SCRIPT.parents[1] / "qrfacile_app" / nome).read_text(encoding="utf-8-sig"))
+
+    # per lo studio il filtro del cruscotto torna sempre "all": «Togli il filtro» non serve mai
+    scelte = [x for x in ast.walk(codice("dashboard_ui.py")) if isinstance(x, ast.If) and ast.unparse(x.body[0]) == "work = 'all'"]
+    assert [ast.unparse(x.test).split(" or ")[0] for x in scelte] == ["role == 'studio'"]
+    # il vecchio pacchetto si scrive solo nell'area dello studio, dentro il riquadro che l'admin non ha
+    assert "Vecchio pacchetto" not in "".join(ast.unparse(codice(n)) for n in ("billing_ui.py", "pricing_ui.py", "module_plan_ui.py"))
+    riquadri = [x for x in ast.walk(codice("studio_area.py")) if isinstance(x, ast.If) and ast.unparse(x.test) == "role != 'admin'" and "old_pack_html" in ast.unparse(x)]
+    assert len(riquadri) == 1
+
+    # gli esempi AI pubblici: nessun pulsante della bozza, nessuna scelta, menu verso gli altri esempi
+    monkeypatch.setattr(ai_studio, "enabled", lambda: True)
+    monkeypatch.setattr(ai_studio, "demo_styles", lambda _k: list(ai_design.STYLES)[:3])
+    for modulo in ai_studio.SAMPLES:
+        html = ai_studio.demo(modulo).body.decode()
+        menu = html.split('<nav aria-label="Moduli">')[1].split("</nav>")[0]
+        assert 'class="cta"' not in html and "#choice" not in html and "/app/ai" not in menu and menu.count("/ai-demo/") == len(ai_studio.SAMPLES)
+    # l'esportazione Wine parte dai soli vini di chi possiede la cantina
+    assert "w.owner_user_id AS uid" in ai_bindings.targets("wine")
+    # senza un ruolo page() usa la pagina pubblica: il menu laterale non lo vede il visitatore
+    monkeypatch.setattr(ui_shell, "page_app", lambda **_k: "dentro")
+    monkeypatch.setattr(ui_shell, "page_public", lambda **_k: "fuori")
+    assert ui_shell.page("t", "s", "b") == "fuori" and ui_shell.page("t", "s", "b", role="winery") == "dentro"
 
 
 # --- voci uguali per il browser: le distinguono solo la pagina di partenza e le risposte registrate --------------
@@ -1816,8 +1870,10 @@ def require_any_role(request, ruoli): ...
 
 
 class Mini:
+    label = "Mini-pagina"
+
     def bozza(self, titolo, *, numero: int): return self._scrivi(titolo, numero=numero)
-    def pubblica(self, titolo): return self._scrivi(titolo)
+    def public_response(self, titolo): return self._scrivi(titolo)
 
     def _scrivi(self, titolo, *, numero=None):
         if numero is None:
@@ -1830,8 +1886,10 @@ class Mini:
 
 
 class Foto:
+    label = "Galleria"
+
     def bozza(self, titolo, *, numero): return cornice(f"/app/qr/{numero}")
-    def pubblica(self, titolo): return f\'<a href="/segnala/{titolo}">Segnala</a>\'
+    def public_response(self, titolo): return f\'<a href="/segnala/{titolo}">Segnala</a>\'
 
 
 TIPI = {"mini": Mini(), "foto": Foto()}
@@ -1842,7 +1900,57 @@ def cornice(ritorno):
 
 
 @router.get("/app/qr/{numero}")
-def qr(request: Request, numero: int): require_any_role(request, ("winery",))
+def qr(request: Request, numero: int):
+    require_any_role(request, ("winery",))
+    return "".join(f\'<form method="post" action="/app/qr/{numero}/contenuto"><button>Usa {tipo.label} e salva</button></form>\' for tipo in TIPI.values())
+
+
+@router.post("/app/qr/{numero}/contenuto")
+def contenuto(request: Request, numero: int): require_any_role(request, ("winery",))
+
+
+SCHEDE = (("a", "Ingredienti e allergeni"), ("b", "Valori nutrizionali"))
+
+
+def indirizzi(n):
+    base = f"/app/cosa/{n}"
+    return {"a": f"{base}#primo", "b": f"{base}/report"}
+
+
+@router.get("/app/schede/{n}")
+def schede(request: Request, n: int, fatte: str = ""):
+    require_any_role(request, ("winery",))
+    vie = indirizzi(n)
+    pulsanti = "".join(f\'<button type="button">{"✓" if k in fatte else i}{nome}</button>\' for i, (k, nome) in enumerate(SCHEDE, 1))
+    return pulsanti + \'<div class="righe">\' + "".join(
+        f\'<a href="{vie[r["passo"]]}"><b>{r["nome"]}</b>{" — " + r["perche"] if r["perche"] else ""}</a>\' for r in leggi(n)) + "</div>"
+
+
+def domande(invio):
+    pezzi = [f\'<form method="post" action="{invio}">\']
+    pezzi.append("<button>Verifica</button></form>")
+    return "".join(pezzi)
+
+
+def prova_quiz(ritorno): return domande(f"{ritorno}/preview")
+
+
+@router.get("/app/quiz/{n}/preview")
+def quiz(request: Request, n: int):
+    require_any_role(request, ("winery",))
+    return f\'<div class="card">{prova_quiz(leggi(n))}</div>\'
+
+
+@router.post("/app/quiz/{n}/preview")
+def quiz_invio(request: Request, n: int): require_any_role(request, ("winery",))
+
+
+@router.get("/q/{slug}")
+def quiz_pubblico(slug: str): return f\'<div class="card">{domande("/q/" + slug)}</div>\'
+
+
+@router.post("/q/{slug}")
+def quiz_pubblico_invio(slug: str): ...
 
 
 @router.get("/app/qr/{numero}/preview")
@@ -1870,7 +1978,7 @@ def scheda(request: Request):
 
 
 @router.get("/d/{slug}")
-def pubblica(slug: str, tipo: str = "mini"): return TIPI[tipo].pubblica(slug)
+def pubblica(slug: str, tipo: str = "mini"): return TIPI[tipo].public_response(slug)
 
 
 @router.get("/segnala/{slug}")
@@ -2001,3 +2109,97 @@ def test_le_risposte_dicono_quale_ramo_ha_scritto_il_link(matrice, officina, ris
     voci, scarti = _officina(matrice, officina, COSA, "Dettaglio", "GET /app/cosa/…/report", risposte)
     assert [rami[v["id"]] for v in voci] == ([] if riuscita is None else [riuscita])
     assert riuscita is not None or "ambiguo: 2 voci" in scarti[0]
+
+
+def _clic(pagina, pulsante, destinazione, posizione=(), ancora=""):
+    nodi = [{"tag": t, "id": "", "classi": c} for t, c in posizione]
+    return {"pagina": pagina, "pulsante": pulsante, "destinazione": destinazione, "schema": "http", "dominio": "", "sito": "", "query": [], "ancora": ancora, "posizione": nodi}
+
+
+PROVE_OFFICINA = PROVE_VETRINA + '''
+def aperta(page):
+    expect(page).to_have_url("x")
+
+def vuota(page):
+    print(page)
+
+def preme_ancora(page):
+    page.get_by_role("link", name="Altro").click()
+    expect(page).to_have_url("x")
+
+def prova_con_aiuto(nav, page, pagina, nome, atteso):
+    with nav.controllo(pagina, nome, atteso):
+        page.get_by_role("link", name=nome).click()
+        aperta(page)
+
+def prova_con_aiuto_vuoto(nav, page, pagina, nome, atteso):
+    with nav.controllo(pagina, nome, atteso):
+        page.get_by_role("link", name=nome).click()
+        vuota(page)
+'''
+
+
+def _con_clic(matrice, dati, clic, risposte, atteso="arrivo", prova="prova_premi"):
+    riga = {**_riga(prova, clic[-1]["pulsante"], atteso, pagina=clic[-1]["pagina"]), "destinazione": "", "premuti": clic,
+            "risposte": [dict(zip(("richiesta", "stato", "verso"), r)) for r in risposte]}
+    registro = REGISTRO_OFFICINA + "".join(f'\nINFO: "{r} HTTP/1.1" 200 OK' for r in (
+        "GET /app/schede/7", "GET /app/quiz/7/preview", "POST /app/quiz/7/preview", "POST /app/qr/7/contenuto"))
+    esiti, scarti = matrice.abbina(dati, {"commit": SHA_PROVA, "controlli": [riga]}, matrice.Prove({"p": PROVE_OFFICINA}),
+                                   matrice.richieste_da_log(registro), GIRO, matrice.errori_da_log(registro))
+    voci = {e["id"]: e for e in dati["elementi"]}
+    return sorted((voci[i]["tipo"], voci[i]["funzione"], voci[i]["testo"], voci[i]["destinazione"]) for i in esiti), [s["motivo"] for s in scarti]
+
+
+SALVA_QR, SALVATO = "POST /app/qr/…/contenuto", ("POST /app/qr/…/contenuto", 303, "/app/qr/…?msg")
+SEGNALA = _clic("/d/…", "Segnala", "GET /segnala/ABC")
+VISTA = ("GET /segnala/ABC", 200, "")
+
+
+def test_il_tipo_salvato_nello_stesso_controllo_distingue_la_pagina(matrice, officina):
+    for nome, funzione in (("Mini-pagina", "Mini._scrivi"), ("Galleria", "Foto.public_response")):
+        salva = _clic("/app/qr/…", f"Usa {nome} e salva", SALVA_QR)
+        (voce,), _ = _con_clic(matrice, officina, [salva, SEGNALA], [SALVATO, VISTA], f"{nome}: si apre la segnalazione")
+        assert voce[1] == funzione
+    salva = _clic("/app/qr/…", "Usa Galleria e salva", SALVA_QR)
+    for clic, risposte, atteso in (
+            ([salva, SEGNALA], [SALVATO, VISTA], "si apre la segnalazione"),  # la prova non dice di quale tipo parla
+            ([salva, SEGNALA], [SALVATO, VISTA], "Mini-pagina: si apre la segnalazione"),  # dice un altro tipo
+            ([salva, SEGNALA], [VISTA], "Galleria: si apre la segnalazione"),  # il salvataggio non e' arrivato
+            ([salva, SEGNALA], [(SALVA_QR, 303, "/app/qr/…?err"), VISTA], "Galleria: si apre la segnalazione"),
+            ([salva, _clic("/app/qr/…", "Usa Mini-pagina e salva", SALVA_QR), SEGNALA], [SALVATO, SALVATO, VISTA], "Galleria: si apre la segnalazione"),
+            ([SEGNALA], [VISTA], "Galleria: si apre la segnalazione")):
+        voci, (motivo,) = _con_clic(matrice, officina, clic, risposte, atteso)
+        assert not voci and "ambiguo: 2 voci" in motivo
+
+
+def test_testi_numerati_da_un_elenco(matrice, officina):
+    for testo, voce in (("1 Ingredienti e allergeni", "{i}{nome}"), ("2 Valori nutrizionali", "{i}{nome}"), ("✓ Valori nutrizionali", "✓{nome}")):
+        assert _con_clic(matrice, officina, [_clic("/app/schede/…", testo, "")], [])[0] == [("pulsante", "schede", voce, None)]
+    for testo in ("3 Valori nutrizionali", "✓ Altro", "Valori nutrizionali"):
+        assert not _con_clic(matrice, officina, [_clic("/app/schede/…", testo, "")], [])[0]
+
+
+def test_l_indirizzo_finale_e_il_trattino_distinguono_le_righe(matrice, officina):
+    posto = (("div", ["righe"]), ("a", []))
+    for testo, trattino in (("Energia", False), ("Energia — Verifica il valore", True)):
+        (voce,), _ = _con_clic(matrice, officina, [_clic("/app/schede/…", testo, "GET /app/cosa/…/report", posto)], [("GET /app/cosa/…/report", 200, "")])
+        assert (" — " in voce[2]) is trattino
+    # un indirizzo che non e' fra quelli scritti in indirizzi(), o un'altra ancora, non vale
+    for via, ancora in (("GET /app/quiz/…/preview", ""), ("GET /app/cosa/…", "altro")):
+        assert not _con_clic(matrice, officina, [_clic("/app/schede/…", "Energia", via, posto, ancora)], [(via, 200, "")])[0]
+
+
+def test_modulo_con_la_prima_parte_dell_indirizzo_ignota(matrice, officina):
+    posto = (("div", ["card"]), ("form", []), ("button", []))
+    voci, _ = _con_clic(matrice, officina, [_clic("/app/quiz/…/preview", "Verifica", "POST /app/quiz/…/preview", posto)], [("POST /app/quiz/…/preview", 200, "")])
+    assert ("modulo", "domande", "", "{leggi(n)}/preview") in voci
+    fuori = (("div", ["altro"]), ("form", ["cerca"]), ("button", []))
+    voci, _ = _con_clic(matrice, officina, [_clic("/app/quiz/…/preview", "Verifica", "POST /app/quiz/…/preview", fuori)], [("POST /app/quiz/…/preview", 200, "")])
+    assert not [v for v in voci if v[0] == "modulo"]
+
+
+def test_l_effetto_puo_controllarlo_una_funzione_della_prova(matrice, officina):
+    clic, risposte = [_clic("/mia", "Salta", "GET /mia", ancora="dentro")], [("GET /mia", 200, "")]
+    assert _con_clic(matrice, officina, clic, risposte, prova="prova_con_aiuto")[0]
+    voci, (motivo,) = _con_clic(matrice, officina, clic, risposte, prova="prova_con_aiuto_vuoto")
+    assert not voci and "senza un controllo dell'effetto" in motivo
