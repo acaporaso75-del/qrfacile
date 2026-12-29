@@ -78,16 +78,17 @@ def assign_studio_to_label(
         with conn.cursor(row_factory=dict_row) as cur:
             # Prima il collegamento e poi l'etichetta, come negli inviti: nell'ordine opposto due richieste
             # insieme si fermerebbero a vicenda.
+            cur.execute("SELECT winery_id FROM wine_labels WHERE id=%s", (int(label_id),))
+            of_winery = cur.fetchone()
             cur.execute(
                 """
-                SELECT sc.can_view, sc.can_edit, sc.can_create
-                FROM studio_clients sc /* security-review: selection-only */
-                JOIN wine_labels wl ON wl.winery_id=sc.winery_id
-                WHERE wl.id=%s AND sc.studio_user_id=%s AND sc.can_view=TRUE
+                SELECT can_view, can_edit, can_create
+                FROM studio_clients /* security-review: selection-only */
+                WHERE winery_id=%s AND studio_user_id=%s AND can_view=TRUE
                 LIMIT 1
-                FOR SHARE OF sc
+                FOR SHARE
                 """,
-                (int(label_id), int(studio_user_id)),
+                (int(of_winery["winery_id"]) if of_winery else 0, int(studio_user_id)),
             )
             general = cur.fetchone()
             label = _load_label_for_owner(cur, label_id, actor)
