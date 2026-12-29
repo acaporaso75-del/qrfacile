@@ -128,7 +128,7 @@ def test_piano_e_report_con_valori_qualsiasi(mondo):  # noqa: F811
         mancano, fatto = rapporto.json()["mandatory_missing"], piano(mondo, chi, vino)
         cruscotto = re.search(r"Manca: ([^<]+)<", whole(mondo, chi, "/app/dashboard?view=full"))
         nomi = {"ingredients": DATI[0], "allergens": DATI[1], "nutrition": DATI[2], "recycle": DATI[3]}
-        nel_piano = [nomi[a["field"].split(".")[0]] for a in fatto["actions"] if a["blocking"]]
+        nel_piano = [nomi[a["field"].split(".")[0]] for a in fatto["actions"] if a["priority"] == "BLOCKING"]
         visti = nel_piano, cruscotto[1].split(", ") if cruscotto else [], fatto["publishable"]
         if visti != (mancano, [n.lower() for n in mancano], not mancano):
             diversi.append((caso, mancano, visti))
