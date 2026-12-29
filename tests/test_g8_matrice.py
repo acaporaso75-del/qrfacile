@@ -392,3 +392,146 @@ def test_le_condizioni_di_acquisto_solo_a_chi_compra(vera):  # noqa: F811
     ruoli = {e["testo"]: e["ruoli"] for e in vera["elementi"] if e["funzione"] == "paypal_checkout_form" and e["testo"] in ("condizioni di acquisto", "richiedi preventivo", "Acquista")
              and e["in_uso"] == "si" and e["destinazione"] != "/login"}
     assert ruoli == {"condizioni di acquisto": ["visitatore", "cantina"], "richiedi preventivo": ["visitatore", "cantina"], "Acquista": ["visitatore", "cantina"]}
+
+
+# --- pulsanti predefiniti della testata ----------------------------------------------------------
+
+TESTATA = '''
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse
+
+router = APIRouter()
+ENTRA = '<a class="btn" href="/login">Entra</a>'
+
+
+def get_current_user(request): raise HTTPException(303)
+
+
+def chi_e(request):
+    try:
+        return get_current_user(request)
+    except HTTPException:
+        return None
+
+
+def esc(x): return x
+
+
+def predefiniti(area):
+    if area:
+        return f'<a class="btn" href="{esc(area)}">Mia area</a>'
+    return '<a class="btn" href="/login">Entra</a><a class="btn" href="/registrati">Registrati</a>'
+
+
+def cornice(corpo, azioni="", area=""):
+    if not azioni:
+        azioni = predefiniti(area)
+    return f'<div class="barra">{azioni}</div>{corpo}'
+
+
+def cambia(request, html):
+    utente = chi_e(request)
+    if utente:
+        html = html.replace(ENTRA, f'<a class="btn" href="/mia">Mia area</a>')
+    return HTMLResponse(html)
+
+
+@router.get("/login")
+def login(): return cornice("", azioni='<a class="btn" href="/registrati">Registrati</a>')
+
+
+@router.get("/vetrina")
+def vetrina(request: Request): return cambia(request, cornice(""))
+
+
+@router.get("/listino")
+def listino(request: Request):
+    utente = chi_e(request)
+    return cambia(request, cornice("", area="/mia" if utente else ""))
+
+
+@router.get("/dubbio")
+def dubbio(request: Request): return cornice("", azioni=request.query_params.get("azioni", ""))
+
+
+@router.get("/registrati")
+def registrati(): ...
+
+
+@router.get("/mia")
+def mia(): ...
+'''
+
+
+@pytest.fixture(scope="module")
+def testata(matrice, tmp_path_factory):  # noqa: F811
+    def fai(nome, testo=TESTATA):
+        radice = tmp_path_factory.mktemp(nome)
+        (radice / nome).mkdir()
+        (radice / "tests").mkdir()
+        (radice / nome / "__init__.py").write_text("", encoding="utf-8")
+        (radice / nome / "pagine.py").write_text(testo, encoding="utf-8")
+        sys.path.insert(0, str(radice))
+        try:
+            app = FastAPI()
+            app.include_router(__import__(f"{nome}.pagine", fromlist=["router"]).router)
+        finally:
+            sys.path.remove(str(radice))
+        return matrice.costruisci(radice, matrice.Progetto.da_cartella(radice, nome), matrice.rotte_app(app), sha=SHA_PROVA)
+    return fai
+
+
+def dove(dati, testo, funzione):
+    return [p for e in dati["elementi"] if (e["testo"], e["funzione"], e["in_uso"]) == (testo, funzione, "si") for p in e["_pagine"]]
+
+
+BARRA = (("div", ["barra"]), ("a", ["btn"]))
+
+
+def test_i_pulsanti_predefiniti_stanno_solo_dove_la_pagina_non_ne_passa(matrice, testata):  # noqa: F811
+    """Stesso testo, stessa destinazione e stesso posto: le distingue la pagina, letta nel codice e vista dal browser."""
+    dati = testata("finta_testata")
+    assert dove(dati, "Registrati", "predefiniti") == ["/dubbio", "/listino", "/vetrina"] and dove(dati, "Registrati", "login") == ["/login"]
+    for pagina, funzione in (("/login", "login"), ("/vetrina", "predefiniti")):
+        (voce,), _ = premi(matrice, dati, clic(pagina, "Registrati", "GET /registrati", BARRA), [("GET /registrati", 200, "")], ruolo="visitatore")
+        assert voce[1] == funzione
+    # altra destinazione, altro testo, altra pagina
+    for pagina, testo, via in (("/login", "Registrati", "/login"), ("/login", "Entra", "/login"), ("/mia", "Registrati", "/registrati")):
+        assert not premi(matrice, dati, clic(pagina, testo, f"GET {via}", BARRA), [(f"GET {via}", 200, "")], ruolo="visitatore")[0]
+
+
+@pytest.mark.parametrize("vecchio, nuovo", [
+    ("""azioni='<a class="btn" href="/registrati">Registrati</a>')""", """azioni=leggi('<a class="btn" href="/registrati">Registrati</a>'))\n\n\ndef leggi(x): return x if x else \"\""""),  # forse vuote
+    ("    if not azioni:\n", "    azioni = esc(azioni)\n    if not azioni:\n"),  # il parametro cambia prima della scelta
+    ("    if not azioni:\n        azioni = predefiniti(area)\n", "    if not azioni:\n        azioni = predefiniti(area)\n    corpo += predefiniti(area)\n"),  # li scrive anche altrove
+])
+def test_se_non_e_certo_le_due_voci_restano_ambigue(matrice, testata, vecchio, nuovo):  # noqa: F811
+    assert vecchio in TESTATA
+    dati = testata(f"finta_dubbia_{abs(hash(nuovo))}", TESTATA.replace(vecchio, nuovo))
+    assert "/login" in dove(dati, "Registrati", "predefiniti")
+    voci, (motivo,) = premi(matrice, dati, clic("/login", "Registrati", "GET /registrati", BARRA), [("GET /registrati", 200, "")], ruolo="visitatore")
+    assert not voci and "ambiguo: 2 voci" in motivo
+
+
+def test_la_mia_area_la_scrive_un_posto_solo(matrice, testata):  # noqa: F811
+    dati = testata("finta_area")
+    # in /listino chi e' entrato non trova «Entra», quindi li' non c'e' nulla da sostituire; in /vetrina si'
+    assert dove(dati, "Mia area", "cambia") == ["/vetrina"] and dove(dati, "Mia area", "predefiniti") == ["/listino"]
+    ruoli = {e["funzione"]: e["ruoli"] for e in dati["elementi"] if e["testo"] == "Mia area" and e["in_uso"] == "si"}
+    assert all("visitatore" not in r for r in ruoli.values()) and len(ruoli) == 2
+    for pagina, funzione in (("/vetrina", "cambia"), ("/listino", "predefiniti")):
+        (voce,), _ = premi(matrice, dati, clic(pagina, "Mia area", "GET /mia", BARRA), [("GET /mia", 200, "")])
+        assert voce[1] == funzione
+        assert not premi(matrice, dati, clic(pagina, "Mia area", "GET /mia", BARRA), [("GET /mia", 200, "")], ruolo="visitatore")[0]
+
+
+def test_se_l_area_puo_mancare_a_chi_e_entrato_la_sostituzione_resta(testata):
+    dati = testata("finta_area_dubbia", TESTATA.replace('area="/mia" if utente else ""', 'area=request.query_params.get("area", "")'))
+    assert dove(dati, "Mia area", "cambia") == ["/listino", "/vetrina"]
+
+
+def test_registrati_come_cantina_nella_testata_dell_accesso(vera):  # noqa: F811
+    voci = [e for e in vera["elementi"] if (e["testo"], e["destinazione"], e["in_uso"]) == ("Registrati come Cantina", "/register-winery", "si") and "/login" in e["pagine"]]
+    assert sorted((e["funzione"], e["id"][-2:] == "-2") for e in voci) == [("_login_page", False), ("_login_page", True)]
+    predefinita = [e for e in vera["elementi"] if e["funzione"] == "_public_actions" and e["testo"] == "Registrati come Cantina"]
+    assert len(predefinita) == 1 and "/login" not in predefinita[0]["pagine"]
