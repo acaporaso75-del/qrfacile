@@ -69,9 +69,10 @@ def test_senza_un_accesso_ricevuto_il_passo_non_c_e(monkeypatch, ruolo, altro):
     assert "Apri la cantina" not in pagina and "Vedi gli studi collegati" not in pagina
 
 
-@pytest.mark.parametrize("ruolo", ["studio", "admin"])
-def test_la_cantina_che_ha_tolto_il_collegamento_non_si_propone(monkeypatch, ruolo):
-    assert "Apri la cantina" not in centro(monkeypatch, ruolo, riga(can_open=False))
+@pytest.mark.parametrize("ruolo", ["studio", "admin", "winery"])
+def test_senza_piu_il_collegamento_il_passo_non_c_e(monkeypatch, ruolo):
+    pagina = centro(monkeypatch, ruolo, riga(can_open=False))
+    assert "Apri la cantina" not in pagina and "Vedi gli studi collegati" not in pagina
 
 
 # --- testata dell'invito ----------------------------------------------------------------------
