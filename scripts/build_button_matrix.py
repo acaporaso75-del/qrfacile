@@ -437,11 +437,11 @@ class Progetto:
         def tutti(nodi):
             return [c for n in nodi for c in self.sopra_di(n, visti)]
 
-        def letture(nome):
+        def letture(nome, valore=None):
             f = self.ambito(nodo)[1]
             while f and nome not in f.parametri and nome not in f.assegnati:
                 f = f.padre
-            return tutti(self.letture[f, nome]) if f else self.IGNOTO
+            return tutti([x for x in self.letture[f, nome] if self._arriva(valore, x, f)]) if f else self.IGNOTO
 
         if isinstance(padre, (ast.FormattedValue, ast.JoinedStr, ast.List, ast.Await)):
             return tutti([padre])
@@ -456,9 +456,9 @@ class Progetto:
         if isinstance(padre, ast.Return):
             return self._sopra_funzione(self.ambito(nodo)[1], visti)
         if isinstance(padre, ast.Assign) and all(isinstance(x, ast.Name) for x in padre.targets):
-            return [c for x in padre.targets for c in letture(x.id)]
+            return [c for x in padre.targets for c in letture(x.id, padre.value)]
         if isinstance(padre, (ast.AugAssign, ast.AnnAssign)) and isinstance(padre.target, ast.Name):
-            return letture(padre.target.id)
+            return letture(padre.target.id, padre.value)
         if isinstance(padre, ast.Attribute):
             chiamata = padre.genitore
             if padre.attr in ("append", "extend", "insert", "startswith", "endswith", "count"):
@@ -1003,8 +1003,15 @@ class Progetto:
         def chiave(indice):
             return indice.value if isinstance(indice, ast.Constant) else None
 
+        def elemento(contenitori, i):
+            """Il pezzo numero i di ogni tupla, se tutte lo hanno."""
+            if not contenitori or not all(isinstance(x, ast.Tuple) and i < len(x.elts) and not any(isinstance(y, ast.Starred) for y in x.elts) for x in contenitori):
+                return None
+            return tutti([x.elts[i] for x in contenitori])
+
         if isinstance(nodo, ast.Subscript):
-            return valori(nodo.value, chiave(nodo.slice))
+            i = chiave(nodo.slice)
+            return valori(nodo.value, i) or (elemento(self.letterali(nodo.value, livello + 1), i) if type(i) is int and i >= 0 else None)
         if isinstance(nodo, ast.Call):
             if isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "get" and len(nodo.args) == 2:
                 trovati, altrimenti = valori(nodo.func.value, chiave(nodo.args[0])), self.letterali(nodo.args[1], livello + 1)
@@ -1047,7 +1054,16 @@ class Progetto:
             if nodo.id in f.parametri:
                 return tutti([self.argomento(x, f, nodo.id) for x in self.chiamate.get(f, [])])
             f = f.padre
+        if f and (diviso := self._diviso(f, nodo.id)):  # percorso, testo, nota = VOCI[chiave]
+            return elemento(self.letterali(diviso[0], livello + 1), diviso[1])
         return tutti(self._valori(nodo) or [None])
+
+    def _diviso(self, f, nome):
+        """(valore, posto) se il nome nasce una volta sola, da "a, b = valore"."""
+        if self._scritture(f, nome) != 1:
+            return None
+        return next(((x.value, i) for x in f.nodi if isinstance(x, ast.Assign) and len(x.targets) == 1 and isinstance(x.targets[0], ast.Tuple)
+                     for i, y in enumerate(x.targets[0].elts) if isinstance(y, ast.Name) and y.id == nome), None)
 
     def testi_noti(self, nodo):
         """Tutti i testi che un pezzo dinamico puo' mostrare, se vengono da un dizionario scritto nel codice."""
@@ -1059,6 +1075,64 @@ class Progetto:
         if not nodi or not all(isinstance(n, ast.Constant) and type(n.value) in (str, int) for n in nodi):
             return {}
         return {din(codice_di(nodo)): sorted({str(n.value) for n in nodi})}
+
+    def testi_del_giro(self, nodo, legami):
+        """Come testi_noti(), per v[0] dentro "for k, v in VOCI.items()": il solo testo del giro che ha dato la destinazione."""
+        nodo = nodo.value if isinstance(nodo, ast.FormattedValue) else nodo
+        if not (isinstance(nodo, ast.Subscript) and isinstance(nodo.value, ast.Name) and isinstance(nodo.slice, ast.Constant) and type(nodo.slice.value) is int):
+            return {}
+        for ciclo in self.ambito(nodo)[2]:
+            if isinstance(ciclo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                break
+            for g in getattr(ciclo, "generators", ()) if isinstance(ciclo, (ast.ListComp, ast.GeneratorExp)) else ():
+                posto = self._posizione(g.target, nodo.value.id)
+                if posto is None:
+                    continue
+                voci, giro = self.voci(g.iter), legami.get(("ciclo", id(g.iter)))
+                x = voci[giro] if voci and giro is not None and giro < len(voci) else None
+                for i in (*posto, nodo.slice.value):
+                    x = x.elts[i] if isinstance(x, (ast.Tuple, ast.List)) and 0 <= i < len(x.elts) and not any(isinstance(y, ast.Starred) for y in x.elts) else None
+                return {din(codice_di(nodo)): [x.value]} if isinstance(x, ast.Constant) and isinstance(x.value, str) else {}
+        return {}
+
+    def nomi_accessibili(self, attributo, testo):
+        """I nomi scritti in un attributo dinamico come ' aria-label="{dettagli}"': elenchi di pezzi, con None al posto del testo visibile.
+
+        "testo" e' la variabile mostrata nel pulsante. [] se l'attributo non si legge per intero; un elenco vuoto fra
+        i risultati vuol dire che il nome puo' mancare.
+        """
+        def nome(n):
+            n = n.value if isinstance(n, ast.FormattedValue) else n
+            while isinstance(n, ast.Call) and len(n.args) == 1 and not n.keywords and getattr(n.func, "id", "") in PASSANTI:
+                n = n.args[0]
+            return n if isinstance(n, ast.Name) else None
+
+        attributo, testo = nome(attributo), nome(testo)
+        f = self.ambito(attributo)[1] if attributo else None
+        if f is None or attributo.id in f.parametri or None in f.assegnati.get(attributo.id, [None]):
+            return []
+        esito = []
+        for valore in f.assegnati[attributo.id]:
+            if isinstance(valore, ast.Constant) and valore.value == "":
+                esito.append([])
+                continue
+            parti = valore.values if isinstance(valore, ast.JoinedStr) else []
+            forma = [p.value if isinstance(p, ast.Constant) else None for p in parti]
+            dettagli = nome(parti[1]) if forma == [' aria-label="', None, '"'] else None
+            if dettagli is None or dettagli.id in f.parametri:
+                return []
+            scritti = [x for x in f.nodi if isinstance(x, (ast.Assign, ast.AugAssign))
+                       and any(isinstance(y, ast.Name) and y.id == dettagli.id for y in (x.targets if isinstance(x, ast.Assign) else [x.target]))]
+            if len(scritti) != self._scritture(f, dettagli.id) or [type(x) for x in scritti[:1]] != [ast.Assign] or any(
+                    not isinstance(x.value, ast.JoinedStr) or isinstance(x, ast.AugAssign) != (i > 0) or isinstance(x, ast.AugAssign) and not isinstance(x.op, ast.Add)
+                    for i, x in enumerate(scritti)):
+                return []
+            uguale = testo is not None and all(v is None or v.lineno < scritti[0].lineno for v in f.assegnati.get(testo.id, []))
+            pezzi_ = [[v.value if isinstance(v, ast.Constant) else None if uguale and (n := nome(v)) and n.id == testo.id else din(codice_di(v.value))
+                       for v in x.value.values] for x in scritti]
+            for scelte in itertools.product((False, True), repeat=len(scritti) - 1):  # ogni aggiunta con += puo' esserci o no
+                esito.append([p for c, blocco in zip((True, *scelte), pezzi_) if c for p in blocco])
+        return esito
 
     def scritte(self, funzione, testo):
         """Parole che questo testo dinamico puo' mostrare: quelle scritte nella funzione, in cio' che usa, nelle costanti
@@ -1792,9 +1866,12 @@ def elementi_python(progetto):
             for e in lettore.elementi:
                 e["riga"] = righe.trova(e["grezzo"])
                 e["valori"] = {k: v for i in SEGNO.findall(e["testo"]) for k, v in progetto.testi_noti(parti[int(i)]).items()}
+                e["nodi_testo"] = [parti[int(i)] for i in SEGNO.findall(e["testo"])]
+                e["progetto"] = progetto
+                e["nomi"] = nomi_del_pulsante(progetto, e, parti, alternative)
                 e.setdefault("csrf", None)
                 e["sorgente"] = m.testo
-                e["posti"] = [p for x in classi_possibili(e["posto"], e["attributi"].get("class", ""), alternative) for p in progetto.posti_di(nodo, x)]
+                e["posti"] = [p for x in classi_possibili(attributi_innocui(e["posto"], e["attributi"], alternative), e["attributi"].get("class", ""), alternative) for p in progetto.posti_di(nodo, x)]
                 if e["tipo"] == "modulo":
                     campi = {t for c in e["campi"] for t, _ in alternative(c)}
                     e["csrf"] = "csrf_token" in campi or any(progetto.cita_csrf(parti[i]) for i in e["segni"])
@@ -1834,6 +1911,30 @@ def elementi_python(progetto):
                     else:
                         irrisolti.append({"file": m.file, "riga": a.lineno, "motivo": "top_actions con argomento non letterale"})
     return voci, irrisolti
+
+
+def nomi_del_pulsante(progetto, e, parti, alternative):
+    """Gli aria-label che il codice scrive con un attributo dinamico; [] se non ce ne sono o non si leggono tutti."""
+    if "aria-label" in e["attributi"] or e["tipo"] not in ("pulsante", "pulsante di invio", "link"):
+        return []
+    solo, trovati = SEGNO.fullmatch(e["testo"].strip()), []
+    for n in dict.fromkeys(n for k in e["attributi"] for n in SEGNO.findall(k)):
+        nomi = progetto.nomi_accessibili(parti[int(n)], parti[int(solo[1])] if solo else None)
+        if not nomi and any(DIN.search(t) or "aria-label" in t for t, _ in alternative(f"\ue000{n}\ue001")):
+            return []
+        trovati += nomi
+    return trovati
+
+
+def attributi_innocui(posto, attributi, alternative):
+    """Lo stesso posto con classi e id certi, se ogni attributo dinamico e' scritto per intero e non li tocca: {' aria-current="page"' if ... else ''}."""
+    dinamici = [k for k in attributi if SEGNO.search(k)]
+    scritte = attributi.get("class", "") + attributi.get("id", "")
+    if posto["intere"] or not dinamici or SEGNO.search(scritte) or DIN.search(scritte) or any(DIN.search(k) for k in attributi):
+        return posto
+    if any(DIN.search(t) or re.search(r"\b(class|id)\s*=", t) for k in dinamici for t, _ in alternative(k)):
+        return posto
+    return {**posto, "intere": True, "id": attributi.get("id", "")}
 
 
 def classi_possibili(posto, scritte, alternative):
@@ -1912,11 +2013,18 @@ def espandi(e, alternative, file, funzione):
         forma = (DIN.sub("\ue010\ue011", d), testo)
         if forma not in viste:  # {id} e {row['id']} sono la stessa destinazione
             viste.add(forma)
+            valori = {k: v for n in e.get("nodi_testo", ()) for k, v in e["progetto"].testi_del_giro(n, legami).items()}
             esito.append({**comune, "metodo": metodo, "destinazione": d, "testo": testo, "elenco_certo": tutte,
+                          "valori": {**comune["valori"], **valori}, "nomi": nomi_con_testo(e.get("nomi", ()), testo),
                           "nome_accessibile": alternative(attributi.get("aria-label", ""), legami)[0][0],
                           # le voci di un ciclo appaiono tutte: una rotta valida non ne scusa un'altra
                           "gruppo": (e["gruppo"], *(x for x in legami.items() if x[0][0] == "ciclo"))})
     return esito
+
+
+def nomi_con_testo(nomi, testo):
+    """I nomi accessibili di questa voce, con il suo testo al posto della variabile. Un nome che puo' mancare lascia il testo visibile."""
+    return list(dict.fromkeys("".join(testo.strip() if p is None else p for p in pezzi_) if pezzi_ else testo for pezzi_ in nomi))
 
 
 def chiamate_js(codice, file, riga, funzione):
@@ -2141,7 +2249,8 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
             "tipo": v["tipo"], "file": v["file"], "riga": v["riga"], "funzione": funzione.nome if funzione else "",
             "_testo": v["testo"], "_nome": v.get("nome_accessibile", ""), "_valori": v.get("valori", {}),
             "_muto": v.get("solo_titolo", False), "_destinazione": v["destinazione"], "_tag": tag,
-"_posti": [posto_scritto(p) for p in v.get("posti") or []], "_modulo": v.get("modulo_tag"), "_nome_ignoto": v.get("nome_ignoto", False),
+"_posti": [posto_scritto(p) for p in v.get("posti") or []], "_modulo": v.get("modulo_tag"), "_nome_ignoto": v.get("nome_ignoto", False) and not v.get("nomi"),
+            "_nomi": v.get("nomi", []),
             "_possibili": possibili,
             "etichette_certe": not incerto,
             "_scritte": progetto.scritte(funzione, visibile) if funzione and not re.search(r"[^\W\d_]", DIN.sub("", visibile)) else None,
@@ -2205,8 +2314,56 @@ def costruisci(radice: Path, progetto: Progetto, rotte: list[dict], avvisi=(), s
         **{k: len(v) for k, v in controlli.items()},
     }
     chiusi, unici = contenitori_chiusi(progetto, radice)
+    irraggiungibili, dubbie = leggi_irraggiungibili(radice, elementi)
+    for e in elementi:
+        e["_irraggiungibile"] = irraggiungibili.get(e["id"], "")
     return {"sha_codice": sha, "_chiusi": sorted(chiusi), "_unici": sorted(unici), "conteggi": conteggi, "controlli": controlli, "rotte": fuori, "elementi": elementi,
-            "frammenti_non_letti": irrisolti, "avvisi": list(avvisi)}
+            "frammenti_non_letti": irrisolti, "avvisi": [*avvisi, *dubbie]}
+
+
+FILE_IRRAGGIUNGIBILI = "g5_voci_irraggiungibili.tsv"
+IRRAGGIUNGIBILE = "no: irraggiungibile, lo prova un test"
+CHIAVE_VOCE = ("file", "funzione", "tipo", "testo", "metodo", "destinazione")
+
+
+def leggi_irraggiungibili(radice, elementi):
+    """Voci che il codice sa scrivere ma nessuna pagina mostra: {id: motivo e test}, piu' gli avvisi sulle righe da correggere.
+
+    Ogni riga del file descrive la voce con cio' che si legge nel codice, mai con l'ID, e nomina il test che
+    fallisce se la voce diventa visibile. Se la voce non e' una sola, o il test non esiste, la riga non vale.
+    """
+    file, esito, avvisi = radice / "tests" / FILE_IRRAGGIUNGIBILI, {}, []
+    if not file.is_file():
+        return esito, avvisi
+    with file.open(encoding="utf-8", newline="") as f:
+        righe = list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
+    for r in righe:
+        voci = [e for e in elementi if e["in_uso"] == "si" and all((e[k] or "") == r[k] for k in CHIAVE_VOCE)]
+        nome, _, funzione = r["test"].partition("::")
+        test = radice / "tests" / nome
+        esiste = bool(funzione) and test.is_file() and any(
+            isinstance(x, ast.FunctionDef) and x.name == funzione for x in ast.parse(test.read_text(encoding="utf-8-sig")).body)
+        if len(voci) != 1 or not esiste or not r["motivo"].strip():
+            perche = f"corrisponde a {len(voci)} voci" if len(voci) != 1 else f"il test {r['test']} non esiste" if not esiste else "manca il motivo"
+            avvisi.append(f"voce irraggiungibile non accettata: «{r['testo']}» in {r['file']} {r['funzione']}: {perche}")
+            continue
+        esito[voci[0]["id"]] = f"{r['motivo'].strip()} (tests/{r['test']})"
+    return esito, avvisi
+
+
+def separa_irraggiungibili(dati):
+    """Toglie dalle voci in uso quelle irraggiungibili. Se una prova ne ha premuta una, il test sbaglia: resta in uso e si segnala."""
+    avvisi = [a for a in dati["avvisi"] if not a.startswith("voce data per irraggiungibile")]
+    for e in dati["elementi"]:
+        if not e.get("_irraggiungibile"):
+            continue
+        premuta = bool(e["esiti_per_ruolo"])
+        e["in_uso"], e["prova_non_uso"] = ("si", "") if premuta else (IRRAGGIUNGIBILE, e["_irraggiungibile"])
+        if premuta:
+            avvisi.append(f"voce data per irraggiungibile ma premuta da una prova: {e['id']} «{e['testo']}»")
+    dati["avvisi"] = avvisi
+    dati["conteggi"]["elementi_in_uso"] = sum(e["in_uso"] == "si" for e in dati["elementi"])
+    dati["conteggi"]["elementi_irraggiungibili_tolti_da_quelli_in_uso"] = sum(e["in_uso"] == IRRAGGIUNGIBILE for e in dati["elementi"])
 
 
 def stessa_richiesta(a, b):
@@ -2599,8 +2756,44 @@ def _o_maiuscolo(testo):
     return "".join(f"[{c}{c.upper()}]" if c.islower() and len(c.upper()) == 1 else re.escape(c) for c in testo)
 
 
+@functools.lru_cache(maxsize=None)
+def forma_numero(parte):
+    """Regola per una parte dinamica che e' un numero con decimali fissi, come f"{x:.2f}€".replace(".", ","); ".+" per le altre."""
+    try:
+        nodo = ast.parse(parte.strip("\ue010\ue011"), mode="eval").body
+    except SyntaxError:  # espressione accorciata
+        return ".+"
+    cambio = None
+    if isinstance(nodo, ast.Call) and getattr(nodo.func, "attr", "") == "replace" and len(nodo.args) == 2 and all(isinstance(a, ast.Constant) for a in nodo.args):
+        cambio, nodo = [a.value for a in nodo.args], nodo.func.value
+    if not isinstance(nodo, ast.JoinedStr) or cambio and cambio[0] != ".":
+        return ".+"
+    regole = []
+    for v in nodo.values:
+        if isinstance(v, ast.Constant):
+            regole.append(re.escape(compatta(v.value.replace(*cambio) if cambio else v.value)))
+            continue
+        decimali = re.fullmatch(r"f'\.([1-9])f'", ast.unparse(v.format_spec)) if v.format_spec else None
+        if not decimali or v.conversion != -1:
+            return ".+"
+        regole.append(r"-?\d+" + re.escape(cambio[1] if cambio else ".") + rf"\d{{{decimali[1]}}}")
+    return "".join(regole)
+
+
 def confronta_testo(voce, premuto):
-    """CERTO se il testo visto e' quello della voce; POSSIBILE se le parti dinamiche non permettono di escluderlo."""
+    """CERTO se il testo visto e' quello della voce; POSSIBILE se le parti dinamiche non permettono di escluderlo.
+
+    Il browser annota il nome accessibile: se il codice lo scrive in un attributo dinamico, si confronta con quello.
+    """
+    if voce.get("_nomi"):
+        esiti = {_confronta_testo({**voce, "_nome": n}, premuto) for n in voce["_nomi"]}
+        return CERTO if CERTO in esiti else POSSIBILE if POSSIBILE in esiti else NO
+    esito = _confronta_testo(voce, premuto)
+    # Un aria-label che non si legge finirebbe nella parte dinamica del testo: "Paga · 29€" e "Paga · {prezzo}" si somigliano soltanto.
+    return POSSIBILE if esito == CERTO and voce.get("_nome_ignoto") and DIN.search(voce["_nome"] or voce["_testo"]) else esito
+
+
+def _confronta_testo(voce, premuto):
     atteso, premuto = compatta(voce["_nome"] or voce["_testo"]), compatta(premuto)
     if voce.get("_muto"):  # solo title: per il browser il collegamento non ha testo
         return CERTO if not premuto else NO
@@ -2611,8 +2804,11 @@ def confronta_testo(voce, premuto):
         forma = "".join("(?:" + "|".join(_o_maiuscolo(compatta(v)) for v in noti[p]) + ")" if i % 2 else _o_maiuscolo(p) for i, p in enumerate(parti))
         return CERTO if regola(forma).fullmatch(premuto) else NO
     fissi = re.split("\ue010[^\ue011]*\ue011", atteso)
-    if len(re.findall(r"[^\W\d_]", "".join(fissi))) >= 4 and regola(".+".join(map(_o_maiuscolo, fissi))).fullmatch(premuto):
+    if len(re.findall(r"[^\W\d_]", "".join(fissi))) >= 4 and regola("".join(forma_numero(p) if i % 2 else _o_maiuscolo(p) for i, p in enumerate(parti))).fullmatch(premuto):
         return CERTO
+    if any(forma_numero(p) != ".+" for p in parti[1::2]) and not regola(
+            "".join(_o_maiuscolo(p) if not i % 2 else ".*" if forma_numero(p) == ".+" else forma_numero(p) for i, p in enumerate(parti))).fullmatch(premuto):
+        return NO  # il numero scritto dal codice ha i decimali, quello visto no
     if not regola(".*".join(map(_o_maiuscolo, fissi))).fullmatch(premuto):
         return NO
     scritte = voce.get("_scritte")
@@ -2873,7 +3069,7 @@ RIFIUTO = re.compile(r"""
     |\bnon\ (si\ |lo\ |la\ )?(salva|crea|invia|attiva|pubblica|usa|parte|nasce|decide|approva|collega|manda|modifica|compra|riparte|entra|ripete)\b
     |non\ vale\ due\ volte|(pagina|scheda|finestra)\ (vecchia|rimasta)|QR\ finiti|ne\ resta\ uno\ solo|un\ solo\ credito
     |spiega|\blo\ dice\b|\bdice\ (di|quant|qual|cosa|che)|\bavviso\ e\b|:\ (avviso|errore)|\berrore(:|\ e\b)|\bl'errore\b|dopo\ un\ errore|messaggio\ chiaro
-    |già\ (usat|registrat)|sconosciut|resta\ chiusa""", re.I | re.X)
+    |portat[oa]\ alla\ richiesta|già\ (usat|registrat)|sconosciut|resta\ chiusa""", re.I | re.X)
 RIFIUTATA = re.compile(r"/login\?(.*&)?expired\b|.*\?(.*&)?err\b")
 
 
@@ -2895,7 +3091,7 @@ def _azione_riuscita(riga, voce, clic, viste):
         if avute and not any(r["stato"] < 400 and not (rinvio and RIFIUTATA.match(r["verso"])) for r in avute):
             raise LookupError("la prova verifica un rifiuto, non l'azione riuscita")
     atteso = re.sub(r"(?i)rifiutat\w*", "", riga["atteso"]) if "rifiut" in riga["elemento"].lower() else riga["atteso"]
-    if invio and RIFIUTO.search(atteso) or rinvio and SESSIONE_SCADUTA.search(atteso):
+    if (invio or voce["tipo"] in ("pulsante di invio", "modulo")) and RIFIUTO.search(atteso) or rinvio and SESSIONE_SCADUTA.search(atteso):
         raise LookupError("la prova verifica un rifiuto, non l'azione riuscita")
 
 
@@ -3038,7 +3234,10 @@ def _variante(candidate, clic):
     def parti_dinamiche(voce):  # il sito davanti non conta: dipende dalla configurazione
         return re.sub(f"^{VARIABILE}(?:://{VARIABILE})?(?=/)", "", DIN.sub(VARIABILE, (voce["_destinazione"] or "").strip())).count(VARIABILE)
 
-    for scritta in (lambda e, t, d: t == d == CERTO, lambda e, *_: not e["testo_dinamico"], lambda e, *_: not e["dinamica"], lambda e, *_: tratti_singoli(e),
+    def schema_scritto(voce):  # "tel:{numero}" dice piu' di "{indirizzo}"
+        return re.match(r"[a-z][a-z0-9+.-]*:", (voce["_destinazione"] or "").strip(), re.I) is not None
+
+    for scritta in (lambda e, t, d: t == d == CERTO, lambda e, t, d: d == CERTO and schema_scritto(e), lambda e, *_: not e["testo_dinamico"], lambda e, *_: not e["dinamica"], lambda e, *_: tratti_singoli(e),
                     lambda e, *_: stesse_chiavi(e), lambda e, *_: parti_dinamiche(e) == min(parti_dinamiche(c[0]) for c in candidate)):
         candidate = [c for c in candidate if scritta(*c)] or candidate
     return candidate
@@ -3193,7 +3392,9 @@ def applica_esiti(dati, archivio, identica=lambda sha: False):
         e["esito"], e["esito_altro_sha"] = riassunto(attuali) or ESITO, riassunto(altri)
         e["sha_provato"] = ", ".join(sorted({r["sha"] for r in scelti.values()}))
         e["prova"] = ", ".join(sorted({r["giro"] for r in scelti.values()}))
+    separa_irraggiungibili(dati)
     usate = [e for e in dati["elementi"] if e["in_uso"] == "si"]
+    irraggiungibili = dati["conteggi"]["elementi_irraggiungibili_tolti_da_quelli_in_uso"]
     dati["non_abbinati"] = [{**x, "giro": g} for g, righe in archivio["non_abbinati"].items() for x in righe]
     dati["esiti_senza_voce"] = [{"id": i, **{k: v[k] for k in ("pagina", "elemento", "destinazione")}} for i, v in archivio["voci"].items() if i not in per_id]
     dati["conteggi_esiti"] = {
@@ -3208,7 +3409,8 @@ def applica_esiti(dati, archivio, identica=lambda sha: False):
         "elementi doppi uniti a un'altra voce": sum(len(e["doppioni"]) for e in usate),
         "provati per tutti i ruoli previsti": sum(
             e["esito"] == "provato" and set(e["ruoli"]) <= {r for r, x in e["esiti_per_ruolo"].items() if x["attuale"]} for e in usate),
-        "elementi non in uso, fuori dal totale": len(dati["elementi"]) - len(usate),
+        "elementi irraggiungibili, tolti da quelli in uso": irraggiungibili,
+        "elementi non in uso, fuori dal totale": len(dati["elementi"]) - len(usate) - irraggiungibili,
         "rotte, tutte da provare": len(dati["rotte"]),
         "righe non abbinate nell'ultimo giro": len(archivio["non_abbinati"][max(archivio["non_abbinati"], key=lambda g: numero_giro({"giro": g}))])
         if archivio["non_abbinati"] else 0,
@@ -3371,7 +3573,8 @@ def in_markdown(dati):
     fuori += [f"- Avviso: {a}" for a in dati["avvisi"]]
     fuori += [f"## Rotte ({len(r_md)})", "", TESTATA, *r_md.values(), ""]
     for titolo, scelti in (("Elementi in uso", [e for e in dati["elementi"] if e["in_uso"] == "si"]),
-                           ("Elementi non in uso", [e for e in dati["elementi"] if e["in_uso"] != "si"])):
+                           ("Elementi irraggiungibili, tolti da quelli in uso", [e for e in dati["elementi"] if e["in_uso"] == IRRAGGIUNGIBILE]),
+                           ("Elementi non in uso", [e for e in dati["elementi"] if e["in_uso"] not in ("si", IRRAGGIUNGIBILE)])):
         fuori += [f"## {titolo} ({len(scelti)})", ""]
         per_file = defaultdict(list)
         for e in scelti:
@@ -3413,6 +3616,7 @@ def in_da_provare(dati):
     rotte = {r["id"]: r for r in dati["rotte"]}
     fatte = [e for e in usate if identico(e) == "provato"]
     fallite = [e for e in usate if identico(e) == "fallito"]
+    irraggiungibili = [e for e in dati["elementi"] if e["in_uso"] == IRRAGGIUNGIBILE]
     chiuse = {e["id"] for e in fatte + fallite}
     aperte = [e for e in usate if e["id"] not in chiuse]
     # Il modulo si prova premendo il suo pulsante: si elenca con lui, non come lavoro a parte.
@@ -3438,7 +3642,8 @@ def in_da_provare(dati):
              f"| provati con gli stessi file dell'app, per almeno un ruolo | {len(fatte)} |",
              f"| falliti con gli stessi file dell'app, da riprovare dopo la correzione | {len(fallite)} |",
              f"| moduli da provare insieme al loro pulsante, non elencati | {len(con_pulsante)} |",
-             f"| voci da provare elencate qui sotto | {len(lavoro)} |", "", "## Prima di tutto: voci fallite da riprovare", ""]
+             f"| voci da provare elencate qui sotto | {len(lavoro)} |",
+             f"| voci irraggiungibili, tolte dagli elementi in uso (elenco in fondo) | {len(irraggiungibili)} |", "", "## Prima di tutto: voci fallite da riprovare", ""]
     for e in fallite:
         errori = sorted({c["ottenuto"][:140] for r in e["esiti_per_ruolo"].values() for c in r["controlli"] if c["esito"] == "fallita"})
         fuori.append(f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · {cella(' / '.join(errori))}")
@@ -3467,6 +3672,9 @@ def in_da_provare(dati):
         if mancano or varianti:
             fuori.append(f"- {e['id']} · {cella(pagina_di(e))} · «{cella(e['testo'])}» · mancano: {', '.join(mancano) or 'nessun ruolo'}"
                          + (f" · provata {cella(varianti)}" if varianti else ""))
+    fuori += ["", f"## Voci irraggiungibili, tolte dagli elementi in uso ({len(irraggiungibili)})", "",
+              "Nessuna prova le ha premute e non contano come provate. Il test indicato fallisce se una di loro diventa visibile.", ""]
+    fuori += [f"- {e['id']} · {cella(e['file'])}:{e['riga']} · «{cella(e['testo'])}» → {cella(e['destinazione'])} · {cella(e['prova_non_uso'])}" for e in irraggiungibili]
     return "\n".join(fuori) + "\n"
 
 
