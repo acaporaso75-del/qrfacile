@@ -5,9 +5,8 @@ import os
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from qrfacile_app.auth_routes import signed_in_user
+from qrfacile_app.auth_routes import public_page_response, signed_in_user
 from qrfacile_app.checkout_ui import business_refused, live_refusal, paypal_checkout_form, paypal_checkout_script
-from qrfacile_app.landing_routes import _LOGIN_BUTTON, _public_response
 from qrfacile_app.ui_shell import page_public, esc, quote_request_link
 from qrfacile_app.pricing_config import (
     FREE_WINE_CREDITS_ON_REGISTER,
@@ -764,5 +763,4 @@ def pricing_page(request: Request):
             ],
         },
     )
-    # The default header writes this button with single quotes: same button, in the form _public_response looks for.
-    return _public_response(request, html.replace("<a class='btn' href='/login'>Accedi</a>", _LOGIN_BUTTON))
+    return public_page_response(request, html)
