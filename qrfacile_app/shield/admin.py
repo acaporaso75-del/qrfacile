@@ -8,6 +8,7 @@ from .. import admin_otp
 from ..auth_core import require_any_role
 from ..csrf_core import csrf_input, require_csrf
 from ..db import pg
+from ..modules.admin_ui import readable_time
 from ..ui_shell import esc, page, top_actions
 from ..upload_guard import Refused
 from . import digest, flag, mode
@@ -98,7 +99,7 @@ def dashboard(
             {"days": days, "mode": mode(), "counts": metrics}, headers=PRIVATE
         )
     av_status = (
-        f"{av['state']} · {av['detail']} · {av['ts']:%d/%m %H:%M}"
+        f"{av['state']} · {av['detail']} · {readable_time(av['ts'])}"
         if av
         else "non verificabile"
     )
@@ -125,10 +126,10 @@ def dashboard(
         body += f'<div class="card">{label.replace("_", " ").capitalize()}<h2>{value if value is not None else "—"}</h2></div>'
     body += '</section><section class="card"><h2>Incidenti</h2>'
     for e in events:
-        body += f'<p style="overflow-wrap:anywhere">{e["ts"]:%d/%m %H:%M} · {esc(e["severity"])} · {esc(e["kind"])} × {e["repeats"]} · QR {e["qr"] or "—"} · {esc(e["reason"])} · {e["id"]} · {"chiuso" if e["closed_at"] else "aperto"}</p>'
+        body += f'<p style="overflow-wrap:anywhere">{readable_time(e["ts"])} · {esc(e["severity"])} · {esc(e["kind"])} × {e["repeats"]} · QR {e["qr"] or "—"} · {esc(e["reason"])} · {e["id"]} · {"chiuso" if e["closed_at"] else "aperto"}</p>'
     body += '</section><section class="card"><h2>Versioni recenti</h2>'
     for v in history:
-        body += f"<p>QR {v['qr']} · v{v['id']} · {v['ts']:%d/%m %H:%M} · {esc(v['kind'])} · {esc(v['reason'])}</p>"
+        body += f"<p>QR {v['qr']} · v{v['id']} · {readable_time(v['ts'])} · {esc(v['kind'])} · {esc(v['reason'])}</p>"
     body += f"""<h2>Riesame con secondo fattore</h2><form method="post" action="/admin/shield/action">{csrf_input(request)}
       <label>Incidente<input class="input" name="event" placeholder="ID incidente" required></label>
       <label>Azione<select class="input" name="action"><option value="close">Chiudi</option><option value="retry">Riprova consegna</option>

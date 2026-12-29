@@ -13,7 +13,7 @@ from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_scrip
 from qrfacile_app.db import pg
 from qrfacile_app.g5_persona import is_collaborator
 from qrfacile_app.g6_parole import label_type_name, language_words
-from qrfacile_app.invitations_ui import STATUS_LABELS, current_status, format_date, invite_link, link_page
+from qrfacile_app.invitations_ui import STATUS_LABELS, current_status, format_date, invite_link, link_page, replaced_note
 from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
 from qrfacile_app.services.invitations import create_invitation, record_delivery
 from qrfacile_app.services.transactional_email import send_text_email
@@ -37,6 +37,7 @@ def _send_winery_invite_email(
     studio_email: str,
     recommended_pack_label: str = "",
     collaborator: bool = False,
+    note: str = "",
 ) -> tuple[bool, str]:
     """
     Invia email di invito da Studio -> Cantina.
@@ -50,6 +51,8 @@ def _send_winery_invite_email(
     pack_text = ""
     if recommended_pack_label and recommended_pack_label != "-":
         pack_text = f"\nPiano suggerito: {recommended_pack_label}\n"
+
+    note_text = f"\n{note}\n" if note else ""
 
     body = f"""Buongiorno,
 
@@ -65,7 +68,7 @@ QRFACILE è la piattaforma per gestire in modo ordinato le etichette digitali e 
 Per registrarti e collegare la tua cantina, apri questo link:
 
 {invite_link}
-
+{note_text}
 Se non hai richiesto questo invito, puoi ignorare questa email.
 
 QRFACILE
@@ -502,6 +505,7 @@ def studio_invite(
         studio_email=studio_email,
         recommended_pack_label=recommended_label,
         collaborator=is_collaborator(request),
+        note=replaced_note(invitation["id"]),
     )
 
     record_delivery(invite_id=invitation["id"], sent=sent)

@@ -610,6 +610,14 @@ def _decide(*, user: Mapping[str, Any], decision: str,
     return accepted
 
 
+def _was_sent(invite: Mapping[str, Any]) -> bool:
+    """Falso solo per un invito nato con un'etichetta o un vino e mai reinviato: nessuno ne ha visto il link.
+
+    Gli inviti di prima dell'unificazione erano partiti, ma non hanno il conto degli invii.
+    """
+    return bool(invite["send_attempts"] or invite["last_sent_at"] or invite["legacy_token"] or _from_studio_invites(invite))
+
+
 def revoke_or_resend(*, invite_id: int, actor: Mapping[str, Any], resend: bool = False) -> dict[str, Any]:
     """Annulla un invito in attesa o lo sostituisce. Tutto o niente: se il nuovo non nasce, il vecchio resta."""
     actor_id = int(actor.get("id") or 0)
@@ -649,6 +657,7 @@ def revoke_or_resend(*, invite_id: int, actor: Mapping[str, Any], resend: bool =
                 # Prenota l'invio; record_delivery lo conferma o lo libera.
                 cur.execute("UPDATE invites SET last_sent_at=now(),supersedes_invite_id=%s WHERE id=%s",
                             (invite_id, result["id"]))
+                result["previous_sent"] = _was_sent(old)
         conn.commit()
     return result
 

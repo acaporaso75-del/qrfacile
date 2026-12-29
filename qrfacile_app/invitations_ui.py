@@ -15,6 +15,7 @@ from qrfacile_app.auth_core import get_current_user, require_any_role
 from qrfacile_app.auth_routes import invite_link_left, page_after_login, signed_in_user
 from qrfacile_app.csrf_core import csrf_input, require_csrf
 from qrfacile_app.error_pages import wants_json
+from qrfacile_app.modules.admin_ui import readable_time
 from qrfacile_app.services.invitations import create_invitation, get_invitation, record_delivery, revoke_invitation_access, revoke_or_resend, token_hash
 from qrfacile_app.services.transactional_email import send_text_email
 from qrfacile_app.ui_shell import esc, logout_form, page, page_public, pill, top_actions
@@ -128,7 +129,8 @@ def current_status(invite: dict) -> str:
 
 
 def format_date(value) -> str:
-    return value.strftime("%d/%m/%Y") if value else "-"
+    """Il giorno italiano, qualunque sia il fuso del database."""
+    return readable_time(value)[:10]
 
 
 def _current_user_or_none(request: Request):
@@ -318,7 +320,7 @@ REPLACED_INVITE = """SELECT bool_or(old.last_sent_at IS NOT NULL) emailed
     WHERE i.id=%s AND old.expires_at > old.revoked_at AND (old.send_attempts > 0 OR old.last_sent_at IS NOT NULL)"""
 
 
-def _replaced_note(invite_id: int) -> str:
+def replaced_note(invite_id: int) -> str:
     """Che cosa dire del link precedente a chi riceve questo nuovo invito; vuoto se non ce n'era uno ancora valido."""
     from qrfacile_app.db import pg
     from psycopg.rows import dict_row
@@ -363,7 +365,9 @@ def resend(request: Request,invite_id:int,csrf_token:str=Form("")):
     # The raw token goes only into this page and the email; never persist, log or audit it.
     link=invite_link(request,result)
     recipient=str(result["invitee_email"])
-    sent=_send_invitation_email(invite=_invite_by_id(result["id"]),link=link)
+    # Se il link di questo invito non era mai stato mandato, l'email parla di un link precedente solo se ne sostituisce un altro.
+    was_sent=result["previous_sent"]
+    sent=_send_invitation_email(invite=_invite_by_id(result["id"]),link=link,replaces=was_sent,note="" if was_sent else replaced_note(result["id"]))
     record_delivery(invite_id=result["id"],sent=sent)
     return link_page(user,title="Nuovo link di invito",link=link,notice=_delivery_notice(recipient,sent)+"<div class='p'>Il link precedente non funziona più.</div>")
 
@@ -472,6 +476,6 @@ def create(request:Request,recipient_email:str=Form(...),invite_type:str=Form(..
         if exc.status_code not in (422,429): raise
         return _problem_page(user,title="Invito non creato",exc=exc)
     link=invite_link(request,result)
-    sent=_send_invitation_email(invite=_invite_by_id(result["id"]),link=link,replaces=False,note=_replaced_note(result["id"]))
+    sent=_send_invitation_email(invite=_invite_by_id(result["id"]),link=link,replaces=False,note=replaced_note(result["id"]))
     record_delivery(invite_id=result["id"],sent=sent)
     return link_page(user,title="Invito creato",link=link,notice=_delivery_notice(str(result["invitee_email"]),sent))
