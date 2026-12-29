@@ -1,11 +1,16 @@
 """Second factor for locally provisioned admins on a single application host."""
 import os
+import re
 import sqlite3
 import stat
 from contextlib import closing
 from pathlib import Path
 
 from passlib.totp import TOTP, TokenError
+
+
+# RFC 4226, section 4 (R6): the shared secret must be at least 128 bits. In base32 that is 26 characters.
+MIN_KEY_CHARS = 26
 
 
 def enabled():
@@ -17,8 +22,10 @@ def _totp(uid):
     if secret.is_symlink() or secret.stat().st_mode & (stat.S_IWGRP | stat.S_IRWXO):
         raise PermissionError("Second factor key is not private")
     key = secret.read_text(encoding="ascii").strip()
-    if not key:
-        raise ValueError("Second factor key is empty")
+    # Spaces, hyphens and padding are not part of the key: passlib drops them too.
+    meaningful = re.sub(r"[\s=-]", "", key).upper()
+    if len(meaningful) < MIN_KEY_CHARS or len(set(meaningful)) == 1:
+        raise ValueError("Second factor key is empty or too weak")
     return TOTP(key)
 
 

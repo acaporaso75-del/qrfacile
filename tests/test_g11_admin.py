@@ -1,12 +1,14 @@
 """Pannello dell'amministratore: importi e date in italiano, parole semplici, incassi al lordo, secondo fattore debole, 409 di Shield."""
 import base64
 import re
+import warnings
 from collections import defaultdict
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from passlib.exc import PasslibSecurityWarning
 from passlib.totp import TOTP
 from test_g4_accesso_vino_nuovo import mondo  # noqa: F401 - e' una fixture condivisa
 from test_g5_admin_cantina import conta
@@ -93,7 +95,7 @@ def test_the_invoice_page_says_in_plain_words_what_is_missing(monkeypatch, indir
     monkeypatch.setenv("QRFACILE_INVOICE_TO", indirizzo)
     monkeypatch.delenv("QRFACILE_INVOICE_CC", raising=False)
     da_admin(monkeypatch, admin_invoice_handoff_ui)
-    testo = corpo(admin_invoice_handoff_ui.invoice_handoff_page(SimpleNamespace()).body.decode())
+    testo = corpo(admin_invoice_handoff_ui.invoice_handoff_page(SimpleNamespace(cookies={})).body.decode())
     assert not GERGO.search(testo.replace("QRFACILE ·", "")), testo
     assert ("Manca l'indirizzo email di chi fa le fatture" in testo) is ("@" not in indirizzo)
 
@@ -117,7 +119,10 @@ DEBOLI = {"solo-uguali": "=" * 32, "solo-trattini": "-" * 32, "una-lettera-ripet
 @pytest.mark.parametrize("chiave", DEBOLI.values(), ids=DEBOLI)
 def test_a_weak_key_is_refused_like_an_empty_one(riconosciuto, fattore, invio, chiave, capfd):  # noqa: F811
     fattore.chiave.write_text(chiave, encoding="ascii")
-    assert not admin_otp.ready(9) and not admin_otp.accept(9, TOTP(chiave).generate().token)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", PasslibSecurityWarning)  # qui la chiave debole e' voluta
+        codice = TOTP(chiave).generate().token
+    assert not admin_otp.ready(9) and not admin_otp.accept(9, codice)
     detto = rifiutato(invio, "123456")
     assert NON_PRONTO in detto and SBAGLIATO not in detto
     with pytest.raises(ValueError) as errore:

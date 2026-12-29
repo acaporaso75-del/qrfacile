@@ -1,4 +1,5 @@
 import time
+from datetime import datetime, timezone
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request, Form, HTTPException
@@ -9,12 +10,14 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
 from qrfacile_app.ui_shell import page, top_actions, esc
+from qrfacile_app.wine_compliance_engine_ui import italian_datetime
 
 router = APIRouter()
 
 MAX_DELTA = 2_147_483_647  # massimo della colonna INTEGER credit_ledger.delta
 REPEAT_SECONDS = 10
 CREDIT_LABELS = {"wine": "QR vino", "generic": "QR link"}
+ROLE_LABELS = {"winery": "Cantina", "studio": "Studio grafico", "collaborator": "Collaboratore", "admin": "Amministratore", "business": "Azienda"}
 REASON_LABELS = {"admin_manual_load": "Aggiunti a mano", "admin_manual_adjust": "Tolti a mano"}
 
 
@@ -26,7 +29,7 @@ def _fmt_ts(ts: int | None) -> str:
     if not ts:
         return "-"
     try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
+        return italian_datetime(datetime.fromtimestamp(int(ts), timezone.utc))
     except Exception:
         return "-"
 
@@ -132,7 +135,7 @@ def admin_credits_page(request: Request, q: str = "", msg: str = "", err: str = 
     actions = top_actions(
         ("/admin", "Admin"),
         ("/app/dashboard", "Dashboard"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     search_html = f"""
@@ -146,7 +149,7 @@ def admin_credits_page(request: Request, q: str = "", msg: str = "", err: str = 
       <form method="get" action="/admin/credits" style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
         <input class="input" name="q" value="{esc(q)}" placeholder="Email utente o ID..." style="min-width:320px">
         <button class="btn btn-primary" type="submit">Cerca</button>
-        <a class="btn" href="/admin/credits">Reset</a>
+        <a class="btn" href="/admin/credits">Svuota ricerca</a>
       </form>
     </div>
     """
@@ -167,7 +170,7 @@ def admin_credits_page(request: Request, q: str = "", msg: str = "", err: str = 
                 <div class="card" style="margin-top:14px">
                   <div class="h2">{esc(usr.get("email") or "")}</div>
                   <div class="p">
-                    ID: <b>{int(usr['id'])}</b> · ruolo: <b>{esc(usr.get('role') or '')}</b>
+                    ID: <b>{int(usr['id'])}</b> · ruolo: <b>{esc(ROLE_LABELS.get(usr.get('role'), usr.get('role') or ''))}</b>
                   </div>
 
                   <div class="note" style="margin-top:10px">
@@ -194,7 +197,7 @@ def admin_credits_page(request: Request, q: str = "", msg: str = "", err: str = 
 
                     <div style="margin-top:12px">
                       <label>Nota interna</label>
-                      <input class="input" name="note" placeholder="es. test interno / regalo commerciale / correzione manuale">
+                      <input class="input" name="note" placeholder="es. prova interna / regalo commerciale / correzione manuale">
                     </div>
 
                     <div class="row" style="margin-top:14px;gap:10px;flex-wrap:wrap">
@@ -213,7 +216,7 @@ def admin_credits_page(request: Request, q: str = "", msg: str = "", err: str = 
         <tr role="row">
           <td role="cell" data-title="Data">{esc(_fmt_ts(r.get("created_at")))}</td>
           <td role="cell" data-title="Utente">{esc(r.get("email") or "")}</td>
-          <td role="cell" data-title="Ruolo">{esc(r.get("role") or "")}</td>
+          <td role="cell" data-title="Ruolo">{esc(ROLE_LABELS.get(r.get("role"), r.get("role") or ""))}</td>
           <td role="cell" data-title="Tipo">{esc(CREDIT_LABELS.get(r.get("credit_type"), r.get("credit_type") or ""))}</td>
           <td role="cell" data-title="Quantità"><b>{sign}{delta}</b></td>
           <td role="cell" data-title="Motivo">{esc(_reason_text(r.get("reason") or ""))}</td>
@@ -258,7 +261,7 @@ def admin_credits_page(request: Request, q: str = "", msg: str = "", err: str = 
 
     body = f"""
     <div class="h1" style="margin-top:14px">Crediti manuali</div>
-    <div class="p">Funzione admin per test, regali e correzioni manuali.</div>
+    <div class="p">Per prove interne, regali e correzioni a mano.</div>
 
     {search_html}
     {users_html}
