@@ -282,22 +282,17 @@ def registration_error(
     Callers pass in ``values`` only the fields that may be shown again.
     """
     if inline_registration(request):
-        response = registration_feedback(err, field, updated=updated)
-        if not updated:
-            return response
-        # A document change needs a fresh GET. Carry the same allowlisted
-        # fields as the non-JS flow without submitting credentials again.
-    else:
-        target = safe_local_path(next, fallback="")
-        query = {
-            "err": err,
-            "field": field,
-            "invite": invite if len(quote(invite, safe="", errors="replace")) <= REGISTER_INVITE_MAX_LENGTH else "",
-            "next": target if len(quote(target, safe="", errors="replace")) <= REGISTER_NEXT_MAX_LENGTH else "",
-        }
-        response = RedirectResponse(
-            f"{path}?{urlencode({key: value for key, value in query.items() if value}, errors='replace')}", status_code=303
-        )
+        return registration_feedback(err, field, updated=updated)
+    target = safe_local_path(next, fallback="")
+    query = {
+        "err": err,
+        "field": field,
+        "invite": invite if len(quote(invite, safe="", errors="replace")) <= REGISTER_INVITE_MAX_LENGTH else "",
+        "next": target if len(quote(target, safe="", errors="replace")) <= REGISTER_NEXT_MAX_LENGTH else "",
+    }
+    response = RedirectResponse(
+        f"{path}?{urlencode({key: value for key, value in query.items() if value}, errors='replace')}", status_code=303
+    )
     kept = {} if _sent_by_another_site(request) else _kept_values(values)
     if kept:
         encoded = json.dumps(kept, ensure_ascii=False).encode("utf-8", "replace")

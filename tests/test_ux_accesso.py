@@ -620,14 +620,7 @@ def test_inline_documenti_modificati(browser, percorso, dati, nome, documento):
     assert response.json()["field"] == documento
     assert response.headers["cache-control"] == "no-store"
     assert PAROLA not in response.text and dati["email"] not in response.text
-    cookie = response.cookies[auth_routes.REGISTER_FORM_COOKIE]
-    saved = auth_routes._read_register_form(cookie, percorso)
-    assert saved["email"] == dati["email"] and saved[nome] == dati[nome]
-    assert not {"password", "password_confirm", *CONSENSI} & saved.keys()
-    assert PAROLA not in json.dumps(saved)
-    page = browser.get(percorso)
-    assert page.headers["cache-control"] == "no-store"
-    assert dati["email"] in page.text and PAROLA not in page.text
+    assert auth_routes.REGISTER_FORM_COOKIE not in response.cookies
     assert dati["email"] not in browser.get(percorso).text
 
 
