@@ -51,11 +51,19 @@ refuse_rollback_source() {
 # The rollback puts back $root at $old_sha: check that this is what is running.
 # Call it only before the cutover trap, so that a refusal never stops the service.
 require_rollback_source() {
-  local pid cwd current
+  local pid cwd current changes
   current="$(as_repo_owner git -C "$root" rev-parse HEAD)" || die "SHA installato non leggibile in $root"
   [[ "$current" == "$old_sha" ]] || refuse_rollback_source \
     "la versione in $root è cambiata durante la preparazione: era $old_sha, ora è $current" \
     "Controlla chi altro sta lavorando sullo staging"
+
+  # Empty stdout alone does not mean clean: an unreadable index also prints
+  # nothing there. A warning can mean Git could not enumerate a directory.
+  changes="$(as_repo_owner git --no-optional-locks -C "$root" status --porcelain=v1 --untracked-files=normal 2>&1)" || \
+    refuse_rollback_source "stato del checkout staging non verificabile in $root" \
+      "Controlla i permessi di lettura dell'indice e della cartella per l'utente del repository"
+  [[ -z "$changes" ]] || refuse_rollback_source "checkout staging non pulito o verifica incompleta in $root" \
+    "Esamina le modifiche locali e gli eventuali avvisi di Git"
 
   pid="$(systemctl show --property=MainPID --value "$service")" || die "stato di $service non leggibile"
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || refuse_rollback_source \
@@ -177,7 +185,6 @@ as_repo_owner() {
 
 old_sha="$(as_repo_owner git -C "$root" rev-parse HEAD)"
 [[ "$old_sha" =~ ^[0-9a-f]{40}$ ]] || die "SHA installato non valido"
-[[ -z "$(as_repo_owner git -C "$root" status --short)" ]] || die "checkout staging non pulito"
 as_repo_owner git -C "$root" cat-file -e "$sha^{commit}" || die "SHA target non presente nel repository"
 require_rollback_source
 
