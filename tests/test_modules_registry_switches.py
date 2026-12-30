@@ -3,12 +3,19 @@ from __future__ import annotations
 
 import os
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import psycopg
 import pytest
 from fastapi import HTTPException
 
 from qrfacile_app.modules import registry, switches
+
+
+@pytest.fixture(autouse=True)
+def isolated_switch_cache(monkeypatch):
+    """Keep simulated outages and admin page reads local to the current test."""
+    monkeypatch.setattr(switches, "_cache", {})
 
 
 def test_registry_declares_link_on_d_with_three_types():
@@ -20,8 +27,6 @@ def test_registry_declares_link_on_d_with_three_types():
 
 
 def test_is_enabled_false_when_database_unavailable(monkeypatch):
-    switches.clear_cache()
-
     def boom():
         raise RuntimeError("database down")
 
@@ -49,12 +54,27 @@ def _database_url() -> str:
     return url
 
 
-@pytest.mark.integration
-def test_set_enabled_persists_and_audits(monkeypatch):
+@pytest.fixture
+def switch_database(monkeypatch):
+    """Keep the Link flag local to this test, including across committed connections."""
     url = _database_url()
-    with psycopg.connect(url, autocommit=True) as conn:
-        conn.execute("DROP SCHEMA public CASCADE")
-        conn.execute("CREATE SCHEMA public")
+    schema = "switch_test_" + uuid4().hex
+
+    def connect():
+        return psycopg.connect(url, options=f"-c search_path={schema}")
+
+    monkeypatch.setattr(switches, "pg", connect)
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute(psycopg.sql.SQL("CREATE SCHEMA {}").format(psycopg.sql.Identifier(schema)))
+        try:
+            yield connect
+        finally:
+            admin.execute(psycopg.sql.SQL("DROP SCHEMA {} CASCADE").format(psycopg.sql.Identifier(schema)))
+
+
+@pytest.mark.integration
+def test_set_enabled_persists_and_audits(switch_database):
+    with switch_database() as conn:
         conn.execute(
             """
             CREATE TABLE module_switches (key text PRIMARY KEY, enabled boolean NOT NULL DEFAULT false,
@@ -64,17 +84,14 @@ def test_set_enabled_persists_and_audits(monkeypatch):
               entity_type text, entity_id bigint, ip text, user_agent text, meta jsonb, created_at timestamptz);
             """
         )
-    monkeypatch.setattr(switches, "pg", lambda: psycopg.connect(url))
-    switches.clear_cache()
     assert switches.is_enabled("link") is False
     switches.set_enabled("link", True, user_id=1)
     assert switches.is_enabled("link") is True
     with pytest.raises(KeyError):
         switches.set_enabled("unknown", True, user_id=1)
-    with psycopg.connect(url) as conn:
+    with switch_database() as conn:
         assert conn.execute("SELECT count(*) FROM audit_log WHERE action='module_switch_changed'").fetchone()[0] == 1
         assert conn.execute("SELECT updated_by FROM module_switches WHERE key='link'").fetchone()[0] == 1
-    switches.clear_cache()
 
 
 def test_admin_modules_page_lists_switches_with_csrf_forms(monkeypatch):

@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from qrfacile_app import auth_routes, marketing_ui, ui_layout, ui_shell
+from qrfacile_app import auth_core, auth_routes, marketing_ui, ui_layout, ui_shell
 from qrfacile_app.auth_core import COOKIE
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,12 +31,35 @@ def client(chiuse):
     return client
 
 
-def test_la_visita_chiede_conferma_e_non_chiude_la_sessione(client, chiuse):
+def test_la_visita_chiede_conferma_e_non_chiude_la_sessione(client, chiuse, monkeypatch):
+    # Un cookie da solo non identifica una sessione attiva.
+    monkeypatch.setattr(auth_core, "_session_user_id", lambda token: 7 if token == "sessione-finta" else None)
+    monkeypatch.setattr(auth_core, "_load_user", lambda uid: {"id": uid, "role": "winery", "email": "test@example.test"})
     risposta = client.get("/logout")
     assert risposta.status_code == 200
     assert chiuse == [] and "set-cookie" not in risposta.headers
     assert risposta.headers["cache-control"] == "no-store"
     assert "Vuoi uscire dal tuo account?" in risposta.text
+    assert MODULO.findall(risposta.text) == ["Esci dall’account"]
+
+
+def test_la_visita_con_sessione_scaduta_non_offre_di_uscire(client, chiuse, monkeypatch):
+    monkeypatch.setattr(auth_core, "_session_user_id", lambda token: None)
+    risposta = client.get("/logout")
+    assert risposta.status_code == 200 and risposta.headers["cache-control"] == "no-store"
+    assert chiuse == [] and "set-cookie" not in risposta.headers
+    assert "Non c’è un accesso attivo" in risposta.text and 'href="/login"' in risposta.text
+    assert not MODULO.findall(risposta.text)
+
+
+def test_la_visita_con_cookie_e_database_non_disponibile_permette_di_uscire(client, chiuse, monkeypatch):
+    def non_disponibile(token):
+        raise ConnectionError("database di prova non disponibile")
+
+    monkeypatch.setattr(auth_core, "_session_user_id", non_disponibile)
+    risposta = client.get("/logout")
+    assert risposta.status_code == 200 and risposta.headers["cache-control"] == "no-store"
+    assert chiuse == [] and "set-cookie" not in risposta.headers
     assert MODULO.findall(risposta.text) == ["Esci dall’account"]
 
 

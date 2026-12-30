@@ -37,6 +37,8 @@ def stato(monkeypatch):
     monkeypatch.setattr(auth_core, "_load_user", lambda _uid: stato.utente)
     monkeypatch.setattr(auth_routes, "pg", lambda: nullcontext(connessione))
     monkeypatch.setattr(auth_routes, "_delete_session", lambda _token: None)
+    # La pagina consulta would_wait prima di is_enabled. Anche la cache fa parte dello stato simulato.
+    monkeypatch.setattr(switches, "_cache", {})
     monkeypatch.setattr(switches, "is_enabled", lambda chiave: chiave in stato.accesi)
     return stato
 

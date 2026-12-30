@@ -39,8 +39,11 @@ def is_enabled(key: str) -> bool:
     except Exception:
         # Cache the failure too: before the migration every page would
         # otherwise open a connection and log a failing query.
-        _cache[key] = (now, False)
-        _cache[_FAILED] = (time.monotonic(), True)
+        # A slow connection can consume the whole TTL before the failure.
+        # Direct reads and would_wait must agree on when retrying is allowed.
+        failed_at = time.monotonic()
+        _cache[key] = (failed_at, False)
+        _cache[_FAILED] = (failed_at, True)
         return False
     _cache.pop(_FAILED, None)
     if isinstance(row, dict):

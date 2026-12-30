@@ -256,14 +256,23 @@ def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link
             # Serialise concurrent creations of the same user (free quota, same form sent twice).
             cur.execute("SELECT pg_advisory_xact_lock(hashtext('link-create'), %s)", (uid,))
             payload = {"type": kind, "content": {}}
-            slug = form_slug("link", uid, operation) or new_slug()
-            cur.execute("SELECT id, owner_user_id, module, title, payload FROM qr_items WHERE slug=%s", (slug,))
-            sent = cur.fetchone()
-            if sent:
+            # Keep the first submission compatible with existing forms. Back + edits
+            # reuse the operation, so a retry of the changed form needs its own stable key.
+            first = form_slug("link", uid, operation)
+            candidates = [first or new_slug()]
+            if first:
+                variant = json.dumps([kind, name], separators=(",", ":"))
+                candidates.append(form_slug(f"link-edit:{variant}", uid, operation))
+            for slug in candidates:
+                cur.execute("SELECT id, owner_user_id, module, title, payload FROM qr_items WHERE slug=%s", (slug,))
+                sent = cur.fetchone()
+                if not sent:
+                    break
                 if (sent["owner_user_id"], sent["module"], sent["title"], sent["payload"]) == (uid, "link", name, payload):
-                    # Same form and same content (double click, slow network): the first one did the job.
                     return RedirectResponse(f"/app/link/{int(sent['id'])}", status_code=303)
-                slug = new_slug()
+            else:
+                # A changed draft or occupied address must not trigger another charge.
+                return _go("/app/link/new", err="Verifica i QR già creati prima di riprovare.")
             if not shield.rate(cur,user,None,"CREATE"):
                 return _go("/app/link/new",err="Verifica email o limite di sicurezza.")
             cur.execute(

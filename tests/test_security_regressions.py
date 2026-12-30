@@ -23,7 +23,15 @@ def test_tracked_sources_pass_detect_secrets():
         if item and (ROOT / item.decode()).is_file()
     ]
     result = subprocess.run(
-        [sys.executable, "-m", "detect_secrets.pre_commit_hook", *files],
+        # Git paths can exceed the Windows command line limit. Pass the
+        # complete NUL-delimited list to the same hook in one invocation.
+        [
+            sys.executable, "-c",
+            "import runpy, sys; "
+            "sys.argv[1:] = sys.stdin.buffer.read().decode('utf-8').split(chr(0)); "
+            "runpy.run_module('detect_secrets.pre_commit_hook', run_name='__main__')",
+        ],
+        input="\0".join(files).encode("utf-8"),
         cwd=ROOT,
         capture_output=True,
     )
