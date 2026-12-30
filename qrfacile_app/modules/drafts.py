@@ -1,6 +1,7 @@
 """Owner-scoped drafts in qr_items for modules with an explicit QR type."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -11,6 +12,15 @@ from qrfacile_app.util import new_slug
 
 def valid_module_slug(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9]{1,64}", value) is not None
+
+
+def form_slug(module: str, owner_id: int, operation: str) -> str | None:
+    """QR address tied to one opened form: sending that form twice cannot create two drafts."""
+    if not re.fullmatch("[a-f0-9]{32}", operation or ""):
+        return None
+    digest = hashlib.sha256(f"module-draft:{module}:{owner_id}:{operation}".encode()).digest()
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # pragma: allowlist secret - same as new_slug
+    return "".join(alphabet[byte % len(alphabet)] for byte in digest[:8])
 
 
 @dataclass(frozen=True)
