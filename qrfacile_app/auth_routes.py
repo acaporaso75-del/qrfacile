@@ -561,7 +561,8 @@ def _module_on(module: str) -> bool:
             from qrfacile_app import marketing_beta
 
             return marketing_beta.enabled()
-        return switches.is_enabled(module)
+        # La pagina ha già letto un interruttore: se il database non ha risposto non si aspetta una seconda volta.
+        return not switches.would_wait(module) and switches.is_enabled(module)
     except Exception:
         logger.warning("login_intro_switch_unreadable module=%s", module)
         return False

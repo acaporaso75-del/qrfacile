@@ -9,10 +9,20 @@ from qrfacile_app.db import pg
 
 _CACHE_SECONDS = 10.0
 _cache: dict[str, tuple[float, bool]] = {}
+_FAILED = "__last_failure__"
 
 
 def clear_cache() -> None:
     _cache.clear()
+
+
+def would_wait(key: str) -> bool:
+    """True when reading this switch means asking again a database that has just failed to answer."""
+    now = time.monotonic()
+    cached, failed = _cache.get(key), _cache.get(_FAILED)
+    if cached and now - cached[0] < _CACHE_SECONDS:
+        return False
+    return bool(failed and now - failed[0] < _CACHE_SECONDS)
 
 
 def is_enabled(key: str) -> bool:
@@ -30,7 +40,9 @@ def is_enabled(key: str) -> bool:
         # Cache the failure too: before the migration every page would
         # otherwise open a connection and log a failing query.
         _cache[key] = (now, False)
+        _cache[_FAILED] = (time.monotonic(), True)
         return False
+    _cache.pop(_FAILED, None)
     if isinstance(row, dict):
         value = bool(row.get("enabled"))
     else:
