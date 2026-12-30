@@ -3,12 +3,12 @@ import os
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from qrfacile_app.auth_routes import public_page_response
 from qrfacile_app.modules import switches
 from qrfacile_app.gs1 import enabled as gs1_enabled
 from qrfacile_app.ui_shell import page_public
 
 router = APIRouter()
-
 
 _CHOOSER_SOON = '<span class="chooserSoon">In arrivo</span>'
 _WINE_GUIDE_PREVIEW = """
@@ -309,7 +309,7 @@ def home(request: Request):
 
     from qrfacile_app.public_guides import home_links
     body += home_links()
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QR dinamici per vino, imprese e ristoranti | QRFacile",
         subtitle="Home",
         body_html=body,
@@ -347,7 +347,7 @@ def wine_home(request: Request):
           <h1>QRFACILE Wine</h1>
           <p>
             Il modulo per cantine e studi grafici che devono gestire QR vino,
-            etichettatura digitale, dati di compliance e file pronti per la stampa.
+            etichettatura digitale, dati obbligatori del vino e file pronti per la stampa.
           </p>
           <div class="moduleHeroActions">
             <a class="btn btn-primary" href="/app/modules/wine/activate">Apri QRFacile Wine</a>
@@ -359,14 +359,14 @@ def wine_home(request: Request):
             <span>Lotti vino</span>
             <span>Etichetta digitale</span>
             <span>Studi grafici collegati</span>
-            <span>Export QR</span>
+            <span>QR da scaricare</span>
           </div>
         </div>
       </div>
 
       <section class="moduleIntro">
         <div>
-          <div class="moduleEyebrow">Wine Compliance</div>
+          <div class="moduleEyebrow">Etichetta digitale del vino</div>
           <h2>Dal lotto al QR stampabile.</h2>
           <p>
             QRFACILE Wine aiuta la cantina a creare lotti, compilare ingredienti,
@@ -380,7 +380,7 @@ def wine_home(request: Request):
       <section class="moduleActiveGrid">
         <div class="moduleFeature">
           <b>Per cantine</b>
-          <span>Dashboard lotti, controlli di completezza, pubblicazione e gestione del QR nel tempo.</span>
+          <span>Elenco dei lotti, controlli di completezza, pubblicazione e gestione del QR nel tempo.</span>
         </div>
         <div class="moduleFeature">
           <b>Per studi grafici</b>
@@ -392,7 +392,7 @@ def wine_home(request: Request):
         </div>
         <div class="moduleFeature">
           <b>QR per stampa</b>
-          <span>Export PNG, SVG, PDF e ZIP per tipografia, retro etichetta e materiali commerciali.</span>
+          <span>File PNG, SVG, PDF e ZIP per tipografia, retro etichetta e materiali commerciali.</span>
         </div>
       </section>
 
@@ -448,7 +448,7 @@ def wine_home(request: Request):
         </div>
 
         <div class="winePlanActions">
-          <a class="btn btn-primary" href="/pricing">Vedi pricing Wine</a>
+          <a class="btn btn-primary" href="/pricing">Vedi i prezzi di Wine</a>
           <a class="btn" href="/register-winery">Registrati come Cantina</a>
           <a class="btn" href="/app/modules/wine/activate">Apri QRFacile Wine</a>
           <a class="btn" href="/register-studio">Studi Grafici</a>
@@ -489,10 +489,25 @@ def wine_home(request: Request):
         }
 
         .wineHero {
-          background:
-            linear-gradient(90deg,rgba(20,83,45,.90),rgba(15,118,110,.64),rgba(255,255,255,.08)),
-            url('/static/qr3d.png') center right / contain no-repeat,
-            linear-gradient(135deg,#14532d,#f8fafc);
+          background:linear-gradient(135deg,#14532d,#0b625b);
+        }
+
+        /* La foto c'è solo dove sta accanto al testo, mai sotto. */
+        @media(min-width:1100px) {
+          .wineHero {
+            background:
+              linear-gradient(90deg,#14532d 480px,rgba(20,83,45,0) 800px),
+              url('/static/qr3d.png') center right / contain no-repeat,
+              #14532d;
+          }
+
+          .wineHero .moduleHeroOverlay {
+            padding-right:calc(100% - 510px);
+          }
+
+          .wineHero h1 {
+            font-size:76px;
+          }
         }
 
         .moduleHeroOverlay {
@@ -749,12 +764,12 @@ def wine_home(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE Wine",
         subtitle="Wine",
         body_html=body,
         actions_html=actions,
-        description="Etichetta digitale vino per cantine e studi grafici: ingredienti, allergeni, valori nutrizionali, riciclo, QR dinamico ed export per tipografia.",
+        description="Etichetta digitale vino per cantine e studi grafici: ingredienti, allergeni, valori nutrizionali, riciclo, QR dinamico e file per la tipografia.",
         canonical_path="/wine",
         structured_data={
             "@context": "https://schema.org",
@@ -769,7 +784,7 @@ def wine_home(request: Request):
     ))
 
 
-def _link_home_active() -> HTMLResponse:
+def _link_home_active(request: Request) -> HTMLResponse:
     """/link once the QRFacile Link module is switched on."""
     body = """
     <section class="card" style="max-width:980px;margin:0 auto">
@@ -791,7 +806,7 @@ def _link_home_active() -> HTMLResponse:
       </div>
     </section>
     """
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE Link",
         subtitle="Link",
         body_html=body,
@@ -802,7 +817,7 @@ def _link_home_active() -> HTMLResponse:
 @router.get("/link", response_class=HTMLResponse)
 def link_home(request: Request):
     if switches.is_enabled("link"):
-        return _link_home_active()
+        return _link_home_active(request)
     actions = """
     <a class="btn" href="/#moduli">Torna ai moduli</a>
     <a class="btn" href="/login">Accedi</a>
@@ -1030,7 +1045,7 @@ def link_home(request: Request):
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE Link",
         subtitle="Link",
         body_html=body,
@@ -1039,6 +1054,7 @@ def link_home(request: Request):
 
 
 def _coming_soon_module_page(
+    request: Request,
     *,
     title: str,
     subtitle: str,
@@ -1091,8 +1107,8 @@ def _coming_soon_module_page(
           <div class="futureEyebrow">Modulo in preparazione</div>
           <h2>Nessuna attivazione pubblica diretta.</h2>
           <p>
-            Questo modulo non ha ancora pricing reale, crediti dedicati o un
-            onboarding pubblico specifico. Puoi richiedere informazioni per
+            Questo modulo non ha ancora prezzi, crediti dedicati o una
+            registrazione pubblica specifica. Puoi richiedere informazioni per
             valutare il caso d'uso più adatto.
           </p>
         </div>
@@ -1266,7 +1282,7 @@ def _coming_soon_module_page(
     </section>
     """
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title=title,
         subtitle=subtitle,
         body_html=body,
@@ -1279,6 +1295,7 @@ def menu_home(request: Request):
     if switches.is_enabled("menu"):
         return RedirectResponse("/app/menu", status_code=303)
     return _coming_soon_module_page(
+        request,
         title="QRFACILE Menu",
         subtitle="Menu",
         description=(
@@ -1307,6 +1324,7 @@ def quiz_home(request: Request):
     if switches.is_enabled("quiz"):
         return RedirectResponse("/app/quiz", status_code=303)
     return _coming_soon_module_page(
+        request,
         title="QRFACILE Quiz",
         subtitle="Quiz",
         description=(
@@ -1323,7 +1341,7 @@ def quiz_home(request: Request):
             ("Formazione", "Percorsi didattici e materiali di supporto."),
             ("Quiz", "Domande, verifiche rapide e contenuti interattivi."),
             ("Feedback", "Raccolta risposte dopo eventi, corsi o visite."),
-            ("Onboarding", "Guide e controlli per nuovi collaboratori."),
+            ("Primi giorni di lavoro", "Guide e controlli per nuovi collaboratori."),
             ("Scuole", "Attività e approfondimenti collegati a materiali fisici."),
             ("Campagne", "Esperienze educative o promozionali misurabili."),
         ],
@@ -1335,6 +1353,7 @@ def warehouse_home(request: Request):
     if switches.is_enabled("warehouse"):
         return RedirectResponse("/app/warehouse", status_code=303)
     return _coming_soon_module_page(
+        request,
         title="QRFACILE Magazzino",
         subtitle="Magazzino",
         description=(
@@ -1363,6 +1382,7 @@ def events_home(request: Request):
     if switches.is_enabled("events"):
         return RedirectResponse("/app/events", status_code=303)
     return _coming_soon_module_page(
+        request,
         title="QRFACILE Eventi",
         subtitle="Eventi",
         description=(
@@ -2015,14 +2035,14 @@ body {
         </div>
       </div>
 
-      <div class="heroActions" style="margin-top:22px">
+      <div class="heroActions" style="margin-top:22px;display:flex;gap:10px;flex-wrap:wrap">
         <a class="btn btn-primary" href="/register-winery">Sono una Cantina</a>
         <a class="btn" href="/register-studio">Sono uno Studio Grafico</a>
         <a class="btn" href="/pricing">Prezzi</a>
       </div>
     </div>
 
-    <div class="heroMedia">
+    <div class="heroMedia" style="margin-top:18px">
       <div style="background:linear-gradient(135deg,#dcd6ff,#cfe8ff);border-radius:30px;padding:18px;box-shadow:0 24px 80px rgba(2,8,23,.10)">
         <img src="/static/qr3d.png" alt="QR vino digitale QRFACILE" style="width:100%;display:block;border-radius:24px;background:#fff">
       </div>
@@ -2107,7 +2127,7 @@ body {
       <div class="nutritionGrid">
         <div class="nutritionItem"><span>Energia</span><b>310 kJ / 74 kcal</b></div>
         <div class="nutritionItem"><span>Grassi</span><b>0 g<br><small>Saturi 0 g</small></b></div>
-        <div class="nutritionItem"><span>Carboidrati</span><b>1.2 g<br><small>Zuccheri 0.8 g</small></b></div>
+        <div class="nutritionItem"><span>Carboidrati</span><b>1,2 g<br><small>Zuccheri 0,8 g</small></b></div>
         <div class="nutritionItem"><span>Proteine / Sale</span><b>0 g / 0 g</b></div>
       </div>
     </section>

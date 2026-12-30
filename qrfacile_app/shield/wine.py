@@ -9,10 +9,18 @@ from contextlib import nullcontext
 
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
+from psycopg.errors import SerializationFailure
 from psycopg.types.json import Jsonb
 
 from . import flag, mode
 from .events import emit
+
+ALREADY_APPROVED = (
+    "Questa approvazione non è stata salvata: nello stesso momento è cambiato il registro di un’approvazione "
+    "precedente. Può succedere se hai già approvato questa etichetta da un’altra pagina, se il suo incidente "
+    "è stato chiuso o se il suo avviso era in consegna. Riapri il riesame, controlla l’etichetta e, se serve, "
+    "approva di nuovo."
+)
 
 
 def enabled():
@@ -122,11 +130,19 @@ def approve(db, slug, actor, expected):
         raise HTTPException(409, "Contenuto cambiato. Ripetere il riesame.")
     tenant, winery, qr, wine = map(int, data["identity"][:4])
     cur = db.cursor()
+    try:
+        # Winery, QR, wine: the one lock order written in services/invitations.py. These locks still
+        # stop every change of the three rows, but not a new row that only refers to them.
+        cur.execute("SELECT id FROM wineries WHERE id=%s FOR NO KEY UPDATE", (winery,))
+        cur.execute("SELECT id FROM qr_items WHERE id=%s FOR NO KEY UPDATE", (qr,))
+        cur.execute("SELECT id FROM qr_wines WHERE id=%s FOR NO KEY UPDATE", (wine,))
+    except SerializationFailure as exc:
+        # One of them changed after the page was rendered in this transaction.
+        raise HTTPException(409, "Contenuto cambiato. Ripetere il riesame.") from exc
     cur.execute(
         """SELECT q.id FROM qr_items q JOIN qr_wines v ON v.qr_item_id=q.id
         JOIN wineries w ON w.id=v.winery_id WHERE q.id=%s AND q.slug=%s
-        AND q.status='attiva' AND q.owner_user_id=w.owner_user_id AND w.owner_user_id=%s AND w.id=%s AND v.id=%s
-        FOR UPDATE OF q,v,w""",
+        AND q.status='attiva' AND q.owner_user_id=w.owner_user_id AND w.owner_user_id=%s AND w.id=%s AND v.id=%s""",
         (qr, slug, tenant, winery, wine),
     )
     if not cur.fetchone():
@@ -139,5 +155,11 @@ def approve(db, slug, actor, expected):
         VALUES(%s,%s,%s,%s,%s,%s)""",
         (revision, tenant, qr, actor, Jsonb(data), seal(data, actor, revision)),
     )
-    emit(cur, "ADMIN_REVIEW", "WINE_APPROVED", "PINNED", tenant, qr, actor=actor)
+    try:
+        emit(cur, "ADMIN_REVIEW", "WINE_APPROVED", "PINNED", tenant, qr, actor=actor)
+    except SerializationFailure as exc:
+        # The event this approval would update, or its delivery, changed after our snapshot: the same admin
+        # approved this label while we waited for the locks, somebody closed the event, or the worker sent it.
+        # The caller's transaction is rolled back, so the version inserted above is not kept.
+        raise HTTPException(409, ALREADY_APPROVED) from exc
     return revision

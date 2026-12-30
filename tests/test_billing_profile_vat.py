@@ -138,7 +138,7 @@ def _form_request(data):
     async def form():
         return data
 
-    return SimpleNamespace(form=form, headers={}, cookies={})
+    return SimpleNamespace(form=form, headers={}, cookies={}, url=SimpleNamespace(scheme="https"))
 
 
 def test_billing_profile_form_is_labelled_and_escaped(monkeypatch):

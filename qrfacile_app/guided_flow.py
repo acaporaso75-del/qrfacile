@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import logging
+import re
 from html import escape
+
+from qrfacile_app.services import wine_ingredients
+
+logger = logging.getLogger("qrfacile.guided_flow")
 
 
 STEPS = (
@@ -18,15 +24,21 @@ STEPS = (
 _MISSING_FIELDS = {
     "ingredienti": ("ingredients", "ingredienti"),
     "allergeni": ("ingredients", "allergeni"),
-    "riciclabilità": ("recycling", "imballaggi"),
+    "riciclabilità": ("recycling", "riciclabilità"),
 }
-# Engine rules that only repeat a field already reported as missing.
+# Engine rules that only repeat a field already reported as missing: (step, words shown).
+# None stands for any field of the step.
 _SAME_AS_MISSING = {
-    "QRF-ELABEL-ING-001": "ingredients",
-    "QRF-ELABEL-ALL-001": "ingredients",
-    "QRF-ELABEL-NUT-001": "nutrition",
-    "QRF-PACK-001": "recycling",
+    "QRF-ELABEL-ING-001": ("ingredients", "ingredienti"),
+    "QRF-ELABEL-ALL-001": ("ingredients", "allergeni"),
+    "QRF-ELABEL-NUT-001": ("nutrition", None),
+    "QRF-PACK-001": ("recycling", None),
 }
+
+
+# The name is copied from the wine when the lot is created: no page can write it later.
+NAME_LABEL = "nome del vino"
+_NAME_HELP = "Da queste pagine non si può scrivere: chiedi all’assistenza di aggiungerlo."
 
 
 def _missing_field(field: str) -> tuple[str, str]:
@@ -54,12 +66,25 @@ def publication_problems(report: dict, missing: list[str]) -> list[dict]:
         problems.append({"step": step, "label": label, "detail": ""})
     for item in other_results(report, problems, "ERROR"):
         if item.get("blocking"):
+            step = _result_step(item)
+            if item.get("rule_id") == "QRF-ELABEL-ING-001":
+                # The gate counts the rows, the engine reads the names: ingredients without a name are missing data.
+                problems.append({"step": step, "label": "ingredienti", "detail": ""})
+                continue
+            if step == "wine":
+                problems.append({"step": step, "label": NAME_LABEL, "detail": _NAME_HELP})
+                continue
             problems.append({
-                "step": _result_step(item),
+                "step": step,
                 "label": str(item.get("title") or ""),
                 "detail": str(item.get("remediation") or item.get("explanation") or ""),
             })
-    return problems
+    # In the order of the pages, the name last: the main button opens the first one that can be corrected.
+    return sorted(problems, key=lambda problem: _DATA_ORDER.index(_data_name(problem)))
+
+
+def only_name_missing(problems: list[dict]) -> bool:
+    return bool(problems) and all(problem["step"] == "wine" for problem in problems)
 
 
 def publication_warnings(report: dict, problems: list[dict]) -> list[dict]:
@@ -77,16 +102,143 @@ def publication_warnings(report: dict, problems: list[dict]) -> list[dict]:
 def other_results(report: dict, problems: list[dict], status: str) -> list[dict]:
     """Engine results of one status that do not repeat a field already listed."""
     steps = {problem["step"] for problem in problems}
+    known = {(problem["step"], label) for problem in problems for label in (problem["label"], None)}
     return [
         item for item in report.get("results") or []
         if item.get("status") == status
         and not (status == "WARNING" and item.get("rule_id") == "QRF-ELABEL-NUT-004" and "nutrition" in steps)
-        and _SAME_AS_MISSING.get(item.get("rule_id")) not in steps
+        and _SAME_AS_MISSING.get(item.get("rule_id")) not in known
     ]
 
 
+# The data a winery has to fill in, as the pages name and count them.
+MANDATORY_DATA = ("Ingredienti", "Allergeni", "Valori nutrizionali", "Riciclabilità")
+_DATA_OF_STEP = {"nutrition": "Valori nutrizionali", "recycling": "Riciclabilità", "wine": "Nome del vino"}
+_DATA_ORDER = (*MANDATORY_DATA, "Nome del vino")
+
+
+def _data_name(problem: dict) -> str:
+    return _DATA_OF_STEP.get(problem["step"]) or ("Allergeni" if problem["label"] == "allergeni" else "Ingredienti")
+
+
+def problems_by_data(problems: list[dict]) -> dict[str, list[dict]]:
+    """The problems under the data they belong to: eight nutrition values are one thing to fill in."""
+    found: dict[str, list[dict]] = {}
+    for problem in problems:
+        found.setdefault(_data_name(problem), []).append(problem)
+    return found
+
+
+def data_rows(problems: list[dict]) -> list[dict]:
+    """One row for each data to complete, as ``mandatory_missing`` counts them, still saying which values are missing.
+
+    ``detail`` says what to do, ``what`` only names the values, for who cannot correct them.
+    """
+    rows = []
+    for name, found in problems_by_data(problems).items():
+        wrong = [p for p in found if p["detail"]]
+        absent = [p["label"] for p in found if not p["detail"] and p["step"] == "nutrition"]
+        if found[0]["step"] == "wine":
+            what, detail = [], found[0]["detail"]
+        else:
+            what = absent + [p["label"][:1].lower() + p["label"][1:] for p in wrong]
+            detail = " ".join([f"Da completare: {', '.join(absent)}."] * bool(absent) + [f'{p["label"]}: {p["detail"]}' for p in wrong])
+        rows.append({"step": found[0]["step"], "label": name, "detail": detail, "what": ", ".join(what)})
+    return rows
+
+
+def data_names(problems: list[dict]) -> str:
+    """The data to complete inside a sentence."""
+    return ", ".join(mandatory_missing(problems)).lower()
+
+
+def mandatory_missing(problems: list[dict]) -> list[str]:
+    """The data to complete, each one once: every page shows this list and its length."""
+    return list(problems_by_data(problems))
+
+
+class _RowCursor:
+    """Answers the reads of the publication gate with data already loaded, one table at a time."""
+
+    def __init__(self, tables: dict[str, list[dict]]):
+        self._tables, self._rows = tables, []
+
+    def execute(self, sql: str, _params=()) -> None:
+        # A table that is not here raises: the caller then says that the check was not made.
+        self._rows = self._tables[re.search(r"\bFROM\s+(\w+)", sql)[1]]
+
+    def fetchone(self) -> dict | None:
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list[dict]:
+        return self._rows
+
+
+def row_problems(row: dict) -> list[dict] | None:
+    """Same checks of the publish route for one line of a list, without reading the database again.
+
+    ``row`` holds the counts, the allergen flags, ``nutrition`` and ``recycle_items`` of the wine, and
+    ``ingredient_names``: with the count alone an ingredient without a name cannot be told apart.
+    """
+    try:
+        from qrfacile_app.publish_routes import _publication_missing_fields
+        from qrfacile_app.services.recycling_catalog import normalize_recycling_items
+        from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
+
+        ingredients, allergens = int(row.get("ingredient_count") or 0), int(row.get("allergen_count") or 0)
+        nutrition, recycle = row.get("nutrition") or {}, row.get("recycle_items") or []
+        names = (row["ingredient_names"] or []) if "ingredient_names" in row else ["voce"] * ingredients
+        meta = {"extra_ingredients": row.get("extra_ingredients") or ""}
+        missing = _publication_missing_fields(_RowCursor({
+            "wine_ingredients": [{"cnt": ingredients}], "wine_meta": [meta], "wine_allergens": [{"cnt": allergens}],
+            "qr_wines": [row], "wine_nutrition": [nutrition], "wine_recycle_items": recycle,
+        }), int(row["wine_id"]))
+        report = run_explainable_wine_compliance({
+            "wine": {"wine_name": row.get("wine_name")}, "ingredients": [name for name in names if name], "allergens": ["voce"] * allergens,
+            "nutrition": nutrition, "recycle": normalize_recycling_items({item["component"]: item for item in recycle}), "meta": meta,
+        })
+        return publication_problems(report, missing)
+    except Exception:
+        logger.exception("Controllo dei dati non riuscito wine_id=%s", row.get("wine_id"))
+        return None
+
+
+def saved_missing_fields(wine_id: int) -> list[str] | None:
+    """What the publication gate misses in the saved data; None if it cannot be read."""
+    try:
+        from psycopg.rows import dict_row
+
+        from qrfacile_app.db import pg
+        from qrfacile_app.publish_routes import _publication_missing_fields
+
+        with pg() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                return _publication_missing_fields(cur, int(wine_id))
+    except Exception:
+        logger.exception("Dati obbligatori non leggibili wine_id=%s", wine_id)
+        return None
+
+
+def saved_problems(wine_id: int) -> list[dict] | None:
+    """The two checks of the publish route on the saved data; None if they cannot be made.
+
+    Who may open the page is decided by the caller.
+    """
+    missing = saved_missing_fields(wine_id)
+    if missing is None:
+        return None
+    try:
+        from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
+        from qrfacile_app.wine_compliance_engine_ui import _read_payload
+
+        return publication_problems(run_explainable_wine_compliance(_read_payload(int(wine_id))), missing)
+    except Exception:
+        logger.exception("Controllo dei dati non riuscito wine_id=%s", wine_id)
+        return None
+
+
 def problems_sentence(problems: list[dict]) -> str:
-    return "Prima di pubblicare completa: " + ", ".join(p["label"] for p in problems) + "."
+    return f"Prima di pubblicare completa: {data_names(problems)}."
 
 
 def without_problems(completed: set[str], problems: list[dict]) -> set[str]:
@@ -118,11 +270,14 @@ def completion_from_counts(
     recycling: int,
     published: bool,
 ) -> set[str]:
-    """Steps that are really complete, from saved data only."""
+    """Steps that are really complete, from saved data only.
+
+    ``lot`` is optional when the lot is created, so it never leaves a step open.
+    """
     done = {
         key
         for key, ok in (
-            ("wine", bool(str(wine_name or "").strip() and str(lot or "").strip())),
+            ("wine", bool(str(wine_name or "").strip())),
             ("images", bool(has_front_image)),
             ("ingredients", ingredients > 0 and allergens > 0),
             ("nutrition", bool(has_energy)),
@@ -152,6 +307,14 @@ def completion_from_missing(
         recycling=int("recycling" not in steps),
         published=published,
     )
+
+
+def _ingredients_have_a_name(cur, wine_id: int) -> bool:
+    """As the engine reads them; the gate only counts the rows."""
+    if any(row["name"].strip() for row in wine_ingredients.load(cur, wine_id)):
+        return True
+    cur.execute("SELECT extra_ingredients FROM wine_meta WHERE wine_id=%s LIMIT 1", (wine_id,))
+    return bool(((cur.fetchone() or {}).get("extra_ingredients") or "").strip())
 
 
 def completed_steps(wine_id: int) -> set[str]:
@@ -187,6 +350,8 @@ def completed_steps(wine_id: int) -> set[str]:
                 # one without a code or with a code of another material.
                 if (packaging["missing_codes"] or packaging["mismatches"]) and "riciclabilità" not in missing:
                     missing = [*missing, "riciclabilità"]
+                if "ingredienti" not in missing and not _ingredients_have_a_name(cur, int(wine_id)):
+                    missing = [*missing, "ingredienti"]
     except Exception:
         return set()
     if not row:
@@ -207,6 +372,7 @@ def render_guided_stepper(wine_id: int, active: str, completed: set[str] | None 
         # The lot does not exist yet: the next steps are plain text, not links.
         links = {"wine": "/app/new-wine"}
     items = []
+    now = ""
     for number, (key, label) in enumerate(STEPS, 1):
         classes = "qrfWizardStep"
         state = "Da completare"
@@ -216,6 +382,7 @@ def render_guided_stepper(wine_id: int, active: str, completed: set[str] | None 
         if key == active:
             classes += " active"
             state = "Passaggio attuale"
+            now = f"Passo {number} di {len(STEPS)}: {escape(label)}"
         current = ' aria-current="step"' if key == active else ""
         tag, href = ("a", f' href="{links[key]}"') if key in links else ("div", "")
         items.append(
@@ -224,13 +391,21 @@ def render_guided_stepper(wine_id: int, active: str, completed: set[str] | None 
         )
     return f"""
     <nav class="qrfWizard" aria-label="Percorso creazione etichetta">
-      {''.join(items)}
+      <p class="qrfWizardNow">{now}</p>
+      <div class="qrfWizardSteps">{''.join(items)}</div>
     </nav>
     <style>
-      .qrfWizard{{display:grid;grid-template-columns:repeat(7,minmax(130px,1fr));gap:10px;margin:18px 0;overflow-x:auto;padding-bottom:4px}}
-      .qrfWizardStep{{display:grid;grid-template-columns:32px 1fr;column-gap:9px;align-items:center;min-width:140px;padding:12px;border:1px solid rgba(2,8,23,.09);border-radius:17px;background:#fff}}
-      .qrfWizardStep span{{grid-row:1/3;display:grid;place-items:center;width:32px;height:32px;border-radius:11px;background:#e2e8f0;font-weight:950}}
+      .qrfWizard{{margin:18px 0}}.qrfWizardNow{{display:none;margin:0 0 8px;font-size:16px;font-weight:900}}
+      .qrfWizardSteps{{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}}
+      .qrfWizardStep{{display:flex;flex-direction:column;gap:6px;min-width:0;padding:10px;border:1px solid rgba(2,8,23,.09);border-radius:17px;background:#fff}}
+      .qrfWizardStep span{{display:grid;place-items:center;width:32px;height:32px;border-radius:11px;background:#e2e8f0;font-weight:950}}
       .qrfWizardStep b{{font-size:12px;line-height:1.15}}.qrfWizardStep small{{font-size:11px;color:#556377}}
       .qrfWizardStep.complete span{{background:#dcfce7;color:#166534}}.qrfWizardStep.active{{border-color:#14b8a6;background:#f0fdfa}}.qrfWizardStep.active span{{background:#0f766e;color:#fff}}
+      /* Small screens: the seven numbers in one row, always all visible; the name of the current step is written above. */
+      @media(max-width:1100px){{
+        .qrfWizardNow{{display:block}}.qrfWizardSteps{{gap:4px}}
+        .qrfWizardStep{{position:relative;align-items:center;justify-content:center;min-height:46px;padding:4px;border-radius:13px}}
+        .qrfWizardStep b,.qrfWizardStep small{{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}
+      }}
     </style>
     """

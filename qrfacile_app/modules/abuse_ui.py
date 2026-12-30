@@ -13,6 +13,8 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.db import pg
+from qrfacile_app.modules.admin_ui import readable_time
+from qrfacile_app.modules.content_types import CONTENT_TYPES
 from qrfacile_app.ui_shell import esc, page, pill, top_actions
 
 router = APIRouter()
@@ -108,6 +110,11 @@ def report_post(
     return _thanks()
 
 
+def _kind_name(kind: str | None) -> str:
+    kind = kind or "link"
+    return CONTENT_TYPES[kind].label if kind in CONTENT_TYPES else kind
+
+
 @router.get("/admin/abuse-reports", response_class=HTMLResponse)
 def admin_reports(request: Request, msg: str = "", err: str = ""):
     user = require_any_role(request, ("admin",))
@@ -136,16 +143,19 @@ def admin_reports(request: Request, msg: str = "", err: str = ""):
               <button class="btn btn-danger-soft" type="submit">Sospendi il QR e chiudi</button></form>"""
             if active else ""
         )
+        # Cancellato il QR, la segnalazione resta ma non c'è più una pagina da aprire.
+        slug = esc(row.get("slug") or "")
+        code = f'<a href="/d/{slug}" rel="noopener" target="_blank">{slug}</a>' if slug else "-"
         cards.append(f"""
         <article class="card" style="margin-top:12px">
           <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
             <strong>{esc(REASONS.get(row.get('reason') or '', row.get('reason') or ''))}</strong>
             {pill('QR attivo', 'warn') if active else pill('QR non attivo', 'muted')}
           </div>
-          <p class="p">QR <a href="/d/{esc(row.get('slug') or '')}" rel="noopener" target="_blank">{esc(row.get('slug') or '-')}</a>
-            · {esc(row.get('title') or '-')} · {esc(row.get('kind') or 'link')} · {esc(row.get('owner_email') or '-')}</p>
+          <p class="p">QR {code}
+            · {esc(row.get('title') or '-')} · {esc(_kind_name(row.get('kind')))} · {esc(row.get('owner_email') or '-')}</p>
           <p class="p">{esc(row.get('details') or 'Nessuna descrizione')}</p>
-          <p class="muted">{esc(str(row.get('created_at') or ''))}</p>
+          <p class="muted">Ricevuta il {esc(readable_time(row.get('created_at')))}</p>
           <div class="row" style="gap:8px">
             {unpublish}
             <form method="post" action="/admin/abuse-reports/{int(row['id'])}/handled" style="display:inline">

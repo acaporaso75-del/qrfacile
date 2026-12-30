@@ -35,16 +35,17 @@ def _permissions(preset: str) -> tuple[bool, bool, bool]:
     raise HTTPException(422, "Profilo permessi non valido")
 
 
-def _send_email(*, to_email: str, winery_name: str, invite_url: str) -> tuple[bool, str]:
+def _send_email(*, to_email: str, winery_name: str, invite_url: str, note: str = "") -> tuple[bool, str]:
     return send_text_email(
         to_email=to_email,
         subject=f"{winery_name} ti invita a collaborare su QRFACILE",
-        body=f"""Buongiorno,\n\n{winery_name} ti invita a collaborare sulle proprie etichette in QRFACILE.\n\nApri il collegamento seguente per accettare o registrare lo studio:\n{invite_url}\n\nL'invito scade dopo 14 giorni e può essere revocato dalla cantina. La pubblicazione finale resta sempre alla cantina.\n\nSe non riconosci l'invito, ignoralo.\n""",
+        body=f"""Buongiorno,\n\n{winery_name} ti invita a collaborare sulle proprie etichette in QRFACILE.\n\nApri il collegamento seguente per accettare o registrare lo studio:\n{invite_url}\n\n{note + chr(10) * 2 if note else ''}L'invito scade dopo 14 giorni e può essere revocato dalla cantina. La pubblicazione finale resta sempre alla cantina.\n\nSe non riconosci l'invito, ignoralo.\n""",
     )
 
 
 def create_invite(*, winery_id: int, actor_user_id: int, studio_email: str, preset: str, base_url: str) -> dict[str, Any]:
     """Compatibility adapter into the canonical hash-only invitations service."""
+    from qrfacile_app.invitations_ui import replaced_note
     from qrfacile_app.services.invitations import create_invitation, record_delivery
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -55,7 +56,7 @@ def create_invite(*, winery_id: int, actor_user_id: int, studio_email: str, pres
     result=create_invitation(invite_type="studio",inviter=actor,recipient_email=studio_email,
         winery_id=winery_id,permissions={"can_view":can_view,"can_edit":can_edit,"can_create":can_create})
     raw=result.pop("raw_token"); invite_url=f"{base_url.rstrip('/')}/app/invite/studio/accept/{raw}"
-    sent,error=_send_email(to_email=result["invitee_email"],winery_name=str(winery["name"]),invite_url=invite_url)
+    sent,error=_send_email(to_email=result["invitee_email"],winery_name=str(winery["name"]),invite_url=invite_url,note=replaced_note(result["id"]))
     record_delivery(invite_id=result["id"],sent=sent)
     return {**result,"studio_email":result["invitee_email"],"email_sent":sent,"email_error":error,"invite_url":invite_url}
 
@@ -95,6 +96,7 @@ def _legacy_revoke_invite(*, winery_id: int, token_hash: str, actor_user_id: int
 
 
 def resend_invite(*, winery_id: int, token_hash: str, base_url: str, actor_user_id: int | None = None) -> dict[str, Any]:
+    from qrfacile_app.invitations_ui import replaced_note
     from qrfacile_app.services.invitations import record_delivery, revoke_or_resend
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -105,7 +107,7 @@ def resend_invite(*, winery_id: int, token_hash: str, base_url: str, actor_user_
     if not row or not actor or not winery: raise HTTPException(404,"Invito non trovato")
     result=revoke_or_resend(invite_id=row["id"],actor=actor,resend=True)
     raw=result.pop("raw_token"); link=f"{base_url.rstrip('/')}/app/invite/{result['invite_type']}/accept/{raw}"
-    sent,error=_send_email(to_email=result["invitee_email"],winery_name=winery["name"],invite_url=link)
+    sent,error=_send_email(to_email=result["invitee_email"],winery_name=winery["name"],invite_url=link,note=replaced_note(result["id"]))
     record_delivery(invite_id=result["id"],sent=sent)
     return {"id":result["id"],"token_hash":result["token_hash"],"email_sent":sent,"email_error":error}
 

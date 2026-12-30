@@ -7,10 +7,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import get_current_user
+from qrfacile_app.auth_routes import page_after_login, signed_in_user
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.navigation_security import safe_local_path
 from qrfacile_app.services.email_verification import create_verification, verify_email
-from qrfacile_app.ui_shell import esc, page_public
+from qrfacile_app.ui_shell import esc, logout_form, page_public, top_actions
 
 router = APIRouter(tags=["email-verification"])
 
@@ -38,11 +39,13 @@ def _verification_page(request: Request, user: dict, *, next: str, outcome: str 
         <input type='hidden' name='next' value='{esc(next)}'>
         <button class='btn btn-primary' type='submit'>Invia di nuovo l'email</button>
       </form>
-      <div class='row' style='margin-top:12px'><a class='btn' href='/support'>Assistenza</a> <a class='btn' href='/logout'>Esci</a></div>
+      <div class='row' style='margin-top:12px'>{logout_form("Esci")}</div>
     </div>
     """
     return HTMLResponse(
-        page_public(title="QRFACILE · Verifica email richiesta", subtitle="Verifica email", body_html=body, msg=msg, err=err),
+        page_public(title="QRFACILE · Verifica email richiesta", subtitle="Verifica email", body_html=body, msg=msg, err=err,
+                    # Qui si è già entrati: accedere o registrarsi riporterebbe a questa pagina.
+                    actions_html=top_actions(("/", "Home"), ("/support", "Assistenza"))),
         status_code=status_code,
     )
 
@@ -60,24 +63,46 @@ def verification_required_page(request: Request, next: str = "/app/start", esito
 def verify_email_page(request: Request, token: str):
     try:
         result = verify_email(token)
-        body = "<div class='card'><h1 class='h1'>Email verificata</h1><div class='p'>Il tuo indirizzo è stato confermato. Ora puoi accedere a QRFACILE.</div><div class='row' style='margin-top:14px'><a class='btn btn-primary' href='/login'>Accedi</a></div></div>"
+        user = signed_in_user(request)
+        actions = "<a class='btn' href='/'>Home</a>" if user else ""
+        if user is None:
+            text, button = "Ora puoi accedere a QRFACILE.", "<a class='btn btn-primary' href='/login'>Accedi</a>"
+        elif int(user["id"]) == int(result["user_id"]):
+            text = "Ora puoi usare QRFACILE."
+            button = f'<a class="btn btn-primary" href="{esc(page_after_login(user))}">Vai alla tua area</a>'
+        else:
+            text = f"Qui è aperto un altro account, <b>{esc(user.get('email', ''))}</b>: esci e accedi con l’indirizzo appena confermato."
+            button = logout_form("Esci e accedi", "btn btn-primary")
+        body = f"<div class='card'><h1 class='h1'>Email verificata</h1><div class='p'>Il tuo indirizzo è stato confermato. {text}</div><div class='row' style='margin-top:14px'>{button}</div></div>"
         write_audit_event(action="email_verified", resource_type="user", resource_id=result["user_id"], request=request)
-        return HTMLResponse(page_public(title="QRFACILE · Email verificata", subtitle="Verifica email", body_html=body))
+        return HTMLResponse(page_public(title="QRFACILE · Email verificata", subtitle="Verifica email", body_html=body, actions_html=actions))
     except HTTPException as exc:
+        user = signed_in_user(request)
         advice = (
             "Il link vale 24 ore. Accedi e chiedi una nuova email."
             if exc.status_code == 410
             else "Forse è già stato usato, oppure ne hai ricevuto uno più recente: apri quello dell’ultima email."
         )
+        button = "<a class='btn btn-primary' href='/verify-email-required'>Accedi e chiedi una nuova email</a>"
+        if user and bool(user.get("email_verification_required")) and not bool(user.get("email_verified")):
+            advice = advice.replace("Accedi e chiedi", "Chiedi")
+            button = "<a class='btn btn-primary' href='/verify-email-required'>Chiedi una nuova email</a>"
+        elif user:
+            advice = "L’account aperto qui non ha bisogno di altre verifiche. Se il link era per un altro indirizzo, esci e accedi con quello."
+            button = f'<a class="btn btn-primary" href="{esc(page_after_login(user))}">Vai alla tua area</a>'
         body = f"""
         <div class='card'>
           <h1 class='h1'>Verifica non riuscita</h1>
           <div class='p'>{esc(str(exc.detail))}</div>
           <div class='p' style='margin-top:8px'>{esc(advice)}</div>
-          <div class='row' style='margin-top:14px'><a class='btn btn-primary' href='/verify-email-required'>Accedi e chiedi una nuova email</a></div>
+          <div class='row' style='margin-top:14px'>{button}</div>
         </div>
         """
-        return HTMLResponse(page_public(title="QRFACILE · Verifica email", subtitle="Verifica email", body_html=body), status_code=exc.status_code)
+        headers = {"Vary": "Cookie", **({"Cache-Control": "private, no-store"} if user else {})}
+        return HTMLResponse(
+            page_public(title="QRFACILE · Verifica email", subtitle="Verifica email", body_html=body, area=page_after_login(user) if user else ""),
+            status_code=exc.status_code, headers=headers,
+        )
 
 
 @router.post("/api/me/email-verification/resend")

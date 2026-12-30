@@ -5,12 +5,17 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
-from qrfacile_app.ui_shell import page, esc, pill
+from qrfacile_app.ui_shell import page, esc, logout_form, pill
 
 router = APIRouter()
 
 
 MIN_PAYOUT = 200.0
+
+
+def _euro(amount) -> str:
+    """L'importo come si scrive in Italia: 1234.5 diventa 1.234,50€."""
+    return f"{amount:,.2f}€".translate(str.maketrans(",.", ".,"))
 
 
 def _balances(cur, user_id: int) -> dict:
@@ -58,7 +63,7 @@ def studio_commissions(request: Request, msg: str = "", err: str = ""):
 
     actions = f"""
         <a class="btn" href="/app/start">Menu</a>
-        <a class="btn" href="/logout">Logout</a>
+        {logout_form("Esci")}
     """
 
     summary = f"""
@@ -70,28 +75,28 @@ def studio_commissions(request: Request, msg: str = "", err: str = ""):
             <div class="card">
                 {pill("In maturazione")}
                 <div style="font-size:22px;font-weight:900;margin-top:10px">
-                    {balances["maturing"]:.2f}€
+                    {_euro(balances["maturing"])}
                 </div>
             </div>
 
             <div class="card">
                 {pill("Disponibile","green")}
                 <div style="font-size:22px;font-weight:900;margin-top:10px">
-                    {balances["available"]:.2f}€
+                    {_euro(balances["available"])}
                 </div>
             </div>
 
             <div class="card">
                 {pill("Richiesto")}
                 <div style="font-size:22px;font-weight:900;margin-top:10px">
-                    {balances["requested"]:.2f}€
+                    {_euro(balances["requested"])}
                 </div>
             </div>
 
             <div class="card">
                 {pill("Pagato")}
                 <div style="font-size:22px;font-weight:900;margin-top:10px">
-                    {balances["paid"]:.2f}€
+                    {_euro(balances["paid"])}
                 </div>
             </div>
 
@@ -105,7 +110,7 @@ def studio_commissions(request: Request, msg: str = "", err: str = ""):
         payout_section = f"""
         <div class="card" style="margin-top:14px">
             <div class="h2">Richiedi pagamento</div>
-            <div class="p">Importo disponibile: <b>{balances["available"]:.2f}€</b></div>
+            <div class="p">Importo disponibile: <b>{_euro(balances["available"])}</b></div>
 
             <form method="post" action="/studio/request-payout" style="margin-top:14px">
                 <label>IBAN</label>
@@ -116,7 +121,7 @@ def studio_commissions(request: Request, msg: str = "", err: str = ""):
 
                 <div style="margin-top:14px">
                     <button class="btn btn-primary" type="submit">
-                        Richiedi Payout
+                        Richiedi pagamento
                     </button>
                 </div>
             </form>
@@ -126,7 +131,7 @@ def studio_commissions(request: Request, msg: str = "", err: str = ""):
         payout_section = f"""
         <div class="card" style="margin-top:14px">
             <div class="h2">Richiedi pagamento</div>
-            <div class="p">Minimo payout: {MIN_PAYOUT:.0f}€</div>
+            <div class="p">Importo minimo: {MIN_PAYOUT:.0f}€</div>
             <div class="note" style="margin-top:12px">
                 Soglia non raggiunta
             </div>
@@ -169,9 +174,14 @@ def request_payout(
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-
-            balances = _balances(cur, uid)
-            available = balances["available"]
+            # sposta commissioni available -> requested: l'importo e' la somma delle righe spostate
+            cur.execute("""
+                UPDATE commission_ledger
+                SET status='requested'
+                WHERE studio_user_id=%s AND status='available'
+                RETURNING amount_eur
+            """, (uid,))
+            available = sum(r["amount_eur"] or 0 for r in cur.fetchall())
 
             if available < MIN_PAYOUT:
                 conn.rollback()
@@ -179,13 +189,6 @@ def request_payout(
                     "/studio/commissions?err=Soglia%20non%20raggiunta",
                     status_code=303
                 )
-
-            # sposta commissioni available -> requested
-            cur.execute("""
-                UPDATE commission_ledger
-                SET status='requested'
-                WHERE studio_user_id=%s AND status='available'
-            """, (uid,))
 
             cur.execute("""
                 INSERT INTO payout_requests

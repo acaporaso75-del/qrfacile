@@ -4,7 +4,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
 
 from qrfacile_app import auth_routes, ui_shell
 
@@ -53,14 +52,14 @@ FORM = dict(email="Bar@Example.test", password="Lunga-Password-2026!", password_
             business_name="Bar Sport", terms_accepted="yes", privacy_acknowledged="yes")
 
 
-def test_register_business_404_when_link_off(monkeypatch):
-    ui = _register_ui(monkeypatch, enabled=False)
-    with pytest.raises(HTTPException) as exc:
-        ui.register_business_get(REQUEST)
-    assert exc.value.status_code == 404
-    with pytest.raises(HTTPException) as exc:
-        ui.register_business_post(REQUEST, **FORM)
-    assert exc.value.status_code == 404
+def test_register_business_creates_nothing_when_link_off(monkeypatch):
+    store = {"sql": [], "commits": 0, "rollbacks": 0, "verifications": []}
+    ui = _register_ui(monkeypatch, enabled=False, store=store)
+    html = ui.register_business_get(REQUEST).body.decode()
+    assert "<form" not in html and "Registrazione aziende non disponibile" in html
+    sent = ui.register_business_post(REQUEST, **FORM)
+    assert (sent.status_code, sent.headers["location"]) == (303, "/register-business")
+    assert store == {"sql": [], "commits": 0, "rollbacks": 0, "verifications": []}
 
 
 def test_register_business_form_is_labelled(monkeypatch):
@@ -112,15 +111,17 @@ def test_business_login_lands_on_link():
 
 def test_business_sidebar_has_no_wine_entries():
     html = ui_shell._sidebar("business", "bar@example.test", {"wine": 0, "generic": 7})
-    for href in ("/app/link", "/app/billing", "/app/billing-profile", "/logout"):
+    for href in ("/app/link", "/app/billing", "/app/billing-profile"):
         assert f'href="{href}"' in html
+    assert 'method="post" action="/logout"' in html
     for href in ("/app/dashboard", "/app/new-wine", "/app/new-wine-master", "/app/new-external"):
         assert f'href="{href}"' not in html
     assert "QR vino" not in html
     assert ui_shell._role_label("business") == "Azienda"
 
 
-def test_business_billing_page_offers_only_link_pack(monkeypatch):
+@pytest.mark.parametrize("sales", [True, False])
+def test_business_billing_page_offers_only_link_pack(monkeypatch, sales):
     from contextlib import nullcontext
 
     from qrfacile_app import billing_ui
@@ -139,6 +140,7 @@ def test_business_billing_page_offers_only_link_pack(monkeypatch):
         def commit(self):
             pass
 
+    monkeypatch.setattr(billing_ui.switches, "is_enabled", lambda key: sales or key != "link_sales_it")
     monkeypatch.setattr(billing_ui, "pg", lambda: Conn())
     monkeypatch.setattr(billing_ui, "require_any_role",
                         lambda request, roles, **kw: {"id": 9, "email": "b@example.test", "role": "business"} if "business" in roles else pytest.fail("business not allowed"))
@@ -155,7 +157,30 @@ def test_business_billing_page_offers_only_link_pack(monkeypatch):
     html = billing_ui.billing(request).body.decode()
     assert 'class="billingTableWrap" role="region" aria-label="Movimenti dei crediti" tabindex="0"' in html
     assert ".billingTableWrap:focus-visible" in html
-    assert 'value="generic_10"' in html
+    assert ('value="generic_10"' in html) is sales
+    assert ("Vendite Link non attive" in html) is not sales
     for wine_pack in ("annual_start", "annual_pro", "start", "pro"):
         assert f'value="{wine_pack}"' not in html
     assert "QR vino disponibili" not in html and 'href="/app/dashboard"' not in html
+
+
+def test_business_inline_feedback_and_success(monkeypatch):
+    store = {"sql": [], "commits": 0, "rollbacks": 0, "verifications": []}
+    ui = _register_ui(monkeypatch, store=store)
+    request = SimpleNamespace(**{**vars(REQUEST), "headers": {"X-QRFacile-Registration": "inline"}})
+    response = ui.register_business_post(request, **{**FORM, "business_name": " "})
+    assert response.status_code == 422 and b"business_name" in response.body
+    assert FORM["password"].encode() not in response.body and not store["commits"]
+    success = ui.register_business_post(request, **FORM)
+    assert success.status_code == 200 and b"/login?created=1" in success.body
+    assert store["commits"] == 1
+
+
+def test_business_inline_with_the_module_off(monkeypatch):
+    store = {"sql": [], "commits": 0, "rollbacks": 0, "verifications": []}
+    ui = _register_ui(monkeypatch, store=store)
+    monkeypatch.setattr(ui, "is_enabled", lambda _module: False)
+    request = SimpleNamespace(**{**vars(REQUEST), "headers": {"X-QRFacile-Registration": "inline"}})
+    response = ui.register_business_post(request, **FORM)
+    assert response.status_code == 422 and "non è attivo".encode() in response.body
+    assert not store["commits"] and ui.register_business_post(REQUEST, **FORM).status_code == 303

@@ -6,7 +6,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
 from qrfacile_app.gs1_print import render_asset
-from qrfacile_app.gs1_ui import _page, _print_lot
+from qrfacile_app.gs1_ui import _formats_button, _LotNotReady, _not_ready, _page, _print_lot
+from qrfacile_app.guide_pages import NO_FORMATS, is_business
 from qrfacile_app.retro_label import (
     HARDWARE_CHECKED, HARDWARE_UNTIL, PACKAGES, PRINTERS, RATES_FROM, RATES_UNTIL, STYLES,
     applicable_price, back_label,
@@ -14,6 +15,9 @@ from qrfacile_app.retro_label import (
 from qrfacile_app.ui_shell import esc, page_public, top_actions
 
 router = APIRouter()
+OTHER_CODE = "Se serve un EAN-13, si sceglie quando si crea un nuovo lotto."
+ASK_OTHER_CODE = ("Se serve un EAN-13, chiedi alla cantina di creare un nuovo lotto con un formato che ha l’EAN-13, "
+                  "oppure di darti il permesso di creare lotti.")
 SAMPLE_EAN = "9506000134352"
 SAMPLE_URL = f"https://gs1.org/01/0{SAMPLE_EAN}/10/ESEMPIO"
 SAMPLE = {"winery_name": "Cantina dimostrativa", "wine_name": "Vino di esempio",
@@ -157,6 +161,8 @@ def _configurator(request, style, package, wine_id=None, beverage="vino"):
         beverage_field = f'<label for="retro-beverage">Tipo di prodotto</label><select id="retro-beverage" name="bevanda">{_options(((key, data[0]) for key, data in BEVERAGES.items()), beverage)}</select>'
         note = 'I dati mostrati sono dimostrativi. Apri un lotto della tua cantina per scaricare la tua bozza.'
         download = '<a class="btn" href="/app/wine-formats">Gestisci i tuoi formati ed EAN</a>'
+        if bottle and is_business(request):
+            download = NO_FORMATS
         if not bottle:
             note = f'{esc(name)} · Anteprima con dati dimostrativi'
             guidance = esc(checklist)
@@ -166,9 +172,12 @@ def _configurator(request, style, package, wine_id=None, beverage="vino"):
     else:
         user, wine, _, ean = _print_lot(request, wine_id)
         root = f"/app/wine/{wine_id}/retro"
-        note = f'Lotto {esc(wine["lot"])} · ' + (f'EAN-13 {esc(ean)}' if ean else 'EAN-13 non disponibile per questo GTIN')
+        note = f'Lotto {esc(wine["lot"])} · ' + (f'EAN-13 {esc(ean)}' if ean else 'il codice di questo formato non è un EAN-13: nella bozza c’è solo il QR')
         download = f'<a class="btn btn-primary" href="{root}/bozza.pdf?stile={style}">Scarica bozza PDF</a>'
         checks = f'<p><a href="/app/wine/{wine_id}/compliance-report">Apri il report del lotto</a></p>'
+        if not ean:
+            button = _formats_button(request, wine["winery_id"], "btn")
+            checks += f'<p>{OTHER_CODE}</p><p>{button}</p>' if button else f'<p>{ASK_OTHER_CODE}</p>'
     asset_url = f"{root}/anteprima.svg?{urlencode({'stile': style, 'bevanda': beverage})}"
     bottle_preview = f"""
       <figure class="retro-mockup">
@@ -230,7 +239,10 @@ def guide_preview(request: Request, stile: str = "avorio", percorso: str = "base
 
 @router.get("/app/wine/{wine_id}/retro")
 def lot_preview(request: Request, wine_id: int, stile: str = "avorio", percorso: str = "base"):
-    return _configurator(request, stile, percorso, wine_id)
+    try:
+        return _configurator(request, stile, percorso, wine_id)
+    except _LotNotReady as missing:
+        return _not_ready(request, wine_id, missing, "Retroetichetta")
 
 
 def _asset(wine, url, ean, style, fmt):

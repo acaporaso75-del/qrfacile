@@ -8,8 +8,9 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role, get_current_user
 from qrfacile_app.db import pg
+from qrfacile_app.modules.admin_ui import readable_time
 from qrfacile_app.services.transactional_email import send_text_email
-from qrfacile_app.ui_shell import page, top_actions, esc, pill
+from qrfacile_app.ui_shell import page, top_actions, esc, logout_form, pill
 
 router = APIRouter()
 
@@ -18,15 +19,6 @@ INVITE_TTL_DAYS = 14
 
 def now_epoch() -> int:
     return int(time.time())
-
-
-def _fmt_ts(ts: int | None) -> str:
-    if not ts:
-        return "-"
-    try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
-    except Exception:
-        return "-"
 
 
 def _clean_email(email: str) -> str:
@@ -178,7 +170,7 @@ def _studio_invite_public_page(
     if inv:
         studio_email = inv.get("studio_email") or "-"
         winery_name = inv.get("winery_name") or "-"
-        expires_at = _fmt_ts(int(inv.get("expires_at") or 0))
+        expires_at = readable_time(inv.get("expires_at"))
         perms_html = f"""
         <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
           {pill("vista", "green" if inv.get("can_view") else "muted")}
@@ -198,7 +190,7 @@ def _studio_invite_public_page(
     elif show_logout_cta:
         ctas = f"""
         <div class="row" style="margin-top:18px;gap:10px;flex-wrap:wrap">
-          <a class="btn btn-primary" href="/logout">Esci e accedi con l'account corretto</a>
+          {logout_form("Esci e accedi con l'account corretto", "btn btn-primary")}
           <a class="btn" href="{register_url}">Registrati come Studio</a>
         </div>
         """
@@ -310,12 +302,13 @@ def studio_settings_profile(request: Request, msg: str = "", err: str = ""):
                 cur.execute(
                     """
                     SELECT COUNT(*)::int AS cnt
-                    FROM studio_invites
+                    FROM invites
                     WHERE inviter_user_id=%s
-                      AND used_at IS NULL
-                      AND expires_at>%s
+                      AND invite_type='winery'
+                      AND status='pending'
+                      AND expires_at>now()
                     """,
-                    (uid, int(time.time())),
+                    (uid,),
                 )
                 pending_invites = int((cur.fetchone() or {}).get("cnt") or 0)
 
@@ -323,7 +316,7 @@ def studio_settings_profile(request: Request, msg: str = "", err: str = ""):
         ("/studio", "Area Studio"),
         ("/app/billing", "Crediti"),
         ("/app/start", "Menu"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     if role == "admin":
@@ -366,7 +359,7 @@ def studio_settings_profile(request: Request, msg: str = "", err: str = ""):
 
             <div class="note" style="margin-top:18px">
               Da questa sezione lo Studio può controllare il proprio profilo operativo.
-              La gestione dei clienti, degli inviti e dei workspace avviene dall’Area Studio.
+              La gestione dei clienti, degli inviti e delle cantine collegate avviene dall’Area Studio.
             </div>
 
             <div class="row" style="margin-top:16px;gap:10px;flex-wrap:wrap">

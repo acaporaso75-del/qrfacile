@@ -198,11 +198,11 @@ def prova_studio_accetta_l_invito(nav, dsn, db, cantina, nuovo_studio):
         riga = collegamento(db, cantina, studio)
         assert (riga["can_view"], riga["can_edit"], riga["can_create"]) == (True, True, False)
         assert collegamento(db, cantina, estraneo) is None
-    with nav.controllo("/studio", "Apri workspace", "lo studio vede la cantina e nessuna etichetta non assegnata", "studio"):
+    with nav.controllo("/studio", "Apri cantina", "lo studio vede la cantina e nessuna etichetta non assegnata", "studio"):
         page.goto("/studio")
         expect(page.get_by_text(cantina["nome"])).to_be_visible()
-        page.get_by_role("link", name="Apri workspace").click()
-        expect(page.get_by_text("Nessuna etichetta assegnata a questo studio per questa cantina.")).to_be_visible()
+        page.get_by_role("link", name="Apri cantina").click()
+        expect(page.get_by_text("Nessuna etichetta assegnata. Per lavorarci chiedi alla cantina di assegnartene una.")).to_be_visible()
     with nav.controllo("/app/invite/studio/accept/…", "collegamento già usato", "dice che l'invito è già accettato", "studio"):
         page.goto(link)
         expect(page.get_by_text("Invito già accettato")).to_be_visible()
@@ -271,7 +271,7 @@ def prova_assegnazione_e_lavoro_dello_studio(nav, db, cantina, collegati, nuovo_
         expect(lavoro.get_by_text(VINO)).to_be_visible()
         lavoro.get_by_role("link", name="Apri etichetta", exact=True).click()
         expect(lavoro).to_have_url(re.compile(f"/app/label/{etichetta}$"))
-        expect(lavoro.get_by_role("link", name="Studio assegnato")).to_have_count(0)
+        expect(lavoro.get_by_role("link", name="Studio o collaboratore")).to_have_count(0)
 
     with nav.controllo("/app/wine/…/compliance", "Aggiungi allergene", "lo studio modifica i dati del vino assegnato", "studio"):
         lavoro.goto(f"/app/wine/{vino_completo}/compliance")
@@ -287,9 +287,9 @@ def prova_assegnazione_e_lavoro_dello_studio(nav, db, cantina, collegati, nuovo_
         stato = lavoro.evaluate("u => fetch(u, {method: 'POST'}).then(r => r.status)", f"/app/wine/{vino_completo}/publish")
         assert stato == 403 and vino(db, vino_completo)["status"] == "bozza"
 
-    with nav.controllo("/studio/winery/…", "Export QR", "lo studio scarica il QR giusto", "studio"):
+    with nav.controllo("/studio/winery/…", "Scarica QR", "lo studio scarica il QR giusto", "studio"):
         lavoro.goto(f"/studio/winery/{cantina['cantina_id']}")
-        lavoro.get_by_role("link", name="Export QR").click()
+        lavoro.get_by_role("link", name="Scarica QR").click()
         nome, dati = scarica(lavoro, lavoro.get_by_role("link", name="Scarica PDF per la tipografia"))
         assert leggi_file(nav, nome, dati) == f"{BASE}/e/{vino(db, vino_completo)['slug']}"
 
@@ -311,21 +311,21 @@ def prova_assegnazione_dalla_scheda_vino(nav, db, cantina, collegati, etichetta,
         page.locator("#altre-opzioni > summary").click()
         page.get_by_label("Gestione grafica").select_option(f"studio:{collegati['id']}")
         page.get_by_role("button", name="Salva", exact=True).click()
-        expect(page.get_by_text(f"Studio assegnato: {collegati['nome']}")).to_be_visible()
+        expect(page.get_by_text(f"Assegnato a: {collegati['nome']}")).to_be_visible()
     # L'assegnazione dalla scheda vino non dà il permesso di scaricare: chi può darlo lo decide la cantina.
     lavoro = nav.altro_accesso(collegati)
-    with nav.controllo("/studio/winery/…", "Export QR", "senza permesso il pulsante non c'è e la pagina dice a chi chiederlo", "studio"):
+    with nav.controllo("/studio/winery/…", "Scarica QR", "senza permesso il pulsante non c'è e la pagina dice a chi chiederlo", "studio"):
         for indirizzo in (f"/studio/winery/{cantina['cantina_id']}", "/app/dashboard", f"/app/wine/{vino_completo}"):
             lavoro.goto(indirizzo)
             expect(lavoro.get_by_text("Per scaricare il QR chiedi il permesso alla cantina.").first).to_be_visible()
             assert lavoro.locator('main a[href*="export"]').count() == 0, indirizzo
     db.execute("UPDATE label_collaborators SET can_export=TRUE WHERE wine_label_id=%s AND active", (etichetta,))
-    with nav.controllo("/studio/winery/…", "Export QR", "il pulsante offerto allo studio funziona", "studio"):
+    with nav.controllo("/studio/winery/…", "Scarica QR", "il pulsante offerto allo studio funziona", "studio"):
         lavoro.goto(f"/studio/winery/{cantina['cantina_id']}")
         with lavoro.expect_navigation() as attesa:
-            lavoro.get_by_role("link", name="Export QR").click()
+            lavoro.get_by_role("link", name="Scarica QR").click()
         nav.ammetti("403")
-        assert attesa.value.status == 200, f"risposta {attesa.value.status} per il pulsante Export QR"
+        assert attesa.value.status == 200, f"risposta {attesa.value.status} per il pulsante Scarica QR"
         expect(lavoro.get_by_role("link", name="Scarica PDF per la tipografia")).to_be_visible()
 
 
@@ -380,14 +380,14 @@ def prova_storico_e_stato_pubblico(nav, db, cantina, collegati, etichetta):
         db.execute("UPDATE wine_labels SET title_override='Titolo nuovo', public_enabled=FALSE WHERE id=%s", (etichetta,))
         page.goto(f"/app/label/{etichetta}")
         page.get_by_role("link", name="Storico", exact=True).click()
-        page.get_by_role("button", name="Rollback", exact=True).click()
-        expect(page.get_by_text("Rollback eseguito")).to_be_visible()
+        page.get_by_role("button", name="Ripristina", exact=True).click()
+        expect(page.get_by_text("Versione ripristinata")).to_be_visible()
         riga = db.execute("SELECT title_override, public_enabled FROM wine_labels WHERE id=%s", (etichetta,)).fetchone()
         return riga["title_override"], riga["public_enabled"]
 
-    with nav.controllo("/app/label/…/history", "Rollback", "allo studio torna il titolo, lo stato pubblico resta com'è", "studio"):
+    with nav.controllo("/app/label/…/history", "Ripristina", "allo studio torna il titolo, lo stato pubblico resta com'è", "studio"):
         assert ripristina(nav.altro_accesso(collegati)) == ("Titolo storico", False)
-    with nav.controllo("/app/label/…/history", "Rollback", "alla cantina tornano titolo e stato pubblico"):
+    with nav.controllo("/app/label/…/history", "Ripristina", "alla cantina tornano titolo e stato pubblico"):
         nav.entra(cantina["email"], cantina["parola"])
         nav.page.wait_for_url(re.compile("/app/dashboard"))
         assert ripristina(nav.page) == ("Titolo storico", True)

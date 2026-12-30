@@ -1,10 +1,23 @@
-from fastapi import APIRouter, Request
+import re
+
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from qrfacile_app.auth_core import get_current_user
+from qrfacile_app.auth_routes import public_page_response
 from qrfacile_app.gs1 import enabled as gs1_enabled
 from qrfacile_app.ui_shell import page_public
 
 router = APIRouter()
+# Shown to a business account in place of the button: that page is not open to it.
+NO_FORMATS = "<p>I formati ed EAN si gestiscono da un account cantina o studio.</p>"
+
+
+def is_business(request: Request) -> bool:
+    try:
+        return (get_current_user(request).get("role") or "").lower().strip() == "business"
+    except HTTPException:  # a visitor
+        return False
 
 
 def _actions() -> str:
@@ -170,7 +183,7 @@ EAN_GUIDE = """
           Se ti mancano i codici, <a href="https://gs1it.org/iscriviti/">richiedili a GS1 Italy</a>
           e assegnali ai prodotti della cantina in <a href="https://codifico.gs1it.org/">Codifico</a>.</li>
           <li><strong>Scarica i numeri.</strong> In Codifico apri <strong>Strumenti → Esporta</strong>
-          e scegli l’export delle anagrafiche in formato Excel. Per QRFacile serve il foglio .xlsx
+          e scegli di esportare le anagrafiche in formato Excel. Per QRFacile serve il foglio .xlsx
           con i numeri GTIN, la descrizione e il contenuto. Codifico permette anche di scaricare
           le immagini dei barcode finalizzati dalla <strong>Area di Download</strong>.</li>
           <li><strong>Importa in QRFacile.</strong> In <strong>Crea lotto → Gestisci formati ed EAN</strong>,
@@ -218,9 +231,9 @@ def guide(request: Request):
             <li>Registrazione e accesso alla dashboard.</li>
             <li>Creazione lotto vino e dati principali.</li>
             <li>Compilazione dati obbligatori.</li>
-            <li>Controllo preview tecnica.</li>
+            <li>Controllo dell’anteprima tecnica.</li>
             <li>Pubblicazione controllata.</li>
-            <li>Export QR per stampa e archivio.</li>
+            <li>QR da scaricare per stampa e archivio.</li>
           </ul>
           <div class="guideCardAction">
             <a class="btn btn-primary" href="/static/manuali/manuale_cantina.pdf" target="_blank">Scarica PDF</a>
@@ -231,16 +244,16 @@ def guide(request: Request):
           <div class="guideIcon">2</div>
           <h2>Manuale Studio Grafico</h2>
           <p>
-            Guida per usare QRFACILE come console partner, collaborare con le cantine
+            Guida per usare QRFACILE nel tuo studio, collaborare con le cantine
             e preparare materiali pronti per la produzione.
           </p>
           <ul>
             <li>Inviti alle cantine e collegamento cliente.</li>
-            <li>Workspace cantina e gestione operativa.</li>
+            <li>Area di lavoro di ogni cantina e gestione operativa.</li>
             <li>Permessi di vista, modifica e creazione.</li>
             <li>Preparazione immagini ed etichette.</li>
-            <li>Export professionale per QR.</li>
-            <li>Supporto cliente durante il workflow.</li>
+            <li>File del QR pronti per la tipografia.</li>
+            <li>Supporto al cliente durante il lavoro.</li>
           </ul>
           <div class="guideCardAction">
             <a class="btn btn-primary" href="/static/manuali/manuale_studio.pdf" target="_blank">Scarica PDF</a>
@@ -257,7 +270,7 @@ def guide(request: Request):
           <ul>
             <li>Formati PNG, SVG, PDF e ZIP.</li>
             <li>Dimensione minima consigliata.</li>
-            <li>Quiet zone libera intorno al QR.</li>
+            <li>Margine bianco libero intorno al QR.</li>
             <li>Contrasto e leggibilità in stampa.</li>
             <li>Test scansione prima della produzione.</li>
             <li>Uso corretto in tipografia.</li>
@@ -277,9 +290,10 @@ def guide(request: Request):
     if ean_link:
         from qrfacile_app.retro_ui import render_guide_section
 
-        body = body.replace(GUIDE_STYLE, EAN_GUIDE + render_guide_section() + GUIDE_STYLE, 1)
+        ean_guide = re.sub(".*/app/wine-formats.*", NO_FORMATS, EAN_GUIDE) if is_business(request) else EAN_GUIDE
+        body = body.replace(GUIDE_STYLE, ean_guide + render_guide_section() + GUIDE_STYLE, 1)
 
-    return HTMLResponse(page_public(
+    return public_page_response(request, page_public(
         title="QRFACILE · Manuali operativi",
         subtitle="Guide",
         body_html=body,

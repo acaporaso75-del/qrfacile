@@ -56,6 +56,19 @@ def cards(cur, uid):
     return cur.fetchone()["n"]
 
 
+def unfinished(cur, uid, mode, order_id=0):
+    """The order that blocks a new purchase. Once its capture is requested nobody can close it from here."""
+    cur.execute(
+        """SELECT id, pack, paypal_capture_requested_at IS NOT NULL AS requested
+        FROM orders WHERE user_id=%s AND payment_environment=%s
+        AND id<>%s AND pack=ANY(%s) AND status='pending'
+        AND (paypal_capture_requested_at IS NOT NULL OR created_at>extract(epoch FROM now())-21600)
+        ORDER BY requested DESC, id DESC LIMIT 1""",
+        (uid, mode, order_id, ["pass_" + k for k in PLANS]),
+    )
+    return cur.fetchone()
+
+
 def check_start(cur, uid, sku, mode, order_id=0):
     if not enabled(mode):
         raise HTTPException(403)
@@ -70,15 +83,11 @@ def check_start(cur, uid, sku, mode, order_id=0):
         raise HTTPException(409, "SmartCard è già attiva.")
     if cards(cur, uid) > PLANS[sku].team:
         raise HTTPException(409, "Scegli un piano per tutti i biglietti pubblicati.")
-    cur.execute(
-        """SELECT id FROM orders WHERE user_id=%s AND payment_environment=%s
-        AND id<>%s AND pack=ANY(%s) AND status='pending'
-        AND (paypal_capture_requested_at IS NOT NULL OR created_at>extract(epoch FROM now())-21600)
-        LIMIT 1""",
-        (uid, mode, order_id, ["pass_" + k for k in PLANS]),
-    )
-    if cur.fetchone():
-        raise HTTPException(409, "Hai già un pagamento SmartCard in corso.")
+    if unfinished(cur, uid, mode, order_id):
+        raise HTTPException(
+            409,
+            "Hai già un pagamento SmartCard in corso. Controlla gli ordini prima di riprovare.",
+        )
 
 
 def grant(cur, order, sku, paid):
@@ -107,8 +116,33 @@ def access(uid):
         return row, cards(cur, uid)
 
 
+def waiting(uid):
+    from .business_card_ui import db
+
+    with db() as conn, conn.cursor() as cur:
+        return unfinished(cur, uid, os.getenv("PAYPAL_MODE"))
+
+
+def unfinished_panel(request, order):
+    """Instead of the plans, until the open order is settled or cancelled: never two payable orders."""
+    from .paypal_ui import _cancel_signature
+
+    number = int(order["id"])
+    name = PLANS[order["pack"].removeprefix("pass_")].name
+    if order["requested"]:
+        return f"""<p>Stiamo verificando il pagamento dell’ordine {number} · {name}. Non pagare di nuovo:
+        ricarica questa pagina tra qualche minuto o scrivi all’assistenza.</p>
+        <a href="/app/billing">Vai ai tuoi ordini</a> · <a href="/support">Assistenza</a>"""
+    return f"""<p>Hai un acquisto non concluso: ordine {number} · {name}. Non ti è stato addebitato nulla.</p>
+        <p>Se lo stai pagando in un’altra finestra, concludi lì. Altrimenti annullalo e scegli di nuovo il piano.</p>
+        <form method="get" action="/paypal/cancel"><input type="hidden" name="order_id" value="{number}">
+        <input type="hidden" name="signature" value="{_cancel_signature(request, number)}">
+        <button>Annulla e ricomincia</button></form>"""
+
+
 def panel(request, uid):
     from .business_card_ui import form_token
+    from .checkout_ui import paypal_checkout_script
     from .module_plans import ROME
 
     row, count = access(uid)
@@ -120,19 +154,26 @@ def panel(request, uid):
             else ""
         )
         return f"<p>Ordine {int(row['order_id'])} · {count}/{row['seats']} biglietti. Scadenza {end} (ora italiana). {warning}</p>"
+    order = waiting(uid)
+    if order:
+        return unfinished_panel(request, order)
     title = "PayPal Sandbox" if os.getenv("PAYPAL_MODE") == "sandbox" else "PayPal"
-    html = f"""<p>Hai {count} biglietti pubblicati. Scegli 12 mesi senza rinnovo automatico.
+    published = "1 biglietto pubblicato" if count == 1 else f"{count} biglietti pubblicati"
+    html = f"""<p>Hai {published}. Scegli 12 mesi senza rinnovo automatico.
         Nessun addebito finché non confermi su {title}.</p>
         <a href="/app/billing-profile?next=%2Fapp%2Fbusiness-cards">Controlla i dati di fatturazione</a>"""
     for sku, plan in PLANS.items():
         if plan.team >= count:
             price = f"{plan.cents / 100:.2f}".replace(".", ",")
-            html += f"""<form method="post" action="/paypal/start">{form_token(request)}
+            html += f"""<form method="post" action="/paypal/start" data-paypal-checkout>{form_token(request)}
                 <input type="hidden" name="pack" value="pass_{sku}">
                 <input type="hidden" name="request_key" value="{secrets.token_hex(16)}">
                 <label><input required type="checkbox" name="fiscal_confirmation" value="IT_ORDINARY">
                 Confermo di acquistare per un’impresa italiana in regime ordinario.</label>
-                <button>{plan.name} · Paga {price} € IVA inclusa con {title}</button></form>"""
+                <button data-paypal-submit>{plan.name} · Paga {price} € IVA inclusa con {title}</button>
+                <p data-paypal-status role="status" aria-live="polite" hidden></p></form>"""
+    if "<form" in html:
+        html += paypal_checkout_script()
     if count > 10:
         html += '<a href="/support">Contattaci per più di 10 biglietti</a>'
     return html

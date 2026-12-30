@@ -1,6 +1,9 @@
 """Admin page to switch vertical modules and their sales on or off."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -12,6 +15,7 @@ from qrfacile_app.modules.switches import set_enabled
 from qrfacile_app.ui_shell import esc, page, pill, top_actions
 
 router = APIRouter()
+ROME = ZoneInfo("Europe/Rome")
 
 SWITCH_LABELS = {
     "menu": ("Menù", "Carte aggiornabili con QR e anteprima."),
@@ -23,6 +27,21 @@ SWITCH_LABELS = {
     "link_sales_foreign": ("Vendite estero", "Acquisto da UE ed extra-UE. Accendere solo dopo l'ok del commercialista sulla tabella IVA."),
     "link_oss_threshold_exceeded": ("Soglia OSS superata", "Accendere quando le vendite a privati UE superano 10.000 € l'anno: si applica l'IVA del paese del cliente."),
 }
+
+
+def readable_time(value) -> str:
+    """Data e ora italiane: 29/12/2026 06:35. Accetta anche i secondi epoch; senza fuso una data è in UTC, come la salviamo."""
+    try:
+        if not isinstance(value, datetime):
+            seconds = int(value or 0)
+            if not seconds:
+                return "-"
+            value = datetime.fromtimestamp(seconds, timezone.utc)
+        elif value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(ROME).strftime("%d/%m/%Y %H:%M")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "-"
 
 
 def _load_switches() -> list[dict]:
@@ -48,7 +67,7 @@ def modules_page(request: Request, msg: str = "", err: str = ""):
         label, help_text = SWITCH_LABELS.get(key, (key, ""))
         enabled = bool(row.get("enabled"))
         next_value = "off" if enabled else "on"
-        changed = f"Ultima modifica: {esc(str(row.get('updated_at') or '-'))} · {esc(row.get('updated_by_email') or '-')}"
+        changed = f"Ultima modifica: {esc(readable_time(row.get('updated_at')))} · {esc(row.get('updated_by_email') or '-')}"
         cards.append(
             f"""
             <article class="card" style="margin-top:12px">

@@ -7,8 +7,10 @@ from fastapi.responses import StreamingResponse, HTMLResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
-from qrfacile_app.bulk_tools import skipped_reasons
+from qrfacile_app.bulk_tools import nothing_to_print, skipped_reasons
 from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries, winery_id_for_owner
+from qrfacile_app.g6_parole import label_type_name, language_words
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
 # QR
@@ -20,6 +22,8 @@ except Exception:
     segno = None
 
 router = APIRouter()
+ZIP_LIMIT = 100
+SEARCH_LIMIT = 200
 
 
 def _sanitize_filename(s: str) -> str:
@@ -180,7 +184,7 @@ def _inactive_winery_page(cur, user: dict, role: str, allowed: list[int]) -> HTM
               <div style="margin-top:14px"><a class="btn" href="/app/labels/search">Torna all'elenco etichette</a></div>
             </div>
             """,
-            actions_html=top_actions(("/app/dashboard", "Dashboard"), ("/logout", "Logout")),
+            actions_html=top_actions(("/app/dashboard", "Dashboard"), ("/logout", "Esci")),
             user_email=user.get("email", ""),
             role=role,
             credits=None,
@@ -203,15 +207,18 @@ def _columns(cur, table: str) -> set[str]:
 
 def _worker_badge_html(r: dict, role: str) -> str:
     assigned_count = int(r.get("assigned_count") or 0)
-    pending_count = int(r.get("pending_invite_count") or 0)
+    # Degli inviti si parla solo a chi li manda: a chi lavora qui rivelerebbero altri studi.
+    pending_count = int(r.get("pending_invite_count") or 0) if role in ("winery", "admin") else 0
     names = (r.get("assigned_studio_names") or "").strip()
+    note = ""
 
-    if pending_count > 0:
+    if assigned_count > 0:
+        tone = "assigned"
+        label = f"Assegnata a: {names}" if names else "Studio o collaboratore"
+        note = "<small>C’è un invito in attesa.</small>" if pending_count > 0 else ""
+    elif pending_count > 0:
         tone = "pending"
         label = "Invito in attesa"
-    elif assigned_count > 0:
-        tone = "assigned"
-        label = f"Studio assegnato: {names}" if names else "Studio assegnato"
     else:
         tone = "self"
         label = "Gestisco io"
@@ -225,7 +232,49 @@ def _worker_badge_html(r: dict, role: str) -> str:
     <div class="labelManagement labelManagement-{tone}">
       <span>Gestione:</span>
       <b>{esc(label)}</b>
+      {note}
       {action}
+    </div>
+    """
+
+
+def _nothing_to_download_html(rows: list[dict]) -> str:
+    """Why there are no download buttons. Without the permission only the permission is mentioned, as in the files."""
+    if not rows:
+        return ""
+    notes = ["Nessun QR da scaricare in questi risultati."]
+    without_page = sum(1 for r in rows if r["downloadable"])
+    if without_page:
+        notes.append(f"Etichette senza un QR collegato a una pagina: {without_page}.")
+    if without_page < len(rows):
+        notes.append(EXPORT_NOTE)
+    return f'<div class="card" style="margin-top:14px"><div class="p">{esc(" ".join(notes))}</div></div>'
+
+
+def _downloads_html(rows: list[dict]) -> str:
+    """PDF and ZIP of the listed labels. The two routes check every permission again."""
+    ready = [int(r["label_id"]) for r in rows if r["downloadable"] and r["qr_opens"]]
+    if not ready:
+        return _nothing_to_download_html(rows)
+    # The others only fill the free places of the ZIP, so that its note explains why they are missing.
+    others = [int(r["label_id"]) for r in rows if not (r["downloadable"] and r["qr_opens"])]
+    pdf_ids = ",".join(map(str, ready + others))
+    zip_ids = ",".join(map(str, ready + others[:max(0, ZIP_LIMIT - len(ready))]))
+    notes = [f"Etichette scaricabili: {len(ready)} su {len(rows)}."]
+    if any(not r["downloadable"] for r in rows):
+        notes.append(EXPORT_NOTE)
+    if len(ready) > ZIP_LIMIT:
+        notes.append(f"Lo ZIP contiene al massimo {ZIP_LIMIT} etichette: per le altre cerca un vino o un lotto e scaricalo di nuovo.")
+    if len(rows) >= SEARCH_LIMIT:
+        notes.append(f"Qui ci sono al massimo {SEARCH_LIMIT} etichette: se ne mancano, cerca un vino o un lotto.")
+    return f"""
+    <div class="card" style="margin-top:14px">
+      <h2 class="h2">Scarica i QR di questi risultati</h2>
+      <div class="p">{esc(' '.join(notes))}</div>
+      <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
+        <a class="btn btn-primary" href="/app/labels/printpack.pdf?ids={pdf_ids}">Prepara il PDF di stampa</a>
+        <a class="btn" href="/app/labels/export-zip?ids={zip_ids}">Scarica lo ZIP dei QR</a>
+      </div>
     </div>
     """
 
@@ -260,7 +309,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                           </div>
                         </div>
                         """,
-                        actions_html=top_actions(("/admin", "Admin"), ("/logout", "Logout")),
+                        actions_html=top_actions(("/admin", "Admin"), ("/logout", "Esci")),
                         user_email=user.get("email", ""),
                         role=role,
                         credits=None,
@@ -274,7 +323,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                       <div class="p">Non risultano cantine accessibili con il tuo account.</div>
                     </div>
                     """,
-                    actions_html=top_actions(("/app/dashboard", "Dashboard"), ("/logout", "Logout")),
+                    actions_html=top_actions(("/app/dashboard", "Dashboard"), ("/logout", "Esci")),
                     user_email=user.get("email", ""),
                     role=role,
                     credits=None,
@@ -344,30 +393,28 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                 )
             """
 
-            invite_cols = set() if role == "studio" else _columns(cur, "studio_invites")
+            invite_cols = set() if role == "studio" else _columns(cur, "invites")
             only_studio_id = uid if role == "studio" else None
-            has_source_label = "source_label_id" in invite_cols
+            has_pending = {"invite_type", "wine_id", "label_id", "status"} <= invite_cols
             pending_select = "0::int AS pending_invite_count"
             pending_join = ""
             pending_exists = "FALSE"
-            if has_source_label:
+            if has_pending:
                 pending_select = "COALESCE(pinv.pending_invite_count, 0) AS pending_invite_count"
                 pending_join = """
               LEFT JOIN LATERAL (
                 SELECT COUNT(*)::int AS pending_invite_count
-                FROM studio_invites si
-                WHERE si.source_label_id = wl.id
-                  AND si.used_at IS NULL
-                  AND (si.expires_at IS NULL OR si.expires_at >= EXTRACT(EPOCH FROM now())::bigint)
+                FROM invites i
+                WHERE i.winery_id = wl.winery_id AND i.status = 'pending' AND i.expires_at > now()
+                      AND ((i.invite_type = 'wine' AND i.wine_id = wl.wine_id) OR (i.invite_type = 'label' AND i.label_id = wl.id))
               ) pinv ON TRUE
                 """
                 pending_exists = """
                 EXISTS (
                     SELECT 1
-                    FROM studio_invites si
-                    WHERE si.source_label_id = wl.id
-                      AND si.used_at IS NULL
-                      AND (si.expires_at IS NULL OR si.expires_at >= EXTRACT(EPOCH FROM now())::bigint)
+                    FROM invites i
+                    WHERE i.winery_id = wl.winery_id AND i.status = 'pending' AND i.expires_at > now()
+                      AND ((i.invite_type = 'wine' AND i.wine_id = wl.wine_id) OR (i.invite_type = 'label' AND i.label_id = wl.id))
                 )
                 """
 
@@ -384,12 +431,13 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                     (
                         lower(qw.wine_name) LIKE %s
                         OR lower(COALESCE(qw.lot,'')) LIKE %s
+                        OR lower(COALESCE(wl.lot_override,'')) LIKE %s
                         OR lower(w.name) LIKE %s
                         OR lower(COALESCE(wl.title_override,'')) LIKE %s
                     )
                 """)
                 like = f"%{qq.lower()}%"
-                params.extend([like, like, like, like])
+                params.extend([like] * 5)
 
             sql = f"""
               SELECT
@@ -402,7 +450,17 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
                  qw.id AS wine_id,
                  qw.wine_name,
                  qw.vintage,
-                 qw.lot,
+                 COALESCE(NULLIF(wl.lot_override, ''), qw.lot) AS lot,
+                 COALESCE(qi.slug, '') <> '' AND qi.id = qw.qr_item_id AS qr_opens,
+                 (%s::bigint IS NULL OR EXISTS (
+                    SELECT 1
+                    FROM label_collaborators lc_d
+                    WHERE lc_d.wine_label_id = wl.id
+                      AND lc_d.collaborator_user_id = %s::bigint
+                      AND lc_d.active = TRUE
+                      AND lc_d.can_view = TRUE
+                      AND lc_d.can_export = TRUE
+                 )) AS downloadable,
                  w.id AS winery_id,
                  w.name AS winery_name,
                  COALESCE(lca.assigned_count, 0) AS assigned_count,
@@ -411,6 +469,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
               FROM wine_labels wl
               JOIN qr_wines qw ON qw.id = wl.wine_id
               JOIN wineries w ON w.id = wl.winery_id
+              LEFT JOIN qr_items qi ON qi.id = wl.qr_item_id
               LEFT JOIN LATERAL (
                 SELECT
                   COUNT(*)::int AS assigned_count,
@@ -426,9 +485,9 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
               {pending_join}
               WHERE {" AND ".join(where)}
               ORDER BY wl.updated_at DESC, wl.id DESC
-              LIMIT 200
+              LIMIT {SEARCH_LIMIT}
             """
-            cur.execute(sql, (only_studio_id, only_studio_id, *params))
+            cur.execute(sql, ([only_studio_id] * 4 + params))
             rows = cur.fetchall() or []
 
     # dropdown cantine
@@ -443,10 +502,12 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
             for w in wineries
         ]
 
+    # Le impostazioni della cantina si aprono solo a cantina e admin.
+    studios_link = (("/app/winery/settings", "Studi"),) if role in ("winery", "admin") else ()
     actions = top_actions(
         ("/app/dashboard", "Dashboard"),
-        ("/app/winery/settings", "Studi"),
-        ("/logout", "Logout"),
+        *studios_link,
+        ("/logout", "Esci"),
     )
 
     if role == "studio":
@@ -460,7 +521,7 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
           <select aria-label="Chi lavora" name="work">
             <option value="all" {'selected' if work=='all' else ''}>Tutte</option>
             <option value="self" {'selected' if work=='self' else ''}>Gestisco io</option>
-            <option value="assigned" {'selected' if work=='assigned' else ''}>Studio assegnato</option>
+            <option value="assigned" {'selected' if work=='assigned' else ''}>Studio o collaboratore</option>
             <option value="pending" {'selected' if work=='pending' else ''}>Invito in attesa</option>
           </select>
         </div>
@@ -516,21 +577,21 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
         if lot:
             meta_parts.append(f"Lotto: {lot}")
         if label_type:
-            meta_parts.append(f"Tipo: {label_type}")
+            meta_parts.append(f"Etichetta: {label_type_name(label_type).lower()}")
         if language:
-            meta_parts.append(f"Lingua: {language}")
+            meta_parts.append(language_words(language))
         if title_override:
             meta_parts.append(title_override)
 
         return f"""
         <div class="card" style="margin-top:12px">
           <div style="display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap">
-            <div class="left" style="min-width:0;flex:1">
+            <div class="left" style="min-width:0;flex:1 1 240px;overflow-wrap:anywhere">
               <div class="title" style="font-weight:950">{esc(wine_name)} <span class="{state_pill}">{st}</span></div>
               <div class="meta" style="margin-top:6px;color:var(--muted)">{esc(' · '.join(meta_parts))}</div>
               {worker_html}
             </div>
-            <div class="actions" style="display:flex;gap:10px;flex-wrap:wrap">
+            <div class="actions labelActions" style="display:flex;gap:10px;flex-wrap:wrap">
               <a class="btn" href="/app/wine/{wine_id}">Apri vino</a>
               <a class="btn btn-primary" href="/app/label/{label_id}">Apri etichetta</a>
             </div>
@@ -557,6 +618,8 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
 
     {filters}
 
+    {_downloads_html(rows)}
+
     <div style="margin-top:14px;display:flex;flex-direction:column;gap:12px">
       {cards}
     </div>
@@ -564,9 +627,13 @@ def labels_search(request: Request, q: str = "", f: str = "all", winery_id: int 
     <style>
       .labelManagement {{
         margin-top:10px;
-        display:inline-flex;
+        display:flex;
+        flex-wrap:wrap;
         align-items:center;
         gap:8px;
+      }}
+      @media(max-width:560px){{
+        .labelActions{{ width:100%; }}
       }}
       .labelManagement > span {{
         color:#64748b;
@@ -628,10 +695,11 @@ def labels_export_zip(request: Request, ids: str = ""):
 
     raw_ids = [x.strip() for x in (ids or "").split(",") if x.strip()]
     try:
-        label_ids = [int(x) for x in raw_ids][:100]
+        requested = list(dict.fromkeys(int(x) for x in raw_ids))
     except Exception:
         raise HTTPException(400, "IDs non validi")
 
+    label_ids = requested[:ZIP_LIMIT]
     if not label_ids:
         raise HTTPException(400, "Nessuna etichetta selezionata")
 
@@ -644,7 +712,8 @@ def labels_export_zip(request: Request, ids: str = ""):
             if role == "studio":
                 cur.execute(
                     """
-                    SELECT wl.id, qi.slug, qw.wine_name, COALESCE(qi.id = qw.qr_item_id, FALSE) AS opens
+                    SELECT wl.id, qi.slug, qw.wine_name, COALESCE(qi.id = qw.qr_item_id, FALSE) AS opens,
+                           COALESCE(lc.can_export, FALSE) AS downloadable
                     FROM wine_labels wl
                     LEFT JOIN qr_items qi ON qi.id = wl.qr_item_id
                     JOIN qr_wines qw ON qw.id = wl.wine_id
@@ -654,7 +723,6 @@ def labels_export_zip(request: Request, ids: str = ""):
                       AND lc.collaborator_user_id=%s
                       AND lc.active=TRUE
                       AND lc.can_view=TRUE
-                      AND lc.can_export=TRUE
                     ORDER BY wl.id
                     """,
                     (label_ids, allowed, uid),
@@ -662,7 +730,8 @@ def labels_export_zip(request: Request, ids: str = ""):
             else:
                 cur.execute(
                     """
-                    SELECT wl.id, qi.slug, qw.wine_name, COALESCE(qi.id = qw.qr_item_id, FALSE) AS opens
+                    SELECT wl.id, qi.slug, qw.wine_name, COALESCE(qi.id = qw.qr_item_id, FALSE) AS opens,
+                           TRUE AS downloadable
                     FROM wine_labels wl
                     LEFT JOIN qr_items qi ON qi.id = wl.qr_item_id
                     JOIN qr_wines qw ON qw.id = wl.wine_id
@@ -673,18 +742,27 @@ def labels_export_zip(request: Request, ids: str = ""):
                     (label_ids, allowed),
                 )
 
-            rows = cur.fetchall() or []
+            seen = cur.fetchall() or []
 
-    if not rows:
-        raise HTTPException(404, "Nessuna etichetta esportabile")
-
+    no_permission = [r for r in seen if not r["downloadable"]]
+    rows = [r for r in seen if r["downloadable"]]
+    # One answer for labels that do not exist and labels of others: it must not tell them apart.
+    not_found = len(label_ids) - len(seen)
+    over_limit = len(requested) - len(label_ids)
     # /e/{slug} finds its page through qr_wines.qr_item_id: other codes are not printed.
     without_qr = [r for r in rows if not (r.get("slug") or "").strip()]
     not_opening = [r for r in rows if (r.get("slug") or "").strip() and not r["opens"]]
     printable = [r for r in rows if (r.get("slug") or "").strip() and r["opens"]]
-    reasons = skipped_reasons(len(without_qr), len(not_opening))
+    reasons = skipped_reasons(len(without_qr), len(not_opening), no_permission=len(no_permission),
+                              over_limit=over_limit, limit=ZIP_LIMIT)
+    if over_limit:
+        reasons.append("Per averle, apri la ricerca etichette, scrivi il nome del vino o il lotto e scarica di nuovo lo ZIP: "
+                       "sarà più piccolo. Ripeti per gli altri")
+    if not_found:
+        reasons.append(f"Etichette non trovate tra quelle che puoi vedere: {not_found}")
+    skipped = len(seen) - len(printable) + not_found + over_limit
     if not printable:
-        raise HTTPException(404, ". ".join(["Nessun QR da scaricare", *reasons]))
+        raise HTTPException(404, nothing_to_print("Nessun QR da scaricare", reasons))
 
     mem = io.BytesIO()
     with zipfile.ZipFile(mem, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -695,7 +773,8 @@ def labels_export_zip(request: Request, ids: str = ""):
             zf.writestr(f"{wine_name}_{int(r['id'])}.png", _qr_png(url))
         if reasons:
             lines = [f"- etichetta {int(r['id'])}, {r.get('wine_name') or ''}: {why}"
-                     for group, why in ((without_qr, "senza QR"), (not_opening, "il QR non apre nessuna pagina"))
+                     for group, why in ((no_permission, "manca il permesso di scaricare"),
+                                        (without_qr, "senza QR"), (not_opening, "il QR non apre nessuna pagina"))
                      for r in group]
             zf.writestr("LEGGIMI-QR-saltati.txt", "\n".join(["Etichette non incluse in questo file.", *reasons, "", *lines, ""]))
 
@@ -703,5 +782,5 @@ def labels_export_zip(request: Request, ids: str = ""):
     return StreamingResponse(
         mem,
         media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="labels_qr_bundle.zip"', "X-QR-Saltati": str(len(without_qr) + len(not_opening))},
+        headers={"Content-Disposition": 'attachment; filename="labels_qr_bundle.zip"', "X-QR-Saltati": str(skipped)},
     )

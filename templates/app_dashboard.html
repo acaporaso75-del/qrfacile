@@ -39,7 +39,7 @@
   <h2>Account</h2>
   <div class="muted">Email: {{ user.email }} · Cantina: {{ winery.name }}</div>
   <div style="height:10px;"></div>
-  <a class="btn btn-ghost" href="/logout">Logout</a>
+  <form class="logoutForm" method="post" action="/logout" style="display:contents"><button class="btn btn-ghost" type="submit">Esci</button></form>
 </div>
 
 {% endblock %}

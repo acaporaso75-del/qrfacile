@@ -131,7 +131,9 @@ def test_image_upload_inputs_are_labelled_per_side():
     assert '<label for="image-upload-{esc(kind)}">' in source
     assert 'id="image-upload-{esc(kind)}" type="file"' in source
     compliance = (ROOT / "qrfacile_app" / "wine_compliance_ui.py").read_text(encoding="utf-8")
-    assert '<label for="public-theme-note">Nota</label>' in compliance
+    # La nota è un testo, non un campo: nessuna etichetta deve puntare a un controllo che non c'è.
+    assert 'for="public-theme-note"' not in compliance
+    assert '<p class="p" id="public-theme-note">' in compliance
 
 
 def test_every_customer_form_control_has_an_accessible_name():

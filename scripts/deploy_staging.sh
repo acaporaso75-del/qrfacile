@@ -10,6 +10,10 @@ Usage: deploy_staging.sh --sha SHA --root PATH --service UNIT --port PORT --envi
 Creates and verifies a fresh database/filesystem backup, builds an isolated
 release from SHA, swaps only the requested application root, verifies /healthz,
 and automatically restores the previous release if any post-swap check fails.
+Before the backup and again before the swap, it stops without touching the
+service unless the running service is the release installed in PATH.
+The main process must not redirect Python, templates, static files or uploads
+outside the layout that this script swaps. Requires system python3 on Linux.
 EOF
 }
 
@@ -42,6 +46,136 @@ wait_for_release() {
   return 1
 }
 
+refuse_rollback_source() {
+  die "$1. Servizio e cartella attiva non sono stati toccati. $2, poi rilancia lo script"
+}
+
+runtime_paths_match() {
+  # Never echo command lines or environment values. Read only the service's
+  # MainPID, without importing code from the application or its virtualenv.
+  python3 -I -S -B - "$root" "/proc/$1" <<'PY'
+import os
+from pathlib import Path
+import shlex
+import sys
+
+root, process = sys.argv[1], Path(sys.argv[2])
+
+
+def fields(name):
+    with (process / name).open("rb") as stream:
+        data = stream.read(2097153)
+    if not data or len(data) > 2097152 or not data.endswith(b"\0"):
+        raise ValueError
+    return [os.fsdecode(item) for item in data[:-1].split(b"\0")]
+
+
+def check_args(args):
+    values = iter(args)
+    for arg in values:
+        key, sep, value = arg.partition("=")
+        if key not in ("--pythonpath", "--app-dir", "--chdir"):
+            continue
+        if not sep:
+            value = next(values, "")
+        if value.rstrip("/") != root:
+            raise ValueError
+
+
+def verify():
+    args = fields("cmdline")
+    if not args[0]:
+        raise ValueError
+    check_args(args[1:])
+    paths = {"APP_ROOT": root, "STATIC_DIR": root + "/static",
+             "TEMPLATES_DIR": root + "/templates", "UPLOADS_DIR": root + "/uploads"}
+    for item in fields("environ"):
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise ValueError
+        if key in paths and value.rstrip("/") != paths[key]:
+            raise ValueError
+        if key == "APP_ENV" and value != "staging":
+            raise ValueError
+        if key == "PYTHONPATH" and value:
+            if any(part.rstrip("/") != root for part in value.split(":")):
+                raise ValueError
+        if key == "GUNICORN_CMD_ARGS":
+            check_args(shlex.split(value))
+
+
+try:
+    verify()
+except (OSError, ValueError):
+    sys.exit(1)
+PY
+}
+
+# The rollback puts back $root at $old_sha: check that this is what is running.
+# Call it only before the cutover trap, so that a refusal never stops the service.
+require_rollback_source() {
+  local pid cwd current changes final_pid
+  current="$(as_repo_owner git -C "$root" rev-parse HEAD)" || die "SHA installato non leggibile in $root"
+  [[ "$current" == "$old_sha" ]] || refuse_rollback_source \
+    "la versione in $root è cambiata durante la preparazione: era $old_sha, ora è $current" \
+    "Controlla chi altro sta lavorando sullo staging"
+
+  # Empty stdout alone does not mean clean: an unreadable index also prints
+  # nothing there. A warning can mean Git could not enumerate a directory.
+  changes="$(as_repo_owner git --no-optional-locks -C "$root" status --porcelain=v1 --untracked-files=normal 2>&1)" || \
+    refuse_rollback_source "stato del checkout staging non verificabile in $root" \
+      "Controlla i permessi di lettura dell'indice e della cartella per l'utente del repository"
+  [[ -z "$changes" ]] || refuse_rollback_source "checkout staging non pulito o verifica incompleta in $root" \
+    "Esamina le modifiche locali e gli eventuali avvisi di Git"
+
+  pid="$(systemctl show --property=MainPID --value "$service")" || die "stato di $service non leggibile"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || refuse_rollback_source \
+    "$service non è attivo, quindi la versione di ritorno non è verificabile" \
+    "Avvialo con 'systemctl start $service'; se non parte, rimetti prima in $root l'ultima versione funzionante"
+
+  # A matching directory alone cannot rule out command-line or environment overrides.
+  cwd="$(readlink -- "/proc/$pid/cwd")" || refuse_rollback_source \
+    "la cartella del processo $pid di $service non è leggibile" \
+    "Controlla con 'systemctl status $service' che il servizio resti attivo"
+  if [[ "$cwd" != "$root" ]]; then
+    if [[ ! -d "$cwd" || -d "$cwd/qrfacile_app" ]]; then
+      refuse_rollback_source "$service lavora in $cwd e non in $root" \
+        "Controlla 'systemctl show -p WorkingDirectory,DropInPaths $service'. Prima porta $root alla versione in uso, per non rimettere codice vecchio; poi togli il drop-in che cambia cartella o QRFACILE_RELEASE_SHA, esegui 'systemctl daemon-reload' e riavvia il servizio"
+    fi
+    # The unit is not in this repository and may use absolute paths instead.
+    printf 'DEPLOY_AVVISO %s lavora in %s: vale solo la versione dichiarata da /healthz\n' "$service" "$cwd" >&2
+  fi
+
+  runtime_paths_match "$pid" || refuse_rollback_source \
+    "percorsi del processo di $service diversi o non verificabili" \
+    "Verifica configurazione e percorsi effettivi prima di pianificare lo scambio"
+  release_healthy "$old_sha" || refuse_rollback_source \
+    "/healthz sulla porta $port non conferma la versione installata $old_sha" \
+    "Se dichiara un'altra versione, allinea $root e QRFACILE_RELEASE_SHA e riavvia; se non risponde o dà errore, ripara prima il servizio"
+  final_pid="$(systemctl show --property=MainPID --value "$service")" || die "stato di $service non leggibile"
+  [[ "$final_pid" == "$pid" ]] || refuse_rollback_source \
+    "processo di $service cambiato durante la verifica dei percorsi" \
+    "Attendi che il servizio sia stabile"
+}
+
+# Keep configuration fingerprints in this shell only, never in the log.
+# The active file is ignored by git and can change during the build.
+env_digest() {
+  [[ -f "$1/.env" && ! -L "$1/.env" ]] || return 1
+  sha256sum < "$1/.env"
+}
+
+environment_matches() {
+  local actual
+  actual="$(env_digest "$1")" || return 1
+  [[ -n "$actual" && "$actual" == "$2" ]]
+}
+
+prepared_environments_match() {
+  environment_matches "$root" "$old_env_sha" &&
+    environment_matches "$candidate" "$candidate_env_sha"
+}
+
 restore_after_cutover_failure() {
   local rc=$1
   trap - EXIT
@@ -63,6 +197,9 @@ restore_after_cutover_failure() {
 activate_candidate() (
   local persistent
   [[ ! -e "$rollback" && ! -L "$rollback" && ! -e "$failed" && ! -L "$failed" ]] || die "destinazione rollback occupata"
+  prepared_environments_match || refuse_rollback_source \
+    "configurazione di staging cambiata durante la preparazione" \
+    "Verifica la configurazione attiva e prepara una nuova copia"
   trap 'restore_after_cutover_failure "$?"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -74,6 +211,7 @@ activate_candidate() (
       cp -a -- "$root/$persistent" "$candidate/$persistent"
     fi
   done
+  prepared_environments_match || die "configurazione di staging cambiata durante l'arresto"
   mv -T -- "$root" "$rollback"
   mv -T -- "$candidate" "$root"
   systemctl start "$service"
@@ -139,10 +277,11 @@ as_repo_owner() {
 
 old_sha="$(as_repo_owner git -C "$root" rev-parse HEAD)"
 [[ "$old_sha" =~ ^[0-9a-f]{40}$ ]] || die "SHA installato non valido"
-[[ -z "$(as_repo_owner git -C "$root" status --short)" ]] || die "checkout staging non pulito"
 as_repo_owner git -C "$root" cat-file -e "$sha^{commit}" || die "SHA target non presente nel repository"
+require_rollback_source
 
 timestamp="$(date +%Y%m%d_%H%M%S)"
+old_env_sha="$(env_digest "$root")" || die "configurazione attiva assente, collegata o non leggibile"
 backup_root="${parent}/qrfacile-backups/staging"
 backup_dir="${backup_root}/${timestamp}_staging_${old_sha:0:12}"
 candidate="${parent}/.${name}.release-${timestamp}-${sha:0:12}"
@@ -164,17 +303,24 @@ install -d -m 0700 "$backup_root" "$backup_dir"
 dump_file="${backup_dir}/${timestamp}_staging_${old_sha:0:12}_database.dump"
 archive_file="${backup_dir}/${timestamp}_staging_${old_sha:0:12}_filesystem.tar.gz"
 
-"$root/venv/bin/python" - "$root/.env" "$dump_file" <<'PY'
+"$root/venv/bin/python" - "$root/.env" "$dump_file" "$old_sha" <<'PY'
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-env_path, dump_path = sys.argv[1:3]
+env_path, dump_path, old_sha = sys.argv[1:]
 values = {}
-for raw in Path(env_path).read_text(encoding="utf-8").splitlines():
+release_key = "QRFACILE_RELEASE_SHA"
+for raw in Path(env_path).read_text(encoding="utf-8-sig").splitlines():
     line = raw.strip()
+    # A process override can mask an obsolete declaration until rollback.
+    # Absent/empty values use the application's Git fallback.
+    if re.match(r"^(?:export\s+)?QRFACILE_RELEASE_SHA(?:\s|=|$)", line):
+        if line.partition("=")[0].strip() != release_key or "=" not in line or release_key in values:
+            raise SystemExit("QRFACILE_RELEASE_SHA ambiguo nella configurazione di staging")
     if not line or line.startswith("#") or "=" not in line:
         continue
     key, value = line.split("=", 1)
@@ -182,6 +328,10 @@ for raw in Path(env_path).read_text(encoding="utf-8").splitlines():
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
         value = value[1:-1]
     values[key.strip()] = value
+
+configured = values.get(release_key, "").strip().lower()
+if configured and configured != old_sha:
+    raise SystemExit("QRFACILE_RELEASE_SHA nel file di staging diverso dalla versione di ritorno")
 
 parsed = urlsplit(values.get("DATABASE_URL", ""))
 if not parsed.hostname or not parsed.path.lstrip("/") or not parsed.username:
@@ -217,13 +367,16 @@ tar -tzf "$archive_file" >/dev/null
   sha256sum "$(basename "$dump_file")" "$(basename "$archive_file")" > SHA256SUMS
   sha256sum -c SHA256SUMS
 )
+environment_matches "$root" "$old_env_sha" || die "configurazione di staging cambiata durante il backup"
 touch "$backup_dir/BACKUP_COMPLETE"
 
 install -d -m 0700 -o "$repo_user" -g "$repo_group" "$candidate"
 as_repo_owner git clone --no-hardlinks --no-checkout "$root" "$candidate"
 as_repo_owner git -C "$candidate" checkout --detach "$sha"
 [[ "$(as_repo_owner git -C "$candidate" rev-parse HEAD)" == "$sha" ]] || die "checkout candidato non corrisponde allo SHA richiesto"
+[[ ! -e "$candidate/.env" && ! -L "$candidate/.env" ]] || die "configurazione già presente nel candidato"
 cp -a "$root/.env" "$candidate/.env"
+environment_matches "$candidate" "$old_env_sha" || die "copia della configurazione diversa dal backup"
 cp -a "$root/venv" "$candidate/venv"
 if [[ -f "$root/gunicorn.conf.py" ]]; then
   cp -a "$root/gunicorn.conf.py" "$candidate/gunicorn.conf.py"
@@ -236,11 +389,11 @@ from pathlib import Path
 
 path = Path(sys.argv[1])
 release = sys.argv[2]
-lines = path.read_text(encoding="utf-8").splitlines()
+lines = path.read_text(encoding="utf-8-sig").splitlines()
 result = []
 seen = False
 for line in lines:
-    if line.lstrip().startswith("QRFACILE_RELEASE_SHA="):
+    if line.partition("=")[0].strip() == "QRFACILE_RELEASE_SHA":
         result.append(f"QRFACILE_RELEASE_SHA={release}")
         seen = True
     else:
@@ -254,6 +407,7 @@ os.chmod(temporary, mode)
 os.replace(temporary, path)
 PY
 
+candidate_env_sha="$(env_digest "$candidate")" || die "configurazione candidata non leggibile"
 owner="$(stat -c '%u:%g' "$root")"
 chown -R "$owner" "$candidate"
 (
@@ -274,6 +428,8 @@ and verifies /healthz on port $port against the previous SHA.
 EOF
 chmod 0600 "$backup_dir/ROLLBACK_PLAN.txt"
 
+# The preparation takes minutes: check again while cleanup can still remove the candidate.
+require_rollback_source
 trap - EXIT
 activate_candidate
 printf 'DEPLOY_OK environment=%s release=%s backup=%s rollback=%s\n' \

@@ -41,7 +41,7 @@ def admin_dashboard(request: Request):
 
     actions = top_actions(
         ("/app/start", "Menu"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     body = f"""
@@ -75,7 +75,7 @@ def admin_dashboard(request: Request):
         </div>
 
         <div class="card">
-          <b>Fatturato crediti (€)</b>
+          <b>Vecchi ordini di crediti pagati, reali o di prova (€)</b>
           <div class="h2">{revenue}</div>
         </div>
 

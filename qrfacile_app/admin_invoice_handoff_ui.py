@@ -5,11 +5,13 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg.rows import dict_row
 
+from qrfacile_app.admin_customer_ui import ENVIRONMENTS, pack_name
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf, require_csrf_or_same_origin
 from qrfacile_app.db import pg
 from qrfacile_app.services.invoice_handoff import (
     InvoiceHandoffError,
+    _euro,
     build_easyfatt_xml,
     invoice_data,
     load_recipients,
@@ -22,12 +24,12 @@ from qrfacile_app.ui_shell import esc, page, pill, top_actions
 router = APIRouter()
 
 _ERRORS = {
-    "recipients_not_configured": "Destinatari fatturazione non configurati",
-    "fiscal_snapshot_missing": "Ordine storico senza dati fiscali congelati: fattura manuale",
-    "amounts_inconsistent": "Importi incoerenti: verificare prima di fatturare",
+    "recipients_not_configured": "Manca l'indirizzo email di chi fa le fatture",
+    "fiscal_snapshot_missing": "Vecchio ordine senza dati fiscali salvati: serve una fattura manuale",
+    "amounts_inconsistent": "Gli importi non tornano: controlla prima di fatturare",
     "paid_at_missing": "Data di pagamento assente",
     "order_not_paid": "Ordine non pagato",
-    "smtp_not_configured": "SMTP non configurato",
+    "smtp_not_configured": "L'invio delle email non è configurato sul server",
     "smtp_recipient_refused": "Destinatario rifiutato dal server di posta",
     "smtp_delivery_failed": "Invio e-mail non riuscito",
     "smtp_not_delivered": "Invio e-mail non riuscito",
@@ -75,11 +77,12 @@ def invoice_handoff_page(request: Request, msg: str = "", err: str = ""):
         except InvoiceHandoffError as exc:
             data = None
             reason = _ERRORS.get(str(exc), str(exc))
+        environment = str(order.get("payment_environment") or "unknown")
         customer = (data or {}).get("customer") or {}
         error = order.get("invoice_handoff_last_error") or ""
         details = (
             f"<p>{esc(customer.get('name') or '-')} · P.IVA {esc(customer.get('vat') or '-')} · "
-            f"SDI {esc(customer.get('sdi') or '-')} · totale € {int(order.get('amount_cents') or 0) / 100:.2f}</p>"
+            f"SDI {esc(customer.get('sdi') or '-')} · totale {_euro(int(order.get('amount_cents') or 0))}</p>"
             if data
             else f"<p class='muted'>{esc(reason)}</p>"
         )
@@ -91,7 +94,7 @@ def invoice_handoff_page(request: Request, msg: str = "", err: str = ""):
         resend = (
             f"""
             <form method="post" action="/admin/invoices/{order_id}/send" style="display:inline">
-              {token}
+              {token}<input type="hidden" name="attempt" value="{int(order.get('invoice_handoff_attempts') or 0)}">
               <button class="btn" type="submit">{'Reinvia' if order.get('invoice_handoff_sent_at') else 'Invia'} a fatturazione</button>
             </form>
             """
@@ -110,7 +113,7 @@ def invoice_handoff_page(request: Request, msg: str = "", err: str = ""):
             f"""
             <article class="card" style="margin-top:12px">
               <div class="row" style="justify-content:space-between">
-                <strong>Ordine {order_id} · {esc(order.get('pack') or '-')} · {esc(order.get('payment_environment') or 'unknown')}</strong>
+                <strong>Ordine {order_id} · {esc(pack_name(order.get('pack')))} · {esc(ENVIRONMENTS.get(environment, environment))}</strong>
                 {_status(order)}
               </div>
               {details}
@@ -125,8 +128,10 @@ def invoice_handoff_page(request: Request, msg: str = "", err: str = ""):
         "<div class='note' role='note'>Ogni ordine pagato invia una e-mail con i dati di fatturazione "
         "e il file Easyfatt-Xml da importare in Danea (Utilità &gt; Importa documenti Easyfatt-Xml).</div>"
         if configured
-        else "<div class='note note-err' role='alert'>Destinatari non configurati: impostare "
-        "QRFACILE_INVOICE_TO (e facoltativo QRFACILE_INVOICE_CC) nell'ambiente del servizio.</div>"
+        else "<div class='note note-err' role='alert'>Manca l'indirizzo email di chi fa le fatture, oppure uno degli "
+        "indirizzi non è scritto bene. Finché non viene sistemato, i dati degli ordini pagati non partono via email: "
+        "scarica da qui il file Danea di ogni ordine. Chi gestisce il server deve impostare l'indirizzo principale "
+        "e, se servono, quelli in copia.</div>"
     )
     body = note + ("".join(cards) or "<div class='card'><p>Nessun ordine pagato.</p></div>")
     return HTMLResponse(page(
@@ -166,10 +171,20 @@ def download_easyfatt(request: Request, order_id: int):
 
 
 @router.post("/admin/invoices/{order_id}/send")
-def resend_invoice_handoff(request: Request, order_id: int):
+def resend_invoice_handoff(request: Request, order_id: int, attempt: int = Form(-1)):
     require_csrf_or_same_origin(request)
     require_any_role(request, ("admin",))
-    result = send_invoice_handoff(int(order_id), force=True)
+    # Doppio clic o pagina vecchia: si spedisce solo se nel frattempo non e' partito un altro invio.
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended('qrf:invoice-form:' || %s::text, 0))", (int(order_id),))
+            cur.execute("SELECT invoice_handoff_attempts AS attempts FROM orders WHERE id=%s", (int(order_id),))
+            order = cur.fetchone()
+            if order and int(order["attempts"]) != attempt:
+                return RedirectResponse(
+                    "/admin/invoices?err=L%27ordine%20%C3%A8%20gi%C3%A0%20stato%20inviato%3A%20controlla%20lo%20stato%20prima%20di%20reinviarlo",
+                    status_code=303)
+            result = send_invoice_handoff(int(order_id), force=True)
     if result == "sent":
         return RedirectResponse("/admin/invoices?msg=Inviato%20a%20fatturazione", status_code=303)
     message = _ERRORS.get(result, "Invio non riuscito")

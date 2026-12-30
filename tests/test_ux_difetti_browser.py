@@ -46,7 +46,7 @@ def test_browser_remembers_the_session_a_little_longer_than_the_server():
     assert auth_core.SESSION_COOKIE_MAX_AGE_SECONDS > auth_core.SESSION_MAX_AGE_SECONDS
 
 
-# ---------------------------------------------------------------- 2. pulsante Export QR dello studio
+# ---------------------------------------------------------------- 2. pulsante Scarica QR dello studio
 
 
 @pytest.fixture
@@ -122,10 +122,17 @@ def one_studio(labels):  # noqa: F811
     return labels
 
 
-@pytest.mark.parametrize("fields", [{"studio_work_mode": "self"}, {"studio_work_mode": "self", "assigned_studio_user_id": 3}, {}])
+@pytest.mark.parametrize("fields", [{"studio_work_mode": "self"}, {"studio_work_mode": "self", "assigned_studio_user_id": 0}, {}])
 def test_winery_that_works_alone_does_not_get_a_studio(one_studio, fields):
     assert create_label(one_studio, **fields).status_code == 303
     assert label_state(one_studio) == (2, [])
+
+
+@pytest.mark.parametrize("fields", [{"studio_work_mode": "self"}, {}])
+def test_a_studio_left_in_the_menu_is_asked_about(one_studio, fields):
+    answer = create_label(one_studio, assigned_studio_user_id=3, **fields)
+    assert answer.status_code == 422 and "il lavoro è rimasto alla cantina" in answer.text
+    assert label_state(one_studio) == (1, [])
 
 
 def test_winery_can_still_choose_its_only_studio(one_studio):
@@ -139,7 +146,7 @@ def test_winery_can_still_choose_its_only_studio(one_studio):
 @pytest.mark.parametrize("studio_id", [0, 99])
 def test_a_studio_that_cannot_be_assigned_is_not_ignored(one_studio, studio_id):
     answer = create_label(one_studio, studio_work_mode="connected", assigned_studio_user_id=studio_id)
-    assert answer.status_code == 400 and "Scegli lo studio" in answer.text
+    assert answer.status_code == 422 and "Scegli lo studio" in answer.text
     assert label_state(one_studio) == (1, [])
 
 
@@ -250,7 +257,7 @@ def test_admin_pages_send_the_token(context):
 
 
 def test_wine_page_knows_the_assignment_message():
-    assert wine_hub_ui._known_text(wine_hub_ui._NOTICES, "Studio assegnato") == "Studio assegnato"
+    assert wine_hub_ui._known_text(wine_hub_ui._NOTICES, "Studio assegnato") == "Studio o collaboratore assegnato all'etichetta"
 
 
 def shown(code, detail):

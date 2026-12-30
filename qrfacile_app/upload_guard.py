@@ -97,7 +97,8 @@ class UploadGuard:
         self.windows[key] = (now, count)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
+        # /logout non accetta file e non legge mai un multipart: un modulo rotto non deve impedire di uscire.
+        if scope["type"] != "http" or scope["path"] == "/logout":
             return await self.app(scope, receive, send)
         req = Request(scope, receive)
         types = req.headers.getlist("content-type")

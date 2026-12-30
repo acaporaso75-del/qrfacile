@@ -72,6 +72,49 @@ def test_release_guard(monkeypatch):
     assert not b.available()
 
 
+def test_off_by_default(monkeypatch):
+    for name in ("APP_ENV", "QRFACILE_PLANS", "QRFACILE_PLAN_PREVIEW", "QRFACILE_AI_RELEASE",
+                 "QRFACILE_AI_STUDIO", "QRFACILE_AI_BINDINGS", "QR_AI_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    assert not b.enabled() and not b.available()
+
+
+class PublishedPage:
+    """One published page, with the given passes and no graphic applied yet."""
+
+    def __init__(self, passes=()):
+        self.passes = passes
+
+    def execute(self, query, _params):
+        self.rows = self.passes if "module_passes" in query else [dict(slug="xx", title="Pagina", design_id=None)]
+        return self
+
+    def fetchall(self):
+        return list(self.rows)
+
+
+@pytest.mark.parametrize("live, passes, applies", [
+    (False, [], True),
+    (True, [dict(sku="trial", active=True)], True),
+    (True, [dict(sku="trial", active=False)], False),
+    (True, [], False),
+])
+@pytest.mark.parametrize("key", b.SAMPLES)
+def test_apply_button_depends_only_on_the_plan(monkeypatch, key, live, passes, applies):
+    from qrfacile_app import ai_studio, csrf_core, module_plan_ui
+
+    monkeypatch.setattr(b, "production", lambda: live)
+    for module in (ai_studio, csrf_core, module_plan_ui):
+        monkeypatch.setattr(module, "csrf_input", lambda _request: "")
+    data = design()
+    data["prompt"]["logo"] = ""
+    html = b.controls(None, PublishedPage(passes), key, 23, data, data)
+    assert html.count("Applica grafica · 1 conferma AI</button>") == applies
+    assert html.count("Avvia 90 giorni gratis e continua") == (live and not passes)
+    assert html.count("Consulta i piani") == (bool(passes) and not applies)
+    assert html.count('href="/app/new-wine-master"') == (key == "wine")
+
+
 @pytest.mark.parametrize("key", b.SAMPLES)
 def test_binding_database(local_test_database_url, monkeypatch, key):
     with psycopg.connect(local_test_database_url, row_factory=dict_row) as c:

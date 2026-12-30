@@ -581,7 +581,7 @@ def test_definite_refusal_closes_the_order_so_the_customer_can_buy_again(monkeyp
     state, location = _return_with(monkeypatch, response)
     assert [params for _, params in _closing_updates(state)] == [(77,)]
     assert "status='pending'" in _closing_updates(state)[0][0]
-    assert "Nessun+importo" in location
+    assert "addebitato+nulla" in location
 
 
 @pytest.mark.parametrize("response", [
@@ -595,7 +595,7 @@ def test_definite_refusal_closes_the_order_so_the_customer_can_buy_again(monkeyp
 def test_doubtful_outcome_keeps_the_order_reserved(monkeypatch, response):
     state, location = _return_with(monkeypatch, response)
     assert not _closing_updates(state)
-    assert "in+attesa" in location
+    assert "Stiamo+verificando" in location and "addebitato+nulla" not in location
 
 
 def test_reopened_return_closes_only_a_declined_capture(monkeypatch):
@@ -612,7 +612,7 @@ def test_refused_order_answers_clearly_even_if_it_cannot_be_closed(monkeypatch):
         raise OSError("database unavailable")
     monkeypatch.setattr(paypal_ui, "pg", broken)
     reply = paypal_ui._close_refused_order(77)
-    assert reply.status_code == 303 and "Nessun+importo" in reply.headers["location"]
+    assert reply.status_code == 303 and "addebitato+nulla" in reply.headers["location"]
     assert "assistenza" in reply.headers["location"] and not state["queries"]
 
 
@@ -622,5 +622,5 @@ def test_reopening_a_refused_order_repeats_the_message_without_contacting_paypal
                       "payment_environment": paypal_ui.PAYPAL_MODE, "paypal_capture_requested_at": 1}
     monkeypatch.setattr(paypal_ui, "_paypal_token", lambda: pytest.fail("provider contacted"))
     reply = paypal_ui.paypal_return(_request("/paypal/return"), token="PP-77", order_id=77)
-    assert reply.status_code == 303 and "Nessun+importo" in reply.headers["location"]
+    assert reply.status_code == 303 and "addebitato+nulla" in reply.headers["location"]
     assert not state["posts"] and not _closing_updates(state)

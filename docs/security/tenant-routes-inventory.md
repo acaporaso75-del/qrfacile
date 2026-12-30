@@ -2,9 +2,11 @@
 
 La colonna iniziale descrive la base `65b989e`. Una riga per metodo e percorso FastAPI, comprese le opzioni AI, piani, GS1 e retro. Sono inclusi tutti i POST, i GET parametrizzati e HEAD per i file. Le registrazioni duplicate contano una volta. La [matrice](../../tests/tenant_permissions.tsv) identifica la regola e i profili ammessi nella prova sul ramo della PR.
 
-**269 rotte × 7 profili**. A possiede la cantina 11, B la 22. S è lo studio con lettura e creazione su 11. C è il collaboratore con lettura e modifica su 11. D è admin, U è business, – indica sessione anonima. Nelle 229 rotte protette ogni profilo omesso deve essere respinto o non produrre effetti secondo il [verbale](P0_TENANT_FIX.md). Per le 40 pubbliche tutti ricevono l’esito HTTP indicato con i dati sintetici della prova. Un 404 pubblico verifica che il contenuto richiesto sia indisponibile. Il test confronta le combinazioni con OpenAPI e controlla la rotta effettivamente selezionata.
+**272 rotte × 7 profili**. A possiede la cantina 11, B la 22. S è lo studio con lettura e creazione su 11. C è il collaboratore con lettura e modifica su 11. D è admin, U è business, – indica sessione anonima. Nelle 230 rotte protette ogni profilo omesso deve essere respinto o non produrre effetti secondo il [verbale](P0_TENANT_FIX.md). Per le 42 pubbliche tutti ricevono l’esito HTTP indicato con i dati sintetici della prova. Un 404 pubblico verifica che il contenuto richiesto sia indisponibile. Il test confronta le combinazioni con OpenAPI e controlla la rotta effettivamente selezionata.
 
 Le regole `assigned-view` e `assigned-edit` aggiungono alla delega sulla cantina l’assegnazione di un’etichetta del vino. Per un vino ancora senza etichette vale la delega di creazione. Il rollback dello storico era un GET nella base ed è ora un POST con CSRF. I casi dello studio collegato ma non assegnato sono in [test_label_assignment_acl.py](../../tests/test_label_assignment_acl.py).
+
+La copia dei lotti (`/app/bulk/clone`) è sospesa: le sue due righe descrivono il codice attuale, non la base. I profili indicati sono quelli che superano i controlli di accesso; anche per loro il POST risponde 409 senza creare etichette. Le prove sono in [test_g6_copia_sospesa.py](../../tests/test_g6_copia_sospesa.py).
 
 Metodo | Percorso | Gestore | Controllo iniziale | SEC-001 · Ammessi o HTTP pubblico
 ---|---|---|---|---
@@ -71,8 +73,9 @@ GET | `/app/billing` | `billing` | Sessione o contesto account, filtro per utent
 GET | `/app/billing-profile` | `billing_profile_get` | Sessione o contesto account, filtro per utente | A B S C D U · role
 POST | `/app/billing-profile` | `billing_profile_post` | Sessione o contesto account, filtro per utente | A B S C D U · role
 POST | `/app/billing/request-plan` | `request_plan` | Sessione o contesto account, filtro per utente | A B D · role
-GET | `/app/bulk/clone` | `bulk_clone_form` | GET precompila senza verifica, POST proprietario o ACL e create | A S D · clone
-POST | `/app/bulk/clone` | `bulk_clone_post` | GET precompila senza verifica, POST proprietario o ACL e create | A S D · clone
+GET | `/app/bulk/clone` | `bulk_clone_form` | Copia sospesa: pagina informativa, non crea nulla. Con un’etichetta: proprietario o ACL, e create | A S D · clone
+POST | `/app/bulk/clone` | `bulk_clone_post` | Copia sospesa: dopo CSRF, proprietario o ACL, e create risponde 409 e non crea nulla | A S D · clone
+GET | `/app/business-cards` | `index` | Account del modulo, risorsa o delega per utente | A B S C D U · role
 POST | `/app/business-cards/social/trial/start` | `start_trial` | Account del modulo, risorsa o delega per utente | A B S C D U · role
 GET | `/app/business-cards/{slug}` | `edit` | Account del modulo, risorsa o delega per utente | A · card
 POST | `/app/business-cards/{slug}` | `save` | Account del modulo, risorsa o delega per utente | A · card
@@ -243,6 +246,7 @@ GET | `/guide/retroetichetta` | `guide_preview` | Accesso export o lettura del l
 GET | `/guide/retroetichetta/anteprima.svg` | `guide_artwork` | Accesso export o lettura del lotto, contesto amministrativo | Tutti · 200
 GET | `/login` | `login_get` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 200
 POST | `/login` | `login_post` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 200
+POST | `/logout` | `logout` | Chiude solo la sessione di chi invia il modulo | Tutti · 303
 GET | `/m/{slug}` | `public` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 404
 GET | `/paypal/cancel` | `paypal_cancel` | Firma e filtro per utente dell’ordine | A · cancel
 GET | `/paypal/return` | `paypal_return` | Ordine dell’utente | A · order
@@ -271,6 +275,7 @@ POST | `/studio/request-payout` | `request_payout` | Contesto studio e collegame
 GET | `/studio/settings` | `studio_settings_profile` | Contesto studio e collegamento cliente | S C D · role
 GET | `/studio/winery/{winery_id}` | `studio_winery` | Contesto studio e collegamento cliente | S C D · client
 POST | `/studio/winery/{winery_id}/recommended-pack` | `studio_winery_recommended_pack` | Contesto studio e collegamento cliente | S C · recommend
+GET | `/support` | `support` | Pubblica o catalogo, nessun vincolo di proprietà cantina | Tutti · 200
 GET | `/uploads/{path}` | `uploads_get` | Accesso statico senza ACL anche alle bozze. Verifica SEC-001 su wine_assets e labels | A S C D · upload
 HEAD | `/uploads/{path}` | `uploads_head` | Accesso statico senza ACL anche alle bozze. Verifica SEC-001 su wine_assets e labels | A S C D · upload
 GET | `/verify-email-required` | `verification_required_page_verify_email_required_get` | Flusso account o token monouso | A B S C D U · session

@@ -1,5 +1,6 @@
 """SEC-001. PostgreSQL temporary tables and an isolated upload directory."""
 from contextlib import nullcontext
+from importlib import import_module
 from io import BytesIO
 
 import psycopg
@@ -12,6 +13,14 @@ from qrfacile_app import (
     auth_core, csrf_core, gs1_ui, premium_ui, recycling_validation_ui,
     wine_compliance_ui, wine_images_ui, wine_master_ui,
 )
+
+
+def tenant_modules(names):
+    # Load all routers before replacing db.pg. Otherwise modules imported later
+    # retain the temporary connection even after monkeypatch restores db.pg.
+    # Include shield.urls too, loaded lazily by the external QR form.
+    return {name: import_module("qrfacile_app." + name) for name in names.split()}
+
 
 MODULES = (gs1_ui, premium_ui, recycling_validation_ui, wine_compliance_ui,
            wine_images_ui, wine_master_ui)
@@ -202,20 +211,17 @@ external/62/target
 
 @pytest.mark.parametrize("method,path", [("GET", p) for p in OTHER_GET] + [("POST", p) for p in OTHER_POST])
 def test_foreign_resources(tenants, monkeypatch, method, path):
-    from importlib import import_module
-
     client, snapshot, db = tenants
     monkeypatch.setattr(auth_core, "get_current_user", lambda request: dict(id=2, role="winery"))
     modules = """
-        db services.invitations invitations_ui paypal_ui
+        db shield.urls services.invitations invitations_ui paypal_ui
         services.collaboration_access services.collaboration_management
         collaboration_access_ui collaboration_management_ui context_ui secure_publish_ui external_qr_ui
         export_compat export_qr_ui label_acl_ui label_compliance_ui label_history_ui label_hub_ui
         label_media_ui labels_search bulk_tools send_print wine_compliance_engine_ui
         wine_compliance_advisor_ui wine_compliance_replay_ui wine_flow_ui wine_hub_ui retro_ui
     """
-    for name in modules.split():
-        mod = import_module("qrfacile_app." + name)
+    for name, mod in tenant_modules(modules).items():
         if hasattr(mod, "pg"):
             monkeypatch.setattr(mod, "pg", lambda: nullcontext(db))
         if hasattr(mod, "router"):
@@ -232,7 +238,6 @@ def test_foreign_resources(tenants, monkeypatch, method, path):
 def test_other_private_modules(tenants, monkeypatch):
     """The owner is a user in these modules. Enable features without bypassing ownership."""
     import secrets
-    from importlib import import_module
 
     from qrfacile_app import business_card_ui, marketing_ui, ai_studio
     from qrfacile_app.modules import switches
@@ -265,15 +270,15 @@ def test_other_private_modules(tenants, monkeypatch):
     """)
     db.execute("INSERT INTO business_cards VALUES (%s,1,null)", (slug,))
     db.execute("INSERT INTO marketing_campaigns VALUES (%s,1)", (slug,))
-    for name in """
+    modules = """
         db public business_card_ui marketing_ui smartcard_ui ai_studio studio_area
         services.invitation_management invitation_management_ui modules.warehouse.internal_qr
         modules.private_editor modules.publication
         modules.qr_files modules.link.app_ui modules.menu.qr_workflow modules.quiz.qr_workflow
         modules.events.qr_workflow modules.events.attendance modules.warehouse.qr_workflow
         modules.warehouse.stock
-    """.split():
-        mod = import_module("qrfacile_app." + name)
+    """
+    for mod in tenant_modules(modules).values():
         if hasattr(mod, "pg"):
             monkeypatch.setattr(mod, "pg", lambda: nullcontext(db))
         if hasattr(mod, "router"):

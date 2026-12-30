@@ -579,3 +579,75 @@ def test_nuovo_invio_e_limite_invariato_su_postgresql(vero, monkeypatch):
     bloccato = rinvia()
     assert bloccato.status_code == 429 and "Verifica il tuo indirizzo email" in bloccato.text
     assert len(FintoSmtp.spedite) == email_verification.MAX_SEND_ATTEMPTS - 1
+
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+def test_esempio_partita_iva_valido(browser, percorso, dati, nome):
+    from qrfacile_app.annual_packages import italian_vat_is_well_formed
+
+    pagina = Pagina(browser.get(percorso).text)
+    assert italian_vat_is_well_formed(pagina.campi["vat"]["placeholder"])
+
+
+@pytest.mark.parametrize("valore,frammento", [
+    ("1234567897", "zeri iniziali"), ("01234567890", "controllo finale"), ("01234-567897", "solo le 11"),
+])
+def test_errore_iva_specifico(browser, valore, frammento):
+    _, pagina = _invia(browser, "/register-winery", {**CANTINA, **FISCALI, "vat": valore})
+    assert frammento in pagina.errore_di("vat")
+    assert "autofocus" in pagina.campi["vat"]
+
+
+INLINE = {"X-QRFacile-Registration": "inline"}
+
+
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+def test_inline_errore_senza_cookie_o_dati(browser, percorso, dati, nome):
+    response = browser.post(percorso, headers=INLINE, data={**dati, "password_confirm": PAROLA + "x"})
+    assert response.status_code == 422
+    assert response.json()["field"] == "password_confirm"
+    assert response.headers["cache-control"] == "no-store"
+    assert auth_routes.REGISTER_FORM_COOKIE not in response.cookies
+    assert PAROLA not in response.text and dati["email"] not in response.text
+    assert "location" not in response.headers
+
+
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+@pytest.mark.parametrize("documento", ["terms_accepted", "privacy_acknowledged"])
+def test_inline_documenti_modificati(browser, percorso, dati, nome, documento):
+    response = browser.post(percorso, headers=INLINE, data={**dati, documento: "old"})
+    assert response.status_code == 422
+    assert response.json()["updated"] is True
+    assert response.json()["field"] == documento
+    assert response.headers["cache-control"] == "no-store"
+    assert PAROLA not in response.text and dati["email"] not in response.text
+    assert auth_routes.REGISTER_FORM_COOKIE not in response.cookies
+    assert dati["email"] not in browser.get(percorso).text
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+def test_inline_creazione_e_doppione(vero, percorso, dati, nome):
+    response = vero.browser.post(percorso, headers=INLINE, data=dati)
+    assert response.status_code == 200 and response.json()["login"].startswith("/login?created=1")
+    assert response.headers["cache-control"] == "no-store"
+    duplicate = vero.browser.post(percorso, headers=INLINE, data=dati)
+    assert duplicate.status_code == 422 and duplicate.json()["existing"]
+    assert duplicate.json()["field"] == "email"
+    assert vero.db.execute("SELECT count(*) FROM users").fetchone() == (1,)
+    assert len(FintoSmtp.spedite) == 1
+
+
+@pytest.mark.parametrize("percorso", ["/register-winery", "/register-studio"])
+def test_la_pagina_chiesta_non_esce_dall_attributo_del_modulo(browser, percorso):
+    chiesta = "/app/billing?a=\"'<b>&c"
+    moduli = []
+
+    class Moduli(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag == "form" and dict(attrs).get("action") == percorso:
+                moduli.append(dict(attrs))
+
+    testo = browser.get(percorso, params={"next": chiesta}).text
+    Moduli().feed(testo)
+    assert [m["data-login-next"] for m in moduli] == [chiesta]
+    assert "<b>&c" not in testo

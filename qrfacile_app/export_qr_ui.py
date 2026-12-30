@@ -31,6 +31,7 @@ from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.auth_routes import _lock_login_rate_limit
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
+from qrfacile_app.guided_flow import saved_problems
 from qrfacile_app.services.transactional_email import send_email_message
 from qrfacile_app.ui_shell import page, top_actions, esc
 from qrfacile_app.audit import audit_log
@@ -185,7 +186,7 @@ def _admin_active_winery_id(cur, user_id: int) -> int | None:
 def _studio_can_export_wine(cur, studio_user_id: int, wine_id: int) -> bool:
     """
     Studio può esportare SOLO se è assegnato ad almeno una label di quel lotto
-    con can_export=TRUE.
+    con can_view=TRUE e can_export=TRUE, come per gli altri file di stampa.
     """
     cur.execute(
         """
@@ -195,6 +196,7 @@ def _studio_can_export_wine(cur, studio_user_id: int, wine_id: int) -> bool:
         WHERE wl.wine_id=%s
           AND lc.collaborator_user_id=%s
           AND lc.active=TRUE
+          AND lc.can_view=TRUE
           AND lc.can_export=TRUE
         LIMIT 1
         """,
@@ -207,7 +209,7 @@ def _require_export_access(request: Request, wine_id: int) -> dict:
     """
     Regole:
     - winery: owner della cantina del lotto
-    - studio: studio_clients.can_view sulla cantina + label_collaborators.can_export su almeno una label del lotto
+    - studio: studio_clients.can_view sulla cantina + label_collaborators.can_view e can_export su almeno una label del lotto
     - admin: SOLO con contesto cantina attivo (users.admin_active_winery_id) e match winery_id del lotto
     """
     u = require_any_role(request, ("winery", "studio", "admin"))
@@ -451,15 +453,20 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         preset = "label_pro"
 
     actions = top_actions(
-        (f"/app/wine/{int(wine_id)}?tab=export", "Torna al lotto"),
+        (f"/app/wine/{int(wine_id)}", "Torna al lotto"),
         ("/app/dashboard", "Dashboard"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     preset_options = "".join([
         f"<option value='{k}' {'selected' if k==preset else ''}>{esc(v['label'])}</option>"
         for k, v in PRESETS.items()
     ])
+
+    # Done only when nothing stops the publication; the QR can be downloaded anyway.
+    problems = saved_problems(wine_id)
+    data_done = " done" if problems == [] else ""
+    data_text = "Stato non disponibile" if problems is None else ("Da completare" if problems else "Completati")
 
     # Sending by email is for the winery: the studio downloads the file.
     email_link = email_panel = ""
@@ -478,7 +485,7 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         <form action="/app/wine/{int(wine_id)}/export/send?name={esc(base_name)}" class="exportSendForm" data-package-send-form>
           <div>
             <label>Email destinatario</label>
-            <input aria-label="Email destinatario" class="input" name="to_email" type="email" required autocomplete="email" placeholder="tipografia@example.com">
+            <input aria-label="Email destinatario" class="input" name="to_email" type="email" required autocomplete="off" placeholder="tipografia@example.com">
           </div>
 
           <button class="btn btn-primary" type="submit" data-package-send-button>Invia alla tipografia</button>
@@ -530,11 +537,11 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
       </div>
 
       <div class="exportFlow">
-        <div class="exportStep done">
+        <div class="exportStep{data_done}">
           <span>1</span>
           <div>
             <b>Dati del vino</b>
-            <small>Completati o verificati</small>
+            <small>{data_text}</small>
           </div>
         </div>
 
@@ -781,7 +788,7 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
         }}
 
         .exportStep.done span {{
-          background:#10b981;
+          background:#0f766e;
           color:#fff;
         }}
 
@@ -969,8 +976,14 @@ def export_page(request: Request, wine_id: int, preset: str = "label_pro", name:
     </section>
     """
 
+    from .ai_bindings import listed
     from .ai_design import resume_link
-    body = resume_link("wine") + body
+    resume = resume_link("wine")
+    if resume:
+        # Only who finds this wine in the page behind the link: its winery, once published.
+        with pg() as conn:
+            resume = resume if listed(conn, "wine", uid, slug) else ""
+    body = resume + body
     return HTMLResponse(page(
         title="QRFacile · Scarica il QR",
         subtitle="File per la tipografia",

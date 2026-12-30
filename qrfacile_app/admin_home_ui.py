@@ -16,6 +16,10 @@ def _now_epoch() -> int:
     return int(time.time())
 
 
+def _eur(value) -> str:
+    return f"{float(value):.2f}€".replace(".", ",")
+
+
 def _get_active_winery_id(cur, user_id: int) -> int | None:
     cur.execute("SELECT admin_active_winery_id FROM users WHERE id=%s LIMIT 1", (int(user_id),))
     r = cur.fetchone() or {}
@@ -140,7 +144,7 @@ def _active_winery_card(request: Request, cur, winery_id: int) -> str:
         <form method="post" action="/app/clear-winery" style="display:inline">
           <input type="hidden" name="next_url" value="/admin">
           {csrf_input(request)}
-          <button class="btn" type="submit">Reset contesto</button>
+          <button class="btn" type="submit">Togli contesto</button>
         </form>
       </div>
     </div>
@@ -183,26 +187,29 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
         ("/admin/modules", "Moduli"),
         ("/admin/abuse-reports", "Segnalazioni"),
         *([("/admin/shield","QRFACILE Shield")] if shield_mode()!="DISABLED" else []),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     if kpi["orders_revenue_available"]:
         order_revenue_html = f"""
-          <div class="p"><b>{kpi['revenue_live_eur']:.2f}€</b></div>
+          <div class="p"><b>{_eur(kpi['revenue_live_eur'])}</b></div>
           <div class="muted" style="font-size:12px;margin-top:6px">
-            Sandbox: {kpi['revenue_sandbox_eur']:.2f}€ ·
-            Manuale: {kpi['revenue_manual_eur']:.2f}€ ·
-            Storico non classificato: {kpi['revenue_unknown_eur']:.2f}€
+            Pagamenti di prova, non sono soldi veri: {_eur(kpi['revenue_sandbox_eur'])} ·
+            Registrati a mano: {_eur(kpi['revenue_manual_eur'])} ·
+            Vecchi ordini, non si sa se reali o di prova: {_eur(kpi['revenue_unknown_eur'])}
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:6px">
+            Importi al lordo di eventuali rimborsi: i soldi restituiti ai clienti non sono sottratti.
           </div>
         """
     else:
         order_revenue_html = """
-          <div class="note note-warn"><b>Non disponibile</b>: migrazione ambiente pagamenti non applicata.</div>
+          <div class="note note-warn"><b>Non disponibile</b>: manca un aggiornamento del database.</div>
         """
     legacy_revenue_html = (
-        f"<div class='muted' style='font-size:12px;margin-top:6px'>Legacy credit_orders: {kpi['revenue_legacy_eur']:.2f}€</div>"
+        f"<div class='muted' style='font-size:12px;margin-top:6px'>Vecchi ordini di crediti: {_eur(kpi['revenue_legacy_eur'])} (non si sa se reali o di prova)</div>"
         if kpi["legacy_revenue_available"]
-        else "<div class='muted' style='font-size:12px;margin-top:6px'>Legacy credit_orders: non disponibile</div>"
+        else "<div class='muted' style='font-size:12px;margin-top:6px'>Vecchi ordini di crediti: non disponibile</div>"
     )
 
     kpi_html = f"""
@@ -211,26 +218,26 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
       <div class="grid2" style="margin-top:12px">
         <div class="card">
           <div class="h2">Cantine</div>
-          <div class="p"><b>{kpi['wineries']}</b> tot · <b>{kpi['wineries_30d']}</b> ultimi 30gg</div>
+          <div class="p"><b>{kpi['wineries']}</b> in totale · <b>{kpi['wineries_30d']}</b> negli ultimi 30 giorni</div>
         </div>
         <div class="card">
           <div class="h2">Studi</div>
-          <div class="p"><b>{kpi['studios']}</b> tot</div>
+          <div class="p"><b>{kpi['studios']}</b> in totale</div>
         </div>
         <div class="card">
           <div class="h2">Lotti</div>
-          <div class="p"><b>{kpi['lots']}</b> tot · <b>{kpi['lots_30d']}</b> ultimi 30gg</div>
+          <div class="p"><b>{kpi['lots']}</b> in totale · <b>{kpi['lots_30d']}</b> negli ultimi 30 giorni</div>
         </div>
         <div class="card">
           <div class="h2">Etichette</div>
-          <div class="p"><b>{kpi['labels']}</b> tot · <b>{kpi['labels_30d']}</b> ultimi 30gg</div>
+          <div class="p"><b>{kpi['labels']}</b> in totale · <b>{kpi['labels_30d']}</b> negli ultimi 30 giorni</div>
         </div>
         <div class="card">
           <div class="h2">QR Link</div>
           <div class="p"><b>{kpi['external_qr']}</b> creati</div>
         </div>
         <div class="card">
-          <div class="h2">Incassi Live verificati</div>
+          <div class="h2">Incassi reali verificati</div>
           {order_revenue_html}
           {legacy_revenue_html}
         </div>
@@ -291,13 +298,13 @@ def admin_home(request: Request, q: str = "", msg: str = "", err: str = ""):
       <form method="get" action="/admin" style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
         <input class="input" name="q" value="{esc(q)}" placeholder="Cerca cantina per nome o ID..." aria-label="Cerca cantina per nome o ID" style="min-width:0;width:min(320px,100%);max-width:100%;box-sizing:border-box">
         <button class="btn btn-primary" type="submit">Cerca</button>
-        <a class="btn" href="/admin">Reset</a>
+        <a class="btn" href="/admin">Svuota ricerca</a>
       </form>
     </div>
     """
 
     body = f"""
-    <h1 class="h1" style="margin:14px 0 0">Admin Console</h1>
+    <h1 class="h1" style="margin:14px 0 0">Pannello di amministrazione</h1>
     <div class="p">Controllo sistema · statistiche · contesto cantina.</div>
 
     {kpi_html}

@@ -1,5 +1,3 @@
-import time
-
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from psycopg.rows import dict_row
@@ -7,18 +5,58 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.db import pg
+from qrfacile_app.modules.admin_ui import readable_time
+from qrfacile_app.pricing_config import HISTORICAL_QR_PACKS, get_purchase_pack
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
 
 router = APIRouter()
 
 
+# Nomi leggibili delle colonne; una colonna nuova si vede comunque, senza trattini bassi.
+WINERY_FIELDS = {
+    "id": "Numero cantina", "owner_user_id": "Numero utente proprietario", "name": "Nome", "vat": "Partita IVA",
+    "sdi": "Codice SDI", "pec": "PEC", "phone": "Telefono", "city": "Città", "province": "Provincia", "logo_path": "File del logo",
+    "created_at": "Creata il", "updated_at": "Modificata il", "billing_address": "Indirizzo di fatturazione",
+    "billing_cap": "CAP di fatturazione", "billing_country": "Paese di fatturazione",
+}
+CREDIT_TYPES = {"wine": "QR vino", "generic": "QR link"}
+STATUSES = {
+    "active": "Attivo", "expired": "Scaduto", "pending": "In attesa", "paid": "Pagato", "cancelled": "Annullato",
+}
+ENVIRONMENTS = {"live": "Reale", "sandbox": "Prova", "manual": "Manuale", "unknown": "Non indicato"}
+
+
+def _word(words: dict, value) -> str:
+    text = str(value or "").strip()
+    return words.get(text.lower(), text) or "-"
+
+
+def pack_name(key) -> str:
+    """Nome del pacchetto, diverso per ogni pacchetto; una sigla sconosciuta resta com'è."""
+    key = str(key or "").strip()
+    if key.lower() == "unlimited":
+        return "Illimitato (vecchio piano)"
+    name = (get_purchase_pack(key) or {}).get("name") or key or "-"
+    # I vecchi pacchetti annuali si chiamano come quelli di oggi: qui si devono distinguere.
+    return f"{name} (annuale)" if key.lower() in HISTORICAL_QR_PACKS else name
+
+
+def _yes_no(value) -> str:
+    return "Sì" if value else "No"
+
+
 def _fmt_ts(ts) -> str:
-    if not ts:
-        return "-"
-    try:
-        return time.strftime("%d/%m/%Y %H:%M", time.localtime(int(ts)))
-    except Exception:
-        return str(ts)[:19]
+    text = readable_time(ts)
+    # Un valore che non è una data si vede com'è.
+    return str(ts or "").strip()[:19] or "-" if text == "-" else text
+
+
+def _winery_value(key: str, value):
+    if key.endswith("_at"):
+        return _fmt_ts(value)
+    if isinstance(value, bool):
+        return _yes_no(value)
+    return "-" if value in (None, "") else value
 
 
 def _money(cents, currency="EUR") -> str:
@@ -44,12 +82,12 @@ def _simple_table(rows, headers=None, empty="Nessun dato disponibile") -> str:
             v = r.get(h, "-")
             if v is None:
                 v = "-"
-            tbody += f"<td>{esc(str(v))}</td>"
+            tbody += f"<td data-label=\"{esc(str(h))}\">{esc(str(v))}</td>"
         tbody += "</tr>"
 
     return f"""
     <div style="overflow:auto;margin-top:12px">
-      <table>
+      <table class="{'customerTable customerWide' if len(headers) > 2 else 'customerTable'}">
         <thead><tr>{thead}</tr></thead>
         <tbody>{tbody}</tbody>
       </table>
@@ -115,7 +153,10 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
 
             owner_user_id = int(winery["owner_user_id"])
 
-            credits = _balances(cur, owner_user_id)
+            credits = [
+                {"Tipo": _word(CREDIT_TYPES, c.get("credit_type")), "Disponibili": c.get("saldo")}
+                for c in _balances(cur, owner_user_id)
+            ]
 
             cur.execute(
                 """
@@ -133,8 +174,8 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
             for s in subs_raw:
                 subs.append({
                     "ID": s.get("id"),
-                    "Piano": s.get("plan"),
-                    "Stato": s.get("status"),
+                    "Piano": pack_name(s.get("plan")),
+                    "Stato": _word(STATUSES, s.get("status")),
                     "Inizio": _fmt_ts(s.get("starts_at")),
                     "Scadenza": _fmt_ts(s.get("expires_at")),
                     "Ordine": s.get("source_order_id") or "-",
@@ -157,10 +198,10 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
             for o in orders_raw:
                 orders.append({
                     "ID": o.get("id"),
-                    "Pack": o.get("pack"),
+                    "Pacchetto": pack_name(o.get("pack")),
                     "Importo": _money(o.get("amount_cents"), o.get("currency") or "EUR"),
-                    "Stato": o.get("status"),
-                    "Ambiente": o.get("payment_environment") or "unknown",
+                    "Stato": _word(STATUSES, o.get("status")),
+                    "Ambiente": _word(ENVIRONMENTS, o.get("payment_environment") or "unknown"),
                     "Cantina": o.get("billing_winery_id") or "-",
                     "Creato": _fmt_ts(o.get("created_at")),
                     "Pagato": _fmt_ts(o.get("paid_at")),
@@ -191,10 +232,10 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
                 studios.append({
                     "Studio": st.get("studio_name") or "-",
                     "Email": st.get("studio_email"),
-                    "View": st.get("can_view"),
-                    "Edit": st.get("can_edit"),
-                    "Create": st.get("can_create"),
-                    "Piano suggerito": st.get("recommended_pack") or "-",
+                    "Può vedere": _yes_no(st.get("can_view")),
+                    "Può modificare": _yes_no(st.get("can_edit")),
+                    "Può creare": _yes_no(st.get("can_create")),
+                    "Piano suggerito": pack_name(st.get("recommended_pack")),
                     "Collegato": _fmt_ts(st.get("created_at")),
                 })
 
@@ -214,7 +255,7 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
             for i in invites_raw:
                 invites.append({
                     "Email invitata": i.get("studio_email") or "-",
-                    "Piano": i.get("recommended_pack") or "-",
+                    "Piano": pack_name(i.get("recommended_pack")),
                     "Creato": _fmt_ts(i.get("created_at")),
                     "Scade": _fmt_ts(i.get("expires_at")),
                     "Usato": _fmt_ts(i.get("used_at")),
@@ -242,7 +283,7 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
                     "Annata": w.get("vintage") or "-",
                     "Lotto": w.get("lot") or "-",
                     "Stato": w.get("status") or "-",
-                    "Slug": w.get("slug") or "-",
+                    "Codice QR": w.get("slug") or "-",
                     "Creato": _fmt_ts(w.get("created_at")),
                 })
 
@@ -275,7 +316,7 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
                         "Totale": total,
                         "Usato": used,
                         "Residuo": max(0, total - used),
-                        "Stato": e.get("status"),
+                        "Stato": _word(STATUSES, e.get("status")),
                         "Inizio": _fmt_ts(e.get("starts_at")),
                         "Scadenza": _fmt_ts(e.get("expires_at")),
                         "Ordine": e.get("source_order_id") or "-",
@@ -298,9 +339,9 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
                     for u in usage_raw:
                         usage.append({
                             "ID": u.get("id"),
-                            "Servizio ID": u.get("entitlement_id"),
+                            "Numero servizio": u.get("entitlement_id"),
                             "Unità": u.get("units"),
-                            "Attività": u.get("activity_type"),
+                            "Attività": str(u.get("activity_type") or "-").replace("_", " "),
                             "Nota": u.get("note") or "-",
                             "Admin": u.get("admin_email") or "-",
                             "Data": _fmt_ts(u.get("created_at")),
@@ -316,15 +357,15 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
         if k in skip:
             continue
         winery_fields.append({
-            "Campo": k,
-            "Valore": v if v is not None else "-",
+            "Dato": WINERY_FIELDS.get(k, k.replace("_", " ").capitalize()),
+            "Valore": _winery_value(k, v),
         })
 
     actions = top_actions(
         ("/admin", "Admin"),
         ("/app/dashboard", "Dashboard"),
         ("/admin/credits", "Crediti"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     body = f"""
@@ -405,6 +446,17 @@ def admin_customer(request: Request, winery_id: int, msg: str = "", err: str = "
         {_simple_table(wines, empty="Nessun lotto vino")}
       </div>
     </section>
+    <style>
+      .customerTable td{{ overflow-wrap:anywhere; }}
+      .customerWide td{{ overflow-wrap:break-word; }}
+      @media(max-width:700px){{
+        .customerWide, .customerWide tbody, .customerWide tr, .customerWide td{{ display:block; }}
+        .customerWide thead{{ display:none; }}
+        .customerWide tr{{ padding:10px 0; border-bottom:1px solid var(--line); }}
+        .customerWide td{{ display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:10px; padding:5px 0; border:0; overflow-wrap:anywhere; }}
+        .customerWide td::before{{ content:attr(data-label); font-size:12px; font-weight:850; color:rgba(15,23,42,.70); }}
+      }}
+    </style>
     """
 
     return HTMLResponse(page(

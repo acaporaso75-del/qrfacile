@@ -116,11 +116,11 @@ def test_missing_data_are_one_list_with_links(site):
     for statement in (INGREDIENT, NUTRITION):
         site.db.execute(statement)
     review = site.get("/app/wine/71/review")
-    assert "Prima di pubblicare completa: allergeni, imballaggi." in review
+    assert "Prima di pubblicare completa: allergeni, riciclabilità." in review
     assert re.search(r'href="/app/wine/71/compliance#ingredienti"[^>]*><b>Allergeni</b>', review)
-    assert re.search(r'href="/app/wine/71/compliance#riciclabilita"[^>]*><b>Imballaggi</b>', review)
+    assert re.search(r'href="/app/wine/71/compliance#riciclabilita"[^>]*><b>Riciclabilità</b>', review)
     assert "Allergeni non dichiarati" not in review
-    assert "Pubblicazione non riuscita. Prima di pubblicare completa: allergeni, imballaggi." in site.get(site.publish())
+    assert "Pubblicazione non riuscita. Prima di pubblicare completa: allergeni, riciclabilità." in site.get(site.publish())
 
 
 def test_fields_added_later_to_the_gate_are_followed(site, monkeypatch):
@@ -132,12 +132,13 @@ def test_fields_added_later_to_the_gate_are_followed(site, monkeypatch):
             monkeypatch.setattr(mod, "_publication_missing_fields", lambda *a: ["acidi grassi saturi", "sale"])
     review = site.get("/app/wine/71/review")
     assert CAN_PUBLISH not in review
-    assert "Prima di pubblicare completa: acidi grassi saturi, sale." in review
-    assert re.search(r'href="/app/wine/71/compliance#nutrizione"[^>]*><b>Sale</b>', review)
+    assert "Prima di pubblicare completa: valori nutrizionali." in review
+    assert re.search(r'href="/app/wine/71/compliance#nutrizione"[^>]*><b>Valori nutrizionali</b> — Da completare: acidi grassi saturi, sale\.', review)
     hub = site.get("/app/wine/71")
     assert 'action="/app/wine/71/publish"' not in hub
-    assert "Pubblicazione bloccata" in hub and "<b>Acidi grassi saturi</b>" in hub and "<b>Sale</b>" in hub
-    assert "Pubblicazione non riuscita. Prima di pubblicare completa: acidi grassi saturi, sale." in site.get(site.publish())
+    assert "Pubblicazione bloccata" in hub and "<b>Valori nutrizionali</b>" in hub
+    assert "Da completare: acidi grassi saturi, sale." in hub and "<b>1 errori" in hub
+    assert "Pubblicazione non riuscita. Prima di pubblicare completa: valori nutrizionali." in site.get(site.publish())
     assert _status(site.db) == "bozza"
 
 
@@ -238,7 +239,7 @@ def test_studio_sees_only_its_own_name_in_the_hub(site, monkeypatch):
         assert "Studio Mio" in page and "Studio Altro" in page and "terzo@example.invalid" in page
     site.user.update({"id": 3, "role": "studio"})
     page = site.get("/app/wine/71")
-    assert "Studio assegnato: Studio Mio" in page
+    assert "Assegnato a: Studio Mio" in page
     assert not [name for name in others if name in page]
 
 
@@ -246,7 +247,7 @@ def test_hub_box_lists_what_the_server_misses_once(site):
     for statement in (INGREDIENT, NUTRITION):
         site.db.execute(statement)
     box = site.get("/app/wine/71").split("wineComplianceIssues'>", 1)[1].split("</ul>", 1)[0]
-    assert box.count("<b>Allergeni</b>") == box.count("<b>Imballaggi</b>") == 1
+    assert box.count("<b>Allergeni</b>") == box.count("<b>Riciclabilità</b>") == 1
     assert "Allergeni non dichiarati" not in box and "Informazioni ambientali assenti" not in box
     assert "ERROR" not in box and "WARNING" not in box
 
@@ -275,7 +276,7 @@ def test_engine_refusal_lists_also_the_fields_of_the_gate(site):
     """Senza ingredienti rifiuta il motore; allergeni e imballaggi non devono sparire."""
     site.db.execute(NUTRITION)
     page = site.get(site.publish())
-    assert "Pubblicazione non riuscita. Prima di pubblicare completa: ingredienti, allergeni, imballaggi." in page
+    assert "Pubblicazione non riuscita. Prima di pubblicare completa: ingredienti, allergeni, riciclabilità." in page
 
 
 def test_links_cannot_write_messages_in_the_pages(site):
@@ -290,4 +291,4 @@ def test_management_messages_still_reach_the_hub(site):
         wine_label_id int,collaborator_user_id int,can_view bool,active bool)""")
     response = site.client.post("/app/wine/71/management/set", data={"management_value": "sconosciuta"})
     assert response.status_code == 303
-    assert "Scelta gestione non valida" in site.get(response.headers["location"].split("#")[0])
+    assert "Scelta non valida" in site.get(response.headers["location"].split("#")[0])

@@ -2,6 +2,7 @@ import logging
 import time
 from urllib.parse import quote
 
+from qrfacile_app.annual_packages import compact_vat
 from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, wine_pack_label
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -15,7 +16,9 @@ from qrfacile_app.auth_routes import (
     EMAIL_TAKEN,
     EmailTaken,
     SHOW_HIDE_SCRIPT,
+    asked_invite,
     field_error,
+    login_after_registration,
     registration_error,
     registration_form,
     registration_response,
@@ -116,6 +119,7 @@ def registration_fiscal_fields(*, name: str, billing_country: str = "IT", **fiel
     """
     values = {key: (fields.get(key) or "").strip() for key in FISCAL_REGISTRATION_FIELDS}
     country = (billing_country or "IT").strip().upper() or "IT"
+    values["vat"] = compact_vat(values["vat"])
     if not any(values.values()):
         return {"name": name.strip(), **values, "billing_country": country}
     return normalized_italian_fiscal_profile({"name": name, **values, "billing_country": country})
@@ -147,14 +151,14 @@ def _input(name: str, type_: str, placeholder: str, value: str = "", required: b
         "password": "new-password",  # pragma: allowlist secret
         "password_confirm": "new-password",  # pragma: allowlist secret
         "name": "organization",
-        "pec": "email",
+        "pec": "section-pec email",
         "phone": "tel",
         "contact_name": "name",
         "contact_phone": "tel",
-        "city": "address-level2",
-        "province": "address-level1",
-        "billing_address": "street-address",
-        "billing_cap": "postal-code",
+        "city": "section-billing billing address-level2",
+        "province": "section-billing billing address-level1",
+        "billing_address": "section-billing billing address-line1",
+        "billing_cap": "section-billing billing postal-code",
     }
     autocomplete = autocompletes.get(name, "off")
 
@@ -168,11 +172,16 @@ def _input(name: str, type_: str, placeholder: str, value: str = "", required: b
 
 @router.get("/register-winery", response_class=HTMLResponse)
 def register_winery_get(request: Request, invite: str = "", err: str = "", msg: str = "", next: str = "", field: str = ""):
+    invited = asked_invite(request, next)
+    if invited and invited.resume and invited.account == "studio":
+        return RedirectResponse("/register-studio?next=/app/invite/resume", status_code=303, headers={"Cache-Control": "no-store"})
     invite = (invite or "").strip()
     next = safe_local_path(next, fallback="")
     form = registration_form(request, "/register-winery", FORM_FIELDS, err=err, field=field)
-    form.login_next = next or "/app/modules/wine/activate"
-    login_url = "/login?next=" + quote(next, safe="/") if next else form.login_next
+    form.private = bool(invite or invited)  # l'indirizzo può contenere il codice dell'invito
+    # Se questo browser ha aperto l'invito lo ritrova da solo, senza il codice nell'indirizzo. Altrimenti si torna al link chiesto.
+    form.login_next = "/app/invite/resume" if invited and invited.resume else next or "/app/modules/wine/activate"
+    login_url = "/login?next=" + quote(form.login_next, safe="/") if next else "/app/modules/wine/activate"
     terms_invalid, terms_error = field_error(form, "terms_accepted")
     privacy_invalid, privacy_error = field_error(form, "privacy_acknowledged")
     fiscal_open = " open" if form.field in FISCAL_REGISTRATION_FIELDS or any(
@@ -188,7 +197,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
     actions = top_actions(
         ("/", "Home"),
         *(((login_url, "Accedi"),) if show_login else ()),
-        ("/register-studio", "Registrati come Studio Grafico"),
+        *([("/register-studio", "Registrati come Studio Grafico")] if not invited else []),
     )
 
     inv_note = ""
@@ -299,7 +308,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
             {inv_note}
             {restored_note(form)}
 
-            <form method="post" action="/register-winery" style="margin-top:26px">
+            <form method="post" action="/register-winery" data-login-next="{esc(form.login_next)}" style="margin-top:26px">
               <input type="hidden" name="invite" value="{esc(invite)}">
               <input type="hidden" name="next" value="{esc(next)}">
 
@@ -310,7 +319,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                 </div>
 
                 <div>
-                  <label for="password" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Password (min {MIN_PASSWORD_LENGTH})</label>
+                  <label for="password" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Password (almeno {MIN_PASSWORD_LENGTH} caratteri)</label>
                   {_input("password", "password", "••••••••", "", True, form=form)}
                 </div>
               </div>
@@ -351,7 +360,8 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
               <div class="grid2 register-form-grid" style="margin-top:14px">
                 <div>
                   <label for="vat" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">P.IVA</label>
-                  {_input("vat", "text", "IT12345678901", form=form)}
+                  <small>11 cifre, con o senza IT. Mantieni gli zeri iniziali.</small>
+                  {_input("vat", "text", "IT01234567897", form=form)}
                 </div>
 
                 <div>
@@ -422,6 +432,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                 ed esportare il QR per la stampa.
               </div>
             </form>
+            <script defer src="/static/register-inline.js?v=4"></script>
           </div>
 
           <aside style="
@@ -457,7 +468,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
               </div>
 
               <div class="p" style="margin-top:12px;line-height:1.65">
-                Una dashboard semplice per creare lotti, gestire dati obbligatori
+                Un’area semplice per creare lotti, gestire dati obbligatori
                 e generare QR dinamici professionali.
               </div>
 
@@ -554,9 +565,9 @@ def register_winery_post(
         "billing_address": billing_address, "city": city, "billing_cap": billing_cap, "province": province,
     }
 
-    def back(err: str, field: str = "") -> RedirectResponse:
+    def back(err: str, field: str = "", *, updated=False):
         return registration_error(
-            request, "/register-winery", err, field=field, values=typed, invite=invite, next=next
+            request, "/register-winery", err, field=field, values=typed, invite=invite, next=next, updated=updated
         )
 
     if "@" not in email:
@@ -578,6 +589,7 @@ def register_winery_post(
         return back(
             "I documenti sono stati aggiornati. Rileggi le versioni indicate e conferma di nuovo.",
             "privacy_acknowledged" if terms_accepted == REQUIRED_LEGAL_DOCUMENTS["terms"] else "terms_accepted",
+            updated=True,
         )
 
     name = (name or "").strip()
@@ -714,5 +726,4 @@ def register_winery_post(
         # Account remains restricted and can retry from /verify-email-required.
         pass
 
-    target = quote(safe_local_path(next, fallback=""), safe="/")
-    return RedirectResponse(f"/login?created=1&next={target}" if target else "/login?created=1", status_code=303)
+    return login_after_registration(request, next)

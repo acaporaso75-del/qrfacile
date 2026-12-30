@@ -1,9 +1,12 @@
 # /opt/qrfacile/qrfacile_app/pricing_ui.py
 
+import os
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
+from qrfacile_app.auth_routes import page_after_login, public_page_response, signed_in_user
+from qrfacile_app.checkout_ui import business_refused, live_refusal, paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.ui_shell import page_public, esc, quote_request_link
 from qrfacile_app.pricing_config import (
     FREE_WINE_CREDITS_ON_REGISTER,
@@ -76,7 +79,7 @@ def _extra_features(pack: dict) -> str:
     if not cleaned:
         cleaned = [
             "Nessun abbonamento obbligatorio",
-            "Export QR pronto per tipografia",
+            "QR pronto da scaricare per la tipografia",
         ]
 
     html = ""
@@ -90,7 +93,29 @@ def _extra_features(pack: dict) -> str:
     return html
 
 
-def _qr_pack_card(request: Request, key: str, pack: dict) -> str:
+def _instead_of_buying(key: str, role: str) -> str:
+    """What /paypal/start would do with this wine pack instead of selling it (HTML), in its own order; empty when it sells.
+
+    A visitor has no role.
+    """
+    from qrfacile_app.modules import switches
+
+    text, label, subject = "", "Chiedi all’assistenza", key
+    if business_refused(role, key, switches.is_enabled):
+        text = "Questo pacchetto vino non si può ancora acquistare con un account azienda. Per informazioni scrivici."
+    elif role and role != "winery":
+        # The same address where /paypal/start sends these accounts.
+        text = "Con il tuo account questo pacchetto si richiede all’assistenza, non si acquista online."
+        label, subject = "Chiedi un preventivo all’assistenza", "Pacchetto%20Studio%20multi-cantina"
+    elif os.getenv("PAYPAL_MODE", "").strip().lower() == "live" and live_refusal(None, key, 0):  # wine packs: no query, no user
+        text = "Per ora questo pacchetto non si acquista online. Scrivici: ti diciamo come richiederlo."
+    if not text:
+        return ""
+    return (f'{text}<a class="priceBtn" style="display:block;margin-top:12px;text-align:center;text-decoration:none" '
+            f'href="/support?subject={subject}">{label}</a>')
+
+
+def _qr_pack_card(request: Request, key: str, pack: dict, role: str) -> str:
     label = esc(pack.get("label") or key)
     subtitle = esc(pack.get("subtitle") or "")
     amount_cents = int(pack.get("amount_cents") or 0)
@@ -123,6 +148,7 @@ def _qr_pack_card(request: Request, key: str, pack: dict) -> str:
           pack=key,
           button_label="Acquista",
           button_class=f"priceBtn {'primary' if highlight else ''}",
+          refusal=_instead_of_buying(key, role),
       )}
     </article>
     """
@@ -151,12 +177,16 @@ def _link_pricing_section() -> str:
 
     if not switches.is_enabled("link"):
         return ""
-    return """
+    not_yet = ""
+    if not switches.is_enabled("link_sales_it"):
+        not_yet = '<p class="note"><b>QR Link 10 non è ancora in vendita.</b> Per ora puoi usare i QR gratuiti.</p>'
+    return f"""
       <section class="card" style="margin-top:24px">
         <div class="pricingEyebrow">QRFacile Link · per tutte le attività</div>
         <h2>QR per link, PDF e mini-pagine</h2>
         <p>I primi 3 QR sono gratuiti. <b>QR Link 10: € 29 IVA inclusa</b> (10 QR in più, senza abbonamento).
         Il contenuto si cambia quando vuoi, il QR stampato resta lo stesso.</p>
+        {not_yet}
         <p><a class="btn btn-primary" href="/register-business">Crea un account QRFacile Link</a></p>
       </section>
     """
@@ -166,8 +196,10 @@ def _link_pricing_section() -> str:
 def pricing_page(request: Request):
     from qrfacile_app.modules import switches
 
+    user = signed_in_user(request)
+    role = str((user or {}).get("role") or "").lower().strip()
     qr_cards = "".join([
-        _qr_pack_card(request, key, pack)
+        _qr_pack_card(request, key, pack, role)
         for key, pack in list_qr_packs()
     ])
 
@@ -177,6 +209,16 @@ def pricing_page(request: Request):
 
     for idx, (key, service) in enumerate(assisted_services[:2]):
         assisted_cards += _assisted_card(key, service, icons[idx] if idx < len(icons) else "🎧")
+
+    # The free credits come with a new account: who is signed in already has one.
+    free_banner = "" if user else f"""<section class="freeBanner">
+        <div class="freeIcon">🎁</div>
+        <div>
+          <b>{FREE_WINE_CREDITS_ON_REGISTER} crediti QR vino gratuiti</b>
+          <span>alla registrazione</span>
+        </div>
+        <a class="freeBtn" href="/register-winery">Inizia gratis</a>
+      </section>"""
 
     body = f"""
     <section class="pricingPage">
@@ -191,14 +233,7 @@ def pricing_page(request: Request):
         </p>
       </section>
 
-      <section class="freeBanner">
-        <div class="freeIcon">🎁</div>
-        <div>
-          <b>{FREE_WINE_CREDITS_ON_REGISTER} crediti QR vino gratuiti</b>
-          <span>alla registrazione</span>
-        </div>
-        <a class="freeBtn" href="/register-winery">Inizia gratis</a>
-      </section>
+      {free_banner}
 
       <section class="creditRules">
         <div>
@@ -257,7 +292,7 @@ def pricing_page(request: Request):
           </div>
           <div>
             <span>🖥️</span>
-            <b>Copie VM</b>
+            <b>Copie del server</b>
           </div>
           <div>
             <span>🖨️</span>
@@ -700,10 +735,17 @@ def pricing_page(request: Request):
     </style>
     """
 
-    return HTMLResponse(page_public(
+    html = page_public(
         title=("Prezzi QRFacile Wine e Link | Crediti per QR dinamici"
                if switches.is_enabled("link") else "Prezzi QRFacile Wine | Etichette digitali per il vino"),
         subtitle="Prezzi",
+        area=page_after_login(user) if user else "",
+        # I pacchetti sono per le cantine: a chi non è entrato si mette in evidenza la loro registrazione.
+        actions_html="" if user else (
+            '<a class="btn" href="/login">Accedi</a> '
+            "<a class='btn btn-primary' href='/register-winery'>Registrati come Cantina</a> "
+            "<a class='btn' href='/register-studio'>Registrati come Studio Grafico</a>"
+        ),
         body_html=body,
         description=("Confronta i pacchetti di crediti Wine e Link per professionisti. Per acquisti dall’estero richiedi un preventivo."
                      if switches.is_enabled("link") else
@@ -726,4 +768,5 @@ def pricing_page(request: Request):
                 for _, pack in list_qr_packs()
             ],
         },
-    ))
+    )
+    return public_page_response(request, html)

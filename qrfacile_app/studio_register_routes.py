@@ -9,13 +9,18 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from passlib.hash import pbkdf2_sha256
 
+from qrfacile_app.annual_packages import compact_vat
 from qrfacile_app.auth_routes import (
     ACCOUNT_NOT_CREATED,
     EMAIL_TAKEN,
+    INVITE_RESUME,
     EmailTaken,
     SHOW_HIDE_SCRIPT,
+    asked_invite,
     field_error,
+    login_after_registration,
     registration_error,
+    registration_success,
     registration_form,
     registration_response,
     restored_note,
@@ -149,13 +154,13 @@ def _input(name: str, type_: str, placeholder: str, value: str = "", required: b
         "password": "new-password",  # pragma: allowlist secret
         "password_confirm": "new-password",  # pragma: allowlist secret
         "company_name": "organization",
-        "pec": "email",
+        "pec": "section-pec email",
         "contact_name": "name",
         "contact_phone": "tel",
-        "billing_address": "street-address",
-        "billing_city": "address-level2",
-        "billing_cap": "postal-code",
-        "billing_province": "address-level1",
+        "billing_address": "section-billing billing address-line1",
+        "billing_city": "section-billing billing address-level2",
+        "billing_cap": "section-billing billing postal-code",
+        "billing_province": "section-billing billing address-level1",
     }
     autocomplete = autocompletes.get(name, "off")
 
@@ -171,16 +176,33 @@ def _input(name: str, type_: str, placeholder: str, value: str = "", required: b
 def register_studio_get(
     request: Request = None, err: str = "", msg: str = "", invite: str = "", next: str = "", field: str = ""
 ):
-    actions = top_actions(
-        ("/", "Home"),
-        ("/login", "Login"),
-        ("/register-winery", "Registrati come Cantina"),
-    )
-
+    invited = asked_invite(request, next)
+    if invited and invited.resume and invited.account == "winery":
+        return RedirectResponse("/register-winery?next=/app/invite/resume", status_code=303, headers={"Cache-Control": "no-store"})
     invite = (invite or "").strip()
     next = safe_local_path(next, fallback="")
     form = registration_form(request, "/register-studio", FORM_FIELDS, err=err, field=field)
+    form.private = bool(invite or invited)  # l'indirizzo può contenere il codice dell'invito
     form.login_next = next or (f"/app/invite/studio/accept/{quote(invite, safe='')}" if invite else "")
+    opened = asked_invite(request, form.login_next)
+    if opened and opened.resume:
+        form.login_next = INVITE_RESUME  # questo browser ritrova l'invito da solo: il codice non serve nell'indirizzo
+    login_url = "/login" + (f"?next={quote(form.login_next, safe='/')}" if form.login_next else "")
+    # Come per la cantina: con un'email già registrata «Accedi» sta accanto al campo.
+    show_login = form.err != EMAIL_TAKEN
+    existing_account = f"""<a class="btn" href="{esc(login_url)}" style="
+                  border-radius:16px;
+                  text-align:center;
+                  font-size:16px;
+                  padding:15px 18px;
+                ">
+                  Ho già un account
+                </a>""" if show_login else ""
+    actions = top_actions(
+        ("/", "Home"),
+        *(((login_url, "Accedi"),) if show_login else ()),
+        *([("/register-winery", "Registrati come Cantina")] if not invited else []),
+    )
     terms_invalid, terms_error = field_error(form, "terms_accepted")
     privacy_invalid, privacy_error = field_error(form, "privacy_acknowledged")
     invite_note = ""
@@ -250,7 +272,7 @@ def register_studio_get(
             {invite_note}
             {restored_note(form)}
 
-            <form method="post" action="/register-studio" style="margin-top:26px">
+            <form method="post" action="/register-studio" data-login-next="{esc(form.login_next)}" style="margin-top:26px">
               <input type="hidden" name="invite" value="{esc(invite)}">
               <input type="hidden" name="next" value="{esc(next)}">
               <div class="grid2 register-form-grid">
@@ -260,7 +282,7 @@ def register_studio_get(
                 </div>
 
                 <div>
-                  <label for="password" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Password (min {MIN_PASSWORD_LENGTH})</label>
+                  <label for="password" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Password (almeno {MIN_PASSWORD_LENGTH} caratteri)</label>
                   {_input("password", "password", "••••••••", "", True, form=form)}
                 </div>
 
@@ -276,7 +298,8 @@ def register_studio_get(
 
                 <div>
                   <label for="vat" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Partita IVA</label>
-                  {_input("vat", "text", "IT12345678901", "", True, form=form)}
+                  <small>11 cifre, con o senza IT. Mantieni gli zeri iniziali.</small>
+                  {_input("vat", "text", "IT01234567897", "", True, form=form)}
                 </div>
 
                 <div>
@@ -348,20 +371,14 @@ def register_studio_get(
                   Crea account Studio
                 </button>
 
-                <a class="btn" href="/login" style="
-                  border-radius:16px;
-                  text-align:center;
-                  font-size:16px;
-                  padding:15px 18px;
-                ">
-                  Ho già un account
-                </a>
+                {existing_account}
               </div>
 
               <div class="note" style="margin-top:16px;background:rgba(255,255,255,.72)">
                 I dati fiscali saranno usati per fatturazione e gestione operativa.
               </div>
             </form>
+            <script defer src="/static/register-inline.js?v=4"></script>
           </div>
 
           <aside style="
@@ -494,9 +511,9 @@ def register_studio_post(
         "billing_cap": billing_cap, "billing_province": billing_province,
     }
 
-    def back(err: str, field: str = "") -> RedirectResponse:
+    def back(err: str, field: str = "", *, updated=False):
         return registration_error(
-            request, "/register-studio", err, field=field, values=typed, invite=invite, next=next
+            request, "/register-studio", err, field=field, values=typed, invite=invite, next=next, updated=updated
         )
 
     if "@" not in email:
@@ -518,10 +535,11 @@ def register_studio_post(
         return back(
             "I documenti sono stati aggiornati. Rileggi le versioni indicate e conferma di nuovo.",
             "privacy_acknowledged" if terms_accepted == REQUIRED_LEGAL_DOCUMENTS["terms"] else "terms_accepted",
+            updated=True,
         )
 
     company_name = (company_name or "").strip()
-    vat = (vat or "").strip()
+    vat = compact_vat(vat)
     sdi = (sdi or "").strip()
     pec = (pec or "").strip() or None
     contact_name = (contact_name or "").strip()
@@ -533,7 +551,7 @@ def register_studio_post(
     billing_province = (billing_province or "").strip() or None
 
     if not company_name or not vat or not sdi or not contact_name or not contact_phone:
-        missing = [key for key in REQUIRED_PROFILE_FIELDS if not typed[key].strip()]
+        missing = [key for key in REQUIRED_PROFILE_FIELDS if not (vat if key == "vat" else typed[key].strip())]
         return back("Compila tutti i campi obbligatori", missing[0])
 
     ts = now_epoch()
@@ -619,10 +637,6 @@ def register_studio_post(
         pass
 
     if invite:
-        return RedirectResponse(f"/login?created=1&next={_invite_next_after_login(inv)}", status_code=303)
+        return registration_success(request, f"/login?created=1&next={_invite_next_after_login(inv)}")
 
-    target = quote(safe_local_path(next, fallback=""), safe="/")
-    if target:
-        return RedirectResponse(f"/login?created=1&next={target}", status_code=303)
-
-    return RedirectResponse("/login?created=1", status_code=303)
+    return login_after_registration(request, next)

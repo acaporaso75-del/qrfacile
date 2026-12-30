@@ -6,7 +6,7 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
-from qrfacile_app.guided_flow import other_results, publication_problems
+from qrfacile_app.guided_flow import data_rows, other_results, publication_problems, publication_warnings
 from qrfacile_app.publish_routes import _can_publish, _load_wine, _publication_missing_fields
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
 from qrfacile_app.ui_shell import esc
@@ -20,13 +20,12 @@ def _compact_compliance_html(
     report: dict, wine_id: int, missing: list[str] | None = None, can_publish: bool = True
 ) -> str:
     """``missing`` comes from the publish gate: the box must never contradict it."""
-    problems = publication_problems({}, missing or [])
-    blocking = [
-        {"status": "error", "title": p["label"][:1].upper() + p["label"][1:],
-         "explanation": "Dato obbligatorio non ancora inserito."}
-        for p in problems
-    ] + [{**item, "status": "error"} for item in other_results(report, problems, "ERROR")]
-    advice = [{**item, "status": "warning"} for item in other_results(report, problems, "WARNING")]
+    problems = publication_problems(report, missing or [])
+    # The same rows of the final check, counted as in the page of the data and in the report.
+    blocking = [{"status": "error", "title": row["label"], "explanation": row["detail"] or "Dato obbligatorio non ancora inserito."}
+                for row in data_rows(problems)]
+    blocking += [{**item, "status": "error"} for item in other_results(report, problems, "ERROR") if not item.get("blocking")]
+    advice = [{"status": "warning", "title": w["label"], "explanation": w["detail"]} for w in publication_warnings(report, problems)]
 
     publishable = bool(report.get("publishable")) and not problems
     score = int(report.get("score") or 0)
@@ -91,7 +90,7 @@ def _compact_compliance_html(
           <span class='wineComplianceDecisionBadge'>{esc(state_title)}</span>
           <b>{errors} errori · {warnings} avvisi · {passes} controlli superati</b>
           <p>{esc(state_text)}</p>
-          <small title="Engine {esc(str(report.get('engine_version') or ''))} · catalogo {esc(str(report.get('catalog_version') or ''))} · knowledge {esc(str(report.get('knowledge_version') or ''))}">Controllo aggiornato alle regole in vigore</small>
+          <small title="Versione del controllo {esc(str(report.get('engine_version') or ''))} · delle regole {esc(str(report.get('catalog_version') or ''))} · delle fonti {esc(str(report.get('knowledge_version') or ''))}">Controllo aggiornato alle regole in vigore</small>
         </div>
       </div>
 
@@ -119,7 +118,7 @@ def _compact_compliance_html(
         .wineComplianceIssues li{{display:flex;gap:12px;align-items:flex-start;border-top:1px solid rgba(2,8,23,.07);padding-top:12px}}
         .wineComplianceIssues li div{{display:grid;gap:3px}}
         .wineComplianceIssues li span:not(.wineComplianceIssueStatus){{color:#64748b;font-size:13px}}
-        .wineComplianceIssueStatus{{display:inline-flex;min-width:72px;justify-content:center;padding:5px 8px;border-radius:999px;font-size:11px;font-weight:900}}
+        .wineComplianceIssueStatus{{display:inline-flex;flex:none;white-space:nowrap;min-width:72px;justify-content:center;padding:5px 8px;border-radius:999px;font-size:11px;font-weight:900}}
         .wineComplianceIssueStatus.error{{background:#fee2e2;color:#991b1b}}
         .wineComplianceIssueStatus.warning{{background:#fef3c7;color:#92400e}}
         @media(max-width:760px){{.wineComplianceGrid{{grid-template-columns:1fr}}}}

@@ -1,6 +1,8 @@
 # /opt/qrfacile/qrfacile_app/ui_shell.py
 import html
 import json
+import re
+from contextlib import contextmanager
 
 
 def esc(s: str) -> str:
@@ -34,17 +36,39 @@ def pill(text: str, kind: str = "") -> str:
     return f"<span class='{cls}'>{esc(text)}</span>"
 
 
+def logout_form(label: str, css_class: str = "btn") -> str:
+    """Pulsante di uscita: un invio POST, con l'aspetto dei link che gli stanno accanto.
+
+    Niente token: una pagina aperta prima che la sessione scadesse ne avrebbe uno
+    vecchio e non farebbe uscire. Il server controlla da dove arriva l'invio.
+    """
+    # display resta nel tag: vale anche con un app.css gia' in cache nel browser.
+    return (
+        '<form class="logoutForm" method="post" action="/logout" style="display:contents">'
+        f'<button class="{esc(css_class)}" type="submit">{esc(label)}</button></form>'
+    )
+
+
 def top_actions(*links: tuple[str, str]) -> str:
     """
     Compatibilità: alcuni moduli importano top_actions.
-    Uso: top_actions(('/login','Login'),('/','Home'))
+    Uso: top_actions(('/login','Accedi'),('/','Home'))
+    La voce '/logout' diventa il pulsante di uscita.
     """
     out = []
 
     for href, label in links:
-        out.append(f"<a class='btn' href='{esc(href)}'>{esc(label)}</a>")
+        if href == "/logout":
+            out.append(logout_form(label))
+        else:
+            out.append(f"<a class='btn' href='{esc(href)}'>{esc(label)}</a>")
 
     return " ".join(out)
+
+
+def winery_word(name) -> str:
+    """«cantina » davanti al nome, o niente se il nome comincia già così: «alla Cantina Rossi», «alla cantina Podere Rossi»."""
+    return "" if re.match(r"\s*cantina\b", str(name or ""), re.IGNORECASE) else "cantina "
 
 
 def quote_request_link() -> str:
@@ -186,17 +210,31 @@ def _role_label(role: str) -> str:
     return role or "-"
 
 
-def _credits_for_email(user_email: str) -> dict | None:
+@contextmanager
+def _menu_reading(conn=None):
+    """Una connessione propria, oppure quella già aperta: lì una lettura fallita non deve guastare la successiva."""
+    if conn is None:
+        from qrfacile_app.db import pg
+
+        with pg() as own:
+            yield own
+        return
+    try:
+        yield conn
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def _credits_for_email(user_email: str, conn=None) -> dict | None:
     """Real balances for pages that did not load them; None when unavailable."""
     if not (user_email or "").strip():
         return None
     try:
         from psycopg.rows import dict_row
 
-        from qrfacile_app.db import pg
-
-        with pg() as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
+        with _menu_reading(conn) as db:
+            with db.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """
                     SELECT l.credit_type, COALESCE(SUM(l.delta),0) AS bal
@@ -213,6 +251,62 @@ def _credits_for_email(user_email: str) -> dict | None:
                 return out
     except Exception:
         return None
+
+
+def _studio_can_create(user_email: str, conn=None) -> bool:
+    """Se lo studio può creare in almeno una cantina. In dubbio dice di sì: le pagine controllano comunque il permesso."""
+    if not (user_email or "").strip():
+        return True
+    try:
+        with _menu_reading(conn) as db:
+            with db.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT EXISTS (
+                      SELECT 1 FROM studio_clients sc /* security-review: selection-only */
+                      WHERE sc.studio_user_id=u.id AND sc.can_view=TRUE AND sc.can_create=TRUE
+                    ) AS allowed
+                    FROM users u
+                    WHERE lower(u.email) = lower(%s)
+                    LIMIT 1
+                    """,
+                    (user_email.strip(),),
+                )
+                row = cur.fetchone()
+        return bool(row["allowed"]) if row else True
+    except Exception:
+        return True
+
+
+def _is_collaborator_account(user_email: str, conn) -> bool:
+    """Le pagine ricevono «studio» anche per un collaboratore: qui si legge il ruolo vero, solo per scriverlo nel menu."""
+    try:
+        with _menu_reading(conn) as db:
+            with db.cursor() as cur:
+                cur.execute(
+                    "SELECT to_jsonb(u)->>'role' AS role FROM users u WHERE lower(u.email) = lower(%s) LIMIT 1",
+                    (user_email.strip(),),
+                )
+                row = cur.fetchone()
+        return bool(row) and str(row["role"] or "").strip().lower() == "collaborator"
+    except Exception:
+        return False
+
+
+def _studio_menu(user_email: str, credits: dict | None) -> tuple[dict | None, bool, bool]:
+    """Saldi (se la pagina non li ha già), permesso di creare e se è un collaboratore, con una sola connessione."""
+    can_create, collaborator = True, False
+    if not (user_email or "").strip():
+        return credits, can_create, collaborator
+    try:
+        with _menu_reading() as conn:
+            if not credits:
+                credits = _credits_for_email(user_email, conn)
+            can_create = _studio_can_create(user_email, conn)
+            collaborator = _is_collaborator_account(user_email, conn)
+    except Exception:
+        pass
+    return credits, can_create, collaborator
 
 
 def _credit_value(credits: dict | None, key: str) -> str:
@@ -234,45 +328,64 @@ def _cards_nav(role: str) -> tuple:
     return (("/app/business-cards", "👤", "Biglietti", "Biglietti da visita"),) if available(role) else ()
 
 
-def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
+LINK_OFF = "QRFacile Link non è attivo in questo momento"
+
+
+def business_home() -> str:
+    """Pagina di partenza di un'azienda: con QRFacile Link spento la sua area non esiste."""
+    from qrfacile_app.modules import switches
+
+    return "/app/link" if switches.is_enabled("link") else "/app/start"
+
+
+def _sidebar(role: str, user_email: str, credits: dict | None, link_page: str = "/app/link") -> str:
     role = (role or "").lower().strip()
     # Several pages pass None or {} instead of the balance: showing 0 made
     # customers think their QR credits were gone. Load the real value instead.
-    if not credits:
+    can_create, collaborator = True, False
+    if role == "studio":
+        credits, can_create, collaborator = _studio_menu(user_email, credits)
+    elif not credits:
         credits = _credits_for_email(user_email)
 
     nav = [
         ("/app/start", "🏠", "Menu", "Area operativa"),
         ("/app/dashboard", "📋", "Dashboard", "Etichette e lotti"),
-        ("/app/new-wine-master", "🍷", "Nuova etichetta", "Prodotto"),
+        ("/app/new-wine-master", "🍷", "Nuovo vino", "Prodotto"),
         ("/app/new-wine", "🍾", "Nuovo lotto", "Usa 1 QR vino"),
         (_link_home(), "🔗", "QR Link", "3 gratuiti"),
         ("/app/billing", "💳", "Crediti", "Pacchetti"),
     ]
 
+    if not can_create:
+        nav = [item for item in nav if item[0] not in ("/app/new-wine-master", "/app/new-wine")]
+
     if role == "business":
+        link_on = link_page != "/app/start"
         # QRFacile Link customers: no wine entries at all.
         nav = [
             ("/app/start", "🧭", "I miei moduli", "Scegli o attiva un modulo"),
-            ("/app/link", "🔗", "I miei QR", "Link, PDF, mini-pagine"),
+            # Con Link spento link_page è il Centro moduli, che è già la voce qui sopra.
+            *(((link_page, "🔗", "I miei QR", "Link, PDF, mini-pagine"),) if link_on else ()),
             *_cards_nav(role),
-            ("/app/billing", "💳", "Crediti", "Pacchetti QR Link"),
+            ("/app/billing", "💳", "Crediti", "Pacchetti QR Link" if link_on else "Saldo, ordini e movimenti"),
             ("/app/billing-profile", "🧾", "Dati di fatturazione", "Per la fattura"),
         ]
 
     if role == "winery":
+        nav.append(("/app/winery/settings", "⚙️", "Impostazioni cantina", "Dati e fatturazione"))
         nav.append(("/app/winery/logo", "🏷️", "Logo cantina", "Pagina pubblica"))
 
     if role == "studio":
         nav.append(("/studio", "🎨", "Area Studio", "Inviti e cantine"))
         nav.append(("/studio/settings", "⚙️", "Profilo Studio", "Dati e impostazioni"))
-        nav.append(("/studio/commissions", "💶", "Bonus", "Maturazione e payout"))
+        nav.append(("/studio/commissions", "💶", "Commissioni", "Maturazione e pagamenti"))
 
     if role == "admin":
         nav.append(("/admin", "📊", "Statistiche", "Console admin"))
-        nav.append(("/admin/legacy", "🧾", "Legacy", "QR storici"))
+        nav.append(("/admin/legacy", "🧾", "QR storici", "Vecchie pagine"))
         nav.append(("/admin/override-requests", "🔓", "Sblocchi", "Richieste pubblicazione"))
-        nav.append(("/admin/payouts", "🛠️", "Payout", "Approve & paid"))
+        nav.append(("/admin/payouts", "🛠️", "Pagamenti studi", "Approva o rifiuta"))
 
     nav_html = "\n".join([
         f"""
@@ -287,7 +400,7 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
         for (h, i, t, s) in nav
     ])
 
-    home = "/app/link" if role == "business" else "/app/start"
+    home = link_page if role == "business" else "/app/start"
     wine_credit = "" if role == "business" else f"""
           <div class="sidebarCreditItem sidebarCreditWine">
             <span>QR vino</span>
@@ -311,18 +424,18 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
 
       <div class="sidebarUser">
         <div class="sidebarUserEmail">{esc(user_email or "-")}</div>
-        <div class="sidebarUserRole">{esc(_role_label(role))}</div>
+        <div class="sidebarUserRole">{esc("Collaboratore" if collaborator else _role_label(role))}</div>
       </div>
 
       <div class="sidebarButtons">
         <a class="btn" href="{home}">Menu</a>
-        <a class="btn btn-danger-soft" href="/logout">Logout</a>
+        {logout_form("Esci", "btn btn-danger-soft")}
       </div>
     </div>
     """
 
     return f"""
-    <aside class="sidebar">
+    <aside class="sidebar" id="menu" tabindex="-1" aria-label="Menu e crediti">
       <div class="sidebarBrand">
         <a href="{home}" style="display:block;text-decoration:none">
           <img src="/static/qrfacile-wordmark.svg" alt="QRFACILE" style="
@@ -345,6 +458,23 @@ def _sidebar(role: str, user_email: str, credits: dict | None) -> str:
       {footer}
     </aside>
     """
+
+
+# Sotto i 900px il CSS mostra il menu dopo la pagina: qui anche Tab segue quell'ordine.
+# Si sposta il menu e non la pagina, così moduli e riquadri aperti non si ricaricano.
+_MENU_ORDER_SCRIPT = """<script>
+(function(){
+  var menu = document.getElementById("menu"), content = document.getElementById("main-content");
+  var phone = window.matchMedia("(max-width:900px)");
+  function place(){
+    var focused = document.activeElement;
+    if (phone.matches) content.after(menu); else content.before(menu);
+    if (menu.contains(focused)) focused.focus({preventScroll:true});
+  }
+  if (phone.matches) place();
+  phone.addEventListener("change", place);
+})();
+</script>"""
 
 
 def page(
@@ -398,6 +528,7 @@ def page_app(
         <div class="brand-title">{esc(title)}</div>
         <div class="brand-sub">{esc(subtitle)}</div>
       </div>
+      <a class="menuJump" href="#menu">Menu</a>
 
       <div class="row topbar-actions">
         {actions_html}
@@ -416,7 +547,7 @@ def page_app(
 <body>
 <a class="skipLink" href="#main-content">Vai al contenuto principale</a>
 <div class="shell">
-  {_sidebar(role=role, user_email=user_email, credits=credits)}
+  {_sidebar(role=role, user_email=user_email, credits=credits, link_page=business_home())}
 
   <main class="content" id="main-content" tabindex="-1">
     {header}
@@ -424,8 +555,23 @@ def page_app(
     {body_html}
   </main>
 </div>
+{_MENU_ORDER_SCRIPT}
 </body>
 </html>"""
+
+
+def _public_actions(area: str) -> str:
+    """Pulsanti predefiniti in testata: chi è già collegato trova solo la sua area, non «Accedi» e «Registrati».
+
+    La sessione la legge la pagina, che risponde con «Vary: Cookie» e, a chi è collegato, con «no-store».
+    """
+    if area:
+        return f'<a class="btn" href="{esc(area)}">La tua area</a>'
+    return (
+        '<a class="btn" href="/login">Accedi</a> '
+        "<a class='btn btn-primary' href='/register-winery'>Registrati come Cantina</a> "
+        "<a class='btn' href='/register-studio'>Registrati come Studio Grafico</a>"
+    )
 
 
 def page_public(
@@ -441,13 +587,10 @@ def page_public(
     structured_data: dict | list[dict] | None = None,
     *,
     wide_layout: bool = False,
+    area: str = "",
 ) -> str:
     if not actions_html:
-        actions_html = (
-            "<a class='btn' href='/login'>Accedi</a> "
-            "<a class='btn' href='/register-winery'>Registrati come Cantina</a> "
-            "<a class='btn btn-primary' href='/register-studio'>Registrati come Studio Grafico</a>"
-        )
+        actions_html = _public_actions(area)
 
     header = _public_topbar(actions_html=actions_html)
     wrap_class = "publicWrap publicWrapWide" if wide_layout else "publicWrap"

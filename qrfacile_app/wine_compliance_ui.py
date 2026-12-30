@@ -12,8 +12,10 @@ from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
-from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc
-from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
+from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc, winery_word
+from qrfacile_app.guided_flow import (
+    MANDATORY_DATA, STEPS, completed_steps, mandatory_missing, render_guided_stepper, saved_problems, without_problems,
+)
 from qrfacile_app.publish_routes import _publication_missing_fields
 from qrfacile_app.services import wine_ingredients
 from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
@@ -315,10 +317,14 @@ def _entry_list(rows: list[tuple[str, str]], empty: str, tag: str) -> str:
     return f"<{tag} style='margin:0;padding-left:24px'>{items}</{tag}>"
 
 
-def _ingredient_list(rows: list[dict], wine_id: int, can_reorder: bool, csrf_html: str, free_text: str = "") -> str:
+def _ingredient_list(
+    rows: list[dict], wine_id: int, can_reorder: bool, csrf_html: str, free_text: str = "", can_edit: bool = True,
+) -> str:
     written = f'<p style="margin:10px 0 0">Dal testo libero: <b>{esc(free_text)}</b></p>' if free_text else ""
     if written and not rows:
         return written
+    if not can_edit:
+        return _entry_list([(row["name"], "") for row in rows], "Nessun ingrediente selezionato", "ol") + written
     entries = []
     for index, row in enumerate(rows):
         name, fields = row["name"], {"ingredient_id": row["id"]}
@@ -334,9 +340,9 @@ def _ingredient_list(rows: list[dict], wine_id: int, can_reorder: bool, csrf_htm
     return _entry_list(entries, "Nessun ingrediente selezionato", "ol") + written
 
 
-def _allergen_list(names: list[str], wine_id: int, csrf_html: str) -> str:
+def _allergen_list(names: list[str], wine_id: int, csrf_html: str, can_edit: bool = True) -> str:
     return _entry_list(
-        [(name, _entry_button(wine_id, "remove-allergen", {"name": name}, "Rimuovi", f"Rimuovi {name}", csrf_html))
+        [(name, _entry_button(wine_id, "remove-allergen", {"name": name}, "Rimuovi", f"Rimuovi {name}", csrf_html) if can_edit else "")
          for name in dict.fromkeys(names)],
         "Nessun allergene selezionato", "ul",
     )
@@ -353,25 +359,15 @@ def _status_chip(label: str, ok: bool) -> str:
     """
 
 
-def _summary_html(ingredients: list[str], allergens: list[str], nut: dict, recycle: dict, meta: dict, role: str = '', wine_id: int = 0, csrf_html: str = '') -> str:
-    extra_ingredients = (meta.get("extra_ingredients") or "").strip()
+def _summary_html(missing: list[str] | None, role: str = '', wine_id: int = 0, csrf_html: str = '', with_request: bool = True) -> str:
+    """``missing`` comes from guided_flow.mandatory_missing; None when the check could not be made."""
+    done = [] if missing is None else [label for label in MANDATORY_DATA if label not in missing]
 
-    ingredient_ok = bool(ingredients) or bool(extra_ingredients)
-    allergen_ok = bool(allergens)
-    nutrition_ok = all(nut.get(field) is not None for field in NUTRITION_FIELDS)
-    recycle_ok = bool(recycle)
-
-    checks = [
-        ("Ingredienti", ingredient_ok),
-        ("Allergeni", allergen_ok),
-        ("Valori nutrizionali", nutrition_ok),
-        ("Riciclabilità", recycle_ok),
-    ]
-
-    missing = [label for label, ok in checks if not ok]
-    done = [label for label, ok in checks if ok]
-
-    if missing:
+    if missing is None:
+        title = "Controllo dei dati non disponibile"
+        detail = "In questo momento non possiamo dirti se manca qualcosa: riprova tra poco."
+        box_cls = "todo"
+    elif missing:
         title = "Dati obbligatori da completare"
         detail = "Completa i campi mancanti prima di considerare pronta l’etichetta digitale."
         box_cls = "todo"
@@ -380,6 +376,7 @@ def _summary_html(ingredients: list[str], allergens: list[str], nut: dict, recyc
         detail = "I dati obbligatori principali risultano compilati."
         box_cls = "ok"
 
+    missing = missing or []
     missing_html = "".join(_status_chip(x, False) for x in missing)
     done_html = "".join(_status_chip(x, True) for x in done)
 
@@ -402,7 +399,7 @@ def _summary_html(ingredients: list[str], allergens: list[str], nut: dict, recyc
         """
 
     request_block = ""
-    if missing and (role or "").lower().strip() == "winery" and int(wine_id or 0) > 0:
+    if with_request and missing and (role or "").lower().strip() == "winery" and int(wine_id or 0) > 0:
         request_block = f"""
         <form method="post"
               action="/app/wine/{int(wine_id)}/request-publish-override"
@@ -447,7 +444,7 @@ def _recycle_rows(recycle: dict) -> str:
               <div class="complianceSmallLabel">Componente</div>
               <div class="h2">{esc(label)}</div>
             </div>
-            <span class="pill pill-muted">Codice obbligatorio</span>
+            <span class="pill pill-muted recycleCodeNeeded">Codice obbligatorio</span>
           </div>
 
           <div class="complianceRecycleGrid">
@@ -493,6 +490,8 @@ def _recycle_rows(recycle: dict) -> str:
 # one very long page (about 10,000 px on a phone). With JavaScript the
 # sections are shown one at a time; every field stays in the same form, so
 # "Salva" still saves everything. Without JavaScript the page is unchanged.
+# The last section ends with the final check: the guided steps have no step of its own.
+_SECTION_STEPS = {"more": "review"}
 _SECTION_TABS = (
     ("ingredients", "Ingredienti e allergeni", ("ingredienti", "ingredienti-testo")),
     ("nutrition", "Valori nutrizionali", ("nutrizione",)),
@@ -518,13 +517,29 @@ _SECTION_TABS_TEMPLATE = """
   if (!nav) return;
   const nodes = tab => tab.ids.map(id => document.getElementById(id)).filter(Boolean);
   const hashTarget = () => document.getElementById(location.hash.replace('#', ''));
-  const keyForHash = () => {
+  const tabForHash = () => {
     const target = hashTarget();
-    return (tabs.find(tab => target && nodes(tab).some(node => node.contains(target))) || tabs[0]).key;
+    return tabs.find(tab => target && nodes(tab).some(node => node.contains(target)));
   };
+  const keyForHash = () => (tabForHash() || tabs[0]).key;
   const saveAndReview = () => document.querySelector('.complianceSaveBtn');
   let nextButtons = [];
+  // The guided steps at the top follow the open section.
+  const showStep = number => {
+    const steps = Array.from(document.querySelectorAll('.qrfWizardStep'));
+    const now = document.querySelector('.qrfWizardNow');
+    if (!now || !steps[number - 1]) return;
+    steps.forEach((step, index) => {
+      const active = index === number - 1;
+      step.classList.toggle('active', active);
+      if (active) step.setAttribute('aria-current', 'step'); else step.removeAttribute('aria-current');
+      step.querySelector('small').textContent = active ? 'Passaggio attuale'
+        : step.classList.contains('complete') ? 'Completato' : 'Da completare';
+    });
+    now.textContent = `Passo ${number} di ${steps.length}: ${steps[number - 1].querySelector('b').textContent}`;
+  };
   const show = (key, scroll) => {
+    showStep(tabs.find(tab => tab.key === key).step);
     tabs.forEach(tab => {
       nodes(tab).forEach(node => node.classList.toggle('qrfSectionHidden', tab.key !== key));
       const button = nav.querySelector(`[data-tab="${tab.key}"]`);
@@ -569,7 +584,13 @@ _SECTION_TABS_TEMPLATE = """
       nextButtons.push({owner: tab.key, button});
     });
     show(keyForHash(), false);
-    window.addEventListener('hashchange', () => show(keyForHash(), true));
+    // An address outside the sections (skip link, menu) leaves the open one as it is.
+    window.addEventListener('hashchange', () => { if (!location.hash || tabForHash()) show(keyForHash(), true); });
+    // The browser stays silent when the address does not change: the same step must open its section again.
+    document.addEventListener('click', event => {
+      const link = event.target.closest('a[href*="#"]');
+      if (link && link.href === location.href && !event.ctrlKey && !event.metaKey && !event.shiftKey && tabForHash()) show(keyForHash(), true);
+    });
     document.addEventListener('qrf:show-section', event => show(event.detail, false));
     // A required field in a hidden section must become visible to be fixed.
     document.addEventListener('invalid', event => {
@@ -602,7 +623,11 @@ def _section_tabs_html(completed: set[str]) -> str:
         f'<span>{"✓" if key in completed else index}</span>{esc(label)}</button>'
         for index, (key, label, ids) in enumerate(_SECTION_TABS, 1)
     )
-    tabs = [{"key": key, "label": label, "ids": list(ids)} for key, label, ids in _SECTION_TABS]
+    steps = [key for key, _label in STEPS]
+    tabs = [
+        {"key": key, "label": label, "ids": list(ids), "step": steps.index(_SECTION_STEPS.get(key, key)) + 1}
+        for key, label, ids in _SECTION_TABS
+    ]
     return (
         _SECTION_TABS_TEMPLATE
         .replace("__BUTTONS__", buttons)
@@ -627,7 +652,7 @@ _NUTRITION_ESTIMATOR_TEMPLATE = """
   <p class="nutritionEstimatorNote">__FORMULA__ Dopo aver usato i valori ricordati di salvare.</p>
 </details>
 <style>
-  .nutritionEstimator{margin:0 0 16px;padding:14px 16px;border:2px solid #14b8a6;border-radius:16px;background:#f0fdfa}
+  .nutritionEstimator{margin:14px 0 16px;padding:14px 16px;border:2px solid #14b8a6;border-radius:16px;background:#f0fdfa}
   .nutritionEstimator>summary{cursor:pointer;font-weight:800;color:#0f766e}
   .nutritionEstimator [hidden]{display:none}
   .nutritionEstimatorGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:10px 0}
@@ -692,6 +717,18 @@ def _nutrition_estimator_html() -> str:
     )
 
 
+def _can_edit(request: Request, winery_id: int, wine_id: int) -> bool:
+    """The same checks made before every change, asked in advance to show only the commands that work."""
+    try:
+        user = require_any_role(request, ("winery", "studio", "admin"), winery_id=winery_id, need="edit")
+        require_studio_wine_assignment(user, wine_id, "edit")
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        return False
+    return True
+
+
 @router.get("/app/wine/{wine_id}/compliance", response_class=HTMLResponse)
 def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = ""):
     user = require_any_role(request, ("winery", "studio", "admin"))
@@ -708,13 +745,13 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         need="view",
     )
     require_studio_wine_assignment(user, int(wine_id), "view")
+    can_edit = _can_edit(request, int(w["winery_id"]), int(wine_id))
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             balances = _balances(cur, uid)
 
     nut = data["nutrition"]
-    ingredients = data["ingredients"]
     allergens = data["allergens"]
     recycle = data["recycle"]
     meta = data["meta"]
@@ -724,7 +761,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         top_actions(
             (f"/app/wine/{int(wine_id)}", "Scheda vino"),
             ("/app/dashboard", "Dashboard"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 
@@ -742,57 +779,25 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
     csrf_html = csrf_input(request)
     ingredient_chips = _ingredient_list(
         data["ingredient_rows"], int(wine_id), data["can_reorder"], csrf_html,
-        (meta.get("extra_ingredients") or "").strip(),
+        (meta.get("extra_ingredients") or "").strip(), can_edit,
     )
-    allergen_chips = _allergen_list(allergens, int(wine_id), csrf_html)
+    allergen_chips = _allergen_list(allergens, int(wine_id), csrf_html, can_edit)
+    problems = saved_problems(int(wine_id))
+    completed = without_problems(completed_steps(int(wine_id)), problems or [])
+    missing_data = None if problems is None else mandatory_missing(problems)
+    # The same box again before the final check, without a second copy of the request form.
+    final_summary_html = _summary_html(missing_data, role=role, wine_id=wine_id, with_request=False)
     summary_html = _summary_html(
-        ingredients, allergens, nut, recycle, meta,
+        missing_data,
         role=role, wine_id=int(wine_id), csrf_html=csrf_html,
     )
 
-    body = f"""
-    <section class="complianceWrap">
-      <div class="complianceHero">
-        <div>
-          <div class="complianceEyebrow">Etichetta digitale</div>
-          <h1 class="h1">Dati obbligatori</h1>
-          <div class="p">
-            Compila ingredienti, allergeni, valori nutrizionali, riciclabilità e contenuti pubblici
-            per il lotto <b>{wine_name}</b> della cantina <b>{winery_name}</b>.
-          </div>
-
-          <div class="complianceMeta">
-            {vintage_html}
-            {lot_html}
-          </div>
-
-          {summary_html}
-        </div>
-
-        <div class="complianceHeroCard"><div class="complianceHeroCardTitle">Percorso guidato</div><p>Salva ogni sezione e continua fino al controllo finale.</p></div>
-      </div>
-
-      {render_guided_stepper(int(wine_id), "ingredients", completed_steps(int(wine_id)))}
-
-      <!-- page tabs removed: the guided stepper above links every page -->
-
-      <div id="page-message">{banner(msg, err)}</div>
-
-      {_section_tabs_html(completed_steps(int(wine_id)))}
-
-      <div class="complianceGrid2" id="ingredienti">
-        <div class="card compliancePanel">
-          <div class="compliancePanelHead">
-            <div>
-              <div class="complianceSmallLabel">Ingredienti</div>
-              <div class="h2">Ingredienti selezionati</div>
-            </div>
-            <span class="complianceIcon">🍇</span>
-          </div>
-
-          <p>Ordina gli ingredienti per peso decrescente: la pagina pubblica usa questo ordine.</p>
-          {ingredient_chips}
-
+    if can_edit:
+        view_note = locked = unlocked = ""
+        intro = "Compila ingredienti, allergeni, valori nutrizionali, riciclabilità e contenuti pubblici per il"
+        guide = "Salva ogni sezione e continua fino al controllo finale."
+        ingredient_help = "<p>Ordina gli ingredienti per peso decrescente: la pagina pubblica usa questo ordine.</p>"
+        add_ingredient_html = f"""
           <form method="post"
                 action="/app/wine/{int(wine_id)}/compliance/add-ingredient"
                 class="complianceInlineForm">
@@ -810,20 +815,8 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
           <div class="note" style="margin-top:14px">
             Se l’ingrediente non è in elenco viene aggiunto al testo libero, che compare dopo questa lista.
             Se deve stare più in alto, scrivi l’elenco completo nel testo libero nell’ordine corretto, salva e poi togli le voci da questa lista.
-          </div>
-        </div>
-
-        <div class="card compliancePanel">
-          <div class="compliancePanelHead">
-            <div>
-              <div class="complianceSmallLabel">Allergeni</div>
-              <div class="h2">Allergeni dichiarati</div>
-            </div>
-            <span class="complianceIcon">🛡️</span>
-          </div>
-
-          {allergen_chips}
-
+          </div>"""
+        add_allergen_html = f"""
           <form method="post"
                 action="/app/wine/{int(wine_id)}/compliance/add-allergen"
                 class="complianceInlineForm">
@@ -840,13 +833,87 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
 
           <div class="note" style="margin-top:14px">
             Se non è presente in elenco, viene salvato come testo libero.
+          </div>"""
+        form_open = f"""<form id="saveForm" method="post" action="/app/wine/{int(wine_id)}/compliance/save" autocomplete="off">
+        {csrf_html}
+        <input type="hidden" name="form_version" value="{esc(data['version'])}">"""
+        form_close = "</form>"
+        estimator_html = _nutrition_estimator_html()
+        save_buttons = """<button class="btn" type="submit" name="continue_to" value="stay">Salva</button>
+          <button class="btn btn-primary complianceSaveBtn" type="submit" name="continue_to" value="review">Salva e vai al controllo</button>"""
+    else:
+        # Same page to read: no form, and the fields are locked section by section
+        # so that the buttons to move between sections keep working.
+        view_note = f'<div class="note" style="margin-top:14px">Qui puoi solo guardare: se vuoi modificare, chiedi alla {winery_word(winery_name)}{winery_name} il permesso di modifica.</div>'
+        intro = "Qui trovi ingredienti, allergeni, valori nutrizionali, riciclabilità e contenuti pubblici del"
+        guide = "Scorri le sezioni fino al controllo finale."
+        locked, unlocked = '<fieldset disabled class="complianceReadOnly">', "</fieldset>"
+        ingredient_help = add_ingredient_html = add_allergen_html = estimator_html = save_buttons = ""
+        form_open, form_close = "<div>", "</div>"
+
+    body = f"""
+    <section class="complianceWrap">
+      <div class="complianceHero">
+        <div>
+          <div class="complianceEyebrow">Etichetta digitale</div>
+          <h1 class="h1">Dati obbligatori</h1>
+          <div class="p">
+            {intro}
+            lotto <b>{wine_name}</b> della {winery_word(winery_name)}<b>{winery_name}</b>.
           </div>
+
+          <div class="complianceMeta">
+            {vintage_html}
+            {lot_html}
+          </div>
+
+          {summary_html}
+        </div>
+
+        <div class="complianceHeroCard"><div class="complianceHeroCardTitle">Percorso guidato</div><p>{guide}</p></div>
+      </div>
+
+      {render_guided_stepper(int(wine_id), "ingredients", completed)}
+
+      <!-- page tabs removed: the guided stepper above links every page -->
+
+      <div id="page-message">{banner(msg, err)}</div>
+      {view_note}
+
+      {_section_tabs_html(completed)}
+
+      <div class="complianceGrid2" id="ingredienti">
+        <div class="card compliancePanel">
+          <div class="compliancePanelHead">
+            <div>
+              <div class="complianceSmallLabel">Ingredienti</div>
+              <div class="h2">Ingredienti selezionati</div>
+            </div>
+            <span class="complianceIcon">🍇</span>
+          </div>
+
+          {ingredient_help}
+          {ingredient_chips}
+
+          {add_ingredient_html}
+        </div>
+
+        <div class="card compliancePanel">
+          <div class="compliancePanelHead">
+            <div>
+              <div class="complianceSmallLabel">Allergeni</div>
+              <div class="h2">Allergeni dichiarati</div>
+            </div>
+            <span class="complianceIcon">🛡️</span>
+          </div>
+
+          {allergen_chips}
+
+          {add_allergen_html}
         </div>
       </div>
 
-      <form id="saveForm" method="post" action="/app/wine/{int(wine_id)}/compliance/save" autocomplete="off">
-        {csrf_html}
-        <input type="hidden" name="form_version" value="{esc(data['version'])}">
+      {form_open}
         <div class="card compliancePanel" id="ingredienti-testo" style="margin-top:18px">
           <div class="compliancePanelHead">
             <div>
@@ -856,10 +923,12 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
             <span class="complianceIcon">✍️</span>
           </div>
 
+          {locked}
           <label for="f-extra_ingredients">Extra ingredienti</label>
           <input id="f-extra_ingredients" class="input" name="extra_ingredients"
                  value="{esc((meta.get('extra_ingredients') or '').strip())}"
                  placeholder="es. eventuali ingredienti non presenti in lista">
+          {unlocked}
         </div>
 
         <div class="card compliancePanel" id="nutrizione" style="margin-top:18px">
@@ -876,8 +945,9 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
             Valori riferiti a 100 ml. Tutti i campi sono obbligatori: se un valore è zero scrivi 0. Virgola e punto sono entrambi accettati.
           </div>
 
-          {_nutrition_estimator_html()}
+          {estimator_html}
 
+          {locked}
           <div class="complianceNutritionGrid">
             <div>
               <label for="nutrition-energy-kj">Energia (kJ per 100 ml)*</label>
@@ -929,6 +999,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
                      value="{esc(_val(nut.get('salt')))}">
             </div>
           </div>
+          {unlocked}
         </div>
 
         <div class="card compliancePanel" id="riciclabilita" style="margin-top:18px">
@@ -942,9 +1013,11 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
           </div>
 
           <!-- qrf-recycling-alert -->
+          {locked}
           <div class="complianceRecycleList">
             {rec_html}
           </div>
+          {unlocked}
           <!-- qrf-recycling-help -->
         </div>
 
@@ -957,6 +1030,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
             <span class="complianceIcon">🌐</span>
           </div>
 
+          {locked}
           <div class="complianceGrid2">
             <div>
               <label for="f-public_theme">Stile pagina pubblica</label>
@@ -968,26 +1042,26 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
             </div>
 
             <div>
-              <label for="public-theme-note">Nota</label>
-              <input class="input" id="public-theme-note" value="Lo stile modifica solo la presentazione. La pagina resta senza pubblicità." disabled>
+              <div class="complianceSmallLabel">Nota</div>
+              <p class="p" id="public-theme-note">Lo stile modifica solo la presentazione. La pagina resta senza pubblicità.</p>
             </div>
           </div>
 
           <label for="f-story_text">Descrizione opzionale</label>
           <textarea id="f-story_text" class="input" name="story_text" style="min-height:110px">{esc((meta.get("story_text") or "").strip())}</textarea>
+          {unlocked}
         </div>
 
         <div class="complianceActions">
           <a class="btn" href="/app/wine/{int(wine_id)}/images">Indietro</a>
-          <button class="btn" type="submit" name="continue_to" value="stay">Salva</button>
-          <button class="btn btn-primary complianceSaveBtn" type="submit" name="continue_to" value="review">Salva e vai al controllo</button>
+          {save_buttons}
         </div>
-      </form>
+      {form_close}
 
       <div class="card compliancePanel" id="controllo-finale" style="margin-top:18px">
         <div class="complianceSmallLabel">Passo 6</div><div class="h2">Controllo finale</div>
         <p>Qui vedi cosa manca e il collegamento per completarlo. Al momento della pubblicazione il controllo viene ripetuto automaticamente.</p>
-        {summary_html}
+        {final_summary_html}
       </div>
       <div class="card compliancePanel" id="pubblicazione" style="margin-top:18px">
         <div class="complianceSmallLabel">Passo 7</div><div class="h2">Anteprima e pubblicazione</div>
@@ -1013,6 +1087,10 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         const fields=Array.from(form.elements).filter(node=>node.name&&node.matches('input:not([type=hidden]),select,textarea'));
         const serverValue=node=>node.matches('select')
           ? (Array.from(node.options).find(option=>option.defaultSelected)||node.options[0]).value : node.defaultValue;
+        // "0,5", "0.5" and "0.50" are the same nutrition value: how it is written is not a change.
+        const plain=(name,value)=>nutrition.includes(name)&&/^\\s*\\d+([.,]\\d+)?\\s*$/.test(value||'')
+          ? String(Number(value.replace(',','.'))) : value;
+        const same=(name,left,right)=>plain(name,left)===plain(name,right);
         const labelOf=node=>node.getAttribute('aria-label')||(node.labels&&node.labels[0]?node.labels[0].textContent.replace('*','').trim():node.name);
         const read=()=>{{try {{return JSON.parse(sessionStorage.getItem(storageKey))||{{}}}} catch (_) {{return {{}}}}}};
         const write=data=>{{
@@ -1028,7 +1106,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         const conflicts={{}};
         const current=()=>{{
           const values={{}};
-          fields.forEach(node=>{{if(node.value!==serverValue(node)) values[node.name]={{base:serverValue(node),value:node.value}}}});
+          fields.forEach(node=>{{if(!same(node.name,node.value,serverValue(node))) values[node.name]={{base:serverValue(node),value:node.value}}}});
           return values;
         }};
         const pending=()=>Object.keys(current()).length>0||Object.keys(conflicts).length>0;
@@ -1067,9 +1145,9 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
           const server=serverValue(node);
           const kept=(draft.values||{{}})[node.name];
           const old=(draft.conflicts||{{}})[node.name];
-          if(old!==undefined&&old!==server) conflicts[node.name]=old;
-          if(!kept||kept.value===server) return;
-          if(server===kept.base) node.value=kept.value;
+          if(old!==undefined&&!same(node.name,old,server)) conflicts[node.name]=old;
+          if(!kept||same(node.name,kept.value,server)) return;
+          if(same(node.name,server,kept.base)) node.value=kept.value;
           else if(draft.adding&&node.name==='extra_ingredients'&&(!kept.base||server.startsWith(kept.base+', '))) {{
             // This page has just added an ingredient on the server: keep both texts.
             const added=server.slice(kept.base.length).replace(/^,\\s*/,'');
@@ -1125,6 +1203,8 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         // On document, so that the packaging check has already had its say.
         document.addEventListener('submit',event=>{{
           if(event.defaultPrevented) return;
+          // Logging out is leaving the page: the unsaved changes warning below must still appear.
+          if(event.target.getAttribute('action')==='/logout') return;
           if(saving) {{event.preventDefault(); return}}
           if(event.target===form) {{event.preventDefault(); save(event.submitter); return}}
           leaving=true; remember(event.target.action.endsWith('/add-ingredient'));
@@ -1298,7 +1378,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         }}
 
         .complianceStatusChip.ok b {{
-          background:#10b981;
+          background:#0f766e;
         }}
 
         .complianceStatusChip.todo {{
@@ -1308,7 +1388,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         }}
 
         .complianceStatusChip.todo b {{
-          background:#f59e0b;
+          background:#b45309;
         }}
 
         .complianceOverrideRequest {{
@@ -1322,6 +1402,7 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
         }}
 
         .complianceOverrideRequest .btn {{
+          margin-top:12px;
           border-color:rgba(245,158,11,.28);
           color:#92400e;
           font-weight:950;
@@ -1344,6 +1425,10 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
           border-radius:24px;
           padding:18px;
           box-shadow:0 18px 45px rgba(2,8,23,.06);
+        }}
+
+        #qrf-score-widget + .complianceHeroCardTitle {{
+          margin-top:16px;
         }}
 
         .complianceHeroCardTitle {{
@@ -1564,6 +1649,15 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
           margin-bottom:12px;
         }}
 
+        /* The server asks for the code only for the parts that are filled in ("-" is an old empty row). */
+        .pill.recycleCodeNeeded {{
+          display:none;
+        }}
+
+        .complianceRecycleCard:has(input:not(:placeholder-shown):not([name$="_code"][value="-"])) .pill.recycleCodeNeeded {{
+          display:inline-flex;
+        }}
+
         .complianceRecycleGrid {{
           display:grid;
           grid-template-columns:1.2fr .8fr .8fr 1.2fr;
@@ -1576,6 +1670,19 @@ def compliance_get(request: Request, wine_id: int, msg: str = "", err: str = "")
           gap:12px;
           flex-wrap:wrap;
           align-items:center;
+        }}
+
+        .complianceReadOnly {{
+          border:0;
+          margin:0;
+          padding:0;
+          min-width:0;
+        }}
+
+        /* Added by the packaging guide: they only help to fill in the fields. */
+        .complianceReadOnly .qrfPackagingPresets,
+        .complianceReadOnly .qrfRecycleTools {{
+          display:none;
         }}
 
         .complianceSaveBtn {{

@@ -8,8 +8,11 @@ from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.db import pg
+from qrfacile_app.guided_flow import publication_problems
 from qrfacile_app.historic_paths import historic_redirect
+from qrfacile_app.publish_routes import _publication_missing_fields
 from qrfacile_app.services import wine_ingredients
+from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
 from qrfacile_app.services.recycling_catalog import canonical_recycling_code, normalize_recycling_items
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
@@ -21,6 +24,7 @@ SUPPORTED_LOCALES = ("it", "en")
 
 LOCALES = {
     "it": {
+        "language_selector": "Lingua",
         "digital_wine_label": "Etichetta digitale vino",
         "mandatory_product_info": "Informazioni obbligatorie del prodotto",
         "product_info_page": "Pagina informativa prodotto",
@@ -60,11 +64,24 @@ LOCALES = {
         "missing_allergens": "allergeni",
         "missing_energy_kj": "energia kJ",
         "missing_energy_kcal": "energia kcal",
+        "missing_fat": "grassi",
+        "missing_saturates": "acidi grassi saturi",
+        "missing_carbs": "carboidrati",
+        "missing_sugars": "zuccheri",
+        "missing_protein": "proteine",
+        "missing_salt": "sale",
         "missing_recyclability": "riciclabilità",
+        "missing_wine_name": "nome del vino",
+        "wrong_nutrition": "valori nutrizionali da correggere",
+        "wrong_recycling": "riciclabilità da correggere",
         "wine": "Vino",
         "winery": "Cantina",
+        "label_images": "Immagini etichetta",
+        "front_label": "Fronte etichetta",
+        "back_label": "Retro etichetta",
     },
     "en": {
+        "language_selector": "Language",
         "digital_wine_label": "Digital wine label",
         "mandatory_product_info": "Mandatory product information",
         "product_info_page": "Product information page",
@@ -104,9 +121,21 @@ LOCALES = {
         "missing_allergens": "allergens",
         "missing_energy_kj": "energy kJ",
         "missing_energy_kcal": "energy kcal",
+        "missing_fat": "fat",
+        "missing_saturates": "saturates",
+        "missing_carbs": "carbohydrates",
+        "missing_sugars": "sugars",
+        "missing_protein": "protein",
+        "missing_salt": "salt",
         "missing_recyclability": "recyclability",
+        "missing_wine_name": "wine name",
+        "wrong_nutrition": "nutrition values to correct",
+        "wrong_recycling": "recyclability to correct",
         "wine": "Wine",
         "winery": "Winery",
+        "label_images": "Label images",
+        "front_label": "Front label",
+        "back_label": "Back label",
     },
 }
 
@@ -296,14 +325,14 @@ def _upload_src(path: str) -> str:
     return "/uploads/" + path.lstrip("/")
 
 
-def _label_images_html(image_rows, wine_name: str) -> str:
+def _label_images_html(image_rows, wine_name: str, locale: str = "it") -> str:
     image_cards = []
     for image_row in image_rows:
         kind = (image_row.get("kind") or "").strip().lower()
         img_path = (image_row.get("img_optimized") or image_row.get("img_thumb") or "").strip()
         if not img_path:
             continue
-        label = "Fronte etichetta" if kind == "front" else "Retro etichetta"
+        label = tr(locale, "front_label" if kind == "front" else "back_label")
         src = versioned_upload_url(img_path, image_row.get("updated_at"))
         image_cards.append(f"""
         <figure class="labelImageCard">
@@ -314,7 +343,7 @@ def _label_images_html(image_rows, wine_name: str) -> str:
     if not image_cards:
         return ""
     return f"""
-        <section class="labelImages" aria-label="Immagini etichetta">
+        <section class="labelImages" aria-label="{ui.esc(tr(locale, "label_images"))}">
           {''.join(image_cards)}
         </section>
         """
@@ -483,6 +512,11 @@ def _require_preview_access(request: Request, cur, qr_row: dict):
         )
         if cur.fetchone():
             return user
+        cur.execute("SELECT 1 FROM wine_labels WHERE wine_id=%s LIMIT 1", (int(qr_row.get("wine_id") or 0),))
+        if not cur.fetchone():
+            # A new wine has no labels yet: same rule as its data and photo pages.
+            require_studio_wine_assignment(user, int(qr_row.get("wine_id") or 0), "view")
+            return user
         raise HTTPException(403, "Preview non autorizzata")
 
     raise HTTPException(403, "Preview non autorizzata")
@@ -505,13 +539,26 @@ def _label_missing(locale: str, ingredient_text: str, allergens: list[str], nut:
     return missing
 
 
+# Words of publication_problems for absent data -> key of LOCALES.
+_MISSING_KEYS = {word: key for key, word in LOCALES["it"].items() if key.startswith("missing_")}
+_MISSING_KEYS["imballaggi"] = "missing_recyclability"
+# Data that is there but refused, or that has no page of its own: step of publication_problems -> key of LOCALES.
+_WRONG_KEYS = {"nutrition": "wrong_nutrition", "recycling": "wrong_recycling", "wine": "missing_wine_name"}
+
+
+def _preview_missing(locale: str, problems: list[dict]) -> list[str]:
+    """Words of the private preview only, for the same problems of the other pages; visitors never get them."""
+    keys = [(_WRONG_KEYS.get(p["step"]) if p["detail"] else _MISSING_KEYS.get(p["label"])) or p["label"] for p in problems]
+    return [tr(locale, key) for key in dict.fromkeys(keys)]
+
+
 def _public_gate_allows(status: str, missing: list[str], compliance_report: dict) -> bool:
     return status == "attiva" and not missing and bool(compliance_report.get("publishable"))
 
 
 def _not_published_page(slug: str) -> HTMLResponse:
     safe_slug = ui.esc(slug)
-    return HTMLResponse(f"""<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Etichetta non ancora pubblicata</title><link rel="stylesheet" href="/static/app.css"></head><body><main style="max-width:760px;margin:60px auto;padding:24px"><div class="card"><div class="h1">Etichetta non ancora pubblicata</div><p>I dati sono in compilazione o devono ancora superare il controllo finale.</p><a class="btn btn-primary" href="/login?next=/preview/{safe_slug}">Accedi per completare o vedere l’anteprima</a></div></main></body></html>""", status_code=200)
+    return HTMLResponse(f"""<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Etichetta non ancora pubblicata</title><link rel="stylesheet" href="/static/app.css"></head><body><main style="max-width:760px;margin:60px auto;padding:24px"><div class="card"><div class="h1">Etichetta non ancora pubblicata</div><p>I dati sono in compilazione o devono ancora superare il controllo finale.</p><a class="btn btn-primary" href="/login?next=/preview/{safe_slug}">Accedi per completare o vedere l’anteprima</a></div></main></body></html>""", status_code=200, headers={"Content-Language": "it"})
 
 
 def _preview_response_headers() -> dict[str, str]:
@@ -521,6 +568,13 @@ def _preview_response_headers() -> dict[str, str]:
         "Content-Security-Policy": "default-src 'self'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'; object-src 'none'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'",
         "Cache-Control": "no-store",
     }
+
+
+def _declare_language(response: HTMLResponse, locale: str) -> HTMLResponse:
+    """Without ?lang= the page follows Accept-Language: a cache must keep one copy per language."""
+    response.headers["Content-Language"] = locale
+    response.headers["Vary"] = "Accept-Language"
+    return response
 
 
 def _render_label_page(
@@ -601,7 +655,7 @@ def _render_label_page(
                     approved = wine_archive.current(cur, row, locale)
                     if approved is not None:
                         request.state.approved_wine_copy = True
-                        return approved
+                        return _declare_language(approved, locale)
 
             cur.execute(
                 """
@@ -700,6 +754,8 @@ def _render_label_page(
                 item["component"]: dict(item)
                 for item in (cur.fetchall() or [])
             }).values())
+            # The gate of the publication, for the private preview only.
+            gate_missing = _publication_missing_fields(cur, int(row["wine_id"])) if preview else []
 
             cur.execute(
                 """
@@ -734,7 +790,6 @@ def _render_label_page(
         ingredient_text = ingredient_text + (", " if ingredient_text else "") + extra_ing
 
     public_missing = _label_missing(locale, ingredient_text, allergens, nut, recycle_rows)
-    is_incomplete = bool(public_missing)
 
     compliance_payload = {
         "wine": dict(row),
@@ -745,6 +800,12 @@ def _render_label_page(
         "meta": {"extra_ingredients": extra_ing},
     }
     compliance_report = run_explainable_wine_compliance(compliance_payload)
+    if preview and not allergens and "allergeni" not in gate_missing:
+        # The gate counts the rows: an old allergen without a text passes, but visitors read none.
+        gate_missing.append("allergeni")
+    # ``public_missing`` decides the public page; the preview lists what stops the publication, as the other pages do.
+    preview_missing = _preview_missing(locale, publication_problems(compliance_report, gate_missing)) if preview else []
+    is_incomplete = bool(preview_missing if preview else public_missing)
     # Continuity for printed QR codes: a page that is published (status
     # "attiva") is already on bottles, so it is never replaced by an error or
     # by "Etichetta non ancora pubblicata" when data is missing or the
@@ -777,7 +838,7 @@ def _render_label_page(
         </div>
         """
 
-    label_images_html = _label_images_html(image_rows, wine_name)
+    label_images_html = _label_images_html(image_rows, wine_name, locale)
 
     allergens_html = ""
 
@@ -886,7 +947,7 @@ def _render_label_page(
           </div>
         </section>
         """
-    elif preview and is_incomplete:
+    elif preview_missing:
         warning_html = f"""
         <section class="warningBox">
           <div class="warningIcon">!</div>
@@ -894,7 +955,7 @@ def _render_label_page(
             <div class="warningTitle">{ui.esc(tr(locale, "mandatory_data_incomplete"))}</div>
             <div class="warningText">
               {ui.esc(tr(locale, "technical_verification"))}
-              <b>{ui.esc(", ".join(public_missing))}</b>.
+              <b>{ui.esc(", ".join(preview_missing))}</b>.
             </div>
           </div>
         </section>
@@ -912,11 +973,12 @@ def _render_label_page(
     preview_path = f"/app/wine/{int(row['wine_id'])}/preview" if preview else (public_path or f"/e/{ui.esc(slug)}")
     for lang_code in SUPPORTED_LOCALES:
         active = " active" if lang_code == locale else ""
+        current = " aria-current='page'" if lang_code == locale else ""
         lang_links.append(
-            f"<a class='langLink{active}' href='{preview_path}?lang={lang_code}' hreflang='{lang_code}'>{lang_code.upper()}</a>"
+            f"<a class='langLink{active}' href='{preview_path}?lang={lang_code}' hreflang='{lang_code}' lang='{lang_code}'{current}>{lang_code.upper()}</a>"
         )
 
-    language_selector = "<nav class='languageSwitch' aria-label='Language'>" + "".join(lang_links) + "</nav>"
+    language_selector = f"<nav class='languageSwitch' aria-label='{ui.esc(tr(locale, 'language_selector'))}'>" + "".join(lang_links) + "</nav>"
 
     html = f"""<!doctype html>
 <html lang="{ui.esc(locale)}">
@@ -1223,7 +1285,7 @@ body {{
   display:flex;
   align-items:center;
   justify-content:center;
-  background:#f59e0b;
+  background:#b45309;
   color:white;
   font-weight:950;
   flex:0 0 auto;
@@ -1756,7 +1818,7 @@ body {{
     if preview:
         headers = _preview_response_headers()
     from qrfacile_app.ai_bindings import decorate
-    response=HTMLResponse(html, headers=headers)
+    response = _declare_language(HTMLResponse(html, headers=headers), locale)
     return response if preview else decorate(response,"wine",slug)
 
 

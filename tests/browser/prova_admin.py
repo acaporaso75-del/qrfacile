@@ -71,10 +71,10 @@ def prova_contesto_cantina(nav, db, admin, cantina, bozza):
         expect(page.locator("main").get_by_text(VINO).first).to_be_visible()
         riga = db.execute("SELECT entity_id FROM audit_log WHERE action='admin_winery_context_set' AND user_id=%s", (admin["id"],)).fetchone()
         assert riga["entity_id"] == cantina["cantina_id"]
-    with nav.controllo("/admin", "Reset contesto", "la cantina scelta viene tolta e la scelta registrata", "admin"):
+    with nav.controllo("/admin", "Togli contesto", "la cantina scelta viene tolta e la scelta registrata", "admin"):
         page.goto("/admin")
-        page.get_by_role("button", name="Reset contesto").click()
-        expect(page.get_by_role("button", name="Reset contesto")).to_have_count(0)
+        page.get_by_role("button", name="Togli contesto").click()
+        expect(page.get_by_role("button", name="Togli contesto")).to_have_count(0)
         assert db.execute("SELECT admin_active_winery_id AS id FROM users WHERE id=%s", (admin["id"],)).fetchone()["id"] is None
         assert db.execute("SELECT 1 FROM audit_log WHERE action='admin_winery_context_cleared' AND user_id=%s", (admin["id"],)).fetchone()
 

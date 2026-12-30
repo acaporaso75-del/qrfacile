@@ -125,6 +125,7 @@ def test_choosing_a_module_remembers_it(monkeypatch):
     from qrfacile_app import start_ui
 
     remembered = []
+    monkeypatch.setattr(switches, "is_enabled", lambda key: True)
     monkeypatch.setattr(start_ui, "require_any_role", lambda *a, **k: {"id": 1, "email": "b@x", "role": "business"})
     monkeypatch.setattr(start_ui, "require_csrf_or_same_origin", lambda request: None)
     monkeypatch.setattr(start_ui, "remember_module", lambda user_id, key: remembered.append((user_id, key)))

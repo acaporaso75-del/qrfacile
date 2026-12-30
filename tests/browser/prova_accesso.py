@@ -6,8 +6,9 @@ import secrets
 import time
 
 import pytest
-from ambiente import BASE
+from ambiente import BASE, USCITA
 from playwright.sync_api import expect
+from strumenti import pulsante_uscita, stesso_aspetto
 
 pytestmark = pytest.mark.area("accesso")
 FATTO = re.compile(r"/app/dashboard")
@@ -84,9 +85,11 @@ def prova_registrazione_verifica_e_primo_accesso(nav, db, posta):
         expect(page.get_by_text("Email verificata", exact=True)).to_be_visible()
         assert utente(db, dati["email"])["email_verified"] == 1
 
-    with nav.controllo("/verify-email/…", "Accedi", "login e arrivo sulla dashboard", "visitatore"):
-        page.locator("main").get_by_role("link", name="Accedi", exact=True).click()
-        expect(page).to_have_url(re.compile("/login"))
+    with nav.controllo("/verify-email/…", "Vai alla tua area", "chi è già entrato arriva alla dashboard senza rifare l'accesso", "cantina"):
+        page.locator("main").get_by_role("link", name="Vai alla tua area", exact=True).click()
+        expect(page).to_have_url(FATTO)
+        expect(page.get_by_text(dati["email"])).to_be_visible()
+    with nav.controllo("/login", "Entra", "login e arrivo sulla dashboard", "visitatore"):
         nav.entra(dati["email"], dati["parola"])
         expect(page).to_have_url(FATTO)
         expect(page.get_by_text(dati["email"])).to_be_visible()
@@ -102,6 +105,7 @@ def _in_attesa_di_verifica(nav, posta):
     dati = nuova()
     compila(nav.page, dati)
     registra(nav.page)
+    expect(nav.page).to_have_url(re.compile(r"/login\?created=1"))
     primo = collegamento(posta.attendi(dati["email"])[0])
     nav.entra(dati["email"], dati["parola"])
     expect(nav.page).to_have_url(re.compile("/verify-email-required"))
@@ -154,6 +158,7 @@ def prova_registrazione_campo_vuoto(nav, db, campo):
 
 def prova_registrazione_errori_del_server(nav, db, posta, cantina):
     page = nav.page
+    nav.ammetti("422")  # la risposta con l'errore, letta senza ricaricare la pagina
     with nav.controllo("/register-winery", "Crea account Cantina", "password diverse: errore e nessun account", "visitatore"):
         dati = nuova()
         compila(page, dati, conferma=secrets.token_urlsafe(16))
@@ -186,9 +191,9 @@ def prova_registrazione_errori_del_server(nav, db, posta, cantina):
 def prova_login_giusto_e_sbagliato(nav, db, cantina):
     page = nav.page
     for caso, email in (("password sbagliata", cantina["email"]), ("email sconosciuta", nuova()["email"])):
-        with nav.controllo("/login", "Entra", f"{caso}: errore «Credenziali non valide» e nessuna sessione", "visitatore"):
+        with nav.controllo("/login", "Entra", f"{caso}: errore «Email o password sbagliate» e nessuna sessione", "visitatore"):
             nav.entra(email, secrets.token_urlsafe(16))
-            expect(page.get_by_role("alert")).to_contain_text("Credenziali non valide")
+            expect(page.get_by_role("alert")).to_contain_text("Email o password sbagliate")
             assert sessioni(db, cantina["id"]) == 0
             assert not [c for c in nav.contesto.cookies() if c["name"] == "session_token"]
     with nav.controllo("/login", "Entra", "dashboard aperta e sessione salvata", "visitatore"):
@@ -251,8 +256,8 @@ def prova_uscita(nav, db, cantina):
     nav.entra(cantina["email"], cantina["parola"])
     expect(page).to_have_url(FATTO)
     vecchi = nav.contesto.cookies()
-    with nav.controllo("/app/dashboard", "Logout / Esci", "sessione cancellata e ritorno al login"):
-        page.locator('a[href="/logout"]:visible').first.click()
+    with nav.controllo("/app/dashboard", "Esci", "sessione cancellata e ritorno al login"):
+        page.locator('form[method="post"][action="/logout"] button:visible').first.click()
         expect(page).to_have_url(re.compile("/login"))
         assert sessioni(db, cantina["id"]) == 0
         assert not [c for c in nav.contesto.cookies() if c["name"] == "session_token"]
@@ -263,6 +268,44 @@ def prova_uscita(nav, db, cantina):
         nav.contesto.add_cookies(vecchi)
         page.goto("/app/dashboard")
         expect(page).to_have_url(re.compile("/login"))
+
+
+def prova_uscita_dal_vecchio_indirizzo(nav, db, cantina):
+    page = nav.page
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(page).to_have_url(FATTO)
+    with nav.controllo("/logout", "Resta collegato", "aprire la pagina non chiude la sessione"):
+        page.goto("/logout")
+        expect(page.get_by_role("heading", name="Vuoi uscire dal tuo account?")).to_be_visible()
+        assert sessioni(db, cantina["id"]) == 1
+        stesso_aspetto(pulsante_uscita(page, "Esci dall’account", "main"), page.get_by_role("link", name="Resta collegato"))
+        page.wait_for_load_state()  # senza lo stile la larghezza non vale
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=USCITA / f"uscita-conferma-{nav.vista}.png")
+        page.get_by_role("link", name="Resta collegato").click()
+        expect(page).to_have_url(re.compile("/app/start$"))
+    with nav.controllo("/logout", "Esci dall’account", "sessione cancellata e ritorno al login"):
+        page.goto("/logout")
+        pulsante_uscita(page, "Esci dall’account", "main").click()
+        expect(page).to_have_url(re.compile("/login$"))
+        assert sessioni(db, cantina["id"]) == 0
+
+
+def prova_uscita_con_sessione_scaduta(nav, db, cantina):
+    page = nav.page
+    nav.entra(cantina["email"], cantina["parola"])
+    expect(page).to_have_url(FATTO)
+    page.goto("/app/dashboard?view=full")
+    stesso_aspetto(pulsante_uscita(page, "Esci", ".topbar"), page.locator('.topbar-actions a[href="/app/billing"]'))
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.screenshot(path=USCITA / f"uscita-dashboard-{nav.vista}.png")
+    page.locator(".sidebarFooter").screenshot(path=USCITA / f"uscita-menu-{nav.vista}.png")
+    db.execute("DELETE FROM sessions WHERE user_id=%s", (cantina["id"],))
+    with nav.controllo("/app/dashboard", "Esci", "a sessione gia' scaduta esce senza errori"):
+        pulsante_uscita(page, "Esci", ".topbar").click()
+        expect(page).to_have_url(re.compile("/login$"))
+        assert not [c for c in nav.contesto.cookies() if c["name"] == "session_token"]
 
 
 def link_recupero(messaggio):
@@ -312,7 +355,7 @@ def prova_recupero_password(nav, db, posta, cantina):
         expect(altrove).to_have_url(re.compile("/login"))
     with nav.controllo("/login", "Entra", "la vecchia password è rifiutata", "visitatore"):
         nav.entra(cantina["email"], cantina["parola"])
-        expect(page.get_by_role("alert")).to_contain_text("Credenziali non valide")
+        expect(page.get_by_role("alert")).to_contain_text("Email o password sbagliate")
     with nav.controllo("/login", "Entra", "la nuova password apre la dashboard", "visitatore"):
         nav.entra(cantina["email"], nuova_parola)
         expect(page).to_have_url(FATTO)

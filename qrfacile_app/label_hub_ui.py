@@ -1,13 +1,17 @@
 # /opt/qrfacile/qrfacile_app/label_hub_ui.py
 
-import time
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import HTMLResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.g5_persona import ADMIN_CHOOSE, is_collaborator
+from qrfacile_app.g6_parole import permission_words
 from qrfacile_app.ui_shell import page, top_actions, esc, pill
+from qrfacile_app.wine_compliance_engine_ui import italian_datetime
 
 router = APIRouter()
 
@@ -16,7 +20,7 @@ def _fmt_ts(ts: int | None) -> str:
     if not ts:
         return "-"
     try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
+        return italian_datetime(datetime.fromtimestamp(int(ts), timezone.utc))
     except Exception:
         return "-"
 
@@ -128,20 +132,22 @@ def _columns(cur, table: str) -> set[str]:
     return {r["column_name"] for r in (cur.fetchall() or [])}
 
 
-def _pending_invites_for_label(cur, label_id: int) -> int:
-    if "source_label_id" not in _columns(cur, "studio_invites"):
-        return 0
+def _pending_invites_for_label(cur, label_id: int) -> dict[str, int]:
+    """Inviti che, accettati, affidano questa etichetta, contati per tipo: «label» solo lei, «wine» tutto il vino. È la regola del cruscotto."""
+    if not {"invite_type", "wine_id", "label_id", "status"} <= _columns(cur, "invites"):
+        return {}
     cur.execute(
         """
-        SELECT COUNT(*)::int AS cnt
-        FROM studio_invites
-        WHERE source_label_id=%s
-          AND used_at IS NULL
-          AND (expires_at IS NULL OR expires_at >= EXTRACT(EPOCH FROM now())::bigint)
+        SELECT i.invite_type, COUNT(*)::int AS cnt
+        FROM invites i
+        JOIN wine_labels wl ON wl.id=%s AND wl.winery_id=i.winery_id
+        WHERE i.status='pending' AND i.expires_at > now()
+          AND ((i.invite_type='wine' AND i.wine_id=wl.wine_id) OR (i.invite_type='label' AND i.label_id=wl.id))
+        GROUP BY i.invite_type
         """,
         (int(label_id),),
     )
-    return int((cur.fetchone() or {}).get("cnt") or 0)
+    return {row["invite_type"]: int(row["cnt"]) for row in (cur.fetchall() or [])}
 
 
 @router.get("/app/label/{label_id}", response_class=HTMLResponse)
@@ -149,6 +155,7 @@ def label_hub(request: Request, label_id: int):
     user = require_any_role(request, ("winery", "studio", "admin"))
     role = (user.get("role") or "").lower().strip()
     uid = int(user["id"])
+    collaborator = is_collaborator(request)
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -164,9 +171,9 @@ def label_hub(request: Request, label_id: int):
             elif role == "admin":
                 active_wid = _admin_active_winery_id(cur, uid)
                 if not active_wid:
-                    raise HTTPException(403, "Admin senza contesto cantina attivo")
+                    raise HTTPException(403, f"Prima scegli la cantina su cui lavorare. {ADMIN_CHOOSE}")
                 if int(active_wid) != int(label["winery_id"]):
-                    raise HTTPException(403, "Contesto cantina non corrisponde all'etichetta")
+                    raise HTTPException(403, f"Questa etichetta è di un'altra cantina. {ADMIN_CHOOSE}")
 
             elif role == "studio":
                 if not _studio_can_access_label(cur, uid, int(label_id), int(label["winery_id"])):
@@ -174,8 +181,9 @@ def label_hub(request: Request, label_id: int):
 
             # Uno studio vede solo il proprio accesso, mai nomi ed email di altri studi.
             only_user_id = uid if role == "studio" else None
+            # Degli inviti si parla solo a chi li manda. Prima gli inviti, poi gli affidati: chi accetta proprio ora non sparisce da tutti e due.
+            pending_invites = _pending_invites_for_label(cur, int(label_id)) if role in ("winery", "admin") else {}
             assigned_studios = _connected_studios_for_label(cur, int(label_id), only_user_id)
-            pending_invites = _pending_invites_for_label(cur, int(label_id))
 
     wine_name = esc(label.get("wine_name") or "")
     winery_name = esc(label.get("winery_name") or "")
@@ -186,7 +194,6 @@ def label_hub(request: Request, label_id: int):
     pub = bool(label.get("public_enabled"))
 
     badge_status = pill("Attiva", "green") if pub else pill("Bozza", "warn")
-    pub_url = f"/e/{slug}" if slug else "#"
 
     # =========================
     # STUDIO BOX
@@ -196,57 +203,50 @@ def label_hub(request: Request, label_id: int):
     if assigned_studios:
         cards = []
         for srow in assigned_studios:
-            studio_name = (srow.get("company_name") or "").strip() or (srow.get("email") or "Studio")
-            perms = []
-            if srow.get("can_view"):
-                perms.append("view")
-            if srow.get("can_edit"):
-                perms.append("edit")
-            if srow.get("can_media"):
-                perms.append("media")
-            if srow.get("can_export"):
-                perms.append("export")
-            if srow.get("can_publish"):
-                perms.append("publish")
+            studio_name = (srow.get("company_name") or "").strip() or (srow.get("email") or "Senza nome")
 
             cards.append(f"""
             <div class="card" style="margin-top:10px">
               <div class="h2">{esc(studio_name)}</div>
               <div class="p" style="margin-top:6px">
-                Permessi: <span class="mono">{esc(", ".join(perms) if perms else "-")}</span>
+                Permessi: {esc(permission_words(srow))}
               </div>
             </div>
             """)
 
         box_title = "Chi lavora su questa etichetta?"
-        box_text = "Questa etichetta è assegnata agli studi grafici operativi indicati sotto."
+        box_text = "Questa etichetta è assegnata a chi è indicato qui sotto."
         if role == "studio":
             box_title = "Il tuo accesso"
-            box_text = "Questa etichetta è assegnata al tuo studio."
+            box_text = "Questa etichetta è assegnata a te." if collaborator else "Questa etichetta è assegnata al tuo studio."
 
+        invite_note = "C’è un invito in attesa.<br>" if pending_invites else ""
         studio_box = f"""
         <div class="card" style="margin-top:14px;border-left:4px solid rgba(34,197,94,.55)">
           <div class="h2">{box_title}</div>
           <div class="p">
-            <span class="pill pill-green">Studio assegnato</span><br>
+            <span class="pill pill-green">Etichetta assegnata</span><br>
             {box_text}
-            La pubblicazione resta sotto controllo della cantina o dell’admin.
+            {invite_note}
+            La pubblicazione resta sotto il controllo della cantina o dell’amministratore.
           </div>
           {''.join(cards)}
-          {f"<div style='margin-top:12px'><a class='btn' href='/app/label/{int(label_id)}/acl'>Cambia Studio</a></div>" if role in ('winery', 'admin') else ""}
+          {f"<div style='margin-top:12px'><a class='btn' href='/app/label/{int(label_id)}/acl'>Cambia studio o collaboratore</a></div>" if role in ('winery', 'admin') else ""}
         </div>
         """
-    elif pending_invites > 0 and role in ("winery", "admin"):
+    elif role in ("winery", "admin") and pending_invites:
+        invited_for = " e ".join(words for kind, words in (("label", "per questa etichetta"), ("wine", "per tutto il vino"))
+                                 if pending_invites.get(kind))
         studio_box = f"""
         <div class="card" style="margin-top:14px;border-left:4px solid rgba(245,158,11,.55)">
           <div class="h2">Chi lavora su questa etichetta?</div>
           <div class="p">
             <span class="pill pill-warn">Invito in attesa</span><br>
-            Hai invitato uno Studio Grafico per questa etichetta. Lo studio apparirà qui dopo l'accettazione.
+            È stato mandato un invito {invited_for}. Lo studio o il collaboratore apparirà qui dopo averlo accettato.
           </div>
           <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
-            <a class="btn" href="/app/label/{int(label_id)}/acl">Cambia Studio</a>
-            <a class="btn" href="/app/winery/settings">Inviti e studi</a>
+            <a class="btn" href="/app/label/{int(label_id)}/acl">Assegna a studio o collaboratore</a>
+            <a class="btn" href="/app/winery/settings">Inviti, studi e collaboratori</a>
           </div>
         </div>
         """
@@ -256,12 +256,12 @@ def label_hub(request: Request, label_id: int):
           <div class="h2">Chi lavora su questa etichetta?</div>
           <div class="p">
             <span class="pill pill-muted">Gestisco io</span><br>
-            Nessuno studio grafico è ancora assegnato a questa etichetta.
-            Puoi scegliere uno studio collegato alla cantina per seguirla operativamente.
+            Nessuno studio o collaboratore è ancora assegnato a questa etichetta.
+            Puoi sceglierne uno fra quelli collegati alla cantina.
           </div>
           <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
-            <a class="btn btn-primary" href="/app/label/{int(label_id)}/acl">Assegna Studio</a>
-            <a class="btn" href="/app/winery/settings">Studi grafici autorizzati</a>
+            <a class="btn btn-primary" href="/app/label/{int(label_id)}/acl">Assegna a studio o collaboratore</a>
+            <a class="btn" href="/app/winery/settings">Studi e collaboratori</a>
           </div>
         </div>
         """
@@ -273,21 +273,24 @@ def label_hub(request: Request, label_id: int):
         (f"/app/wine/{int(label['wine_id'])}", "← Vino"),
         ("/app/dashboard", "Dashboard"),
         ("/app/labels/search", "Ricerca"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     # ======================
     # BODY
     # ======================
-    open_public_btn = f"<a class='btn btn-primary' target='_blank' href='{pub_url}'>Apri pubblica</a>" if pub else ""
+    open_public_btn = f"<a class='btn btn-primary' target='_blank' href='/e/{slug}'>Apri pagina pubblica</a>" if pub and slug else ""
+
+    until = "la cantina non la pubblica" if role == "studio" else "non la pubblichi"
+    draft_note = "" if pub else f"<div class='note' style='margin-top:12px'>Non pubblicata: resta in bozza finché {until}.</div>"
 
     studio_context_banner = ""
     if role == "studio":
         studio_context_banner = f"""
         <div class="card" style="margin-top:14px;border-left:4px solid rgba(59,130,246,.55);background:linear-gradient(135deg,rgba(239,246,255,.92),rgba(236,253,245,.88))">
-          <div class="h2">Accesso Studio Grafico</div>
+          <div class="h2">{"Accesso collaboratore" if collaborator else "Accesso Studio Grafico"}</div>
           <div class="p" style="margin-top:8px">
-            Stai lavorando come <b>studio grafico</b> per la cantina:
+            Stai lavorando come <b>{"collaboratore" if collaborator else "studio grafico"}</b> per la cantina:
             <b>{winery_name}</b>.<br>
             La pubblicazione e la gestione proprietaria restano alla cantina.
           </div>
@@ -306,7 +309,7 @@ def label_hub(request: Request, label_id: int):
     </div>
 
     <div class="note" style="margin-top:12px">
-      Lotto: <b>{lot or "-"}</b> · Slug: <span class="mono">{slug or "-"}</span> · Aggiornata: {updated}
+      Lotto: <b>{lot or "-"}</b> · Codice pagina: <span class="mono">{slug or "-"}</span> · Aggiornata: {updated}
     </div>
 
     <div class="card" style="margin-top:14px">
@@ -314,18 +317,18 @@ def label_hub(request: Request, label_id: int):
         <a class="btn" href="/app/wine/{int(label['wine_id'])}/images">Immagini</a>
         <a class="btn" href="/app/wine/{int(label['wine_id'])}/compliance">Dati obbligatori</a>
         <a class="btn" href="/app/label/{int(label_id)}/history">Storico</a>
-        {'' if role == 'studio' else f'<a class="btn" href="/app/label/{int(label_id)}/acl">Studio assegnato</a>'}
+        {'' if role == 'studio' else f'<a class="btn" href="/app/label/{int(label_id)}/acl">Studio o collaboratore</a>'}
         {open_public_btn}
       </div>
 
-      {"<div class='note' style='margin-top:12px'>Non pubblicata: resta in bozza finché non la attivi.</div>" if not pub else ""}
+      {draft_note}
     </div>
 
     {studio_box}
 
     <div class="note" style="margin-top:16px">
-      Flusso consigliato: <b>Immagine → Dati obbligatori → Export</b>.
-      La pubblicazione è gestita da Cantina/Admin.
+      Ordine consigliato: <b>immagini, dati obbligatori, poi il QR da scaricare</b>.
+      La pubblicazione la fa sempre la cantina o l’amministratore.
     </div>
     """
 

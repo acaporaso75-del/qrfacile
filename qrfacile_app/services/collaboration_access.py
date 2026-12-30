@@ -78,7 +78,7 @@ def get_label_permission(user: Mapping[str, Any], label_id: int) -> EffectiveLab
             )
             permission = cur.fetchone()
             if not permission:
-                raise HTTPException(403, "Etichetta non assegnata a questo studio")
+                raise HTTPException(403, "Questa etichetta non è assegnata a te")
 
             can_view = bool(permission.get("general_view") and permission.get("label_view"))
             can_edit = bool(can_view and permission.get("general_edit") and permission.get("label_edit"))
@@ -105,7 +105,8 @@ def studio_exportable_wines(cur, studio_user_id: int) -> set[int]:
         FROM wine_labels wl
         JOIN label_collaborators lc ON lc.wine_label_id=wl.id
         JOIN studio_clients sc ON sc.studio_user_id=lc.collaborator_user_id AND sc.winery_id=wl.winery_id
-        WHERE lc.collaborator_user_id=%s AND lc.active=TRUE AND lc.can_export=TRUE AND sc.can_view=TRUE
+        WHERE lc.collaborator_user_id=%s AND lc.active=TRUE AND lc.can_view=TRUE AND lc.can_export=TRUE
+          AND sc.can_view=TRUE
         """,
         (int(studio_user_id),),
     )

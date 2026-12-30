@@ -1,8 +1,9 @@
-import time
+from datetime import datetime, timezone
 from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
+from psycopg import Rollback
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
@@ -10,19 +11,29 @@ from qrfacile_app.audit_core import write_audit_event
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
+from qrfacile_app.g5_persona import ADMIN_CHOOSE
+from qrfacile_app.g6_parole import (
+    ADD_LABEL_HINT, LABEL_ASSIGNED, MANAGED_BY_WINERY, NOT_ASSIGNED, label_type_name, language_words,
+)
 from qrfacile_app.guided_flow import (
+    NAME_LABEL,
     STEPS,
     completion_from_missing,
+    mandatory_missing,
     publication_problems,
     render_guided_stepper,
     step_links,
     without_problems,
 )
+from qrfacile_app.premium_ui import _require_label_assignment
 from qrfacile_app.publish_routes import _publication_missing_fields
-from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
+from qrfacile_app.services.collaboration_access import (
+    EXPORT_NOTE, require_studio_wine_assignment, studio_exportable_wines,
+)
 from qrfacile_app.services.storage import versioned_upload_url
 from qrfacile_app.services.wine_compliance_explainability import run_explainable_wine_compliance
-from qrfacile_app.wine_compliance_engine_ui import _load_payload
+from qrfacile_app.wine_compliance_engine_ui import _load_payload, italian_datetime
+from qrfacile_app.wine_flow_ui import _can_edit
 
 router = APIRouter()
 
@@ -31,7 +42,7 @@ def _fmt_ts(ts: int | None) -> str:
     if not ts:
         return "-"
     try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
+        return italian_datetime(datetime.fromtimestamp(int(ts), timezone.utc))
     except Exception:
         return "-"
 
@@ -119,7 +130,33 @@ def _studio_can_access_wine(cur, studio_user_id: int, wine_id: int) -> bool:
         """,
         (int(wine_id), int(studio_user_id)),
     )
-    return bool(cur.fetchone())
+    if cur.fetchone():
+        return True
+    # A new wine has no labels yet: same rule as its data and photo pages.
+    try:
+        require_studio_wine_assignment({"id": int(studio_user_id), "role": "studio"}, int(wine_id), "view")
+    except HTTPException:
+        return False
+    return True
+
+
+def _studio_can_add_label(cur, user: dict, wine: dict) -> bool:
+    """The same two checks made when the new label is saved."""
+    cur.execute(
+        """
+        SELECT 1 FROM studio_clients /* security-review: selection-only */
+        WHERE winery_id=%s AND studio_user_id=%s AND can_view=TRUE AND can_create=TRUE
+        LIMIT 1
+        """,
+        (int(wine["winery_id"]), int(user["id"])),
+    )
+    if not cur.fetchone():
+        return False
+    try:
+        _require_label_assignment(cur, user, int(wine["wine_id"]))
+    except HTTPException:
+        return False
+    return True
 
 
 def _wine_assets(cur, wine_id: int) -> dict:
@@ -145,14 +182,18 @@ def _workflow_snapshot(wine: dict, assets: dict, published: bool, missing_fields
         published=published,
     )
     completed = without_problems(completed, problems)
-    missing = [label for key, label in (("wine", "dati vino"), ("images", "immagine fronte")) if key not in completed]
-    missing += [problem["label"] for problem in problems if problem["step"] != "wine"]
+    missing = [label for key, label in (("wine", NAME_LABEL), ("images", "immagine fronte")) if key not in completed]
+    missing += [name.lower() for name in mandatory_missing([p for p in problems if p["step"] != "wine"])]
     publishable = not missing
     percent = round(len(completed) / len(STEPS) * 100)
     state = "Pubblicata" if published else ("Pronta per la pubblicazione" if publishable else ("In compilazione" if completed else "Bozza"))
-    # The lot data have no page of their own: the final check says what to do.
+    # The name of the wine has no page of its own: the final check says what to do.
     next_step = next((key for key, _label in STEPS if key != "wine" and key not in completed), "review")
     return {"completed": completed, "missing": missing, "publishable": publishable, "percent": percent, "state": state, "next_step": next_step}
+
+
+# Righe mostrate nell'elenco della scheda: lo stato della gestione conta comunque tutte le etichette.
+LABELS_SHOWN = 80
 
 
 def _labels_for_wine(cur, wine_id: int, role: str, user_id: int) -> list[dict]:
@@ -180,7 +221,6 @@ def _labels_for_wine(cur, wine_id: int, role: str, user_id: int) -> list[dict]:
               AND lc.active=TRUE
               AND lc.can_view=TRUE
             ORDER BY wl.id DESC
-            LIMIT 80
             """,
             (int(wine_id), int(user_id)),
         )
@@ -201,7 +241,6 @@ def _labels_for_wine(cur, wine_id: int, role: str, user_id: int) -> list[dict]:
         JOIN qr_items qi ON qi.id = wl.qr_item_id
         WHERE wl.wine_id=%s
         ORDER BY wl.id DESC
-        LIMIT 80
         """,
         (int(wine_id),),
     )
@@ -225,7 +264,7 @@ def _label_management_map(cur, label_ids: list[int], only_studio_id: int | None 
     if not label_ids:
         return {}
 
-    out = {int(label_id): {"assigned": "", "active_studio_user_id": 0, "pending": 0} for label_id in label_ids}
+    out = {int(label_id): {"assigned": "", "active_studio_user_id": 0} for label_id in label_ids}
 
     cur.execute(
         """
@@ -248,37 +287,27 @@ def _label_management_map(cur, label_ids: list[int], only_studio_id: int | None 
         out[int(row["label_id"])]["assigned"] = (row.get("studio_names") or "").strip()
         out[int(row["label_id"])]["active_studio_user_id"] = int(row.get("active_studio_user_id") or 0)
 
-    if only_studio_id is None and "source_label_id" in _columns(cur, "studio_invites"):
-        cur.execute(
-            """
-            SELECT source_label_id AS label_id, COUNT(*)::int AS pending_count
-            FROM studio_invites
-            WHERE source_label_id = ANY(%s)
-              AND used_at IS NULL
-              AND (expires_at IS NULL OR expires_at >= EXTRACT(EPOCH FROM now())::bigint)
-            GROUP BY source_label_id
-            """,
-            (label_ids,),
-        )
-        for row in cur.fetchall() or []:
-            out[int(row["label_id"])]["pending"] = int(row.get("pending_count") or 0)
-
     return out
 
 
-def _connected_studio_count(cur, winery_id: int) -> int:
+def _waiting_invitations(cur, wine: dict) -> list[dict]:
+    """Inviti in attesa per questo vino o per una sua etichetta: è la regola di cruscotto, ricerca e scheda dell'etichetta.
+
+    Solo per cantina e admin: a chi lavora qui rivelerebbero altri studi.
+    """
+    if not {"invite_type", "label_id", "wine_id", "status", "expires_at"} <= _columns(cur, "invites"):
+        return []
     cur.execute(
         """
-        SELECT COUNT(*)::int AS cnt
-        FROM studio_clients sc /* security-review: selection-only */
-        JOIN users u ON u.id = sc.studio_user_id
-        WHERE sc.winery_id=%s
-          AND lower(u.role)='studio'
-          AND sc.can_view=TRUE
+        SELECT i.invite_type, i.label_id
+        FROM invites i
+        WHERE i.winery_id=%(winery)s AND i.status='pending' AND i.expires_at > now()
+          AND ((i.invite_type='wine' AND i.wine_id=%(wine)s)
+               OR (i.invite_type='label' AND i.label_id IN (SELECT id FROM wine_labels WHERE wine_id=%(wine)s)))
         """,
-        (int(winery_id),),
+        {"wine": int(wine["wine_id"]), "winery": int(wine["winery_id"])},
     )
-    return int((cur.fetchone() or {}).get("cnt") or 0)
+    return cur.fetchall() or []
 
 
 def _connected_studios(cur, winery_id: int) -> list[dict]:
@@ -292,7 +321,7 @@ def _connected_studios(cur, winery_id: int) -> list[dict]:
         JOIN users u ON u.id = sc.studio_user_id
         LEFT JOIN studios s ON s.user_id = u.id
         WHERE sc.winery_id=%s
-          AND lower(u.role)='studio'
+          AND lower(u.role) IN ('studio', 'collaborator')
           AND sc.can_view=TRUE
         ORDER BY lower(COALESCE(NULLIF(s.company_name, ''), u.email))
         """,
@@ -312,23 +341,15 @@ def _wine_management_active_id(management: dict[int, dict]) -> int:
     return 0
 
 
-def _label_type_name(label_type: str) -> str:
-    lt = (label_type or "").strip().lower()
-    if lt == "front":
-        return "Fronte"
-    if lt == "back":
-        return "Retro"
-    return (label_type or "Altro").strip().capitalize()
-
-
-def _management_picker(wine_id: int, active_studio_user_id: int, studios: list[dict], return_to: str) -> str:
+def _management_picker(wine_id: int, active_studio_user_id: int, studios: list[dict], return_to: str, can_invite: bool) -> str:
     options = [f"<option value='self' {'selected' if active_studio_user_id <= 0 else ''}>Gestisco io</option>"]
     for studio in studios:
         sid = int(studio["studio_user_id"])
         studio_name = (studio.get("company_name") or studio.get("email") or f"Studio {sid}").strip()
         selected = "selected" if sid == active_studio_user_id else ""
         options.append(f"<option value='studio:{sid}' {selected}>{esc(studio_name)}</option>")
-    options.append("<option value='invite'>+ Invita nuovo Studio</option>")
+    if can_invite:
+        options.append("<option value='invite'>+ Invita nuovo Studio</option>")
 
     return f"""
     <form method="post" action="/app/wine/{int(wine_id)}/management/set" class="wineHubManagementPicker">
@@ -342,36 +363,47 @@ def _management_picker(wine_id: int, active_studio_user_id: int, studios: list[d
     """
 
 
-def _management_section(labels: list[dict], management: dict[int, dict], role: str, wine_id: int, studios: list[dict]) -> str:
+def _management_section(labels: list[dict], management: dict[int, dict], role: str, wine_id: int, studios: list[dict],
+                        can_add: bool = False, invitations: list[dict] | None = None) -> str:
     main_picker = ""
+    invited = (invitations or []) if role in ("winery", "admin") else []
     active_id = _wine_management_active_id(management)
     assigned_names = sorted({str(info.get("assigned") or "").strip() for info in management.values() if info.get("assigned")})
     if active_id > 0 and len(assigned_names) == 1:
-        current_status = f"🏢 Studio assegnato: {esc(assigned_names[0])}"
+        current_status = f"🏢 Assegnato a: {esc(assigned_names[0])}"
+    elif len(assigned_names) == 1:
+        current_status = f"🏢 Solo alcune etichette sono affidate a: {esc(assigned_names[0])}"
     elif assigned_names:
-        current_status = "🏢 Studi diversi assegnati alle etichette del lotto"
+        current_status = f"🏢 Etichette affidate a persone diverse: {esc(', '.join(assigned_names))}"
+    elif invited:
+        for_wine = any(i["invite_type"] == "wine" for i in invited)
+        invited_labels = {i["label_id"] for i in invited}
+        if for_wine or all(label["label_id"] in invited_labels for label in labels):
+            current_status = "✉️ Invito in attesa: chi lo accetta apparirà qui."
+        else:
+            current_status = "✉️ Gestione mista: solo per alcune etichette c’è un invito in attesa."
     else:
         current_status = "👤 Gestione diretta della cantina"
+    if assigned_names and invited:
+        current_status += ". C’è un invito in attesa."
     if role in ("winery", "admin") and labels:
         main_picker = _management_picker(
             int(wine_id),
             active_id,
             studios,
             f"/app/wine/{int(wine_id)}#gestione-grafica",
+            role == "winery",
         )
 
-    if not labels:
-        rows_html = """
-        <div class="wineHubManagementEmpty">
-          Nessuna etichetta fronte/retro ancora creata per questo lotto.
-        </div>
-        """
+    can_choose = role in ("winery", "admin")
+    intro = "Scegli chi lavora sulla grafica di questo lotto." if can_choose else "Chi lavora su questo lotto lo decide la cantina."
+    if labels:
+        note = "La scelta vale per tutte le etichette del lotto." if can_choose else ""
     else:
-        rows_html = """
-        <div class="wineHubManagementEmpty">
-          La scelta viene applicata a tutte le etichette tecniche del lotto.
-        </div>
-        """
+        note = "Questo lotto non ha ancora etichette."
+        if can_add:
+            note += " Premi «+ Etichetta» qui sopra per aggiungerne una."
+    rows_html = f'<div class="wineHubManagementEmpty">{note}</div>' if note else ""
 
     return f"""
     <div class="card wineHubManagementCard" id="gestione-grafica">
@@ -379,7 +411,7 @@ def _management_section(labels: list[dict], management: dict[int, dict], role: s
         <div>
           <div class="wineHubSmallLabel">Fronte / Retro</div>
           <div class="h2">Gestione grafica del lotto</div>
-          <div class="p" style="margin-top:4px">Scegli chi lavora sulla grafica di questo lotto.</div>
+          <div class="p" style="margin-top:4px">{intro}</div>
           <div class="p" style="margin-top:8px"><b>Stato corrente:</b> {current_status}</div>
         </div>
       </div>
@@ -391,7 +423,7 @@ def _management_section(labels: list[dict], management: dict[int, dict], role: s
     """
 
 
-def _asset_card(kind: str, asset: dict | None, wine_id: int, wine_name: str = "") -> str:
+def _asset_card(kind: str, asset: dict | None, wine_id: int, wine_name: str = "", can_edit: bool = True) -> str:
     label = "Fronte" if kind == "front" else "Retro"
     asset = asset or {}
     thumb = (asset.get("img_thumb") or "").strip()
@@ -418,7 +450,7 @@ def _asset_card(kind: str, asset: dict | None, wine_id: int, wine_name: str = ""
           <div class="wineHubSmallLabel">Immagine etichetta</div>
           <div class="h2">{esc(label)}</div>
         </div>
-        <a class="btn" href="/app/wine/{int(wine_id)}/images">Gestisci</a>
+        <a class="btn" href="/app/wine/{int(wine_id)}/images">{"Gestisci" if can_edit else "Guarda"}</a>
       </div>
 
       {media}
@@ -440,11 +472,11 @@ def _label_row(r: dict, role: str = "") -> str:
 
     meta_parts = []
     if lt:
-        meta_parts.append(f"tipo {lt}")
+        meta_parts.append(label_type_name(lt))
     if lang:
-        meta_parts.append(f"lingua {lang}")
+        meta_parts.append(language_words(lang))
     if lot_override:
-        meta_parts.append(f"lotto {lot_override}")
+        meta_parts.append(f"Lotto: {lot_override}")
     if title_override:
         meta_parts.append(title_override)
 
@@ -454,7 +486,7 @@ def _label_row(r: dict, role: str = "") -> str:
     if pub and slug2:
         public_btn = f"""
         <a class="btn" href="/e/{esc(slug2)}" target="_blank">
-          Apri pubblica
+          Vedi etichetta pubblica
         </a>
         """
 
@@ -483,21 +515,45 @@ def _safe_return_to(return_to: str, wine_id: int) -> str:
     return f"/app/wine/{int(wine_id)}#gestione-grafica"
 
 
+# «Gestisco io» quando sul lotto c'è ancora qualcuno, oppure un invito che può farlo entrare.
+_WAITING_INVITE = ("un invito in attesa: chi lo accetta avrà accesso a questo lotto. "
+                   "Se non serve più, chi l’ha mandato può revocarlo dal Centro inviti.")
+_STILL_ASSIGNED = ("Fatto, ma qualche etichetta è ancora affidata a uno studio o collaboratore: il nome è in «Gestione grafica del lotto». "
+                   "Per toglierlo scegli di nuovo «Gestisco io» e premi «Salva»; se resta, scrivi all’Assistenza.")
+_SELF_MANAGED = {  # (qualcuno ancora affidato, invito in attesa)
+    (False, False): MANAGED_BY_WINERY,
+    (False, True): f"{MANAGED_BY_WINERY} C’è però {_WAITING_INVITE}",
+    (True, False): _STILL_ASSIGNED,
+    (True, True): f"{_STILL_ASSIGNED} C’è anche {_WAITING_INVITE}",
+}
+
 # The only messages this page shows. Senders use the code, or the exact sentence
 # when the same redirect can also land on pages that print the text themselves.
 _NOTICES = {
     "pubblicazione_tolta": "Il vino non è più pubblicato. I dati restano salvati.",
     "dati_completi": "I dati sono completi: puoi pubblicare normalmente.",
-    "gestione_interna": "Gestione interna attivata",
-    "studio_assegnato": "Studio assegnato al lotto",
-    "etichetta_assegnata": "Studio assegnato",
+    "gestione_interna": MANAGED_BY_WINERY,
+    "studio_assegnato": "Studio o collaboratore assegnato al lotto",
+    "etichetta_assegnata": LABEL_ASSIGNED,
     "invito_accettato": "Invito accettato",
+    # Older sentences, still found in links already sent.
+    "Studio assegnato": LABEL_ASSIGNED,
+    "Gestione interna attivata": MANAGED_BY_WINERY,
+    **{text: text for text in _SELF_MANAGED.values()},
 }
+_LOT_ASSIGNED = _NOTICES["studio_assegnato"]
+_NOT_CONNECTED = "Questo studio o collaboratore non è collegato alla cantina. Scegline un altro o invitalo di nuovo."
+_BAD_CHOICE = "Scelta non valida. Scegli dall'elenco chi lavora sul lotto e premi «Salva»."
 _ERRORS = {
-    "studio_non_valido": "Studio non valido",
-    "studio_non_collegato": "Studio non collegato alla cantina",
-    "scelta_non_valida": "Scelta gestione non valida",
+    "studio_non_collegato": _NOT_CONNECTED,
+    "scelta_non_valida": _BAD_CHOICE,
+    "Studio o collaboratore non valido": _BAD_CHOICE,
+    "Studio non collegato alla cantina": _NOT_CONNECTED,
+    "Scelta gestione non valida": _BAD_CHOICE,
 }
+# Le sole frasi con cui si torna al cruscotto dopo aver scelto chi lavora sul lotto.
+MANAGEMENT_NOTICES = frozenset({*_SELF_MANAGED.values(), _LOT_ASSIGNED, LABEL_ASSIGNED})
+MANAGEMENT_ERRORS = frozenset({_NOT_CONNECTED, _BAD_CHOICE})
 
 
 def _known_text(texts: dict[str, str], value: str, unknown: str = "") -> str:
@@ -516,29 +572,61 @@ def _with_notice(url: str, key: str, message: str) -> str:
     return out
 
 
-def _wine_label_ids(cur, wine_id: int) -> list[int]:
-    cur.execute(
-        "SELECT id FROM wine_labels WHERE wine_id=%s ORDER BY id",
-        (int(wine_id),),
-    )
-    return [int(r["id"]) for r in (cur.fetchall() or [])]
+def _lock_wine_management(cur, wine: dict, studio_user_id: int) -> tuple[list[int], dict | None, list[int]]:
+    """Ferma fino al commit ciò che l'affidamento legge: etichette del vino e collegamenti di chi le ha o le riceve.
+
+    Restituisce le etichette, il collegamento della persona scelta e le persone che si possono toccare.
+    Segue l'ordine unico scritto in services/invitations.py: vino, collegamenti, etichette per id, affidamenti.
+    I blocchi su vino ed etichette sono i più leggeri che bastano: non fermano salvataggi e pubblicazione.
+    Per questo un invito può essere accettato anche dopo il controllo finale: chi arriva così non è fra le
+    persone restituite, non si tocca e conta come arrivato subito dopo, con i soli permessi del suo invito.
+    """
+    wine_id = int(wine["wine_id"])
+    # Apre anche la transazione, senza la quale il blocco qui sotto non sarebbe un punto di ripristino.
+    cur.execute("SELECT id FROM qr_wines WHERE id=%s FOR NO KEY UPDATE", (wine_id,))
+    while True:
+        with cur.connection.transaction():
+            cur.execute(
+                """
+                SELECT sc.studio_user_id, sc.can_view, sc.can_edit, sc.can_create
+                FROM studio_clients sc
+                WHERE sc.winery_id=%s
+                  AND (sc.studio_user_id=%s OR sc.studio_user_id IN (
+                      SELECT lc.collaborator_user_id
+                      FROM label_collaborators lc
+                      JOIN wine_labels wl ON wl.id=lc.wine_label_id
+                      WHERE wl.wine_id=%s AND lc.active=TRUE))
+                ORDER BY sc.studio_user_id
+                FOR SHARE OF sc
+                """,
+                (int(wine["winery_id"]), int(studio_user_id), wine_id),
+            )
+            links = {int(row["studio_user_id"]): row for row in cur.fetchall()}
+            cur.execute("SELECT id FROM wine_labels WHERE wine_id=%s ORDER BY id FOR KEY SHARE", (wine_id,))
+            label_ids = [int(row["id"]) for row in cur.fetchall()]
+            cur.execute(
+                """
+                SELECT 1
+                FROM label_collaborators lc
+                JOIN studio_clients sc ON sc.studio_user_id=lc.collaborator_user_id AND sc.winery_id=%s
+                WHERE lc.wine_label_id = ANY(%s) AND lc.active=TRUE AND NOT lc.collaborator_user_id = ANY(%s)
+                LIMIT 1
+                """,
+                (int(wine["winery_id"]), label_ids, list(links)),
+            )
+            if not cur.fetchone():
+                break
+            # Mentre aspettavamo è arrivato un altro studio: il suo collegamento viene prima delle etichette.
+            raise Rollback()
+    link = links.get(int(studio_user_id))
+    return label_ids, link if link and link["can_view"] else None, sorted(links)
 
 
-def _assign_wine_management(cur, wine: dict, label_ids: list[int], studio_user_id: int) -> str | None:
-    cur.execute(
-        """
-        SELECT can_view, can_edit, can_create
-        FROM studio_clients /* security-review: selection-only */
-        WHERE winery_id=%s
-          AND studio_user_id=%s
-          AND can_view=TRUE
-        LIMIT 1
-        """,
-        (int(wine["winery_id"]), int(studio_user_id)),
-    )
-    sc = cur.fetchone()
-    if not sc:
-        return "Studio non collegato alla cantina"
+def _assign_wine_management(cur, link: dict | None, label_ids: list[int], studio_user_id: int,
+                            people: list[int]) -> str | None:
+    """`link` e `people` sono il collegamento e le persone letti e bloccati da _lock_wine_management."""
+    if not link:
+        return _NOT_CONNECTED
 
     if not label_ids:
         return None
@@ -549,9 +637,10 @@ def _assign_wine_management(cur, wine: dict, label_ids: list[int], studio_user_i
         SET active=FALSE, updated_at=now()
         WHERE wine_label_id = ANY(%s)
           AND active=TRUE
+          AND collaborator_user_id = ANY(%s)
           AND collaborator_user_id<>%s
         """,
-        (label_ids, int(studio_user_id)),
+        (label_ids, people, int(studio_user_id)),
     )
 
     for label_id in label_ids:
@@ -579,11 +668,41 @@ def _assign_wine_management(cur, wine: dict, label_ids: list[int], studio_user_i
             (
                 int(label_id),
                 int(studio_user_id),
-                bool(sc.get("can_edit")),
-                bool(sc.get("can_edit") or sc.get("can_create")),
+                bool(link.get("can_edit")),
+                bool(link.get("can_edit") or link.get("can_create")),
             ),
         )
     return None
+
+
+_STILL_ASSIGNED_SQL = """
+    SELECT EXISTS (
+      SELECT 1 FROM label_collaborators lc JOIN wine_labels wl ON wl.id=lc.wine_label_id
+      WHERE wl.wine_id=%(wine)s AND (%(label)s::bigint IS NULL OR wl.id=%(label)s::bigint)
+        AND lc.active=TRUE AND lc.can_view=TRUE
+    ) AS assigned"""
+_ASSIGNED_AND_INVITED_SQL = _STILL_ASSIGNED_SQL + """,
+    EXISTS (
+      SELECT 1 FROM invites i
+      WHERE i.winery_id=%(winery)s AND i.status='pending' AND i.expires_at>now()
+        AND ((i.invite_type='wine' AND i.wine_id=%(wine)s)
+             OR (i.invite_type='label' AND i.label_id IN (
+                 SELECT id FROM wine_labels
+                 WHERE wine_id=%(wine)s AND (%(label)s::bigint IS NULL OR id=%(label)s::bigint))))
+    ) AS invited"""
+
+
+def _self_managed_text(cur, wine: dict, label_id: int | None = None) -> str:
+    """Che cosa dire dopo «Gestisco io» sul lotto, o su una sola etichetta: allora contano solo lei e gli inviti che la riguardano.
+
+    Si legge dopo il commit, senza blocchi: conta anche chi è arrivato nel frattempo. Affidati e inviti si leggono con una
+    sola istruzione, quindi nello stesso istante: chi accetta proprio ora risulta invitato oppure già affidato, mai nessuno dei due.
+    """
+    with_invites = {"invite_type", "label_id", "wine_id", "status", "expires_at"} <= _columns(cur, "invites")
+    cur.execute(_ASSIGNED_AND_INVITED_SQL if with_invites else _STILL_ASSIGNED_SQL,
+                {"wine": int(wine["wine_id"]), "winery": int(wine["winery_id"]), "label": label_id})
+    found = cur.fetchone() or {}
+    return _SELF_MANAGED[bool(found.get("assigned")), bool(found.get("invited"))]
 
 
 @router.post("/app/wine/{wine_id}/management/set")
@@ -605,7 +724,7 @@ def wine_management_set(
             if role == "admin":
                 active_wid = _admin_active_winery_id(cur, int(user["id"]))
                 if not active_wid or int(active_wid) != int(wine["winery_id"]):
-                    raise HTTPException(403, "Contesto cantina non corrisponde al vino")
+                    raise HTTPException(403, f"Per questo vino scegli prima la sua cantina. {ADMIN_CHOOSE}")
             elif int(user["id"]) != int(wine["owner_user_id"]):
                 raise HTTPException(403, "Forbidden")
 
@@ -617,13 +736,20 @@ def wine_management_set(
                     status_code=303,
                 )
 
-            label_ids = _wine_label_ids(cur, int(wine_id))
+            studio_user_id = 0
+            if value.startswith("studio:"):
+                try:
+                    studio_user_id = int(value.split(":", 1)[1])
+                except ValueError:
+                    studio_user_id = 0
+
+            label_ids, link, people = _lock_wine_management(cur, wine, studio_user_id)
             old_studio_ids: list[int] = []
             if label_ids:
                 cur.execute(
                     """SELECT DISTINCT collaborator_user_id FROM label_collaborators
-                       WHERE wine_label_id = ANY(%s) AND active=TRUE AND can_view=TRUE""",
-                    (label_ids,),
+                       WHERE wine_label_id = ANY(%s) AND collaborator_user_id = ANY(%s) AND active=TRUE AND can_view=TRUE""",
+                    (label_ids, people),
                 )
                 old_studio_ids = sorted(int(row["collaborator_user_id"]) for row in (cur.fetchall() or []))
 
@@ -634,14 +760,15 @@ def wine_management_set(
                         UPDATE label_collaborators
                         SET active=FALSE, updated_at=now()
                         WHERE wine_label_id = ANY(%s)
+                          AND collaborator_user_id = ANY(%s)
                           AND active=TRUE
                         """,
-                        (label_ids,),
+                        (label_ids, people),
                     )
                     cur.execute(
                         """SELECT COUNT(*)::int AS active_count FROM label_collaborators
-                           WHERE wine_label_id = ANY(%s) AND active=TRUE AND can_view=TRUE""",
-                        (label_ids,),
+                           WHERE wine_label_id = ANY(%s) AND collaborator_user_id = ANY(%s) AND active=TRUE AND can_view=TRUE""",
+                        (label_ids, people),
                     )
                     if int((cur.fetchone() or {}).get("active_count") or 0) != 0:
                         raise RuntimeError("Verifica persistenza gestione diretta del lotto fallita")
@@ -655,24 +782,19 @@ def wine_management_set(
                     metadata={"old_studio_ids": old_studio_ids, "new_studio_id": None, "label_ids": label_ids},
                 )
                 return RedirectResponse(
-                    _with_notice(redirect_to, "msg", "Gestione interna attivata"),
+                    _with_notice(redirect_to, "msg", _self_managed_text(cur, wine)),
                     status_code=303,
                 )
 
             if value.startswith("studio:"):
-                try:
-                    studio_user_id = int(value.split(":", 1)[1])
-                except Exception:
-                    studio_user_id = 0
-
                 if studio_user_id <= 0:
                     conn.rollback()
                     return RedirectResponse(
-                        _with_notice(redirect_to, "err", "Studio non valido"),
+                        _with_notice(redirect_to, "err", _BAD_CHOICE),
                         status_code=303,
                     )
 
-                err = _assign_wine_management(cur, wine, label_ids, studio_user_id)
+                err = _assign_wine_management(cur, link, label_ids, studio_user_id, people)
                 if err:
                     conn.rollback()
                     return RedirectResponse(
@@ -701,13 +823,13 @@ def wine_management_set(
                     metadata={"old_studio_ids": old_studio_ids, "new_studio_id": studio_user_id, "label_ids": label_ids},
                 )
                 return RedirectResponse(
-                    _with_notice(redirect_to, "msg", "Studio assegnato al lotto"),
+                    _with_notice(redirect_to, "msg", _LOT_ASSIGNED),
                     status_code=303,
                 )
 
             conn.rollback()
             return RedirectResponse(
-                _with_notice(redirect_to, "err", "Scelta gestione non valida"),
+                _with_notice(redirect_to, "err", _BAD_CHOICE),
                 status_code=303,
             )
 
@@ -744,7 +866,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
                     )
 
                 if int(active_wid) != int(wine["winery_id"]):
-                    raise HTTPException(403, "Contesto cantina non corrisponde al vino")
+                    raise HTTPException(403, f"Per questo vino scegli prima la sua cantina. {ADMIN_CHOOSE}")
 
             elif role == "winery":
                 if int(uid) != int(wine["owner_user_id"]):
@@ -777,6 +899,8 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
 
             labels = _labels_for_wine(cur, int(wine_id), role, uid)
             label_ids = [int(row["label_id"]) for row in labels]
+            # Prima gli inviti, poi gli affidati: chi accetta proprio ora non sparisce da tutti e due.
+            waiting = _waiting_invitations(cur, wine) if role in ("winery", "admin") else []
             management = _label_management_map(cur, label_ids, uid if role == "studio" else None)
             connected_studios = _connected_studios(cur, int(wine["winery_id"])) if role in ("winery", "admin") else []
             # The wine is published when its main QR page is active (what
@@ -785,9 +909,11 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
             main_published = str(wine.get("qr_status") or "").strip().lower() == "attiva"
             missing_fields = _publication_missing_fields(cur, int(wine_id))
             can_export = role != "studio" or int(wine_id) in studio_exportable_wines(cur, uid)
+            can_add_label = role != "studio" or _studio_can_add_label(cur, user, wine)
 
     report = run_explainable_wine_compliance(_load_payload(int(wine_id), user))
     workflow = _workflow_snapshot(wine, assets, main_published, missing_fields, report)
+    can_edit = _can_edit(int(wine_id), user)
 
     app_base = getattr(request.app.state, "app_base_url", "").rstrip("/")
 
@@ -809,7 +935,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
             ("/app/start", "Menu"),
             ("/app/dashboard", "Dashboard"),
             ("/app/labels/search", "Ricerca avanzata"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 
@@ -838,28 +964,30 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
             """
     elif workflow["publishable"] or workflow["next_step"] == "review":
         main_action = f'<a class="btn btn-primary" href="/app/wine/{int(wine_id)}/review">Vai al controllo finale</a>'
+    elif not can_edit:
+        look_at, look_label = ("images", "Guarda le foto") if workflow["next_step"] == "images" else ("compliance", "Guarda i dati")
+        main_action = f'<a class="btn" href="/app/wine/{int(wine_id)}/{look_at}">{look_label}</a>'
     else:
         main_action = f'<a class="btn btn-primary" href="{step_links(wine_id)[workflow["next_step"]]}">Continua compilazione</a>'
 
     new_label_action = ""
-    if role in ("winery", "admin"):
+    if can_add_label:
         new_label_action = f"""
         <a class="btn" href="/app/new-label?wine_id={int(wine_id)}">
           + Etichetta
         </a>
         """
 
-    front_card = _asset_card("front", assets.get("front"), int(wine_id), wine_name)
-    back_card = _asset_card("back", assets.get("back"), int(wine_id), wine_name)
+    front_card = _asset_card("front", assets.get("front"), int(wine_id), wine_name, can_edit)
+    back_card = _asset_card("back", assets.get("back"), int(wine_id), wine_name, can_edit)
 
     if labels:
-        labels_html = "".join(_label_row(r, role) for r in labels)
+        labels_html = "".join(_label_row(r, role) for r in labels[:LABELS_SHOWN])
+        if len(labels) > LABELS_SHOWN:
+            whose = " fra quelle assegnate a te" if role == "studio" else ""
+            labels_html += f'''<div class="note">Qui ci sono solo le {LABELS_SHOWN} etichette più recenti{whose}. Per le altre usa la ricerca avanzata.</div>'''
     else:
-        empty_msg = (
-            "Nessuna etichetta assegnata a questo studio."
-            if role == "studio"
-            else "Puoi aggiungerla da “Altre opzioni”."
-        )
+        empty_msg = f"Per aggiungerne una {ADD_LABEL_HINT}." if can_add_label else NOT_ASSIGNED
 
         labels_html = f"""
         <div class="card wineHubEmptyLabels">
@@ -879,14 +1007,13 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
     if role == "studio":
         studio_note = """
         <div class="note" style="margin-top:18px">
-          In questa schermata lo studio vede solo il lavoro rilevante per sé:
-          soprattutto le etichette assegnate.
+          Qui vedi solo le etichette assegnate a te.
         </div>
         """
     if not can_export:
         studio_note += f'<div class="note" style="margin-top:12px">{EXPORT_NOTE}</div>'
 
-    management_section = _management_section(labels, management, role, int(wine_id), connected_studios)
+    management_section = _management_section(labels, management, role, int(wine_id), connected_studios, can_add_label, waiting)
 
     body = f"""
     <section class="wineHubWrap">
@@ -928,8 +1055,9 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
       <div class="card" style="margin-top:18px;padding:22px" id="stato-etichetta">
         <div class="wineHubCardHead"><div><div class="wineHubSmallLabel">Stato etichetta</div><div class="h2">{esc(workflow['state'])}</div></div><span class="pill {'pill-green' if workflow['publishable'] else 'pill-muted'}">{workflow['percent']}% completo</span></div>
         <div style="height:10px;border-radius:999px;background:#e2e8f0;overflow:hidden;margin:14px 0"><div style="height:100%;width:{workflow['percent']}%;background:#14b8a6"></div></div>
+        <p class="p">Conta i passi del percorso: {len(workflow['completed'])} di {len(STEPS)} fatti. La «Completezza» su 100 è un’altra misura: riguarda i controlli sui dati obbligatori.</p>
         {('<div class="note note-ok"><b>Etichetta pronta per la pubblicazione</b></div>' if workflow['publishable'] and not is_published else '')}
-        {('<div class="note"><b>Dati mancanti:</b> ' + esc(', '.join(workflow['missing'])) + '</div>' if workflow['missing'] else '')}
+        {('<div class="note"><b>Dati mancanti:</b> ' + esc(', '.join(workflow['missing'])) + ('' if can_edit or workflow['missing'] == [NAME_LABEL] else '. Li completa chi ha il permesso di modifica.') + '</div>' if workflow['missing'] else '')}
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
           {main_action}
           {('<a class="btn" target="_blank" rel="noopener" href="/preview/' + esc(slug) + '">Apri anteprima</a>' if slug else '')}
@@ -942,7 +1070,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
           <div class="wineHubActionButtons">
             {public_action}
             {'' if is_published or not can_export else f'<a class="btn" href="/app/wine/{int(wine_id)}/export">Scarica QR</a>'}
-            {f'<a class="btn" href="/app/wine/{int(wine_id)}/stampa">Stampa GS1</a>' if getattr(getattr(request.scope.get("app"), "state", None), "gs1_print", False) else ""}
+            {f'<a class="btn" href="/app/wine/{int(wine_id)}/stampa">Stampa GS1</a>' if can_export and getattr(getattr(request.scope.get("app"), "state", None), "gs1_print", False) else ""}
             {new_label_action}
             {unpublish_action}
           </div>
@@ -969,7 +1097,7 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
           <div>
             <div class="wineHubSmallLabel">Etichette collegate</div>
             <div class="h2">Etichette del vino</div>
-            {'' if role == 'studio' else '<div class="p" style="margin-top:4px">Assegna ogni etichetta allo studio grafico che la seguirà operativamente.</div>'}
+            {'' if role == 'studio' else '<div class="p" style="margin-top:4px">Premi «Apri» su un’etichetta per scegliere lo studio o il collaboratore che ci lavora.</div>'}
           </div>
         </div>
 
@@ -1377,12 +1505,18 @@ def wine_hub(request: Request, wine_id: int, tab: str | None = None):
     </section>
     """
 
+    msg = _known_text(_NOTICES, request.query_params.get("msg", ""))
+    err = _known_text(_ERRORS, request.query_params.get("err", ""), "Operazione non riuscita. Riprova.")
+    if role not in ("winery", "admin"):
+        # Chi lavora sul lotto lo decide la cantina: le frasi su quella scelta sono solo per lei e per l'amministratore.
+        msg, err = "" if msg in MANAGEMENT_NOTICES else msg, "" if err in MANAGEMENT_ERRORS else err
+
     return HTMLResponse(page(
         title="QRFACILE · Lotto vino",
         subtitle="Riepilogo del lotto",
         body_html=body,
-        msg=_known_text(_NOTICES, request.query_params.get("msg", "")),
-        err=_known_text(_ERRORS, request.query_params.get("err", ""), "Operazione non riuscita. Riprova."),
+        msg=msg,
+        err=err,
         actions_html=actions,
         user_email=user.get("email", ""),
         role=role,

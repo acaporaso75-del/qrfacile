@@ -2,6 +2,7 @@
 import os
 import re
 import unicodedata
+from decimal import Decimal
 from io import BytesIO
 from urllib.parse import quote, urlsplit
 from zipfile import BadZipFile, ZipFile
@@ -46,20 +47,39 @@ def _key(value):
     return "".join(char for char in text if char.isalnum())
 
 
-def _volume(value, unit):
+UNITS = {"ml": 1, "mlt": 1, "millilitro": 1, "millilitri": 1, "cl": 10, "clt": 10, "centilitro": 10, "centilitri": 10,
+         "l": 1000, "lt": 1000, "ltr": 1000, "litro": 1000, "litri": 1000}
+
+
+def _unit(label):
+    """Millilitres in a unit such as «ml.» or «MLT - Millilitri»; None when it is unknown or ambiguous."""
+    if not re.fullmatch(r"[^\W\d_]+(?:[\s.()\-–]+[^\W\d_]+)*[\s.)]*", label):
+        return None
+    sizes = {UNITS.get(word) for word in re.findall(r"[^\W\d_]+", label.casefold())}
+    return sizes.pop() if len(sizes) == 1 else None
+
+
+def _volume(value, unit, header_unit=""):
     text = str(value or "").strip().replace(",", ".")
-    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(ml|cl|l|mlt|clt|ltr)?", text, re.I)
-    units = {"ml": 1, "mlt": 1, "millilitro": 1, "millilitri": 1, "cl": 10, "clt": 10,
-             "centilitro": 10, "centilitri": 10, "l": 1000, "ltr": 1000, "litro": 1000, "litri": 1000}
-    if not match:
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([^\W\d_]\D*)?", text)
+    if not match or (match[2] and not _unit(match[2])):
         raise ValueError("Contenuto non riconosciuto.")
-    multiplier = units.get((match[2] or unit or "").casefold())
-    if not multiplier:
+    if not match[2] and not _unit(unit or header_unit):
         raise ValueError("Unità di misura mancante o non riconosciuta.")
-    ml = float(match[1]) * multiplier
-    if ml != int(ml) or not 1 <= ml <= 5000:
+    # Beside a content that states its own unit, a sales unit such as «PZ» says nothing about the volume.
+    found = [(label, place) for label, place in (
+        (match[2], "nel contenuto"), (header_unit, "nell’intestazione"), (unit, "nella colonna dell’unità"))
+        if label and _unit(label)]
+    multipliers = {_unit(label) for label, _ in found}
+    if len(multipliers) > 1:
+        places = ", ".join(f"«{label[:20]}» {place}" for label, place in found)
+        raise ValueError(f"Unità di misura diverse: {places}. Scrivi la stessa unità in ogni punto e ricarica il file.")
+    multiplier = multipliers.pop()
+    # Decimal, not float: 1.001 l is exactly 1001 ml. The range check comes first, so quantize never overflows.
+    quantity, one_ml = Decimal(match[1]), Decimal(1) / multiplier
+    if not one_ml <= quantity <= 5000 * one_ml or quantity != quantity.quantize(one_ml):
         raise ValueError("Capacità non valida.")
-    return int(ml)
+    return int(quantity * multiplier)
 
 
 def _excel_gtin(cell):
@@ -123,9 +143,8 @@ def workbook_rows(data):
                 try:
                     unit_index = indexes["unit"]
                     unit = str(cells[unit_index].value or "").strip() if unit_index is not None else ""
-                    if not unit and volume_key.endswith("ml"):
-                        unit = "ml"
-                    volume = _volume(cells[indexes["volume"]].value, unit)
+                    header_unit = "ml" if volume_key.endswith("ml") else ""
+                    volume = _volume(cells[indexes["volume"]].value, unit, header_unit)
                     results.append({"line": line, "name": name, "volume_ml": volume, "gtin": _excel_gtin(code)})
                 except ValueError as exc:
                     results.append({"line": line, "name": name, "error": str(exc)})

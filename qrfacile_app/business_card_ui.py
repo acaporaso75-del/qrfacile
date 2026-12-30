@@ -1,5 +1,6 @@
 """Owner-managed team cards; public pages use a published snapshot."""
 
+import hashlib
 import hmac
 from starlette.background import BackgroundTask
 from . import business_card_social as social
@@ -11,7 +12,7 @@ import os
 import re
 import secrets
 from html import escape
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -31,9 +32,15 @@ from qrfacile_app.business_card import (
     vcard,
 )
 from qrfacile_app.csrf_core import require_csrf
+from qrfacile_app.media import in_image_thread
 
 router = APIRouter()
 PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"}
+# La regola di sicurezza dell'anteprima ammette solo immagini data: senza un'icona dichiarata
+# il browser chiede /favicon.ico e la regola lo blocca.
+PREVIEW_ICON = '<link rel="icon" href="data:image/svg+xml,' + quote(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#0f766e"/>'
+    '<path fill="#fff" d="M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM10 10h3v3h-3z"/></svg>') + '">'
 
 
 def enabled():
@@ -57,6 +64,12 @@ def customers():
 def roles():
     """Con l'apertura ai clienti i biglietti valgono per ogni attività, non solo per il vino."""
     return ("admin", "winery", "studio", "business") if customers() else ("admin",)
+
+
+def colleague_roles():
+    """Ruoli salvati nel database: il collaboratore vale come uno studio."""
+    allowed = [role for role in roles() if role != "admin"]
+    return allowed + ["collaborator"] if "studio" in allowed else allowed
 
 
 def available(role):
@@ -153,7 +166,7 @@ def public_url(request, slug):
 
 
 @router.get("/app/business-cards", response_class=HTMLResponse)
-def index(request: Request):
+def index(request: Request, msg: str = "", err: str = ""):
     uid = owner(request)
     with db() as conn, conn.cursor() as cur:
         sql = """SELECT slug,owner_user_id,draft->>'first_name' AS first_name,
@@ -166,10 +179,15 @@ def index(request: Request):
         cur.execute(sql + " ORDER BY updated_at DESC", args)
         rows = cur.fetchall()
     body = "<header><h1>Biglietti da visita digitali</h1><p>Un QR per persona. Aggiorna i dati anche dopo la stampa.</p></header>"
+    for role, text in (("status", msg), ("alert", err)):
+        if text:
+            body += f'<p class="card" role="{role}">{escape(text)}</p>'
     body += design_link("vcard")
     body += link("/app/start", "Centro moduli") + link(
         "/app/business-cards/new", "Nuovo biglietto", True
     )
+    if not rows:
+        body += '<p class="card">Non hai ancora biglietti. Premi «Nuovo biglietto» per creare il primo.</p>'
     if trial.enabled():
         body += trial.panel(request,uid)
     if customers():
@@ -251,7 +269,7 @@ async def delegate(request: Request, slug: str):
             cur.execute(
                 """SELECT id FROM users WHERE lower(email)=lower(%s) AND email_verified=1
                            AND role=ANY(%s) AND id<>%s LIMIT 2""",
-                (email, [role for role in roles() if role != "admin"], uid),
+                (email, colleague_roles(), uid),
             )
             matches = cur.fetchall()
             supplied = str(values.get("editor_code", "")).strip().lower()
@@ -270,8 +288,21 @@ async def delegate(request: Request, slug: str):
             (editor_id, slug, uid, int(values["revision"])),
         )
         if cur.rowcount != 1:
-            raise HTTPException(409, "Ricaricare il biglietto")
-    return RedirectResponse("/app/business-cards/" + slug, status_code=303)
+            # The same form sent twice (double click, slow network): the first one did the job.
+            cur.execute(
+                "SELECT revision,editor_user_id FROM business_cards WHERE slug=%s AND owner_user_id=%s",
+                (slug, uid),
+            )
+            row = cur.fetchone()
+            if (
+                not row
+                or row["revision"] != int(values["revision"]) + 1
+                or row["editor_user_id"] != editor_id
+            ):
+                raise HTTPException(
+                    409, "Il biglietto è stato modificato: ricarica la pagina"
+                )
+    return reopen(slug)
 
 
 @router.get("/app/business-cards/{slug}", response_class=HTMLResponse)
@@ -315,7 +346,11 @@ def editor(
         fields.append(
             f'<input type="hidden" name="source" value="{escape(source, quote=True)}">'
         )
-    for key, (label, maximum) in FIELDS.items():
+    # La provincia sta con CAP e città; i campi e i loro nomi restano gli stessi.
+    order = [key for key in FIELDS if key != "region"]
+    order.insert(order.index("city") + 1, "region")
+    for key in order:
+        label, maximum = FIELDS[key]
         value = escape(str(data.get(key, "")), quote=True)
         if key == "accent":
             control = f'<input aria-label="{escape(label)}" type="color" style="height:48px" name="accent" value="{value or "#186154"}">'
@@ -333,6 +368,7 @@ def editor(
             control = f'<input aria-label="{escape(label)}" name="{key}" type="{kind}" maxlength="{maximum}" value="{value}" {"required" if key in ("first_name", "last_name") else ""}>'
         fields.append(f"<label>{escape(label)}{control}</label>")
     body = (
+        "<style>a.action,button{margin:6px 10px 6px 0}header+a.action{margin-top:14px}</style>"
         "<header><h1>Biglietto digitale</h1><p>Solo i dati pubblicati sono visibili tramite il QR.</p></header>"
         + link("/app/business-cards", "Tutti i biglietti")
     )
@@ -342,7 +378,7 @@ def editor(
         body += f'''<form class="card" method="post" action="{action}/delegate">{form_token(request)}
         <input type="hidden" name="revision" value="{revision}">
         <label>Collaboratore con accesso alla bozza<input type="email" name="editor_email" value="{escape(assignee or "", quote=True)}"></label>
-        <label>Codice collaboratore<input name="editor_code" maxlength="16" autocomplete="off"></label>
+        <label style="margin-top:12px">Codice collaboratore<input name="editor_code" maxlength="16" autocomplete="off"></label>
         <p>Chiedi al collaboratore il codice nella sezione “Il mio codice collaboratore” dei suoi biglietti.</p>
         <p>Inserisci l’email di un account QRFacile verificato. Potrà leggere e modificare solo questa bozza. Svuota il campo email per revocare l’accesso.</p>
         <button>Salva accesso</button></form>'''
@@ -356,8 +392,9 @@ def editor(
             fields.append(
                 f'<label><input type="checkbox" name="remove_{key}" value="1">Rimuovi {label.lower()}</label>'
             )
+    operation = "" if slug else f'<input type="hidden" name="operation" value="{secrets.token_hex(16)}">'
     body += (
-        f'<form class="card" method="post" enctype="multipart/form-data" action="{action}">{form_token(request)}<input type="hidden" name="revision" value="{revision}"><div class="grid">'
+        f'<form class="card" method="post" enctype="multipart/form-data" action="{action}">{form_token(request)}<input type="hidden" name="revision" value="{revision}">{operation}<div class="grid">'
         + "".join(fields)
         + '</div><p>Pubblica soltanto dati professionali autorizzati.</p><button name="intent" value="draft">Salva bozza</button>'
     )
@@ -393,6 +430,21 @@ def editor(
     )
 
 
+def already_saved(row, rev, intent, data=None):
+    """The same form sent twice (double click, slow network): the first one did the job."""
+    if not row or row["revision"] != rev + 1:
+        return False
+    if intent in ("unpublish", "resume"):
+        return bool(row["published"]) and bool(row["suspended_at"]) == (intent == "unpublish")
+    return row["draft"] == data and (
+        intent == "draft" or (row["published"] == data and not row["suspended_at"])
+    )
+
+
+def reopen(slug, task=None):
+    return RedirectResponse("/app/business-cards/" + slug, status_code=303, background=task)
+
+
 @router.post("/app/business-cards/{slug}")
 async def save(request: Request, slug: str):
     uid = owner(request)
@@ -415,6 +467,7 @@ async def save(request: Request, slug: str):
     if not re.fullmatch(r"[0-9]{1,18}", str(values.get("revision", "0"))):
         raise HTTPException(400)
     rev = int(values.get("revision", "0"))
+    d = None
     if intent in ("draft", "publish"):
         try:
             d = clean_profile(values)
@@ -427,7 +480,8 @@ async def save(request: Request, slug: str):
             for key in MEDIA:
                 upload = values.get(key)
                 if isinstance(upload, UploadFile) and upload.filename:
-                    d[key] = image_data(await upload.read(MAX_IMAGE + 1))
+                    raw = await upload.read(MAX_IMAGE + 1)
+                    d[key] = await in_image_thread(image_data, raw)
                 elif previous.get(key) and values.get("remove_" + key) != "1":
                     d[key] = previous[key]
         except ValueError as exc:
@@ -451,6 +505,16 @@ async def save(request: Request, slug: str):
     with db() as conn, conn.cursor() as cur:
         if slug == "new":
             slug = secrets.token_hex(12)
+            # The address comes from the opened form: sending it twice finds the card already there.
+            operation = str(values.get("operation", ""))
+            if re.fullmatch("[a-f0-9]{32}", operation):
+                sent = hashlib.sha256(f"business-card:{uid}:{operation}".encode()).hexdigest()[:24]
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (sent,))
+                cur.execute("SELECT * FROM business_cards WHERE slug=%s AND owner_user_id=%s", (sent, uid))
+                previous_card = cur.fetchone()
+                if already_saved(previous_card, 0, intent, d):
+                    return reopen(sent)
+                slug = slug if previous_card else sent
             if intent=="publish":
                 from qrfacile_app.module_plans import allocate
                 allocate(conn, uid, "vcard", slug)
@@ -492,6 +556,12 @@ async def save(request: Request, slug: str):
                 (json.dumps(d), slug, uid, rev),
             )
         if cur.rowcount != 1:
+            cur.execute(
+                "SELECT * FROM business_cards WHERE slug=%s AND (owner_user_id=%s OR editor_user_id=%s)",
+                (slug, uid, uid),
+            )
+            if already_saved(cur.fetchone(), rev, intent, d):
+                return reopen(slug)
             raise HTTPException(
                 409, "Il biglietto è stato modificato: ricarica la pagina"
             )
@@ -501,7 +571,7 @@ async def save(request: Request, slug: str):
         url = _social_origin(request, slug)
         if url:
             task = BackgroundTask(social.warm, snapshot, url)
-    return RedirectResponse("/app/business-cards/" + slug, status_code=303, background=task)
+    return reopen(slug, task)
 
 
 @router.get("/app/business-cards/{slug}/preview")
@@ -513,7 +583,8 @@ def preview(request: Request, slug: str, lang: str = "it"):
         "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'",
     }
     return HTMLResponse(
-        render_profile(row["draft"], path + ".vcf", lang=lang, page_url=path),
+        render_profile(row["draft"], path + ".vcf", lang=lang, page_url=path)
+        .replace("</head>", PREVIEW_ICON + "</head>", 1),
         headers=headers,
     )
 

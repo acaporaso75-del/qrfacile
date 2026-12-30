@@ -55,14 +55,36 @@ Password-reset requests lock the matched user, allow at most five requests per
 accounts, and invalidate older unused links before creating a replacement.
 
 Failed logins are recorded by SHA-256 identity hash and client address, never by
-plain email. Transaction advisory locks make the 10-per-identity and 50-per-IP
-limits within 15 minutes safe against concurrent attempts. Unknown identities
-still run a real password-hash verification, and every rejected login uses the
-same public error. Apply `sql/2026_login_rate_limit.sql` before this application
+plain email. Within a rolling 15-minute window login is refused after any of:
+
+| Failed logins counted | Limit | Constant in `qrfacile_app/auth_routes.py` |
+| --- | --- | --- |
+| Same account from the same address | 10 | `LOGIN_PAIR_MAX_FAILURES` |
+| Same address, any account | 50 | `LOGIN_IP_MAX_FAILURES` |
+| Same account, any address | 100 | `LOGIN_IDENTITY_MAX_FAILURES` |
+
+An IPv6 /64 network counts as one address. Each attempt is counted before the
+password check, and a successful login clears only the failures of that account
+from that address. Transaction advisory locks keep the limits safe against
+concurrent attempts. Unknown identities still run a real password-hash
+verification, and wrong credentials always give the same public error. Apply `sql/2026_login_rate_limit.sql` before this application
 revision is enabled; records older than 24 hours are removed during subsequent
 login attempts, and the migration is transaction-wrapped and idempotent. The
 dedicated `2026_login_rate_limit_rollback.sql` removes only these transient
 counters and leaves users, credentials and sessions unchanged.
+
+The client address comes from `qrfacile_app/client_address.py`. `X-Forwarded-For`
+is read only when the connection arrives from a trusted proxy, and only back to
+the first address that is not a trusted proxy. `QRFACILE_TRUSTED_PROXIES` lists
+the trusted proxies as IP addresses or networks separated by commas:
+
+- unset or empty: loopback and private networks are trusted (`127.0.0.0/8`, `::1`,
+  `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`);
+- set: the value replaces that default, so it must list every proxy in the chain,
+  including local ones. A proxy with a public address must always be declared;
+- invalid: the application refuses to start and names the setting.
+
+The value is read at startup: restart the application after changing it.
 
 All new passwords created through Cantina registration, Studio registration or
 password reset use the same server-side policy: 12 to 128 characters. Matching

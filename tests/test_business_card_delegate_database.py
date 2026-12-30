@@ -46,8 +46,10 @@ def cards(monkeypatch):
 
             def act(uid):
                 def allowed(request, roles):
-                    assert USERS[uid] in roles
-                    request.state._auth_user = {"id": uid, "role": USERS[uid]}
+                    # Come nell'accesso vero: il collaboratore vale come uno studio.
+                    role = "studio" if USERS[uid] == "collaborator" else USERS[uid]
+                    assert role in roles
+                    request.state._auth_user = {"id": uid, "role": role}
                     return request.state._auth_user
                 monkeypatch.setattr("qrfacile_app.auth_core.require_any_role", allowed)
                 return client
@@ -65,7 +67,7 @@ def cards(monkeypatch):
             conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
 
 
-@pytest.mark.parametrize("owner,editor", [(1, 3), (2, 3), (3, 4), (3, 1), (3, 2)])
+@pytest.mark.parametrize("owner,editor", [(1, 3), (2, 3), (3, 4), (3, 1), (3, 2), (3, 6), (1, 6)])
 def test_companies_share_and_receive_cards(cards, owner, editor):
     act, share = cards
     assert share(owner, editor) == (303, editor)
@@ -73,7 +75,7 @@ def test_companies_share_and_receive_cards(cards, owner, editor):
     assert page.status_code == 200 and "Modifica bozza condivisa" in page.text
 
 
-@pytest.mark.parametrize("editor,code", [(4, "0" * 16), (5, None), (6, None), (7, None), (3, None)])
+@pytest.mark.parametrize("editor,code", [(4, "0" * 16), (5, None), (7, None), (3, None)])
 def test_sharing_is_refused_without_a_verified_matching_account(cards, editor, code):
     _, share = cards
     assert share(3, editor, code) == (422, None)

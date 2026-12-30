@@ -1,6 +1,7 @@
 """QRFacile Marketing. Tenant-owned pages and anonymous daily request counts."""
 
 import csv
+import hashlib
 import io
 import os
 import re
@@ -32,6 +33,9 @@ PRIVATE = {
     "X-Robots-Tag": "noindex, nofollow",
     "Referrer-Policy": "no-referrer",
 }
+# Pagine con il menu dell'account: agli altri siti non dicono nulla, al nostro si',
+# altrimenti il server non riconosce i moduli del menu, come l'uscita.
+PRIVATE_PAGE = {**PRIVATE, "Referrer-Policy": "same-origin"}
 ASSETS = '<link rel="stylesheet" href="/static/marketing.css">'
 ROLES = ("business", "admin", "winery", "studio", "collaborator")
 
@@ -100,7 +104,7 @@ def admin(user, body):
             user_email=user["email"],
             role=user["role"],
         ),
-        headers=PRIVATE,
+        headers=PRIVATE_PAGE,
     )
 
 
@@ -249,9 +253,10 @@ def editor(request, user, row=None, error="", values=None):
         f'<label>{label}<input type="datetime-local" name="{key}" value="{esc(str(data.get(key, "")))}"></label>'
         for key, label in (("start", "Inizio"), ("end", "Fine"))
     )
+    operation = "" if row else f'<input type="hidden" name="operation" value="{secrets.token_hex(16)}">'
     html = f"""<div class="mk-bar">{button(ROOT, "← Tutte le campagne")}<b>{"Modifica campagna" if row else "Nuova campagna"}</b></div>{alert}
     <div class="mk-grid"><form id="mk-edit" action="{path}" method="post" enctype="multipart/form-data">
-    {csrf_input(request)}<input type="hidden" name="revision" value="{row["revision"] if row else 0}">
+    {csrf_input(request)}<input type="hidden" name="revision" value="{row["revision"] if row else 0}">{operation}
     <section class="mk-pane"><h2>1. La tua pagina</h2>{field("brand")}{field("title")}{field("body")}
     <div class="mk-two"><label>Modello<select name="theme">{options}</select></label>
     <label>Colore principale<input type="color" name="color" value="{esc(str(data.get("color", "#145a50")))}"></label></div>
@@ -285,13 +290,27 @@ def revision(form):
     return int(value)
 
 
+CHANGED = "La campagna è cambiata. Riaprila prima di salvare."
+
+
+def reopen(slug):
+    return RedirectResponse(ROOT + "/" + slug, status_code=303)
+
+
+def already_saved(row, rev, data, intent):
+    """The same form sent twice (double click, slow network): the first one did the job."""
+    return bool(row and row["revision"] == rev + 1 and row["draft"] == data
+                and (intent == "draft" or row["published"] == data))
+
+
 def persist(request, slug, user, form, files):
     uid = user["id"]
     row = None if slug == "new" else owned(slug, uid)
     rev = revision(form)
-    if rev != (row["revision"] if row else 0):
-        raise HTTPException(409, "La campagna è cambiata. Riaprila prima di salvare.")
     intent = form.get("intent")
+    changed = rev != (row["revision"] if row else 0)
+    if changed and (not row or intent == "preview"):
+        raise HTTPException(409, CHANGED)
     if not active() and intent != "preview":
         raise HTTPException(403, "Beta conclusa")
     if intent not in ("preview", "draft", "publish"):
@@ -304,16 +323,31 @@ def persist(request, slug, user, form, files):
             elif row and not form.get("remove_" + key) and row["draft"].get(key):
                 data[key] = row["draft"][key]
     except ValueError as exc:
+        if changed:
+            raise HTTPException(409, CHANGED) from exc
         response = editor(request, user, row, str(exc), form)
         response.status_code = 422
         return response
     if intent == "preview":
         return landing(data, True)
+    if changed:
+        if already_saved(row, rev, data, intent):
+            return reopen(slug)
+        raise HTTPException(409, CHANGED)
     from .shield.urls import profile
     profile(uid,uid,data,"MARKETING")
     with pg() as db:
         if not row:
+            # The address comes from the opened form: sending it twice finds the campaign already there.
+            operation = form.get("operation", "")
             slug = secrets.token_hex(12)
+            if re.fullmatch("[a-f0-9]{32}", operation):
+                sent = hashlib.sha256(f"campaign:{uid}:{operation}".encode()).hexdigest()[:24]
+                db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (sent,))
+                previous = db.execute("SELECT * FROM marketing_campaigns WHERE slug=%s", (sent,)).fetchone()
+                if previous and already_saved(previous, 0, data, intent):
+                    return reopen(sent)
+                slug = slug if previous else sent
             db.execute(
                 "INSERT INTO marketing_campaigns(slug,owner_id,draft,published) VALUES (%s,%s,%s,%s)",
                 (slug, uid, Jsonb(data), Jsonb(data) if intent == "publish" else None),
@@ -327,11 +361,13 @@ def persist(request, slug, user, form, files):
                 (Jsonb(data), intent == "publish", Jsonb(data), uid, slug, rev),
             )
             if saved.rowcount != 1:
-                raise HTTPException(409)
+                if already_saved(owned(slug, uid), rev, data, intent):
+                    return reopen(slug)
+                raise HTTPException(409, CHANGED)
         if intent=="publish" and not (row and row.get("published")):
             from qrfacile_app.module_plans import allocate
             allocate(db, uid, "marketing", slug)
-    return RedirectResponse(ROOT + "/" + slug, status_code=303)
+    return reopen(slug)
 
 
 @router.post("/app/marketing/{slug}")
@@ -372,6 +408,8 @@ async def toggle(request: Request, slug: str):
         row = owned(slug, user["id"])
         if not row["published"]:
             raise HTTPException(409)
+        if row["revision"] == rev + 1 and row["paused"] == (mode == "pause"):
+            return  # Same button pressed twice: already done.
         if mode=="resume":
             from .shield.urls import profile
             profile(user["id"],user["id"],row["published"],"RESUME")
@@ -382,10 +420,10 @@ async def toggle(request: Request, slug: str):
                 (mode == "pause", user["id"], slug, rev),
             )
             if changed.rowcount != 1:
-                raise HTTPException(409)
+                raise HTTPException(409, CHANGED)
 
     await run_in_threadpool(update)
-    return RedirectResponse(ROOT + "/" + slug, status_code=303)
+    return reopen(slug)
 
 
 @router.get("/app/marketing/{slug}/qr.{kind}")
@@ -437,7 +475,7 @@ def stats(request: Request, slug: str, download: bool = False):
                 "Content-Disposition": 'attachment; filename="aperture.csv"',
             },
         )
-    top = max(1, *counts.values())
+    top = max([1, *counts.values()])
     bars = "".join(
         f'<span title="{day} · {n}" style="height:{100 * n / top:.1f}%"></span>'
         for day, n in series

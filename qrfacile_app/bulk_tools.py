@@ -1,5 +1,4 @@
 import io
-import json
 import re
 import time
 from html import escape
@@ -9,11 +8,11 @@ from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from psycopg.rows import dict_row
 
-from qrfacile_app.auth_core import require_any_role
+from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
-from qrfacile_app.services.invitations import assign_wine_invitees
-from qrfacile_app.util import now_epoch, new_slug
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE
+from qrfacile_app.ui_shell import page, top_actions
 
 # QR generation (PNG for PDF)
 import qrcode
@@ -30,6 +29,7 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 
 router = APIRouter()
+PRINT_LIMIT = 1000
 
 
 # ----------------------------
@@ -52,23 +52,48 @@ def _qr_png_bytes(url: str) -> bytes:
     return bio.getvalue()
 
 
-def skipped_reasons(without_qr: int, not_opening: int) -> list[str]:
-    """Why some labels are not in a print file, in plain words."""
+def skipped_reasons(without_qr: int, not_opening: int, *, no_permission: int = 0,
+                    over_limit: int = 0, limit: int = 0) -> list[str]:
+    """Why some labels are not in a print file, in plain words. Count only labels the user can see."""
     reasons = []
+    if no_permission:
+        reasons.append(f"Etichette che puoi vedere ma non scaricare: {no_permission}. {EXPORT_NOTE}")
     if without_qr:
         reasons.append(f"Etichette senza QR: {without_qr}")
     if not_opening:
         reasons.append(f"Etichette con un QR che non apre nessuna pagina: {not_opening}")
+    if over_limit:
+        reasons.append(f"Etichette oltre il massimo di {limit} per file: {over_limit}")
     return reasons
 
 
-def _skipped_page(request: Request, printable: int, reasons: list[str]) -> HTMLResponse:
+def nothing_to_print(message: str, reasons: list[str]) -> str:
+    return " ".join(part.rstrip(".") + "." for part in (message, *reasons))
+
+
+def _remaining_labels(request: Request, total: int) -> str:
+    """How to print the labels over the maximum: one larger file, or a smaller choice when even that is not enough."""
+    if total <= PRINT_LIMIT:
+        url = request.url.remove_query_params("avviso_letto").include_query_params(limit=PRINT_LIMIT)
+        return f'<p><a class="btn" href="/app/labels/printpack.pdf?{escape(url.query)}">Prepara un solo PDF con tutte</a></p>'
+    now = request.query_params
+    hidden = "".join(f'<input type="hidden" name="{escape(name)}" value="{escape(value)}">'
+                     for name, value in now.items() if name not in ("q", "lot", "avviso_letto"))
+    return f"""<form method="get" action="/app/labels/printpack.pdf">{hidden}
+<p>Scrivi il nome del vino o il lotto: avrai un PDF più piccolo. Ripeti per gli altri.</p>
+<label>Vino<input class="input" name="q" value="{escape(now.get('q', ''))}"></label>
+<label>Lotto<input class="input" name="lot" value="{escape(now.get('lot', ''))}"></label>
+<p><button class="btn" type="submit">Prepara il PDF</button></p></form>"""
+
+
+def _skipped_page(request: Request, printable: int, reasons: list[str], total: int) -> HTMLResponse:
     query = str(request.url.include_query_params(avviso_letto=1).query)
     items = "".join(f"<li>{escape(reason)}</li>" for reason in reasons)
+    remaining = _remaining_labels(request, total) if total > printable else ""
     return HTMLResponse(f"""<!doctype html><html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>QRFacile · PDF per la tipografia</title>
 <link rel="stylesheet" href="/static/app.css"></head><body><main class="container"><div class="card">
-<h1 class="h1">Alcune etichette non saranno nel PDF</h1><ul>{items}</ul><p>QR nel PDF: {printable}</p>
+<h1 class="h1">Alcune etichette non saranno nel PDF</h1><ul>{items}</ul><p>QR nel PDF: {printable}</p>{remaining}
 <p><a class="btn btn-primary" href="/app/labels/printpack.pdf?{escape(query)}">Scarica il PDF</a>
 <a class="btn" href="/app/labels/search">Torna alle etichette</a></p></div></main></body></html>""")
 
@@ -103,8 +128,9 @@ def _allowed_wineries_macro(cur, user: dict) -> List[int]:
     return [int(r["id"])] if r else []
 
 
-def _studio_acl_where(studio_user_id: int) -> str:
+def _studio_acl_where(studio_user_id: int, *, download: bool = True) -> str:
     # Used by the print file: connection, label assignment and download permission are all required.
+    # Without download: the labels this studio can see, to tell it how many are left out.
     return f"""EXISTS (
         SELECT 1
         FROM label_collaborators lc
@@ -113,7 +139,7 @@ def _studio_acl_where(studio_user_id: int) -> str:
          AND sc.winery_id=wl.winery_id
         WHERE lc.wine_label_id=wl.id
           AND lc.collaborator_user_id={int(studio_user_id)}
-          AND lc.active=TRUE AND lc.can_view=TRUE AND lc.can_export=TRUE AND sc.can_view=TRUE
+          AND lc.active=TRUE AND lc.can_view=TRUE {'AND lc.can_export=TRUE' if download else ''} AND sc.can_view=TRUE
     )"""
 
 
@@ -184,153 +210,72 @@ def _label_owner_check(cur, user: dict, label_id: int) -> dict:
     return lb
 
 
-def _parse_lots(text: str) -> List[str]:
-    """
-    One lot per line. Trims empties. Max 500.
-    """
-    lots = []
-    for line in (text or "").splitlines():
-        s = line.strip()
-        if s:
-            lots.append(s)
-    return lots[:500]
+# ----------------------------
+# Copia dei lotti: sospesa
+# ----------------------------
+COPY_SUSPENDED = (
+    "La copia dei lotti è sospesa: non è stata creata nessuna etichetta. "
+    "Per aggiungere un lotto apri «Nuovo lotto» dalla dashboard."
+)
 
 
-# ----------------------------
-# Bulk clone (UI)
-# ----------------------------
+def _label_to_copy(request: Request, user: dict, label_id: int) -> dict:
+    """La sospensione non cambia chi può arrivare qui: stessi controlli sull'etichetta e sul permesso di creare."""
+    with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+        if user["role"] == "studio":
+            src = _label_visible_to_studio(cur, label_id, int(user["id"]))
+        else:
+            src = _label_owner_check(cur, user, label_id)
+    require_any_role(request, ["winery", "studio", "admin"], winery_id=int(src["winery_id"]), need="create")
+    return src
+
+
 @router.get("/app/bulk/clone", response_class=HTMLResponse)
 def bulk_clone_form(request: Request, label_id: int = 0):
     user = require_any_role(request, ["winery", "studio", "admin"])
+    new_lot, can_create = "/app/new-wine", True
     if label_id:
-        with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
-            if user["role"] == "studio":
-                src = _label_visible_to_studio(cur, label_id, int(user["id"]))
-            else:
-                src = _label_owner_check(cur, user, label_id)
-        require_any_role(request, ["winery", "studio", "admin"], winery_id=src["winery_id"], need="create")
-    return HTMLResponse(f"""
-<!doctype html>
-<html lang="it">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bulk clone</title>
-<link rel="stylesheet" href="/static/app.css">
-</head>
-<body>
-<div class="container">
-  <div class="h1">Bulk clone etichette</div>
-  <div class="p">Replica una etichetta N volte cambiando lotto (1 per riga). Crea nuovi QR.</div>
+        new_lot += f"?winery_id={int(_label_to_copy(request, user, label_id)['winery_id'])}"
+    elif user["role"] == "studio":
+        uid = int(user["id"])
+        can_create = bool(set(studio_allowed_wineries(uid)) & set(studio_allowed_wineries(uid, need="create")))
 
-  <form class="card" method="post" action="/app/bulk/clone" style="max-width:760px">
-    <label>ID etichetta sorgente</label>
-    <input aria-label="ID etichetta sorgente" class="input" name="label_id" value="{label_id or ''}" required>
+    if can_create:
+        what_to_do = """
+        <p class="p">Per aggiungere un lotto usa <b>Nuovo lotto</b>: scegli il vino e scrivi il codice del lotto.
+        Ottieni subito il QR del nuovo lotto, poi completi i suoi dati. Ogni lotto usa 1 QR vino della cantina
+        (2 se scegli la durata di 25 anni).</p>"""
+        button = f'<a class="btn btn-primary" href="{new_lot}">Nuovo lotto</a>'
+    else:
+        what_to_do = '<p class="p">Per creare un lotto chiedi alla cantina il permesso di creare.</p>'
+        button = ""
 
-    <div style="margin-top:12px">
-      <label>Lista lotti (uno per riga)</label>
-      <textarea aria-label="Lista lotti (uno per riga)" class="input" name="lots" rows="10" style="min-height:220px" placeholder="L24-001&#10;L24-002&#10;L24-003"></textarea>
-    </div>
-
-    <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
-      <button class="btn btn-primary" type="submit">Clona</button>
-      <a class="btn" href="/app/labels/search">Ricerca</a>
-      <a class="btn" href="/app/dashboard">Dashboard</a>
-    </div>
-
-    <div class="note" style="margin-top:12px">
-      Studio: serve permesso <b>create</b> sulla cantina. Cantina: puoi clonare solo le tue etichette.
-    </div>
-  </form>
-</div>
-</body>
-</html>
-""")
+    return HTMLResponse(page(
+        title="QRFACILE · Copia dei lotti",
+        subtitle="Copia dei lotti",
+        body_html=f"""
+      <section class="card" style="max-width:860px">
+        <h1 class="h2">La copia dei lotti è sospesa</h1>
+        <p class="p">Per ora da questa pagina non si possono creare etichette. Quelle che hai già restano come sono.</p>
+        {what_to_do}
+        <div class="row" style="margin-top:18px;gap:10px;flex-wrap:wrap">
+          {button}
+          <a class="btn" href="/app/labels/search">Ricerca etichette</a>
+          <a class="btn" href="/app/dashboard">Torna alla dashboard</a>
+        </div>
+      </section>""",
+        actions_html=top_actions(("/app/start", "Menu"), ("/logout", "Esci")),
+        role=user["role"],
+        user_email=user.get("email", ""),
+    ))
 
 
 @router.post("/app/bulk/clone")
-def bulk_clone_post(request: Request, label_id: int = Form(...), lots: str = Form("")):
+def bulk_clone_post(request: Request, label_id: int = Form(...)):
     require_csrf_or_same_origin(request)
     user = require_any_role(request, ["winery", "studio", "admin"])
-    ts = now_epoch()
-    lot_list = _parse_lots(lots)
-    if not lot_list:
-        raise HTTPException(400, "Inserisci almeno un lotto")
-
-    created = 0
-
-    with pg() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            role = (user.get("role") or "").lower()
-
-            # load source label with permission rules
-            if role == "studio":
-                src = _label_visible_to_studio(cur, int(label_id), int(user["id"]))
-                # ENFORCEMENT: studio must have create on winery_id
-                require_any_role(request, ["studio", "admin"], winery_id=int(src["winery_id"]), need="create")
-            else:
-                src = _label_owner_check(cur, user, int(label_id))
-
-            for lot in lot_list:
-                # create new qr_items
-                slug = new_slug()
-                public_path = f"/e/{slug}"
-                payload = json.dumps(
-                    {"type": "wine_label", "label_type": src["label_type"], "lang": src["language"]},
-                    ensure_ascii=False
-                )
-
-                # owner_user_id: cantina owner_user_id (NOT studio id)
-                cur.execute("SELECT owner_user_id FROM wineries WHERE id=%s", (int(src["winery_id"]),))
-                ow = cur.fetchone()
-                owner_user_id = int(ow["owner_user_id"]) if ow and ow.get("owner_user_id") else None
-                if not owner_user_id:
-                    raise HTTPException(500, "Owner cantina non trovato")
-
-                cur.execute("""
-                  INSERT INTO qr_items(owner_user_id, winery_id, qr_type, status, slug, title, public_path, has_back, payload, created_at, updated_at)
-                  VALUES (%s,%s,'cantina','bozza',%s,%s,%s,1,%s::jsonb,%s,%s)
-                  RETURNING id
-                """, (
-                    owner_user_id,
-                    int(src["winery_id"]),
-                    slug,
-                    f"{src['wine_name']} ({src['label_type']})",
-                    public_path,
-                    payload,
-                    ts,
-                    ts
-                ))
-                qr_item_id = int(cur.fetchone()["id"])
-
-                # clone wine_labels
-                cur.execute("""
-                  INSERT INTO wine_labels(
-                    wine_id, winery_id, qr_item_id,
-                    label_type, language, lot_override, title_override,
-                    active, public_enabled, published_at,
-                    created_at, updated_at,
-                    created_by_user_id
-                  )
-                  VALUES (%s,%s,%s,%s,%s,%s,%s,TRUE,FALSE,NULL,%s,%s,%s)
-                  RETURNING id
-                """, (
-                    int(src["wine_id"]),
-                    int(src["winery_id"]),
-                    qr_item_id,
-                    src["label_type"],
-                    src["language"],
-                    lot,
-                    src.get("title_override"),
-                    ts, ts,
-                    int(user["id"]) if role == "studio" else None
-                ))
-                assign_wine_invitees(cur, wine_id=int(src["wine_id"]), label_id=int(cur.fetchone()["id"]))
-                created += 1
-
-        conn.commit()
-
-    return HTMLResponse(f"<h2>OK</h2><p>Clonate: <b>{created}</b></p><p><a href='/app/labels/search'>Torna alla ricerca</a></p>")
+    _label_to_copy(request, user, label_id)
+    raise HTTPException(409, COPY_SUSPENDED)
 
 
 # ----------------------------
@@ -345,14 +290,21 @@ def printpack_pdf(
     language: str = "",
     winery_id: int = 0,
     limit: int = 200,
+    ids: str = "",
     avviso_letto: int = 0,
 ):
     """
     Genera PDF multipagina con griglia 3x4 (12 QR per pagina) + titolo su ogni cella.
     Se qualche etichetta resta fuori, prima mostra un avviso a schermo.
-    Rispetta ACL macro e micro (studio).
+    Rispetta ACL macro e micro (studio): ids sceglie solo tra le etichette già consentite.
     """
     user = require_any_role(request, ["winery", "studio", "admin"])
+    try:
+        chosen = [int(x) for x in ids.split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(400, "IDs non validi")
+    if ids and not chosen:
+        raise HTTPException(400, "Nessuna etichetta selezionata")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -366,7 +318,7 @@ def printpack_pdf(
                     raise HTTPException(403, "Cantina non autorizzata")
                 allowed = [int(winery_id)]
 
-            limit = max(1, min(int(limit), 1000))
+            limit = max(1, min(int(limit), PRINT_LIMIT))
 
             cond = ["wl.winery_id = ANY(%s)"]
             params = [allowed]
@@ -383,9 +335,14 @@ def printpack_pdf(
             if language:
                 cond.append("wl.language=%s")
                 params.append(language)
+            if chosen:
+                cond.append("wl.id = ANY(%s)")
+                params.append(chosen)
 
+            visible = downloadable = "TRUE"
             if role == "studio":
-                cond.append(_studio_acl_where(int(user["id"])))
+                visible = _studio_acl_where(int(user["id"]), download=False)
+                downloadable = _studio_acl_where(int(user["id"]))
 
             where = " AND ".join(cond)
 
@@ -398,7 +355,7 @@ def printpack_pdf(
               JOIN qr_wines qw ON qw.id=wl.wine_id
               JOIN wineries w ON w.id=wl.winery_id
               JOIN qr_items qi ON qi.id=wl.qr_item_id AND qi.id=qw.qr_item_id
-              WHERE {where} AND COALESCE(qi.slug,'')<>''
+              WHERE {where} AND {downloadable} AND COALESCE(qi.slug,'')<>''
               ORDER BY wl.id DESC
               LIMIT %s
             """, params + [limit])
@@ -406,21 +363,30 @@ def printpack_pdf(
 
             # /e/{slug} finds its page through qr_wines.qr_item_id: other codes are not printed.
             cur.execute(f"""
-              SELECT COUNT(*) FILTER (WHERE COALESCE(qi.slug,'')='') AS without_qr,
-                     COUNT(*) FILTER (WHERE COALESCE(qi.slug,'')<>'' AND qi.id IS DISTINCT FROM qw.qr_item_id) AS not_opening
-              FROM wine_labels wl
-              JOIN qr_wines qw ON qw.id=wl.wine_id
-              JOIN wineries w ON w.id=wl.winery_id
-              LEFT JOIN qr_items qi ON qi.id=wl.qr_item_id
-              WHERE {where}
+              SELECT COUNT(*) FILTER (WHERE NOT downloadable) AS no_permission,
+                     COUNT(*) FILTER (WHERE downloadable AND NOT has_qr) AS without_qr,
+                     COUNT(*) FILTER (WHERE downloadable AND has_qr AND NOT opens) AS not_opening,
+                     COUNT(*) FILTER (WHERE downloadable AND has_qr AND opens) AS printable
+              FROM (
+                SELECT {downloadable} AS downloadable,
+                       COALESCE(qi.slug,'')<>'' AS has_qr,
+                       qi.id IS NOT DISTINCT FROM qw.qr_item_id AS opens
+                FROM wine_labels wl
+                JOIN qr_wines qw ON qw.id=wl.wine_id
+                JOIN wineries w ON w.id=wl.winery_id
+                LEFT JOIN qr_items qi ON qi.id=wl.qr_item_id
+                WHERE {where} AND {visible}
+              ) seen
             """, params)
             counts = cur.fetchone()
-            reasons = skipped_reasons(int(counts["without_qr"]), int(counts["not_opening"]))
+            reasons = skipped_reasons(
+                int(counts["without_qr"]), int(counts["not_opening"]), no_permission=int(counts["no_permission"]),
+                over_limit=max(0, int(counts["printable"]) - len(rows)), limit=limit)
 
     if not rows:
-        raise HTTPException(404, ". ".join(["Nessun QR da stampare con questi filtri", *reasons]))
+        raise HTTPException(404, nothing_to_print("Nessun QR da stampare con questi filtri", reasons))
     if reasons and not avviso_letto:
-        return _skipped_page(request, len(rows), reasons)
+        return _skipped_page(request, len(rows), reasons, int(counts["printable"]))
 
     # Build PDF
     buf = io.BytesIO()

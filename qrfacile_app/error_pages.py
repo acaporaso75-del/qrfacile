@@ -78,11 +78,14 @@ def error_response(request: Request, code: int, detail: object = None,
     if wants_json(request):
         content = detail if detail and code < 500 else message
         return JSONResponse({"detail": content}, status_code=code, headers=headers)
+    orders = ""
+    if code == 409 and request.scope["path"].startswith("/paypal/"):
+        orders = '<a class="btn" href="/app/billing">Vai ai tuoi ordini</a>'
     html = f"""<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>QRFACILE · {esc(title)}</title><link rel="stylesheet" href="/static/app.css"></head><body><div class="shell" style="grid-template-columns:1fr;max-width:980px"><main class="content">
         <div class="card" style="margin-top:14px;max-width:860px">
           <h1 class="h2">{esc(title)}</h1><p class="p">{esc(message)}</p>
           <div class="row" style="margin-top:14px">
-            <a class="btn btn-primary" href="/" onclick="if(history.length>1){{history.back();return false}}">Torna indietro</a>
+            <a class="btn btn-primary" href="/" onclick="if(history.length>1){{history.back();return false}}">Torna indietro</a>{orders}
             <a class="btn" href="/support">Assistenza</a>
           </div>
         </div></main></div></body></html>"""

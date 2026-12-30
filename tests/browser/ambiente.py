@@ -20,11 +20,12 @@ import urllib.request
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 import psycopg
 import pytest
 from finto_smtp import FintoSmtp
+from g8_motori import adatta_permessi, avvia, controlla_motore, file_esiti, motore_scelto, opzioni_vista
 from passlib.hash import pbkdf2_sha256
 from playwright.sync_api import expect, sync_playwright
 from psycopg.rows import dict_row
@@ -32,6 +33,7 @@ from psycopg.rows import dict_row
 RADICE = Path(__file__).resolve().parents[2]
 QUI = Path(__file__).resolve().parent
 USCITA = Path(os.environ.get("PROVE_USCITA", RADICE / "prove-uscita")).resolve()
+MOTORE = motore_scelto()
 PORTA = 8000
 BASE = f"http://127.0.0.1:{PORTA}"
 # Unico sito "esterno" raggiungibile dal browser: e' un server locale finto.
@@ -68,7 +70,8 @@ def particolari_area(nome: str):
 
 expect.set_options(timeout=10_000)
 
-# Annota ogni clic vero dell'utente: testo esatto, pagina e destinazione. Passa dalla
+# Annota ogni clic vero dell'utente: testo esatto, pagina, destinazione e posizione, cioe' i tag che
+# lo contengono con id e classi, dal piu' esterno, senza numeri d'ordine: cosi' una riga in piu' non la cambia. Passa dalla
 # console, che arriva anche quando il clic cambia subito pagina.
 SEGNO_CLIC = "prove-clic:"
 SPIA_DEI_CLIC = """
@@ -78,9 +81,17 @@ document.addEventListener('click', evento => {
   if (!e) return;
   const testo = (e.getAttribute('aria-label') || e.innerText || e.value || '').replace(/\\s+/g, ' ').trim();
   let metodo = '', url = '';
+  // Gli attributi e non le proprieta': un campo di nome "action" o "method" copre quelle del modulo.
+  const assoluto = a => a ? new URL(a, document.baseURI).href : document.URL;
   if (e.matches('a')) { metodo = 'GET'; url = e.href; }
-  else if (e.form && e.type === 'submit') { metodo = e.form.method.toUpperCase(); url = e.hasAttribute('formaction') ? e.formAction : e.form.action; }
-  console.debug('SEGNO' + JSON.stringify({testo, metodo, url, pagina: location.href}));
+  else if (e.form && e.type === 'submit') {
+    metodo = (e.getAttribute('formmethod') || e.form.getAttribute('method') || 'get').toUpperCase();
+    url = assoluto(e.hasAttribute('formaction') ? e.getAttribute('formaction') : e.form.getAttribute('action'));
+  }
+  const posizione = [];
+  for (let n = e; n && n !== document.body && n !== document.documentElement; n = n.parentElement)
+    posizione.unshift({tag: n.localName, id: n.getAttribute('id') || '', classi: [...n.classList]});
+  console.debug('SEGNO' + JSON.stringify({testo, metodo, url, pagina: location.href, posizione}));
 }, true);
 """.replace("SEGNO", SEGNO_CLIC)
 
@@ -93,6 +104,16 @@ def percorso(url: str) -> str:
                     for a, p in zip(prima, parti))
 
 
+def dominio(url: str) -> str:
+    sito = urlsplit(url).netloc
+    return "" if sito == urlsplit(BASE).netloc else sito
+
+
+def mascherata(coppie) -> list[list[str]]:
+    """Le coppie di una query, con "…" al posto di numeri e codici, come nel percorso."""
+    return [[k, "…" if re.fullmatch(r"\d+|[\w-]{24,}", v) else v] for k, v in coppie]
+
+
 class Registro:
     """Una riga per ogni elemento premuto e per l'effetto controllato."""
 
@@ -101,14 +122,16 @@ class Registro:
 
     @contextmanager
     def controllo(self, pagina: str, elemento: str, atteso: str, *, vista: str, prova: str, ruolo: str = "cantina",
-                  destinazione: str = "", clic: list | None = None):
-        clic = [] if clic is None else clic
-        inizio = len(clic)
+                  destinazione: str = "", clic: list | None = None, risposte: list | None = None):
+        clic, risposte = [] if clic is None else clic, [] if risposte is None else risposte
+        inizio, prima = len(clic), len(risposte)
         riga = {"pagina": pagina, "elemento": elemento, "ruolo": ruolo, "vista": vista,
                 "prova": prova, "atteso": atteso, "esito": "fallita", "ottenuto": "",
                 # "destinazione" e' il testo della matrice, scritto nella prova solo dove serve a distinguere
                 # due voci uguali; "destinazione_reale" e "pulsante" sono osservati nel browser.
-                "destinazione": destinazione, "pulsante": "", "destinazione_reale": "", "premuti": []}
+                "destinazione": destinazione, "pulsante": "", "destinazione_reale": "", "premuti": [],
+                # Che cosa ha risposto l'app durante il controllo: distingue un'azione riuscita da una rifiutata.
+                "risposte": []}
         self.righe.append(riga)
         try:
             yield riga
@@ -116,7 +139,7 @@ class Registro:
             riga["ottenuto"] = str(errore).strip()[:1500] or type(errore).__name__
             raise
         finally:
-            riga["premuti"] = clic[inizio:]
+            riga["premuti"], riga["risposte"] = clic[inizio:], risposte[prima:]
             if riga["premuti"]:
                 riga["pulsante"], riga["destinazione_reale"] = (riga["premuti"][-1][k] for k in ("pulsante", "destinazione"))
         riga["esito"] = "riuscita"
@@ -139,8 +162,8 @@ def pytest_runtest_makereport(item, call):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    (USCITA / "results.json").write_text(
-        json.dumps({"commit": os.environ.get("GITHUB_SHA", ""), "uscita_pytest": int(exitstatus),
+    (USCITA / file_esiti(MOTORE)).write_text(
+        json.dumps({"commit": os.environ.get("GITHUB_SHA", ""), "uscita_pytest": int(exitstatus), "motore": MOTORE,
                     "schema": "schema di prova, non quello di produzione",
                     "controlli": REGISTRO.righe}, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -273,10 +296,11 @@ def sito_finto():
 
 @pytest.fixture(scope="session")
 def chromium(sito_finto):
+    """Il browser delle prove: nonostante il nome, che alcune aree ridefiniscono, e' quello scelto con PROVE_MOTORE."""
     # Le regole DNS coprono anche i reindirizzamenti, che le rotte di Playwright non vedono.
     regole = f"MAP {urlsplit(SITO_FINTO).hostname} 127.0.0.1:{PORTA_SITO}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"
     with sync_playwright() as p:
-        browser = p.chromium.launch(args=[f"--host-resolver-rules={regole}"])
+        browser = avvia(p, MOTORE, regole)
         yield browser
         browser.close()
 
@@ -296,15 +320,20 @@ class Navigazione:
         self.finestre: list[tuple[str, str]] = []
         self.ammessi: list[str] = []
         self.clic: list[dict] = []
+        self.risposte: list[dict] = []
         self.contesti = []
         self.contesto = self.nuovo_contesto()
         self.page = self.contesto.new_page()
 
     def nuovo_contesto(self):
-        contesto = self.browser.new_context(locale="it-IT", base_url=BASE, accept_downloads=True, **VISTE[self.vista])
+        controlla_motore(self.browser, MOTORE)
+        contesto = self.browser.new_context(locale="it-IT", base_url=BASE, accept_downloads=True,
+                                            **opzioni_vista(VISTE[self.vista], MOTORE))
+        adatta_permessi(contesto, MOTORE)
         contesto.route(re.compile(r"^https?://(?!127\.0\.0\.1:8000/|listino\.example\.test/)"), self._esterna)
         contesto.add_init_script(SPIA_DEI_CLIC)
         contesto.on("page", self._ascolta)
+        contesto.on("response", self._risposta)
         contesto.tracing.start(screenshots=True, snapshots=True)
         self.contesti.append(contesto)
         return contesto
@@ -318,7 +347,20 @@ class Navigazione:
         page.on("pageerror", lambda e: self.problemi.append(f"errore JavaScript su {page.url}: {e}"))
         page.on("response", lambda r: self.problemi.append(f"risposta {r.status}: {r.url}") if r.status >= 500 else None)
         page.on("requestfailed", self._non_riuscita)
+        if MOTORE == "firefox":  # Chromium e WebKit scrivono in console le risorse negate o assenti; Firefox no.
+            page.on("response", lambda r: self.problemi.append(f"console su {page.url}: risposta {r.status}: {r.url}")
+                    if 400 <= r.status < 500 else None)
         page.on("dialog", self._finestra)
+
+    def _risposta(self, risposta):
+        """Annota pagine e richieste degli script; di un reindirizzamento tiene il percorso e i soli nomi dei parametri."""
+        richiesta = risposta.request
+        if not risposta.url.startswith(BASE + "/") or richiesta.resource_type not in ("document", "xhr", "fetch"):
+            return
+        verso = risposta.headers.get("location", "") if 300 <= risposta.status < 400 else ""
+        nomi = "&".join(k for k, _ in parse_qsl(urlsplit(verso).query, keep_blank_values=True))
+        self.risposte.append({"richiesta": f"{richiesta.method} {percorso(risposta.url)}", "stato": risposta.status,
+                              "verso": percorso(verso) + (f"?{nomi}" if nomi else "") if verso else ""})
 
     def _console(self, page, messaggio):
         if messaggio.type == "error":
@@ -326,7 +368,12 @@ class Navigazione:
         elif messaggio.text.startswith(SEGNO_CLIC):
             dati = json.loads(messaggio.text.removeprefix(SEGNO_CLIC))
             destinazione = f"{dati['metodo']} {percorso(dati['url'])}" if dati["metodo"] else ""
-            self.clic.append({"pulsante": dati["testo"], "destinazione": destinazione, "pagina": percorso(dati["pagina"])})
+            url = urlsplit(dati["url"])
+            self.clic.append({"pulsante": dati["testo"], "destinazione": destinazione, "pagina": percorso(dati["pagina"]),
+                              # "dominio" della destinazione e "sito" della pagina sono vuoti quando e' l'app
+                              "schema": url.scheme, "dominio": dominio(dati["url"]), "sito": dominio(dati["pagina"]),
+                              "query": mascherata(parse_qsl(url.query, keep_blank_values=True)), "ancora": url.fragment,
+                              "posizione": dati["posizione"]})
 
     def _non_riuscita(self, richiesta):
         if not richiesta.url.startswith((BASE, SITO_FINTO, "data:", "blob:")):
@@ -346,10 +393,12 @@ class Navigazione:
     def controllo(self, pagina: str, elemento: str, atteso: str, ruolo: str = "cantina", destinazione: str = ""):
         """``elemento`` e' il testo esatto del pulsante premuto; il caso provato va in ``atteso``."""
         return REGISTRO.controllo(pagina, elemento, atteso, vista=self.vista, prova=self.prova, ruolo=ruolo,
-                                  destinazione=destinazione, clic=self.clic)
+                                  destinazione=destinazione, clic=self.clic, risposte=self.risposte)
 
     def entra(self, email: str, parola: str, page=None) -> None:
         page = page or self.page
+        # Con una sessione aperta /login porta all'area di chi e' gia' entrato: qui entra una persona precisa.
+        page.context.clear_cookies(name="session_token")
         page.goto("/login")
         page.get_by_label("Email", exact=True).fill(email)
         page.get_by_label("Password", exact=True).fill(parola)

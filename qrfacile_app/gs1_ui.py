@@ -14,14 +14,24 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth_core import require_any_role, winery_id_for_owner
 from qrfacile_app.csrf_core import csrf_input, csrf_token_for_request, require_csrf
 from qrfacile_app.db import pg
-from qrfacile_app.export_qr_ui import _require_export_access, _wine
+from qrfacile_app.export_qr_ui import _admin_active_winery_id, _require_export_access, _wine
 from qrfacile_app.gs1 import MAX_WORKBOOK_BYTES, digital_link, enabled, format_workbook, gtin14, match_workbook, workbook_rows
-from qrfacile_app.gs1_print import MAX_PDF_BYTES, crossed_codes, drawing_for, proof_status, render_asset
+from qrfacile_app.gs1_print import MAX_PDF_BYTES, codes_by_page, drawing_for, proof_status, render_asset
 from qrfacile_app.public import _render_label_page
 from qrfacile_app.ui_shell import esc, page, top_actions
 
 router = APIRouter()
 ROLES = ("winery", "studio", "admin")
+FORMATS = "/app/wine-formats"
+NO_EAN = ("Questo lotto non ha un codice a barre (EAN) e non si può aggiungere dopo. Chiedi alla cantina di creare "
+          "un nuovo lotto con un formato che ha l’EAN, oppure di darti il permesso di creare lotti.")
+FORM_STYLE = """
+      <style>
+        .printActions { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
+        .printHint { margin:7px 0 0; font-size:13px; color:var(--muted); }
+        main form.card, main section.card, main section.card form { margin-top:16px; }
+        main form.card h2, main section.card h2 { margin-top:0; }
+      </style>"""
 
 
 def _enabled(request):
@@ -34,12 +44,12 @@ def _access(request, winery_id):
     return require_any_role(request, ROLES, winery_id=winery_id, need="create")
 
 
-def _page(title, body, user):
+def _page(title, body, user, status=200):
     return HTMLResponse(page(
         title=f"QRFacile · {title}", subtitle=title, body_html=body,
         actions_html=top_actions(("/app/start", "Menu"), ("/app/dashboard", "Dashboard")),
         user_email=user.get("email", ""), role=user["role"], credits=None,
-    ), headers={"Cache-Control": "no-store"})
+    ), status_code=status, headers={"Cache-Control": "no-store"})
 
 
 def _records(cur, winery_id):
@@ -71,6 +81,36 @@ def _format_redirect(winery_id, **params):
     return RedirectResponse("/app/wine-formats?" + urlencode({"winery_id": winery_id, **params}), status_code=303)
 
 
+def _choose_winery(user):
+    """Explain how to reach the formats when the request names no winery. Access is checked again on the chosen one."""
+    if user["role"] == "admin":
+        text = "Cerca la cantina nella pagina Admin e premi «Imposta contesto». Poi riapri Formati ed EAN."
+        choice = '<a class="btn btn-primary" href="/admin">Scegli la cantina attiva</a>'
+    elif user["role"] == "studio":
+        with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+            # Stessa regola di studio_allowed_wineries(need="create"), senza aprire una seconda connessione.
+            cur.execute("""
+                SELECT id, name FROM wineries WHERE id IN (
+                  SELECT winery_id FROM studio_clients /* security-review: selection-only */
+                  WHERE studio_user_id=%s AND can_create=TRUE
+                ) ORDER BY lower(name)
+            """, (int(user["id"]),))
+            wineries = cur.fetchall()
+        text = ("Ogni cantina ha i suoi formati. Apri quelli della cantina su cui vuoi lavorare." if wineries else
+                "Nessuna cantina ti permette ancora di gestire i formati. Chiedi alla cantina il permesso di creare lotti.")
+        choice = "".join(f'<a class="btn" href="/app/wine-formats?winery_id={w["id"]}">{esc(w["name"])}</a>' for w in wineries)
+    else:
+        text = "Il tuo account non ha ancora una cantina collegata. Scrivi all’assistenza per completarlo."
+        choice = '<a class="btn" href="/support">Assistenza</a>'
+    return _page("Formati ed EAN", f"""
+      <section class="card">
+        <h1>Scegli la cantina</h1>
+        <p>{text}</p>
+        <div class="row" style="gap:10px;flex-wrap:wrap">{choice}</div>
+      </section>
+    """, user)
+
+
 @router.get("/app/wine-formats")
 def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: str = "", err: str = ""):
     _enabled(request)
@@ -78,8 +118,11 @@ def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: 
         user = require_any_role(request, ROLES)
         if user["role"] == "winery":
             winery_id = winery_id_for_owner(int(user["id"])) or 0
+        elif user["role"] == "admin":
+            with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+                winery_id = _admin_active_winery_id(cur, int(user["id"])) or 0
         if not winery_id:
-            return RedirectResponse("/app/new-wine", status_code=303)
+            return _choose_winery(user)
     user = _access(request, winery_id)
     with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
         masters, formats = _records(cur, winery_id)
@@ -87,12 +130,19 @@ def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: 
         f'<option value="{m["id"]}" {"selected" if m["id"] == wine_master_id else ""}>{esc(m["name"])}</option>'
         for m in masters
     )
+    one_wine = f"""
+        <form method="get" action="/app/wine-formats/template">
+          <input type="hidden" name="winery_id" value="{winery_id}">
+          <label for="template-wine">Oppure scarica il modello per un solo vino</label>
+          <select id="template-wine" name="wine_master_id" required>{options}</select>
+          <div class="printActions"><button class="btn">Scarica per questo vino</button></div>
+        </form>""" if masters else ""
     items = "".join(
         f'<li>{esc(row["name"])} · {row["volume_ml"]} ml · '
         + (f'{esc(row["gtin"])} · cifra di controllo valida' if row["gtin"] else 'EAN da inserire')
         + '</li>' for row in formats
     )
-    return _page("Formati ed EAN", f"""
+    return _page("Formati ed EAN", f"""{FORM_STYLE}
       <h1>Formati ed EAN</h1>
       <p>Salva il GTIN per vino e capacità. Lo ritroverai quando crei un lotto
       e potrai riusarlo nella futura retroetichetta.</p>
@@ -109,11 +159,9 @@ def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: 
         <input class="input" id="format-ean" name="gtin" inputmode="numeric" maxlength="14">
         <p>Hai un solo codice? Copia qui le cifre sotto il codice a barre della referenza.</p>
         <p>La verifica formale controlla le cifre. La verifica del prodotto e dell’assegnatario è separata.</p>
-        <button class="btn btn-primary">Salva formato</button>
+        <div class="printActions"><button class="btn btn-primary">Salva formato</button></div>
       </form>
-      <form class="card" method="post" enctype="multipart/form-data" action="/app/wine-formats/import">
-        {csrf_input(request)}
-        <input type="hidden" name="winery_id" value="{winery_id}">
+      <section class="card">
         <h2>Importa più EAN</h2>
         <ol>
           <li><a href="https://codifico.gs1it.org/">Accedi a Codifico</a> e scarica il file
@@ -122,12 +170,16 @@ def formats(request: Request, winery_id: int = 0, wine_master_id: int = 0, msg: 
           usa il modello con i vini già compilati.</li>
           <li>Controlla l’anteprima e conferma gli abbinamenti corretti.</li>
         </ol>
-        <p><a class="btn" href="/app/wine-formats/template?winery_id={winery_id}&amp;wine_master_id={wine_master_id}">Scarica il modello Excel</a></p>
-        <label for="codifico">File Excel .xlsx con GTIN, vino, capacità e unità di misura</label>
-        <input class="input" id="codifico" name="file" type="file" accept=".xlsx" required>
-        <button class="btn">Vedi anteprima</button>
-      </form>
-      <p><a class="btn" href="/app/new-wine?winery_id={winery_id}&amp;wine_master_id={wine_master_id}">Crea lotto</a></p>
+        <p><a class="btn" href="/app/wine-formats/template?winery_id={winery_id}">Scarica il modello Excel</a></p>{one_wine}
+        <form method="post" enctype="multipart/form-data" action="/app/wine-formats/import">
+          {csrf_input(request)}
+          <input type="hidden" name="winery_id" value="{winery_id}">
+          <label for="codifico">File Excel .xlsx con GTIN, vino, capacità e unità di misura</label>
+          <input class="input" id="codifico" name="file" type="file" accept=".xlsx" required>
+          <div class="printActions"><button class="btn">Vedi anteprima</button></div>
+        </form>
+      </section>
+      <div class="printActions"><a class="btn" href="/app/new-wine?winery_id={winery_id}&amp;wine_master_id={wine_master_id}">Crea lotto</a></div>
     """, user)
 
 
@@ -253,6 +305,47 @@ def resolve(request: Request, gtin: str, lot: str):
     return response
 
 
+class _LotNotReady(HTTPException):
+    """Al lotto manca qualcosa per la stampa: la pagina mostra anche il pulsante per rimediare."""
+
+    def __init__(self, user, detail, href, label):
+        super().__init__(409, detail)
+        self.user, self.href, self.label = user, href, label
+
+
+def _formats_button(request, winery_id, style="btn btn-primary"):
+    """Il pulsante per i formati della cantina, oppure niente: decide la stessa regola della pagina dei formati."""
+    try:
+        _access(request, winery_id)
+    except HTTPException as refused:
+        if refused.status_code != 403:
+            raise
+        return ""
+    return f'<a class="{style}" href="{FORMATS}?winery_id={int(winery_id)}">Apri Formati ed EAN</a>'
+
+
+def _not_ready(request, wine_id, missing, title):
+    """Al lotto manca l'EAN o la pubblicazione, o il codice è sbagliato: che cosa fare, oppure a chi chiederlo."""
+    text = missing.detail
+    button = f'<a class="btn btn-primary" href="{missing.href}">{missing.label}</a>'
+    if missing.href == FORMATS:
+        with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
+            winery_id = _wine(cur, wine_id)["winery_id"]
+        button = _formats_button(request, winery_id)
+        if not button:
+            text = NO_EAN
+    return _page(title, f"""
+      <section class="card">
+        <h1>{title}</h1>
+        <p>{esc(text)}</p>
+        <div class="row">
+          {button}
+          <a class="btn" href="/app/wine/{wine_id}">Torna al lotto</a>
+        </div>
+      </section>
+    """, missing.user, status=409)
+
+
 def _print_lot(request, wine_id):
     _enabled(request)
     user = _require_export_access(request, wine_id)
@@ -264,8 +357,27 @@ def _print_lot(request, wine_id):
             WHERE l.wine_id=%s
         """, (wine_id,))
         code = cur.fetchone()
-    if not code or code["status"] != "attiva":
-        raise HTTPException(409, "Per la stampa GS1 serve un lotto pubblicato associato a un formato con GTIN.")
+    if not code:
+        # Il codice si abbina solo alla creazione del lotto (premium_ui): non si promette di aggiungerlo dopo.
+        raise _LotNotReady(user, "Questo lotto non ha un codice a barre (EAN). Il codice si sceglie quando crei il lotto: "
+                           "salvalo in Formati ed EAN, poi scegli quel formato nel prossimo lotto.",
+                           FORMATS, "Apri Formati ed EAN")
+    if code["status"] != "attiva":
+        # Studios and collaborators never publish: they are told who does it.
+        helper = str(user.get("role") or "").lower() == "studio"
+        raise _LotNotReady(user, "Questo lotto non è ancora pubblicato: lo pubblica la cantina. Dopo potrai stampare il codice."
+                           if helper else "Prima pubblica questo lotto, poi potrai stampare il codice.",
+                           f"/app/wine/{wine_id}/review", "Vai al controllo finale")
+    try:
+        gtin14(code["gtin"])
+    except ValueError as wrong:
+        # Solo la cifra di controllo: un errore di configurazione qui sotto resta un errore.
+        detail = (f"Il codice a barre salvato per questo lotto ({code['gtin']}) non è valido: c’è almeno una cifra sbagliata. "
+                  "Confrontalo con quello ricevuto da GS1. Un codice già salvato non si cambia da qui: "
+                  "scrivi all’Assistenza indicando il lotto e il codice giusto.")
+        if str(user.get("role") or "").lower() == "studio":
+            detail += " Avvisa anche la cantina."
+        raise _LotNotReady(user, detail, "/support", "Scrivi all’assistenza") from wrong
     url = digital_link(getattr(request.app.state, "gs1_base_url", request.app.state.app_base_url),
                        code["gtin"], code["lot"])
     ean = code["gtin"][1:] if code["gtin"].startswith("0") and not code["gtin"].startswith("000000") else None
@@ -274,7 +386,10 @@ def _print_lot(request, wine_id):
 
 @router.get("/app/wine/{wine_id}/stampa")
 def print_setup(request: Request, wine_id: int, profile: int = 0):
-    user, wine, url, ean = _print_lot(request, wine_id)
+    try:
+        user, wine, url, ean = _print_lot(request, wine_id)
+    except _LotNotReady as missing:
+        return _not_ready(request, wine_id, missing, "Stampa in cantina")
     with pg() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM winery_print_profiles WHERE winery_id=%s ORDER BY name", (wine["winery_id"],))
         profiles = cur.fetchall()
@@ -290,29 +405,32 @@ def print_setup(request: Request, wine_id: int, profile: int = 0):
         <label for="roll-height">Altezza (mm)</label>
         <input class="input" type="number" id="roll-height" name="height" value="{selected.get("height_mm", 35)}" min="20" max="300" required>
         <label for="roll-dpi">Risoluzione ZPL</label>
-        <select id="roll-dpi" name="dpi">
+        <select id="roll-dpi" name="dpi" aria-describedby="roll-dpi-aiuto">
           <option value="203">203 dpi</option>
           <option value="300" {"selected" if selected.get("dpi") == 300 else ""}>300 dpi</option>
         </select>
+        <p class="printHint" id="roll-dpi-aiuto">Serve solo per il file ZPL, usato dalle stampanti di etichette. Trovi il valore nel manuale della stampante.</p>
     """
     profile_save = "" if user["role"] != "winery" else f"""
       <form class="card" method="post" action="{root}/profilo">
         {csrf_input(request)}
-        {fields.replace('id="roll-', 'id="profile-').replace('for="roll-', 'for="profile-')}
+        <h2>Salva queste misure</h2>
+        {fields.replace('="roll-', '="profile-')}
         <label for="print-profile-name">Nome del profilo da salvare</label>
         <input class="input" id="print-profile-name" name="name" maxlength="80">
-        <button class="btn">Salva profilo</button>
+        <div class="printActions"><button class="btn">Salva profilo</button></div>
       </form>
     """
-    return _page("Stampa in cantina", f"""
+    return _page("Stampa in cantina", f"""{FORM_STYLE}
       <h1>Stampa in cantina</h1><p>{esc(wine["wine_name"])} · lotto {esc(wine["lot"])}</p>
       <p><a class="btn" href="/app/wine/{wine_id}/retro">Prepara la retroetichetta</a></p>
       <form action="{root}" method="get">
         <label for="print-profile">Profilo rotolo</label>
         <select id="print-profile" name="profile"><option value="0">75 × 35 mm</option>{options}</select>
-        <button class="btn">Usa profilo</button>
+        <div class="printActions"><button class="btn">Usa profilo</button></div>
       </form>
       <form class="card" action="{root}/file" method="get">
+        <h2>Stampa</h2>
         {fields}
         <label for="print-symbols">Simboli</label>
         <select id="print-symbols" name="symbols">
@@ -322,10 +440,12 @@ def print_setup(request: Request, wine_id: int, profile: int = 0):
         </select>
         <label for="print-copies">Copie</label>
         <input class="input" type="number" id="print-copies" name="copies" min="1" max="100" value="1" required>
-        <button class="btn btn-primary" name="fmt" value="print">Anteprima e stampa</button>
-        <button class="btn" name="fmt" value="pdf">PDF</button>
-        <button class="btn" name="fmt" value="svg">SVG</button>
-        <button class="btn" name="fmt" value="zpl">ZPL</button>
+        <div class="printActions">
+          <button class="btn btn-primary" name="fmt" value="print">Anteprima e stampa</button>
+          <button class="btn" name="fmt" value="pdf">PDF</button>
+          <button class="btn" name="fmt" value="svg">SVG</button>
+          <button class="btn" name="fmt" value="zpl">ZPL</button>
+        </div>
       </form>
       {profile_save}
       <form class="card" action="{root}/controlla" method="post" enctype="multipart/form-data">
@@ -333,7 +453,7 @@ def print_setup(request: Request, wine_id: int, profile: int = 0):
         <h2>Controlla prima di stampare</h2>
         <label for="proof-pdf">Bozza PDF</label>
         <input class="input" id="proof-pdf" name="file" type="file" accept=".pdf" required>
-        <button class="btn">Controlla QR ed EAN</button>
+        <div class="printActions"><button class="btn">Controlla QR ed EAN</button></div>
       </form>
       <p><a href="{esc(url)}">Apri l’etichetta pubblicata</a></p>
     """, user)
@@ -395,12 +515,17 @@ def check_proof(request: Request, wine_id: int, file: UploadFile = File(...), cs
     user, _, url, ean = _print_lot(request, wine_id)
     require_csrf(request, csrf_token)
     try:
-        result = proof_status(crossed_codes(file.file.read(MAX_PDF_BYTES + 1)), {"qr": url, "ean": ean})
+        pages = codes_by_page(file.file.read(MAX_PDF_BYTES + 1))
     except ValueError as exc:
         return _page("Controllo bozza PDF", f'<h1>Controllo bozza PDF</h1><p role="alert">{esc(str(exc))}</p>'
                      f'<a href="/app/wine/{wine_id}/stampa">Torna alla stampa</a>', user)
+    results = ""
+    for number, found in enumerate(pages, 1):
+        result = proof_status(found, {"qr": url, "ean": ean})
+        heading = f"<h2>Pagina {number}</h2>" if len(pages) > 1 else ""
+        results += f'{heading}<ul><li>QR GS1 · {result["qr"]}</li><li>EAN-13 · {result["ean"]}</li></ul>'
     return _page("Controllo bozza PDF", f"""
-       <h1>Controllo bozza PDF</h1><ul><li>QR GS1 · {result["qr"]}</li><li>EAN-13 · {result["ean"]}</li></ul>
+       <h1>Controllo bozza PDF</h1>{results}
        <p>Esito della decodifica del file. Verifica la resa anche sul rotolo stampato.</p>
        <a href="/app/wine/{wine_id}/stampa">Torna alla stampa</a>
     """, user)

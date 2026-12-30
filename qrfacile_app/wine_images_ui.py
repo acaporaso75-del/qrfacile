@@ -14,9 +14,10 @@ from psycopg.rows import dict_row
 from qrfacile_app.db import pg
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
-from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc
-from qrfacile_app.guided_flow import completed_steps, render_guided_stepper
-from qrfacile_app.services.collaboration_access import require_studio_wine_assignment
+from qrfacile_app.ui_shell import banner, page, top_actions, pill, esc, winery_word
+from qrfacile_app.media import in_image_thread
+from qrfacile_app.guided_flow import completed_steps, render_guided_stepper, saved_problems, without_problems
+from qrfacile_app.services.collaboration_access import EXPORT_NOTE, require_studio_wine_assignment, studio_exportable_wines
 from qrfacile_app.services.storage import get_uploads_dir, verify_saved_asset, versioned_upload_url
 
 router = APIRouter()
@@ -99,15 +100,14 @@ def _validate_image_bytes(data: bytes) -> str | None:
     Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
     try:
-        im = Image.open(io.BytesIO(data))
+        im = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP"))
+        # Pillow da solo si ferma soltanto oltre il doppio del limite.
+        if im.width * im.height > MAX_IMAGE_PIXELS:
+            return None
         fmt = (im.format or "").upper()
         im.verify()
 
-        if fmt not in ("JPEG", "PNG", "WEBP"):
-            return None
-
-        im2 = Image.open(io.BytesIO(data))
-        _ = im2.size
+        im2 = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP"))
         im2.load()
 
         return fmt
@@ -125,44 +125,61 @@ def _save_images(wine_id: int, kind: str, data: bytes, ext: str) -> dict:
     temp_dir = tempfile.mkdtemp(prefix=f".{kind}-", dir=str(wine_dir.parent))
 
     orig_name = f"original{ext}"
-    orig_path = os.path.join(temp_dir, orig_name)
+    previous_dir = f"{temp_dir}-prima"
 
-    from PIL import ImageOps
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")))
-    img.load()
-    if img.mode not in ("RGB", "RGBA"):
-        img = img.convert("RGBA" if "transparency" in img.info else "RGB")
-    img.info.clear()
-    if ext.lower() in (".jpeg", ".jpg"):
-        img = img.convert("RGB")
-    img.save(orig_path, quality=96)
+    try:
+        orig_path = os.path.join(temp_dir, orig_name)
 
-    if img.mode not in ("RGB", "RGBA"):
-        img = img.convert("RGB")
+        from PIL import ImageOps
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")))
+        img.load()
+        if img.mode not in ("RGB", "RGBA"):
+            img = img.convert("RGBA" if "transparency" in img.info else "RGB")
+        img.info.clear()
+        if ext.lower() in (".jpeg", ".jpg"):
+            img = img.convert("RGB")
+        img.save(orig_path, quality=96)
 
-    if img.mode == "RGBA":
-        bg = Image.new("RGB", img.size, (255, 255, 255))
-        bg.paste(img, mask=img.split()[-1])
-        img = bg
+        if img.mode not in ("RGB", "RGBA"):
+            img = img.convert("RGB")
 
-    w, h = img.size
-    max_side = max(w, h)
+        if img.mode == "RGBA":
+            bg = Image.new("RGB", img.size, (255, 255, 255))
+            bg.paste(img, mask=img.split()[-1])
+            img = bg
 
-    if max_side > 2000:
-        scale = 2000 / max_side
-        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))))
+        w, h = img.size
+        max_side = max(w, h)
 
-    opt_path = os.path.join(temp_dir, "optimized.jpg")
-    img.save(opt_path, format="JPEG", quality=88, optimize=True, progressive=True)
+        if max_side > 2000:
+            scale = 2000 / max_side
+            img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))))
 
-    thumb = img.copy()
-    thumb.thumbnail((640, 640))
-    thumb_path = os.path.join(temp_dir, "thumb.webp")
-    thumb.save(thumb_path, format="WEBP", quality=82, method=6)
+        opt_path = os.path.join(temp_dir, "optimized.jpg")
+        img.save(opt_path, format="JPEG", quality=88, optimize=True, progressive=True)
 
-    if wine_dir.exists():
-        shutil.rmtree(wine_dir)
-    os.replace(temp_dir, wine_dir)
+        thumb = img.copy()
+        thumb.thumbnail((640, 640))
+        thumb_path = os.path.join(temp_dir, "thumb.webp")
+        thumb.save(thumb_path, format="WEBP", quality=82, method=6)
+
+        # La foto in uso si mette da parte e torna al suo posto se quella nuova non riesce a prenderlo.
+        replaced = wine_dir.exists()
+        if replaced:
+            os.replace(wine_dir, previous_dir)
+        try:
+            os.replace(temp_dir, wine_dir)
+        except BaseException:
+            if replaced:
+                os.replace(previous_dir, wine_dir)
+            raise
+    except BaseException:
+        # Solo la cartella creata da questa richiesta.
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+
+    if replaced:
+        shutil.rmtree(previous_dir, ignore_errors=True)
 
     return {
         "img_original": f"wine_assets/{wine_id}/{kind}/{orig_name}",
@@ -230,7 +247,7 @@ def _asset(cur, wine_id: int, kind: str) -> dict:
     return cur.fetchone() or {}
 
 
-def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "") -> str:
+def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "", can_edit: bool = True) -> str:
     title = "Fronte" if kind == "front" else "Retro"
     alt = f"{title} – {wine_name}" if wine_name else title
     thumb = (asset.get("img_thumb") or "").strip()
@@ -276,7 +293,7 @@ def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "") -> st
         """
 
     delete_form = ""
-    if thumb_readable:
+    if thumb_readable and can_edit:
         delete_form = f"""
         <form method="post" action="/app/wine/{int(wine_id)}/images/delete"
               onsubmit="return confirm('Eliminare immagine {esc(title)}?');">
@@ -284,6 +301,23 @@ def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "") -> st
           <button class="btn btn-danger-soft" type="submit">Elimina</button>
         </form>
         """
+
+    upload_form = ""
+    if can_edit:
+        upload_form = f"""
+      <form method="post"
+            action="/app/wine/{int(wine_id)}/images/upload"
+            enctype="multipart/form-data"
+            class="imagesUploadForm">
+        <input type="hidden" name="kind" value="{esc(kind)}">
+
+        <div>
+          <label for="image-upload-{esc(kind)}">Scegli la foto ({esc(title)})</label>
+          <input class="input" id="image-upload-{esc(kind)}" type="file" name="image" accept="image/png,image/jpeg,image/webp" required>
+        </div>
+
+        <button class="btn" type="submit">Carica la foto del {esc(title.lower())}</button>
+      </form>"""
 
     return f"""
     <article class="card imagesCard">
@@ -297,19 +331,7 @@ def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "") -> st
 
       {preview}
 
-      <form method="post"
-            action="/app/wine/{int(wine_id)}/images/upload"
-            enctype="multipart/form-data"
-            class="imagesUploadForm">
-        <input type="hidden" name="kind" value="{esc(kind)}">
-
-        <div>
-          <label for="image-upload-{esc(kind)}">Scegli la foto ({esc(title)})</label>
-          <input class="input" id="image-upload-{esc(kind)}" type="file" name="image" accept="image/png,image/jpeg,image/webp" required>
-        </div>
-
-        <button class="btn" type="submit">Carica la foto del {esc(title.lower())}</button>
-      </form>
+      {upload_form}
 
       <div class="imagesCardActions">
         {delete_form}
@@ -318,6 +340,18 @@ def _image_card(wine_id: int, kind: str, asset: dict, wine_name: str = "") -> st
       {tech_rows}
     </article>
     """
+
+
+def _can_edit(request: Request, winery_id: int, wine_id: int) -> bool:
+    """The same checks made before every change, asked in advance to show only the commands that work."""
+    try:
+        user = require_any_role(request, ("winery", "studio", "admin"), winery_id=winery_id, need="edit")
+        require_studio_wine_assignment(user, wine_id, "edit")
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        return False
+    return True
 
 
 @router.get("/app/wine/{wine_id}/images", response_class=HTMLResponse)
@@ -338,18 +372,20 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
         need="view",
     )
     require_studio_wine_assignment(user, int(wine_id), "view")
+    can_edit = _can_edit(request, int(w["winery_id"]), int(wine_id))
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             front = _asset(cur, int(wine_id), "front")
             back = _asset(cur, int(wine_id), "back")
+            can_export = role != "studio" or int(wine_id) in studio_exportable_wines(cur, uid)
 
     actions = (
         pill(f"QR vino disponibili: {balances.get('wine', 0)}", "green") + " " +
         top_actions(
             (f"/app/wine/{int(wine_id)}", "Scheda vino"),
             ("/app/dashboard", "Dashboard"),
-            ("/logout", "Logout"),
+            ("/logout", "Esci"),
         )
     )
 
@@ -361,6 +397,28 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
     vintage_html = f"<span>Annata <b>{vintage}</b></span>" if vintage else ""
     lot_html = f"<span>Lotto <b>{lot}</b></span>" if lot else ""
 
+    export_tab = export_step = ""
+    export_note = f'<div class="note" style="margin-top:14px">{EXPORT_NOTE}</div>'
+    if can_export:
+        export_href, export_note = f"/app/wine/{int(wine_id)}/export", ""
+        export_tab = f'<a class="imagesTab" href="{export_href}">Scarica il QR</a>'
+        export_step = f"""<a href="{export_href}">
+          <b>Scarica il QR</b>
+          <small>File pronti per la stampa</small>
+        </a>"""
+
+    if can_edit:
+        view_note, continue_mark = "", " data-images-continue"
+        intro, photos_hint, data_hint = "Carica le immagini", "Carica fronte e retro", "Compila dati obbligatori"
+        photo_help = """<div class="note" style="margin-top:18px">
+        Il retro è facoltativo. Le foto non valide, troppo grandi o in un altro formato vengono rifiutate.
+      </div>"""
+        continue_help = """<div class="note" data-images-plain>«Continua» non salva le foto: caricale prima con il pulsante accanto a ogni foto.</div>"""
+    else:
+        view_note = f'<div class="note" style="margin-top:14px">Qui puoi solo guardare: se vuoi modificare, chiedi alla {winery_word(winery_name)}{winery_name} il permesso di modifica.</div>'
+        continue_mark = photo_help = continue_help = ""
+        intro, photos_hint, data_hint = "Qui trovi le immagini", "Guarda fronte e retro", "Guarda i dati del vino"
+
     body = f"""
     <section class="imagesWrap">
       <div class="imagesHero">
@@ -370,8 +428,8 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
           <h1 class="h1">Fronte e retro</h1>
 
           <div class="p">
-            Carica le immagini dell’etichetta per il lotto <b>{wine_name}</b>
-            della cantina <b>{winery_name}</b>.
+            {intro} dell’etichetta per il lotto <b>{wine_name}</b>
+            della {winery_word(winery_name)}<b>{winery_name}</b>.
           </div>
 
           <div class="imagesMeta">
@@ -380,6 +438,7 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
           </div>
 
           <div id="page-message">{banner(_DONE.get(msg, msg), err)}</div>
+          {view_note}
         </div>
 
         <div class="imagesHeroCard">
@@ -393,54 +452,48 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
         </div>
       </div>
 
-      {render_guided_stepper(int(wine_id), "images", completed_steps(int(wine_id)))}
+      {render_guided_stepper(int(wine_id), "images", without_problems(completed_steps(int(wine_id)), saved_problems(int(wine_id)) or []))}
 
       <div class="imagesTabs">
         <a class="imagesTab" href="/app/wine/{int(wine_id)}">Riepilogo</a>
         <a class="imagesTab active" href="/app/wine/{int(wine_id)}/images">Immagini</a>
         <a class="imagesTab" href="/app/wine/{int(wine_id)}/compliance">Dati obbligatori</a>
-        <a class="imagesTab" href="/app/wine/{int(wine_id)}/export">Scarica il QR</a>
+        {export_tab}
       </div>
 
       <div class="imagesFlow">
         <a class="active" href="/app/wine/{int(wine_id)}/images">
-          <span>1</span>
           <b>Immagini</b>
-          <small>Carica fronte e retro</small>
+          <small>{photos_hint}</small>
         </a>
 
         <a href="/app/wine/{int(wine_id)}/compliance">
-          <span>2</span>
           <b>Dati obbligatori</b>
-          <small>Compila dati obbligatori</small>
+          <small>{data_hint}</small>
         </a>
 
-        <a href="/app/wine/{int(wine_id)}/export">
-          <span>3</span>
-          <b>Scarica il QR</b>
-          <small>File pronti per la stampa</small>
-        </a>
+        {export_step}
       </div>
+      {export_note}
 
       <div class="imagesGrid">
-        {_image_card(int(wine_id), "front", front, str(w.get("wine_name") or ""))}
-        {_image_card(int(wine_id), "back", back, str(w.get("wine_name") or ""))}
+        {_image_card(int(wine_id), "front", front, str(w.get("wine_name") or ""), can_edit)}
+        {_image_card(int(wine_id), "back", back, str(w.get("wine_name") or ""), can_edit)}
       </div>
 
-      <div class="note" style="margin-top:18px">
-        Il retro è facoltativo. Le foto non valide, troppo grandi o in un altro formato vengono rifiutate.
-      </div>
+      {photo_help}
 
       <div class="complianceActions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px">
         <a class="btn" href="/app/wine/{int(wine_id)}">Indietro</a>
-        <a class="btn btn-primary" href="/app/wine/{int(wine_id)}/review" data-images-continue>Continua</a>
+        <a class="btn btn-primary" href="/app/wine/{int(wine_id)}/review"{continue_mark}>Continua</a>
       </div>
-      <div class="note" data-images-plain>«Continua» non salva le foto: caricale prima con il pulsante accanto a ogni foto.</div>
+      {continue_help}
       <script>
       (() => {{
         // Every photo chosen on the page is saved, whichever button is pressed.
         const forms=Array.from(document.querySelectorAll('.imagesUploadForm'));
         const next=document.querySelector('[data-images-continue]');
+        if(!next) return;  // only viewing: "Continua" is a plain link
         const box=document.getElementById('page-message');
         // Without this script the page keeps the plain link and the note that explains it.
         next.textContent='Salva e continua';
@@ -462,6 +515,9 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
             try {{response=await fetch(form.action,{{method:'POST',body:new FormData(form),credentials:'same-origin'}})}}
             catch (_) {{return fail('Non siamo riusciti a caricare la foto. Controlla la connessione e riprova.')}}
             const type=response.headers.get('content-type')||'';
+            if(response.status===403) return fail((await response.text()).includes('Pagina scaduta')
+              ?'Foto non caricata: la pagina è rimasta aperta troppo a lungo. Ricaricala e riprova.'
+              :'Foto non caricata: non hai il permesso di modificare questo vino. Chiedilo alla cantina.');
             if(!response.ok) return fail(type.includes('text/plain')?await response.text():'Non siamo riusciti a caricare la foto. Riprova.');
             last=response.url;
             if(new URL(last).pathname!==location.pathname) return fail('Foto non caricata: la sessione è scaduta. Accedi di nuovo in un’altra scheda, poi riprova qui.');
@@ -631,16 +687,8 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
           border-color:rgba(20,184,166,.18);
         }}
 
-        .imagesFlow span {{
-          width:34px;
-          height:34px;
-          border-radius:13px;
-          display:flex;
-          align-items:center;
-          justify-content:center;
-          background:linear-gradient(135deg,rgba(191,245,230,.92),rgba(207,232,255,.92));
-          font-weight:950;
-          flex:0 0 auto;
+        .imagesUploadForm > div {{
+          width:100%;
         }}
 
         .imagesFlow b {{
@@ -741,9 +789,9 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
         .imagesUploadForm {{
           margin-top:16px;
           display:grid;
-          grid-template-columns:minmax(0,1fr) auto;
+          grid-template-columns:minmax(0,1fr);
           gap:12px;
-          align-items:end;
+          justify-items:start;
         }}
 
         .imagesCardActions {{
@@ -799,10 +847,6 @@ def images_page(request: Request, wine_id: int, msg: str = "", err: str = ""):
           .imagesHero,
           .imagesCard {{
             padding:22px;
-          }}
-
-          .imagesUploadForm {{
-            grid-template-columns:1fr;
           }}
 
           .imagesUploadForm .btn,
@@ -871,12 +915,16 @@ async def images_upload(request: Request, wine_id: int, kind: str = Form(...), i
     if not data:
         return _error(wine_id, "Il file è vuoto. Scegli un’altra foto.")
 
+    return await in_image_thread(_store_photo, int(wine_id), kind, image.filename or "", data)
+
+
+def _store_photo(wine_id: int, kind: str, filename: str, data: bytes) -> RedirectResponse:
     fmt = _validate_image_bytes(data)
 
     if not fmt:
         return _error(wine_id, "Immagine non valida: il file è rovinato, troppo grande o non è una foto. Usa JPG, PNG o WebP.")
 
-    ext = _safe_ext(image.filename or "")
+    ext = _safe_ext(filename)
 
     if ext not in ALLOWED_EXT:
         ext = _ext_from_format(fmt)

@@ -366,9 +366,11 @@ def link_rows(db):
 
 
 def new_label(db, label, wine):
-    db.execute("INSERT INTO wine_labels VALUES (%s,100,%s)", (label, wine))
+    """Come fa la pagina Nuova etichetta: prima i blocchi, poi l'etichetta, poi chi è invitato al vino."""
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            invitations.lock_wine_for_new_label(cur, wine_id=wine, winery_id=100)
+            cur.execute("INSERT INTO wine_labels VALUES (%s,100,%s)", (label, wine))
             invitations.assign_wine_invitees(cur, wine_id=wine, label_id=label)
         conn.commit()
 
@@ -666,13 +668,14 @@ def test_winery_pages_create_resend_and_revoke_without_server_error(site, db):
     client, sent, _ = site
     created = client.post("/app/invitations", data={"recipient_email": STUDIO["email"], "invite_type": "studio"})
     assert created.status_code == 200 and "/app/invite/studio/accept/" in created.text
+    assert len(sent) == 1  # anche il Centro inviti spedisce l'email
     assert client.post("/app/settings/studios/invite", data={"studio_email": STUDIO["email"]}).status_code == 303
     digest = db.execute("SELECT token_hash FROM invites WHERE status='pending'").fetchone()["token_hash"]
     early = client.post(f"/app/settings/studios/invites/{digest}/resend")
-    assert early.status_code == 303 and "err=" in early.headers["location"] and len(sent) == 1
+    assert early.status_code == 303 and "err=" in early.headers["location"] and len(sent) == 2
     db.execute("UPDATE invites SET last_sent_at=now()-interval '2 minutes'")
     assert client.post(f"/app/settings/studios/invites/{digest}/resend").status_code == 303
-    assert len(sent) == 2
+    assert len(sent) == 3
     digest = db.execute("SELECT token_hash FROM invites WHERE status='pending'").fetchone()["token_hash"]
     assert client.post(f"/app/settings/studios/invites/{digest}/revoke").status_code == 303
     actions = {r["action"] for r in db.execute("SELECT action FROM audit_log WHERE entity_type='studio_invite'").fetchall()}

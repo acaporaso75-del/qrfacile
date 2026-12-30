@@ -4,8 +4,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.db import pg
-from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries, winery_id_for_owner
+from qrfacile_app.auth_core import require_any_role, studio_allowed_wineries
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
+from qrfacile_app.export_qr_ui import _admin_active_winery_id
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
 router = APIRouter()
@@ -22,8 +23,15 @@ def _allowed_winery_ids(user: dict, need: str = "view") -> list[int]:
                 return [int(r["id"]) for r in (cur.fetchall() or [])]
     if role == "studio":
         return studio_allowed_wineries(int(user["id"]), need=need)
-    wid = winery_id_for_owner(int(user["id"]))
-    return [wid] if wid else []
+    # An owner may have more than one winery: all of them, never the first one found.
+    with pg() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT id FROM wineries WHERE owner_user_id=%s ORDER BY id", (int(user["id"]),))
+            return [int(r["id"]) for r in (cur.fetchall() or [])]
+
+# The one way described to who has no winery yet, here and in the dashboard: Area Studio sends this invitation.
+CONNECT_A_WINERY = "Invita la cantina da Area Studio: si collega a te quando accetta l’invito."
+
 
 def _wineries(cur, ids: list[int]) -> list[dict]:
     cur.execute(
@@ -45,47 +53,83 @@ def new_wine_master_get(request: Request, winery_id: int = 0, msg: str = "", err
     allowed_create = _allowed_winery_ids(u, need="create")
 
     if not allowed_view:
+        # Whoever works for a winery is not doing anything wrong: a winery must connect them first.
+        helper = role == "studio"
+        how_to = """
+          <div class="p">Per creare un vino devi essere collegato a una cantina. """ + CONNECT_A_WINERY + """</div>
+          <a class="btn btn-primary" href="/studio" style="margin-top:14px">Vai ad Area Studio</a>""" if helper else ""
         return HTMLResponse(page(
-            title="QRFACILE · Nuova etichetta",
-            subtitle="Nuova etichetta",
-            body_html="<div class='card'><div class='h2'>Nessuna cantina disponibile</div></div>",
-            err="Nessuna cantina",
+            title="QRFACILE · Nuovo vino",
+            subtitle="Nuovo vino",
+            body_html=f"<div class='card'><div class='h2'>Nessuna cantina disponibile</div>{how_to}</div>",
+            err="" if helper else "Nessuna cantina",
             user_email=str(u.get("email") or ""),
             role=role,
             credits=u.get("credits") if isinstance(u.get("credits"), dict) else None,
         ), status_code=200)
 
-    with pg() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            wlist = _wineries(cur, allowed_view)
+    # Only the wineries the save accepts, among those this person may still see.
+    offered = [wid for wid in allowed_view if wid in set(allowed_create)]
+    wlist = []
+    # The winery asked for, or the active one of the admin, or the only one there is: never the first of several.
+    chosen = int(winery_id or 0)
+    if offered:
+        with pg() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                wlist = _wineries(cur, offered)
+                if not chosen and role == "admin":
+                    chosen = _admin_active_winery_id(cur, int(u["id"])) or 0
+                elif not chosen and len(offered) == 1:
+                    chosen = offered[0]
+    choose = "" if chosen in offered else "<option value='' selected>— Scegli la cantina —</option>"
+    # The new lot starts from the winery chosen here. The owner of one winery finds it already there.
+    several = bool(choose) or len(offered) > 1
+    lot_href = "/app/new-wine" + ("" if choose or (role == "winery" and not several) else f"?winery_id={chosen}")
+    lot_script = "" if not several else """
+    <script>
+      (function () {
+        const winery = document.getElementById("new-master-winery");
+        const lot = document.getElementById("new-master-lot");
+        function follow() {
+          lot.href = "/app/new-wine" + (winery.value ? "?winery_id=" + encodeURIComponent(winery.value) : "");
+        }
+        winery.addEventListener("change", follow);
+        window.addEventListener("pageshow", follow);
+      })();
+    </script>
+    """
 
-    actions = top_actions(("/app/start", "Menu"), ("/app/dashboard", "Dashboard"), ("/logout", "Logout"))
-    body = f"""
-    <div class="h1" style="margin-top:14px">Nuova etichetta</div>
-    <div class="p">Crea una nuova etichetta/prodotto. I lotti verranno creati dopo.</div>
+    actions = top_actions(("/app/start", "Menu"), ("/app/dashboard", "Dashboard"), ("/logout", "Esci"))
+    body = """
+    <div class="h1" style="margin-top:14px">Nuovo vino</div>
+    <div class="note" style="margin-top:14px">Per creare un nuovo vino chiedi alla cantina il permesso di creare.</div>
+    """ if not wlist else f"""
+    <div class="h1" style="margin-top:14px">Nuovo vino</div>
+    <div class="p">Aggiungi un vino. I lotti verranno creati dopo.</div>
 
     <form class="card" method="post" action="/app/new-wine-master" style="margin-top:14px;max-width:900px">
       <label>Cantina</label>
-      <select aria-label="Cantina" name="winery_id" required>
-        {''.join([f"<option value='{int(w['winery_id'])}' {'selected' if int(w['winery_id'])==int(winery_id or 0) else ''}>{esc(w.get('name') or '')}</option>" for w in wlist])}
+      <select id="new-master-winery" aria-label="Cantina" name="winery_id" required>
+        {choose}{''.join([f"<option value='{int(w['winery_id'])}' {'selected' if int(w['winery_id'])==chosen else ''}>{esc(w.get('name') or '')}</option>" for w in wlist])}
       </select>
 
-      <label style="margin-top:12px">Nome etichetta/prodotto</label>
-      <input aria-label="Nome etichetta/prodotto" class="input" name="name" placeholder="es. Falanghina del Sannio DOC" required>
+      <label style="margin-top:12px">Nome del vino</label>
+      <input aria-label="Nome del vino" class="input" name="name" placeholder="es. Falanghina del Sannio DOC" required>
 
       <div class="note" style="margin-top:12px">
-        Nota: questa è la scheda etichetta/prodotto. Ogni lotto collegato genererà il proprio QR definitivo.
+        Nota: questa è la scheda del vino. Ogni lotto collegato genererà il proprio QR definitivo.
       </div>
 
       <div class="row" style="margin-top:14px">
-        <button class="btn btn-primary" type="submit">Crea etichetta</button>
-        <a class="btn" href="/app/new-wine">Crea subito un lotto</a>
+        <button class="btn btn-primary" type="submit">Crea il vino</button>
+        <a class="btn" id="new-master-lot" href="{lot_href}">Crea subito un lotto</a>
       </div>
     </form>
+    {lot_script}
     """
     return HTMLResponse(page(
-        title="QRFACILE · Nuova etichetta",
-        subtitle="Nuova etichetta",
+        title="QRFACILE · Nuovo vino",
+        subtitle="Nuovo vino",
         body_html=body,
         actions_html=actions,
         msg=msg,
@@ -105,7 +149,7 @@ def new_wine_master_post(request: Request, winery_id: int = Form(...), name: str
 
     nm = (name or "").strip()
     if not nm:
-        return RedirectResponse("/app/new-wine-master?err=Nome%20obbligatorio", status_code=303)
+        return RedirectResponse(f"/app/new-wine-master?winery_id={int(winery_id)}&err=Nome%20obbligatorio", status_code=303)
 
     ts = now()
 
@@ -136,4 +180,4 @@ def new_wine_master_post(request: Request, winery_id: int = Form(...), name: str
                 wine_master_id = int(cur.fetchone()["id"])
             conn.commit()
 
-    return RedirectResponse(f"/app/new-wine?winery_id={int(winery_id)}&wine_master_id={wine_master_id}&msg=Etichetta%20creata", status_code=303)
+    return RedirectResponse(f"/app/new-wine?winery_id={int(winery_id)}&wine_master_id={wine_master_id}&msg=Vino%20salvato", status_code=303)

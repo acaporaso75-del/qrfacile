@@ -236,7 +236,7 @@ def test_studio_media_permission_changes_in_same_session(media_users, local_app,
 
         page = client.get(url, timeout=10)
         assert page.status_code == 200 and 'type="file"' not in page.text
-        assert "permesso sui media" in page.text
+        assert "permesso sulle immagini" in page.text
         assert send_image().status_code == 403
         assert snapshot() == ((None, None, None), {})
 
@@ -320,7 +320,7 @@ def test_full_disk_during_concurrent_label_upload(media_users, local_app, tmp_pa
                     finally:
                         release.set()
                     assert pending.result(timeout=15) == {
-                        "err": ["Spazio insufficiente per salvare la nuova immagine."]
+                        "err": ["Spazio insufficiente per salvare la nuova immagine. Riprova più tardi o chiedi aiuto dalla pagina Assistenza."]
                     }
             assert paths(conn) == committed and len(set(committed)) == 3
             assert set(before).isdisjoint(committed)
@@ -411,7 +411,7 @@ def test_authenticated_label_upload_through_http(media_users, local_app, tmp_pat
         assert response.status_code == 303
         location = urlsplit(response.headers["Location"])
         assert location.path == page_path
-        assert parse_qs(location.query) == {"err": ["Spazio insufficiente per salvare la nuova immagine."]}
+        assert parse_qs(location.query) == {"err": ["Spazio insufficiente per salvare la nuova immagine. Riprova più tardi o chiedi aiuto dalla pagina Assistenza."]}
         page = client.get(local_app + response.headers["Location"], timeout=10)
         assert page.status_code == 200 and parse_qs(location.query)["err"][0] in page.text
         previews = PreviewImages()

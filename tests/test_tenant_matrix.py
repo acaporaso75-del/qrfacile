@@ -286,7 +286,6 @@ WRITE_BOUNDARIES = {
     "recipient": ("update invites ", "insert into studio_clients "),
     "manage": ("update label_collaborators ", "update studio_clients "),
     "profile": ("insert into winery_print_profiles",),
-    "clone": ("insert into qr_items",),
     "recommend": ("update studio_clients ",),
 }
 
@@ -617,6 +616,10 @@ def test_permissions(matrix, case, actor):
                 assert response.content == b"test"
             if state.policy == "upload" and case["method"] == "GET":
                 assert response.content == b"synthetic"
+        elif allowed and state.policy == "clone":
+            # Copy suspended: who passes the access checks is told so and nothing changes.
+            assert code == 409 and "sospesa" in response.json()["detail"]
+            assert snapshot() == before
         elif allowed and path == "/app/set-winery":
             assert code == 303 and response.headers["location"] == "/app/dashboard"
             assert response.cookies["active_winery_id"] == "11"
@@ -656,6 +659,7 @@ def public_status(case):
     if case["method"] == "POST":
         return {
             "/a/{slug}/confirm": 404,
+            "/logout": 303,
             "/paypal/webhook": 400,
             "/register-business": 303,
             "/register-studio": 303,
@@ -696,5 +700,5 @@ def test_inventory(matrix):
         if line.startswith(("GET |", "POST |", "HEAD |"))
         for method, path, *_ in [line.split(" | ")]
     }
-    assert len(CASES) == len(spec) == 269
+    assert len(CASES) == len(spec) == 272
     assert spec == inventory == {(case["method"], case["path"]) for case in CASES}

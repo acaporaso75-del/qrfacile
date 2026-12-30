@@ -2,14 +2,32 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
+from qrfacile_app.admin_customer_ui import ENVIRONMENTS
 from qrfacile_app.auth_core import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
 from qrfacile_app.ui_shell import esc, page, pill, top_actions
+from qrfacile_app.wine_compliance_engine_ui import italian_datetime
 
 
 router = APIRouter()
 _RESOLUTIONS = {"resolved_external", "false_positive"}
+_RESOLUTION_LABELS = {"resolved_external": "Risolto su PayPal", "false_positive": "Falso positivo"}
+_EVENTS = {
+    "PAYMENT.CAPTURE.COMPLETED": "Pagamento incassato",
+    "PAYMENT.CAPTURE.PENDING": "Pagamento in attesa",
+    "PAYMENT.CAPTURE.DENIED": "Pagamento rifiutato",
+    "PAYMENT.CAPTURE.REFUNDED": "Pagamento rimborsato",
+    "PAYMENT.CAPTURE.REVERSED": "Pagamento ripreso da PayPal",
+    "CHECKOUT.PAYMENT-APPROVAL.REVERSED": "Approvazione del pagamento annullata",
+    "CUSTOMER.DISPUTE.CREATED": "Contestazione aperta da un cliente",
+}
+_REASONS = {
+    "order_not_found": "nessun ordine corrispondente in QRFacile",
+    "order_conditions_unavailable": "l'ordine non si può completare da solo",
+    "capture_mismatch": "il pagamento non corrisponde all'ordine, oppure l'ordine non si poteva più pagare",
+    "payment_state_requires_review": "da controllare a mano su PayPal",
+}
 
 
 def _status(value: object, reviewed_at: object) -> str:
@@ -20,6 +38,10 @@ def _status(value: object, reviewed_at: object) -> str:
         return pill("Da verificare", "warn")
     if status == "processed":
         return pill("Elaborato", "green")
+    if status == "verified":
+        return pill("Ricevuto", "muted")
+    if status == "ignored":
+        return pill("Nessuna azione", "muted")
     return pill(status or "-", "muted")
 
 
@@ -51,6 +73,7 @@ def paypal_webhooks_page(request: Request, view: str = "open"):
 
     cards = []
     for row in rows:
+        environment = str(row.get("payment_environment") or "unknown")
         review_form = ""
         if not row.get("reviewed_at") and row.get("verification_status") in {"manual_review", "failed"}:
             review_form = f"""
@@ -58,7 +81,7 @@ def paypal_webhooks_page(request: Request, view: str = "open"):
                   style="display:grid;gap:8px;margin-top:12px">
               <label>Esito revisione
                 <select name="resolution" required>
-                  <option value="resolved_external">Risolto sul provider</option>
+                  <option value="resolved_external">Risolto su PayPal</option>
                   <option value="false_positive">Falso positivo</option>
                 </select>
               </label>
@@ -72,14 +95,15 @@ def paypal_webhooks_page(request: Request, view: str = "open"):
             f"""
             <article class="card" style="margin-top:12px">
               <div class="row" style="justify-content:space-between">
-                <strong>{esc(row.get('event_type') or '-')}</strong>
+                <strong>{esc(_EVENTS.get(row.get('event_type'), 'Altro avviso di PayPal'))}</strong>
                 {_status(row.get('verification_status'), row.get('reviewed_at'))}
               </div>
-              <p class="muted">Caso interno {int(row['id'])} · ambiente {esc(row.get('payment_environment') or '-')}</p>
+              <p class="muted">Caso interno {int(row['id'])} · pagamento: {esc(ENVIRONMENTS.get(environment, environment))}</p>
+              <p class="muted">Nome dell'avviso su PayPal: {esc(row.get('event_type') or '-')}</p>
               <p>Ordine interno: {esc(str(row.get('order_id') or '-'))}</p>
-              <p>Errore/stato: {esc(row.get('failure_code') or '-')}</p>
-              <p class="muted">Ricevuto: {esc(str(row.get('received_at') or '-'))}</p>
-              {f"<p>Revisione: {esc(row.get('review_resolution') or '-')}</p>" if row.get('reviewed_at') else ''}
+              <p>Motivo: {esc(_REASONS.get(row.get('failure_code'), row.get('failure_code') or '-'))}</p>
+              <p class="muted">Ricevuto: {esc(italian_datetime(row.get('received_at')))}</p>
+              {f"<p>Revisione: {esc(_RESOLUTION_LABELS.get(row.get('review_resolution'), row.get('review_resolution') or '-'))}</p>" if row.get('reviewed_at') else ''}
               {review_form}
             </article>
             """
@@ -94,15 +118,15 @@ def paypal_webhooks_page(request: Request, view: str = "open"):
     guidance = """
     <div class="note" role="note">
       La revisione non esegue rimborsi e non modifica ordini o crediti. Lasciare il caso aperto
-      finché la risoluzione sul provider o il falso positivo non sono documentati.
+      finché la soluzione su PayPal o il falso positivo non sono documentati.
     </div>
     """
     body = guidance + (
-        "".join(cards) or '<div class="card"><p>Nessun evento in questa vista.</p></div>'
+        "".join(cards) or '<div class="card" style="margin-top:14px"><p>Nessun evento in questa vista.</p></div>'
     )
     return HTMLResponse(page(
         title="QRFACILE · Eventi PayPal",
-        subtitle="Riconciliazione webhook",
+        subtitle="Avvisi di PayPal da controllare",
         body_html=body,
         actions_html=actions,
         role="admin",

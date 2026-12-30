@@ -5,6 +5,8 @@ from psycopg.rows import dict_row
 from qrfacile_app.auth import require_any_role
 from qrfacile_app.csrf_core import require_csrf_or_same_origin
 from qrfacile_app.db import pg
+from qrfacile_app.modules.admin_ui import readable_time
+from qrfacile_app.studio_payout_ui import _euro
 from qrfacile_app.ui_shell import page, top_actions, esc
 from qrfacile_app.ui_layout import pill
 
@@ -36,21 +38,12 @@ def _balances(cur, user_id: int) -> dict:
 def _pill_status(st: str) -> str:
     s = (st or "").lower()
     if s == "paid":
-        return pill("PAID", "green")
+        return pill("Pagata", "green")
     if s == "requested":
-        return pill("REQUESTED", "warn")
+        return pill("In attesa", "warn")
     if s == "rejected":
-        return pill("REJECTED", "muted")
+        return pill("Rifiutata", "muted")
     return pill(s.upper() or "—", "muted")
-
-
-def _fmt_ts(v) -> str:
-    if not v:
-        return "-"
-    try:
-        return str(v)[:19]
-    except Exception:
-        return "-"
 
 
 @router.get("/admin/payouts", response_class=HTMLResponse)
@@ -88,108 +81,100 @@ def admin_payouts(request: Request, status: str = "requested", msg: str = "", er
             rows = cur.fetchall() or []
 
     actions = (
-        pill(f"wine: {balances.get('wine',0)}", "green")
+        pill(f"QR vino: {balances.get('wine',0)}", "green")
         + " "
-        + pill(f"generic: {balances.get('generic',0)}")
+        + pill(f"QR link: {balances.get('generic',0)}")
         + " "
-        + top_actions(("/app/start", "Menu"), ("/app/dashboard", "Dashboard"), ("/logout", "Logout"))
+        + top_actions(("/admin", "Admin"), ("/app/dashboard", "Dashboard"), ("/logout", "Esci"))
     )
 
     filters = f"""
     <div class="card" style="margin-top:14px">
       <div class="row">
-        <a class="pill" href="/admin/payouts?status=requested">Requested</a>
-        <a class="pill" href="/admin/payouts?status=paid">Paid</a>
-        <a class="pill" href="/admin/payouts?status=rejected">Rejected</a>
-        <a class="pill" href="/admin/payouts?status=all">All</a>
+        <a class="pill" href="/admin/payouts?status=requested">In attesa</a>
+        <a class="pill" href="/admin/payouts?status=paid">Pagate</a>
+        <a class="pill" href="/admin/payouts?status=rejected">Rifiutate</a>
+        <a class="pill" href="/admin/payouts?status=all">Tutte</a>
       </div>
       <div class="note" style="margin-top:12px">
-        Azione consigliata: verifica bonifico → inserisci CRO → <b>Segna pagato</b>.
+        Controlla il bonifico, scrivi il CRO (il suo numero di riferimento) e premi <b>Segna pagato</b>.
       </div>
     </div>
     """
 
-    table_rows = []
+    cards = []
     for r in rows:
         pid = int(r["id"])
         st = (r.get("status") or "")
-        studio_id = int(r["studio_user_id"])
-        studio_email = r.get("studio_email") or "-"
-        amount = float(r.get("amount_eur") or 0)
-        iban = r.get("iban") or "-"
-        beneficiary = r.get("beneficiary") or "-"
-        requested_at = _fmt_ts(r.get("requested_at"))
-        paid_at = _fmt_ts(r.get("paid_at"))
         admin_note = r.get("admin_note") or ""
+        facts = [
+            ("Importo", f"<b>{_euro(r.get('amount_eur') or 0)}</b>"),
+            ("IBAN", f"<span class='mono'>{esc(r.get('iban') or '-')}</span>"),
+            ("Beneficiario", esc(r.get("beneficiary") or "-")),
+            ("Richiesta il", esc(readable_time(r.get("requested_at")))),
+            ("Pagata il", esc(readable_time(r.get("paid_at")))),
+        ]
 
-        action_cell = "<span class='muted'>—</span>"
-        if (st or "").lower() == "requested":
-            action_cell = f"""
-            <form method="post" action="/admin/payouts/{pid}/mark-paid" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-              <input class="input" name="note" placeholder="CRO / riferimento bonifico" value="{esc(admin_note)}" style="max-width:320px">
-              <button class="btn btn-primary" type="submit">Segna pagato</button>
-            </form>
-            <form method="post" action="/admin/payouts/{pid}/reject" style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-              <input class="input" name="note" placeholder="Motivo rifiuto" style="max-width:320px">
-              <button class="btn" type="submit">Rifiuta</button>
-            </form>
+        actions_html = ""
+        if st.lower() == "requested":
+            actions_html = f"""
+            <div class="payoutActions">
+              <form method="post" action="/admin/payouts/{pid}/mark-paid">
+                <label for="paid-note-{pid}">CRO / riferimento bonifico</label>
+                <input class="input" id="paid-note-{pid}" name="note" value="{esc(admin_note)}">
+                <button class="btn btn-primary" type="submit">Segna pagato</button>
+              </form>
+              <form method="post" action="/admin/payouts/{pid}/reject">
+                <label for="reject-note-{pid}">Motivo rifiuto</label>
+                <input class="input" id="reject-note-{pid}" name="note">
+                <button class="btn" type="submit">Rifiuta</button>
+              </form>
+            </div>
             """
 
-        table_rows.append(f"""
-        <tr>
-          <td>{pid}</td>
-          <td>{_pill_status(st)}</td>
-          <td>
-            <div><b>{studio_id}</b></div>
-            <div class="muted">{esc(studio_email)}</div>
-          </td>
-          <td><b>{amount:.2f}€</b></td>
-          <td>
-            <div class="mono">{esc(iban)}</div>
-            <div class="muted">{esc(beneficiary)}</div>
-          </td>
-          <td class="muted">{esc(requested_at)}</td>
-          <td class="muted">{esc(paid_at)}</td>
-          <td>{action_cell}</td>
-        </tr>
+        cards.append(f"""
+        <article class="card payoutCard">
+          <div class="row" style="justify-content:space-between;align-items:center">
+            <strong>Richiesta n. {pid}</strong>
+            {_pill_status(st)}
+          </div>
+          <div class="muted">Studio n. {int(r["studio_user_id"])} · {esc(r.get("studio_email") or "-")}</div>
+          <dl>{"".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>" for name, value in facts)}</dl>
+          {actions_html}
+        </article>
         """)
 
-    table_html = f"""
-    <div class="card" style="margin-top:14px;overflow:auto">
-      <table>
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>Stato</th>
-            <th>Studio</th>
-            <th>Importo</th>
-            <th>IBAN / Beneficiario</th>
-            <th>Richiesto</th>
-            <th>Pagato</th>
-            <th>Azioni</th>
-          </tr>
-        </thead>
-        <tbody>
-          {''.join(table_rows) if table_rows else "<tr><td colspan='8'><div class='note'>Nessuna richiesta</div></td></tr>"}
-        </tbody>
-      </table>
-    </div>
+    list_html = "".join(cards) or "<div class='card' style='margin-top:14px'><div class='note'>Nessuna richiesta</div></div>"
+    style = """
+    <style>
+      .payoutCard{ margin-top:14px; overflow-wrap:anywhere; }
+      .payoutCard dl{ display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:14px 0 0; }
+      .payoutCard dt{ font-size:12px; font-weight:850; color:rgba(15,23,42,.70); }
+      .payoutCard dd{ margin:3px 0 0; }
+      .payoutActions{ display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:18px;
+        margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+      .payoutActions .input{ width:100%; margin:6px 0 10px; }
+    </style>
     """
 
     body = f"""
-    <div class="h1" style="margin-top:14px">Admin · Payout</div>
-    <div class="p">Gestione payout studi (requested → paid/rejected). Accesso solo admin.</div>
+    <div class="h1" style="margin-top:14px">Admin · Pagamenti agli studi</div>
+    <div class="p">Richieste di pagamento degli studi: segnale come pagate o rifiutale. Le vede solo l'amministratore.</div>
     {filters}
-    {table_html}
+    {list_html}
+    {style}
     """
 
     return HTMLResponse(page(
-        title="QRFACILE · Admin Payout",
-        subtitle="Admin · Payout",
+        title="QRFACILE · Pagamenti agli studi",
+        subtitle="Admin · Pagamenti agli studi",
         body_html=body,
         actions_html=actions,
         msg=msg,
         err=err,
+        user_email=user.get("email", ""),
+        role="admin",
+        credits=balances,
     ))
 
 
@@ -204,7 +189,7 @@ def admin_mark_paid(request: Request, payout_id: int, note: str = Form("")):
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT * FROM payout_requests WHERE id=%s LIMIT 1", (int(payout_id),))
+            cur.execute("SELECT * FROM payout_requests WHERE id=%s FOR UPDATE", (int(payout_id),))
             pr = cur.fetchone()
             if not pr or (pr.get("status") or "").lower() != "requested":
                 return RedirectResponse("/admin/payouts?err=Stato%20non%20valido", status_code=303)
@@ -228,7 +213,7 @@ def admin_mark_paid(request: Request, payout_id: int, note: str = Form("")):
 
             conn.commit()
 
-    return RedirectResponse("/admin/payouts?msg=Payout%20segnato%20pagato", status_code=303)
+    return RedirectResponse("/admin/payouts?msg=Richiesta%20segnata%20come%20pagata", status_code=303)
 
 
 @router.post("/admin/payouts/{payout_id}/reject")
@@ -242,7 +227,7 @@ def admin_reject(request: Request, payout_id: int, note: str = Form("")):
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT * FROM payout_requests WHERE id=%s LIMIT 1", (int(payout_id),))
+            cur.execute("SELECT * FROM payout_requests WHERE id=%s FOR UPDATE", (int(payout_id),))
             pr = cur.fetchone()
             if not pr or (pr.get("status") or "").lower() != "requested":
                 return RedirectResponse("/admin/payouts?err=Stato%20non%20valido", status_code=303)
@@ -265,4 +250,4 @@ def admin_reject(request: Request, payout_id: int, note: str = Form("")):
 
             conn.commit()
 
-    return RedirectResponse("/admin/payouts?msg=Payout%20rifiutato", status_code=303)
+    return RedirectResponse("/admin/payouts?msg=Richiesta%20rifiutata", status_code=303)

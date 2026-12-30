@@ -1,5 +1,6 @@
 import json
 import time
+from datetime import datetime
 from fastapi import APIRouter, Form, Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
@@ -8,16 +9,20 @@ from qrfacile_app.db import pg
 from qrfacile_app.auth import require_any_role
 from qrfacile_app import ui
 from qrfacile_app.csrf_core import csrf_input, require_csrf
+from qrfacile_app.g5_persona import ACCOUNT_NAMES
+from qrfacile_app.module_plans import ROME
 from qrfacile_app.services.collaboration_access import require_label_permission
+from qrfacile_app.ui_shell import logout_form
 
 router = APIRouter()
+_ROLE_NAMES = ACCOUNT_NAMES
 
 
 def _fmt_ts(ts: int | None) -> str:
     if not ts:
         return "-"
     try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
+        return datetime.fromtimestamp(int(ts), ROME).strftime("%d/%m/%Y alle %H:%M")
     except Exception:
         return "-"
 
@@ -50,7 +55,7 @@ def _load_label(cur, label_id: int) -> dict:
 @router.get("/app/label/{label_id}/history", response_class=HTMLResponse)
 def label_history_page(request: Request, label_id: int, msg: str = ""):
     user = require_any_role(request, ("winery", "studio", "admin"))
-    require_label_permission(user, int(label_id), "view")
+    can_edit = require_label_permission(user, int(label_id), "view").can_edit
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -85,24 +90,31 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
         if r.get("actor_user_id"):
             au = actor_map.get(int(r["actor_user_id"]))
             if au:
-                actor = f'{au.get("email","-")} ({au.get("role","-")})'
-        return f"""
-        <div class="rowCard">
-          <div class="left">
-            <div class="title">Snapshot #{hid}</div>
-            <div class="meta">{ui.esc(ts)} · {ui.esc(actor)}</div>
-          </div>
+                actor = f'{au.get("email","-")} ({_ROLE_NAMES.get(str(au.get("role") or "").lower(), "-")})'
+        # Stesso permesso chiesto da label_rollback: chi può solo guardare non trova il pulsante.
+        restore = f"""
           <div class="actions">
             <form method="post" action="/app/label/{int(label_id)}/rollback/{hid}">
               {csrf_input(request)}
-              <button class="btn" type="submit">Rollback</button>
+              <button class="btn" type="submit">Ripristina</button>
             </form>
-          </div>
+          </div>""" if can_edit else ""
+        return f"""
+        <div class="rowCard">
+          <div class="left">
+            <div class="title">Versione #{hid}</div>
+            <div class="meta">{ui.esc(ts)} · {ui.esc(actor)}</div>
+          </div>{restore}
         </div>
         """
 
     rows_html = "".join(row_html(r) for r in rows) if rows else (
         "<div class='card'><b>Nessuno storico</b><div class='muted'>Ancora nessun salvataggio registrato.</div></div>"
+    )
+
+    restore_note = (
+        "Ripristina rimette il titolo e il lotto di quella versione. Se puoi pubblicare, torna anche lo stato, pubblico o no, di allora." if can_edit
+        else "Qui puoi solo guardare: per ripristinare una versione chiedi alla cantina il permesso di modifica."
     )
 
     html = f"""<!doctype html>
@@ -134,7 +146,7 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <a class="pill" href="/app/label/{int(label_id)}">← Etichetta</a>
       <a class="pill" href="/app/labels/search">Ricerca avanzata</a>
-      <a class="pill" href="/logout">Logout</a>
+      {logout_form("Esci", "pill")}
     </div>
   </div>
 
@@ -148,7 +160,7 @@ def label_history_page(request: Request, label_id: int, msg: str = ""):
   </div>
 
   <div class="note" style="margin-top:16px">
-    Rollback: ripristina lo snapshot sul record etichetta (funzione base).
+    {restore_note}
   </div>
 </div>
 </body>
@@ -173,7 +185,7 @@ def label_rollback(request: Request, label_id: int, history_id: int, csrf_token:
             """, (int(history_id), int(label_id)))
             row = cur.fetchone()
             if not row:
-                raise HTTPException(404, "Snapshot non trovato")
+                raise HTTPException(404, "Versione non trovata. Riapri lo storico dell'etichetta e scegline un'altra.")
 
             snap = row.get("snapshot") or {}
             if isinstance(snap, str):
@@ -202,4 +214,4 @@ def label_rollback(request: Request, label_id: int, history_id: int, csrf_token:
             ))
             conn.commit()
 
-    return RedirectResponse(f"/app/label/{int(label_id)}/history?msg=Rollback%20eseguito", status_code=303)
+    return RedirectResponse(f"/app/label/{int(label_id)}/history?msg=Versione%20ripristinata", status_code=303)

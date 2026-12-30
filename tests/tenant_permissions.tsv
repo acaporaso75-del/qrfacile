@@ -64,6 +64,7 @@ POST	/app/billing-profile	role	ABSCDU
 POST	/app/billing/request-plan	role	ABD
 GET	/app/bulk/clone	clone	ASD
 POST	/app/bulk/clone	clone	ASD
+GET	/app/business-cards	role	ABSCDU
 POST	/app/business-cards/social/trial/start	role	ABSCDU
 GET	/app/business-cards/{slug}	card	A
 POST	/app/business-cards/{slug}	card	A
@@ -231,6 +232,7 @@ GET	/guide/retroetichetta	public	ABSCDU-
 GET	/guide/retroetichetta/anteprima.svg	public	ABSCDU-
 GET	/login	public	ABSCDU-
 POST	/login	public	ABSCDU-
+POST	/logout	public	ABSCDU-
 GET	/m/{slug}	public	ABSCDU-
 GET	/paypal/cancel	cancel	A
 GET	/paypal/return	order	A
@@ -259,6 +261,7 @@ POST	/studio/request-payout	role	SC
 GET	/studio/settings	role	SCD
 GET	/studio/winery/{winery_id}	client	SCD
 POST	/studio/winery/{winery_id}/recommended-pack	recommend	SC
+GET	/support	public	ABSCDU-
 GET	/uploads/{path}	upload	ASCD
 HEAD	/uploads/{path}	upload	ASCD
 GET	/verify-email-required	session	ABSCDU

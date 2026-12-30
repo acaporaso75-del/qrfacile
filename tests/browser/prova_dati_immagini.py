@@ -7,6 +7,7 @@ import pytest
 from ambiente import BASE, VISTE
 from playwright.sync_api import expect
 from prova_primo_qr import carica, compila_nutrizione, figura, sezione
+from strumenti import pulsante_uscita
 
 pytestmark = pytest.mark.area("dati_immagini")
 FINTA = b"questo non e' un file immagine " * 10
@@ -154,6 +155,7 @@ def prova_una_sola_azione_principale_e_nessuno_scorrimento_laterale(nav, cantina
                 if chiave:
                     sezione(page, chiave)
                 assert page.locator("main .btn-primary:visible").count() == 1, chiave
+                page.wait_for_load_state()  # senza lo stile la larghezza non vale
                 larghezza = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
                 assert larghezza[0] <= larghezza[1], (chiave, larghezza)
 
@@ -308,6 +310,77 @@ def prova_la_bozza_non_passa_a_un_altro_utente(nav, db, cantina, bozza):
         page.goto(f"/app/wine/{bozza}/compliance")
         expect(page.locator("#f-extra_ingredients")).to_have_value("")
         expect(page.get_by_text(SALVATE)).to_be_visible()
+
+
+def scegli_nelle_finestre(nav, page):
+    """Le finestre del browser le chiude la prova: ``scelta["resta"]`` dice se restare sulla pagina."""
+    scelta, viste = {"resta": True}, []
+    page.remove_listener("dialog", nav._finestra)
+
+    def rispondi(finestra):
+        viste.append(finestra.type)
+        finestra.dismiss() if scelta["resta"] else finestra.accept()
+
+    page.on("dialog", rispondi)
+    return scelta, viste
+
+
+def aperte(db, cantina):
+    return db.execute("SELECT count(*) AS n FROM sessions WHERE user_id=%s", (cantina["id"],)).fetchone()["n"]
+
+
+def prova_uscire_dall_account_con_modifiche_non_salvate_avvisa(nav, db, cantina, bozza):
+    page = nav.page
+    entra(nav, cantina)
+    page.goto(f"/app/wine/{bozza}/compliance")
+    scelta, viste = scegli_nelle_finestre(nav, page)
+    campo = page.locator("#f-extra_ingredients")
+    campo.press_sequentially("Uva")
+    with nav.controllo("/app/wine/…/compliance", "Esci", "il browser avvisa; chi resta ritrova testo e sessione"):
+        pulsante_uscita(page, "Esci").click()
+        page.wait_for_timeout(500)  # se l'uscita partisse lo stesso, qui si vedrebbe
+        assert viste == ["beforeunload"]
+        expect(page).to_have_url(re.compile("/compliance$"))
+        expect(campo).to_have_value("Uva")
+        assert aperte(db, cantina) == 1
+    with nav.controllo("/app/wine/…/compliance", "Esci", "l'avviso torna ogni volta; chi conferma esce"):
+        scelta["resta"] = False
+        pulsante_uscita(page, "Esci").click()
+        expect(page).to_have_url(re.compile("/login$"))
+        assert viste == ["beforeunload"] * 2
+        assert aperte(db, cantina) == 0
+
+
+def prova_uscire_dall_account_durante_un_salvataggio_avvisa(nav, db, cantina, bozza):
+    page = nav.page
+    entra(nav, cantina)
+    page.goto(f"/app/wine/{bozza}/compliance")
+    _, viste = scegli_nelle_finestre(nav, page)
+    ferme = []
+    page.route("**/compliance/save", lambda invio: ferme.append(invio))
+    page.locator("#f-extra_ingredients").press_sequentially("Uva")
+    salva(page)
+    expect(page.get_by_text("Salvataggio in corso…")).to_be_visible()
+    with nav.controllo("/app/wine/…/compliance", "Esci", "il browser avvisa; chi resta completa il salvataggio"):
+        pulsante_uscita(page, "Esci").click()
+        page.wait_for_timeout(500)
+        assert viste == ["beforeunload"] and aperte(db, cantina) == 1 and len(ferme) == 1
+        ferme[0].continue_()
+        expect(page.get_by_text(SALVATO)).to_be_visible()
+        assert testo(db, bozza) == "Uva" and viste == ["beforeunload"]
+
+
+def prova_uscire_dall_account_dopo_aver_salvato_non_avvisa(nav, db, cantina, bozza):
+    page = nav.page
+    entra(nav, cantina)
+    page.goto(f"/app/wine/{bozza}/compliance")
+    page.locator("#f-extra_ingredients").press_sequentially("Uva")
+    salva(page)
+    expect(page.get_by_text(SALVATO)).to_be_visible()
+    with nav.controllo("/app/wine/…/compliance", "Esci", "nessun avviso e sessione chiusa"):
+        pulsante_uscita(page, "Esci").click()
+        expect(page).to_have_url(re.compile("/login$"))
+        assert nav.finestre == [] and aperte(db, cantina) == 0
 
 
 def prova_immagini_senza_javascript(nav, cantina, bozza):

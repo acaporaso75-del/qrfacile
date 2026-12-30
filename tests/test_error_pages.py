@@ -197,3 +197,16 @@ def test_other_disk_errors_are_not_hidden(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "is_file", broken)
     with pytest.raises(OSError):
         uploads_routes._serve_upload("foto.png")
+
+
+def test_repeated_purchase_page_links_to_the_orders():
+    app = FastAPI(exception_handlers=main.app.exception_handlers)
+
+    @app.post("/paypal/start")
+    @app.post("/altro")
+    def busy():
+        raise HTTPException(409, "Pagamento già avviato.")
+
+    with TestClient(app) as http:
+        assert '<a class="btn" href="/app/billing">Vai ai tuoi ordini</a>' in http.post("/paypal/start").text
+        assert "/app/billing" not in http.post("/altro").text

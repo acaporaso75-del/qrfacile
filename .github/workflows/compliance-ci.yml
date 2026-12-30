@@ -12,7 +12,8 @@ permissions:
 jobs:
   compliance:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Il 29/12/2026 un server della CI lento il doppio ha fermato a 20 minuti una suite tutta verde.
+    timeout-minutes: 30
 
     services:
       postgres:
@@ -28,6 +29,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+          --tmpfs /var/lib/postgresql/data
 
     env:
       APP_ENV: test

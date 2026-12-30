@@ -49,9 +49,9 @@ def test_admin_queue_formats_database_types(monkeypatch, order_id, expected, vie
     for private_value in ("WH-private-id", "CAP-private-id", "reviewer@example.invalid",
                           "private note from operator"):
         assert private_value not in html
-    assert f"Ricevuto: {received}" in html
+    assert "Ricevuto: 01/12/2026 alle 11:30" in html
     if view == "resolved":
-        assert "resolved_external" in html
+        assert "Revisione: Risolto su PayPal" in html and "resolved_external" not in html
         assert "/admin/paypal-webhooks/14/review" not in html
     else:
         assert "/admin/paypal-webhooks/14/review" in html
@@ -397,9 +397,12 @@ def test_non_completed_webhook_is_audited_without_fulfillment_on_postgres(
     event = _event()
     event["event_type"] = event_type
     response = _post_webhook(event, _headers())
+    retry = _post_webhook(event, _headers())
 
     assert response.status_code == 200
     assert json.loads(response.body) == {"ok": True, "status": status}
+    assert retry.status_code == 200
+    assert json.loads(retry.body) == {"ok": True, "status": "duplicate"}
     assert conn.execute("""
         SELECT status, paypal_capture_id, paid_at FROM orders WHERE id = 77
     """).fetchone() == ("pending", None, None)

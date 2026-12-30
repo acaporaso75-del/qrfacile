@@ -7,6 +7,7 @@ import secrets
 import psycopg
 import pytest
 from ambiente import BASE, SITO_FINTO, crea_account
+from biglietti_comuni import doppio_invio
 from playwright.sync_api import expect
 from strumenti import leggi_file, scarica
 
@@ -88,6 +89,17 @@ def prova_registrazione_azienda(nav, db, posta):
         page.wait_for_url(re.compile("/app/"))
         accetta(page)
         expect(page.get_by_text("Il tuo primo QR in 3 passi")).to_be_visible()
+
+
+def prova_nuovo_qr_doppio_clic(nav, db, azienda):
+    page = nav.page
+    entra_nel_modulo(nav, azienda)
+    page.goto("/app/link/new")
+    page.get_by_label("Nome del QR (lo vedi solo tu)").fill("Una sola volta")
+    with nav.controllo("/app/link/new", "Crea il QR", "doppio clic con la rete lenta: un solo QR", "business"):
+        doppio_invio(page, page.get_by_role("button", name="Crea il QR", exact=True), "/app/link/new")
+        expect(page).to_have_url(re.compile(r"/app/link/\d+$"))
+        assert db.execute("SELECT count(*) AS n FROM qr_items WHERE owner_user_id=%s", (azienda["id"],)).fetchone()["n"] == 1
 
 
 def prova_crea_pubblica_e_scansiona(nav, db, azienda):

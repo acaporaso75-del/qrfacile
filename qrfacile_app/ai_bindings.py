@@ -3,12 +3,17 @@
 import logging
 import os
 import re
+import secrets
 from html import escape
+from urllib.parse import parse_qsl, urlencode
 from fastapi import HTTPException, Request, Form
 from fastapi.responses import RedirectResponse, HTMLResponse
 from .ai_design import SAMPLES, enabled, palette
+from .auth_core import get_current_user
 from .db import pg
 from .module_plans import allocate, production, preview
+from .modules import switches
+from .ui_shell import LINK_OFF
 
 
 def available():
@@ -147,6 +152,30 @@ def qr_path(conn, key, uid, slug):
     return f"/app/{key}/{row['id']}/qr.png" if row else None
 
 
+def refresh_url(request, key):
+    """This page with a new address each time: with the same one the browser only scrolls to #grafica."""
+    kept = parse_qsl(request.url.query, keep_blank_values=True) if request else []
+    kept = [(name, value) for name, value in kept if name != "aggiorna"]
+    return f"/app/ai/{key}/prova?{urlencode([*kept, ('aggiorna', secrets.token_hex(6))])}#grafica"
+
+
+def link_closed(request, key):
+    """With QRFacile Link off its pages exist only for admins."""
+    if key != "link" or switches.is_enabled("link"):
+        return False
+    return not request or get_current_user(request).get("role") != "admin"
+
+
+def wine_closed(request, key):
+    """The pages that create wines refuse a company account."""
+    return key == "wine" and bool(request) and get_current_user(request).get("role") == "business"
+
+
+def listed(conn, key, uid, slug):
+    """Whether this account finds the page in the list of its AI graphics."""
+    return conn.execute(f"SELECT 1 FROM ({targets(key)}) t WHERE t.uid=%s AND t.slug=%s", (uid, slug)).fetchone() is not None
+
+
 def steps(request, conn, key, uid):
     from .module_plan_ui import action
     create = {
@@ -172,11 +201,15 @@ def steps(request, conn, key, uid):
                           + action(request, "trial", "Avvia 90 giorni gratis e continua", key))
             else:
                 result = '<p>La prova è terminata. <a href="/app/piani">Consulta i piani</a></p>'
-    if key == "wine":
-        result += '<a class="btn" href="/app/new-wine-master">Crea la prima etichetta</a>'
-    return result, f"""<p>{tip}</p><a class="btn primary" href="{path}">{label} →</a>
+    if link_closed(request, key):
+        return result, f"<p>{LINK_OFF}: per ora non si possono creare nuove mini pagine.</p>"
+    if wine_closed(request, key):
+        return result, "<p>I vini si creano con un account cantina, studio o collaboratore.</p>"
+    # The first item hides «Applica grafica»: only a missing or expired plan belongs there.
+    first = '<a class="btn" href="/app/new-wine-master">Crea il primo vino</a> ' if key == "wine" else ""
+    return result, f"""<p>{tip}</p>{first}<a class="btn primary" href="{path}">{label} →</a>
         <p>Dopo la pubblicazione, tocca «Riprendi la grafica AI» accanto al QR e conferma lo stile.</p>
-        <a class="btn" href="/app/ai/{key}/prova#grafica">Aggiorna elenco QR</a>"""
+        <a class="btn" href="{escape(refresh_url(request, key))}">Aggiorna elenco QR</a>"""
 
 
 def controls(request, conn, key, uid, head, design):
@@ -209,7 +242,7 @@ def controls(request, conn, key, uid, head, design):
         if r["design_id"] == design["id"]:
             result += "<strong>Grafica applicata · QR invariato</strong>"
             url = qr_path(conn, key, uid, r["slug"])
-            if url:
+            if url and not link_closed(request, key):
                 label = "Apri esportazione QR Wine" if key == "wine" else "Scarica QR " + ("interno " if key == "warehouse" else "") + "PNG"
                 result += f'<a class="btn primary" href="{escape(url)}">{label}</a>'
         elif not plan:
@@ -267,6 +300,20 @@ def assign(conn, uid, key, slug, previous, design, intent):
         raise HTTPException(422)
 
 
+def already_done(conn, uid, key, slug, design, intent):
+    """The same form sent twice: the page already is as this request wants it, nothing else to do."""
+    if not conn.execute(
+        f"SELECT 1 FROM ({targets(key)}) t WHERE t.uid=%s AND t.slug=%s", (uid, slug)
+    ).fetchone():
+        return False
+    row = conn.execute(
+        "SELECT owner_id,design_id FROM ai_page_bindings WHERE module=%s AND slug=%s", (key, slug)
+    ).fetchone()
+    if intent == "apply":
+        return bool(row) and (row["owner_id"], row["design_id"]) == (uid, design["id"])
+    return intent == "remove" and not row
+
+
 def bind(
     request: Request,
     key: str,
@@ -290,5 +337,6 @@ def bind(
             or not design["prompt"].get("guided")
         ):
             raise HTTPException(409)
-        assign(conn, uid, key, slug, previous, design, intent)
+        if not already_done(conn, uid, key, slug, design, intent):
+            assign(conn, uid, key, slug, previous, design, intent)
     return RedirectResponse(f"{ROOT}/{key}/prova#grafica", 303)

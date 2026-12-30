@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import secrets
-import time
 from urllib.parse import quote_plus
 
 from qrfacile_app.pricing_config import QR_PACKS, HISTORICAL_QR_PACKS, wine_pack_label
@@ -10,27 +8,18 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 
 from qrfacile_app.auth_core import require_any_role
-from qrfacile_app.csrf_core import require_csrf_or_same_origin
+from qrfacile_app.csrf_core import csrf_input, require_csrf_or_same_origin
 from qrfacile_app.checkout_ui import paypal_checkout_form, paypal_checkout_script
 from qrfacile_app.db import pg
+from qrfacile_app.g5_persona import is_collaborator
+from qrfacile_app.g6_parole import label_type_name, language_words
+from qrfacile_app.invitations_ui import STATUS_LABELS, current_status, format_date, invite_link, link_page, replaced_note
 from qrfacile_app.services.collaboration_access import EXPORT_NOTE, studio_exportable_wines
+from qrfacile_app.services.invitations import create_invitation, record_delivery
 from qrfacile_app.services.transactional_email import send_text_email
 from qrfacile_app.ui_shell import page, top_actions, pill, esc
 
 router = APIRouter()
-
-
-def now() -> int:
-    return int(time.time())
-
-
-def _fmt_ts(ts: int | None) -> str:
-    if not ts:
-        return "-"
-    try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
-    except Exception:
-        return "-"
 
 
 def _clean_email(email: str) -> str:
@@ -47,6 +36,8 @@ def _send_winery_invite_email(
     invite_link: str,
     studio_email: str,
     recommended_pack_label: str = "",
+    collaborator: bool = False,
+    note: str = "",
 ) -> tuple[bool, str]:
     """
     Invia email di invito da Studio -> Cantina.
@@ -56,25 +47,28 @@ def _send_winery_invite_email(
     """
     subject = "Invito QRFACILE per gestire i QR delle etichette vino"
 
+    sender = "il collaboratore" if collaborator else "lo studio grafico"
     pack_text = ""
     if recommended_pack_label and recommended_pack_label != "-":
-        pack_text = f"\nPiano suggerito dallo studio: {recommended_pack_label}\n"
+        pack_text = f"\nPiano suggerito: {recommended_pack_label}\n"
+
+    note_text = f"\n{note}\n" if note else ""
 
     body = f"""Buongiorno,
 
-lo studio grafico {studio_email} ti ha invitato su QRFACILE.
+{sender} {studio_email} ti ha invitato su QRFACILE.
 
 QRFACILE è la piattaforma per gestire in modo ordinato le etichette digitali e i QR code dei vini:
 - lotti
 - dati obbligatori
 - ingredienti, allergeni, valori nutrizionali e riciclo
 - QR pronti per la stampa
-- collaborazione tra cantina e studio grafico
+- collaborazione tra cantina, studi grafici e collaboratori
 {pack_text}
-Per registrarti e collegare la tua cantina allo studio, apri questo link:
+Per registrarti e collegare la tua cantina, apri questo link:
 
 {invite_link}
-
+{note_text}
 Se non hai richiesto questo invito, puoi ignorare questa email.
 
 QRFACILE
@@ -118,15 +112,11 @@ def _pack_label(value: str, compact: bool = False) -> str:
     return wine_pack_label(value, compact) or ("Da valutare" if compact else "-")
 
 
-def _invite_status(invite: dict) -> tuple[str, str]:
-    if invite.get("used_at"):
-        return "Collegato", "green"
-
-    exp = invite.get("expires_at")
-    if exp and int(exp) < now():
-        return "Scaduto", "warn"
-
-    return "In attesa", "blue"
+def _permission_text(perm: dict) -> str:
+    allowed = [word for key, word in (("can_view", "vedere"), ("can_edit", "modificare"), ("can_create", "creare")) if perm.get(key)]
+    if not allowed:
+        return "Nessun permesso attivo"
+    return "Può " + (", ".join(allowed[:-1]) + " e " + allowed[-1] if len(allowed) > 1 else allowed[0])
 
 
 @router.get("/studio", response_class=HTMLResponse)
@@ -161,8 +151,9 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
 
                 cur.execute(
                     """
-                    SELECT token, winery_id, studio_email, recommended_pack, created_at, expires_at, used_at
-                    FROM studio_invites
+                    SELECT id, inviter_user_id, invitee_email, status, created_at, expires_at
+                    FROM invites
+                    WHERE invite_type='winery'
                     ORDER BY created_at DESC
                     LIMIT 50
                     """
@@ -175,15 +166,15 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
                       w.id AS winery_id,
                       w.name AS winery_name,
                       sc.can_view, sc.can_edit, sc.can_create, COALESCE(sc.recommended_pack, '') AS recommended_pack,
-                      COUNT(DISTINCT qw.id) AS wines_count,
+                      COUNT(DISTINCT wl.wine_id) AS wines_count,
                       COUNT(DISTINCT wl.id) AS labels_count,
                       COUNT(DISTINCT wl.id) FILTER (WHERE wl.public_enabled) AS labels_public
                     FROM studio_clients sc
                     JOIN wineries w ON w.id = sc.winery_id
-                    LEFT JOIN wine_labels wl ON wl.winery_id = w.id AND (sc.can_create OR EXISTS (
-                        SELECT 1 FROM label_collaborators lc WHERE lc.wine_label_id = wl.id
-                          AND lc.collaborator_user_id = sc.studio_user_id AND lc.active = TRUE AND lc.can_view = TRUE))
-                    LEFT JOIN qr_wines qw ON qw.winery_id = w.id AND (sc.can_create OR qw.id = wl.wine_id)
+                    LEFT JOIN label_collaborators lc
+                      ON lc.collaborator_user_id = sc.studio_user_id
+                     AND lc.active = TRUE AND lc.can_view = TRUE AND sc.can_view = TRUE
+                    LEFT JOIN wine_labels wl ON wl.id = lc.wine_label_id AND wl.winery_id = sc.winery_id
                     WHERE sc.studio_user_id = %s
                     GROUP BY w.id, w.name, sc.can_view, sc.can_edit, sc.can_create, sc.recommended_pack
                     ORDER BY lower(w.name)
@@ -194,9 +185,9 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
 
                 cur.execute(
                     """
-                    SELECT token, winery_id, studio_email, recommended_pack, created_at, expires_at, used_at
-                    FROM studio_invites
-                    WHERE inviter_user_id=%s
+                    SELECT id, inviter_user_id, invitee_email, status, created_at, expires_at
+                    FROM invites
+                    WHERE invite_type='winery' AND inviter_user_id=%s
                     ORDER BY created_at DESC
                     LIMIT 50
                     """,
@@ -208,11 +199,11 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
         ("/app/start", "Menu"),
         ("/app/billing", "Crediti"),
         ("/studio/settings", "Profilo Studio"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     total_wineries = len(wineries)
-    active_invites = len([i for i in invites if not i.get("used_at") and not (i.get("expires_at") and int(i.get("expires_at") or 0) < now())])
+    active_invites = sum(current_status(i) == "pending" for i in invites)
     total_public_labels = sum(int(w.get("labels_public") or 0) for w in wineries)
     total_labels = sum(int(w.get("labels_count") or 0) for w in wineries)
     suggested_packs = [(w.get("recommended_pack") or "").strip().lower() for w in wineries if (w.get("recommended_pack") or "").strip()]
@@ -229,11 +220,6 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
                 pub_n = int(w.get("labels_public") or 0)
                 draft_n = max(labels_n - pub_n, 0)
 
-                perm_txt = []
-                perm_txt.append("vista" if w.get("can_view") else "no vista")
-                perm_txt.append("modifica" if w.get("can_edit") else "no modifica")
-                perm_txt.append("creazione" if w.get("can_create") else "no creazione")
-
                 rp = (w.get("recommended_pack") or "").strip().lower()
                 rp_label = _pack_label(rp, compact=True)
 
@@ -243,9 +229,9 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
                     <div class="studioClientIdentity">
                       <img src="{thumb}" alt="" class="studioClientThumb">
                       <div style="min-width:0;flex:1">
-                        <div class="studioClientKicker">Workspace cantina</div>
+                        <div class="studioClientKicker">Cantina</div>
                         <div class="h2">{esc(w.get("winery_name") or f"Cantina {wid}")}</div>
-                        <div class="studioPerms mono">{esc(" · ".join(perm_txt))}</div>
+                        <div class="studioPerms">{_permission_text(w)}</div>
                       </div>
                     </div>
 
@@ -258,139 +244,44 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
 
                     <div class="studioClientSide">
                       {pill(f"Piano {rp_label}", "blue" if rp else "muted")}
-                      <a class="btn btn-primary" href="/studio/winery/{wid}">Apri workspace</a>
+                      <a class="btn btn-primary" href="/studio/winery/{wid}">Apri cantina</a>
                     </div>
                   </div>
                 </article>
                 """
 
-    base_url = ""
-    try:
-        base_url = (getattr(request.app.state, "app_base_url", "") or "").rstrip("/")
-    except Exception:
-        base_url = ""
-
-    if not base_url:
-        try:
-            host = request.headers.get("host", "")
-            scheme = request.url.scheme
-            if host:
-                base_url = f"{scheme}://{host}".rstrip("/")
-        except Exception:
-            base_url = ""
-
     inv_rows = ""
     for i in invites:
-        token = (i.get("token") or "").strip()
-        status, status_tone = _invite_status(i)
-        winery_id = i.get("winery_id")
-        invite_path = f"/register-winery?invite={token}" if token else ""
-        invite_url = f"{base_url}{invite_path}" if base_url and invite_path else invite_path
-
-        recommended_pack = (i.get("recommended_pack") or "").strip().lower()
-        recommended_label = _pack_label(recommended_pack)
-
-        copy_btn = ""
-        if token and not i.get("used_at"):
-            copy_btn = """
-            <button type="button" class="btn" style="padding:8px 12px;border-radius:12px"
-              onclick="qrfCopyInvite(this)">
-              Copia link invito
-            </button>
+        status = current_status(i)
+        label, tone = STATUS_LABELS.get(status, ("Non disponibile", "muted"))
+        resend = "-"
+        # Il reinvio è riservato allo studio: all'admin il pulsante darebbe solo "accesso negato".
+        if role != "admin" and status in ("pending", "expired") and int(i["inviter_user_id"]) == uid:
+            resend = f"""
+            <form method="post" action="/app/invitations/{int(i['id'])}/resend">
+              {csrf_input(request)}<button class="btn" type="submit">Reinvia</button>
+            </form>
             """
-
         inv_rows += f"""
-        <tr>
-          <td>
-            <div class="qrfInviteCopyWrap studioInviteLinkBox">
-              <input class="input qrfInviteCopyInput" readonly aria-label="Link di invito da copiare" value="{esc(invite_url or token)}"
-                onclick="this.focus();this.select();this.setSelectionRange(0, 99999);">
-              <div class="studioInviteActions">
-                {copy_btn}
-                {f'<a class="btn" href="{esc(invite_path)}" target="_blank">Apri registrazione</a>' if invite_path else ''}
-              </div>
-            </div>
-          </td>
-          <td>{esc(i.get("studio_email") or "")}</td>
-          <td>{esc(recommended_label)}</td>
-          <td>{esc(_fmt_ts(i.get("created_at")))}</td>
-          <td>{esc(_fmt_ts(i.get("expires_at")))}</td>
-          <td>{pill(status, status_tone)}</td>
-          <td>{esc(str(winery_id) if winery_id else "-")}</td>
+        <tr role="row">
+          <td role="cell" data-label="Email cantina">{esc(i.get("invitee_email") or "")}</td>
+          <td role="cell" data-label="Stato">{pill(label, tone)}</td>
+          <td role="cell" data-label="Creato">{format_date(i.get("created_at"))}</td>
+          <td role="cell" data-label="Scadenza">{format_date(i.get("expires_at"))}</td>
+          <td role="cell" data-label="Azioni">{resend}</td>
         </tr>
         """
 
-    body = f"""
-    <script>
-      function qrfCopyInvite(btn) {{
-        const wrap = btn.closest('.qrfInviteCopyWrap');
-        const input = wrap ? wrap.querySelector('.qrfInviteCopyInput') : null;
-
-        if (!input) {{
-          alert('Campo link non trovato.');
-          return;
-        }}
-
-        input.focus();
-        input.select();
-        input.setSelectionRange(0, 99999);
-
-        const text = input.value || '';
-
-        function ok() {{
-          btn.innerText = 'Copiato';
-          setTimeout(function() {{ btn.innerText = 'Copia link invito'; }}, 1800);
-        }}
-
-        if (navigator.clipboard && window.isSecureContext) {{
-          navigator.clipboard.writeText(text).then(ok).catch(function() {{
-            try {{
-              document.execCommand('copy');
-              ok();
-            }} catch(e) {{
-              btn.innerText = 'Selezionato';
-              alert('Il browser ha bloccato la copia automatica. Il link è selezionato: copialo manualmente.');
-            }}
-          }});
-        }} else {{
-          try {{
-            document.execCommand('copy');
-            ok();
-          }} catch(e) {{
-            btn.innerText = 'Selezionato';
-            alert('Il browser ha bloccato la copia automatica. Il link è selezionato: copialo manualmente.');
-          }}
-        }}
-      }}
-    </script>
-
-    <section class="studioConsole">
-      <div class="studioHero card">
-        <div>
-          <div class="studioKicker">Console partner</div>
-          <h1 class="h1">Area Studio</h1>
-          <div class="p">
-            Gestisci cantine, inviti e workspace operativi da un’unica console.
-          </div>
-          <div class="studioHeroActions">
-            <a class="btn btn-primary" href="#studio-invite-form">Invita una cantina</a>
-            <a class="btn" href="/studio/settings">Profilo Studio</a>
-          </div>
-        </div>
-
-        <div class="studioHeroStats">
-          <div><span>Cantine collegate</span><b>{total_wineries}</b></div>
-          <div><span>Inviti attivi</span><b>{active_invites}</b></div>
-          <div><span>Etichette pubblicate</span><b>{total_public_labels}</b></div>
-          <div><span>Piano suggerito</span><b>{esc(suggested_plan)}</b></div>
-        </div>
-      </div>
-
-      <details class="studioGuide card">
+    # Solo uno studio può invitare: all'admin il modulo risponderebbe sempre con un errore.
+    invite_button = invite_html = ""
+    if role != "admin":
+        invite_button = '<a class="btn btn-primary" href="#studio-invite-form">Invita una cantina</a>'
+        invite_html = f"""      <details class="studioGuide card">
         <summary>Guida rapida inviti e collegamento cantina</summary>
         <div class="p" style="margin-top:10px;line-height:1.55">
-          Crea l’invito, QRFACILE prova a inviare l’email e mantiene sempre il link copiabile.
-          Quando la cantina si registra dal link, il collegamento allo Studio viene creato automaticamente.
+          Crea l’invito: QRFACILE manda l’email e ti mostra il link una sola volta, da copiare.
+          Se lo perdi, premi Reinvia: ne riceverai uno nuovo.
+          Quando la cantina si registra dal link, il collegamento con te viene creato automaticamente.
         </div>
         <div class="note studioGuideNote">
           Testo manuale: Ti invito su QRFACILE per gestire in modo ordinato etichette digitali e QR dei tuoi vini. Registrati dal link invito.
@@ -408,32 +299,64 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
 
         <form method="post" action="/studio/invite" style="margin-top:12px">
           <div class="studioInviteForm">
-            <input class="input" name="winery_email" aria-label="Email della cantina da invitare" placeholder="Email cantina (es. cantina@...)" required>
-            <select name="mode" aria-label="Permessi richiesti alla cantina">
-              <option value="both">Autorizza vista + modifica</option>
-              <option value="view">Solo vista</option>
-            </select>
-
-            <select name="recommended_pack" aria-label="Pacchetto da suggerire alla cantina">
-              <option value="" selected>Da valutare dopo registrazione</option>
-              {''.join(f'<option value="{key}">{esc(wine_pack_label(key))}</option>' for key in QR_PACKS)}
-              <option value="unlimited">Suggerisci Non disponibile online</option>
-            </select>
+            <div>
+              <label for="invite-email">Email della cantina da invitare</label>
+              <input class="input" id="invite-email" name="winery_email" placeholder="es. cantina@..." required>
+            </div>
+            <div>
+              <label for="invite-mode">Permessi richiesti alla cantina</label>
+              <select id="invite-mode" name="mode">
+                <option value="both">Autorizza vista + modifica</option>
+                <option value="view">Solo vista</option>
+              </select>
+            </div>
+            <div>
+              <label for="invite-pack">Pacchetto da suggerire alla cantina</label>
+              <select id="invite-pack" name="recommended_pack">
+                <option value="" selected>Da valutare dopo registrazione</option>
+                {''.join(f'<option value="{key}">{esc(wine_pack_label(key))}</option>' for key in QR_PACKS)}
+              </select>
+            </div>
 
             <button class="btn btn-primary" type="submit">Invita una cantina</button>
           </div>
         </form>
         <div class="note" style="margin-top:12px">
-          I nomi dei permessi restano invariati: la cantina si collega automaticamente usando il link ricevuto.
+          La cantina si collega a te quando accetta l’invito dal link ricevuto.
+        </div>
+      </div>"""
+
+    body = f"""
+    <section class="studioConsole">
+      <div class="studioHero card">
+        <div>
+          <div class="studioKicker">{"Collaboratore" if is_collaborator(request) else "Studio grafico"}</div>
+          <h1 class="h1">Area Studio</h1>
+          <div class="p">
+            Le cantine con cui lavori, le etichette che ti hanno assegnato e i tuoi inviti.
+          </div>
+          <div class="studioHeroActions">
+            {invite_button}
+            <a class="btn" href="/studio/settings">Profilo Studio</a>
+          </div>
+        </div>
+
+        <div class="studioHeroStats">
+          <div><span>Cantine collegate</span><b>{total_wineries}</b></div>
+          <div><span>Inviti in attesa</span><b>{active_invites}</b></div>
+          <div><span>Etichette pubblicate</span><b>{total_public_labels}</b></div>
+          <div><span>Piano suggerito</span><b>{esc(suggested_plan)}</b></div>
         </div>
       </div>
 
+{invite_html}
+
       <div class="studioSectionHead studioSectionTop">
         <div>
-          <div class="studioKicker">Workspace</div>
+          <div class="studioKicker">Clienti</div>
           <div class="h2">Cantine collegate</div>
         </div>
-        <div class="studioTotal">{len(wineries)} cantine · {total_labels} etichette</div>
+        <div class="studioTotal">Cantine: {len(wineries)} · {"Etichette" if role == "admin" else "Etichette assegnate"}: {total_labels}</div>
       </div>
 
       <div class="studioClientGrid">
@@ -443,26 +366,24 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
       <div class="card" style="margin-top:14px">
         <div class="studioSectionHead">
           <div>
-            <div class="studioKicker">Follow-up</div>
-            <div class="h2">Ultimi inviti</div>
+            <div class="studioKicker">Inviti</div>
+            <div class="h2">Inviti recenti</div>
           </div>
-          <a class="btn btn-primary" href="#studio-invite-form">Nuovo invito</a>
+          <a class="btn" href="/app/invitations">Centro inviti</a>
         </div>
         <div role="region" aria-label="Inviti alle cantine" tabindex="0" style="margin-top:12px;overflow:auto">
-          <table class="studioInviteTable">
+          <table class="studioInviteTable" role="table">
             <thead>
               <tr>
-                <th>Link invito</th>
                 <th>Email cantina</th>
-                <th>Piano consigliato</th>
+                <th>Stato</th>
                 <th>Creato</th>
                 <th>Scadenza</th>
-                <th>Stato</th>
-                <th>Winery ID</th>
+                <th>Azioni</th>
               </tr>
             </thead>
-            <tbody>
-              {inv_rows if inv_rows else "<tr><td colspan='7' class='muted'>Nessun invito.</td></tr>"}
+            <tbody role="rowgroup">
+              {inv_rows if inv_rows else "<tr role='row'><td role='cell' colspan='5' class='muted'>Nessun invito.</td></tr>"}
             </tbody>
           </table>
         </div>
@@ -481,7 +402,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
         border:1px solid rgba(2,8,23,.08);
       }}
       .studioKicker {{ color:#0f766e; font-size:12px; font-weight:950; letter-spacing:.08em; text-transform:uppercase; margin-bottom:6px; }}
-      .studioHeroActions, .studioInviteActions, .studioNextActions {{ display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }}
+      .studioHeroActions {{ display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }}
       .studioHeroStats {{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }}
       .studioHeroStats div, .studioClientMetrics div {{ border:1px solid rgba(2,8,23,.07); background:rgba(255,255,255,.76); border-radius:18px; padding:14px; }}
       .studioHeroStats span, .studioClientMetrics span, .studioMetricGrid span {{ display:block; color:#64748b; font-size:12px; font-weight:900; }}
@@ -492,7 +413,9 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
       .studioSectionHead {{ display:flex; justify-content:space-between; gap:14px; align-items:center; flex-wrap:wrap; }}
       .studioSectionTop {{ margin-top:18px; }}
       .studioTotal {{ color:#64748b; font-size:13px; font-weight:900; }}
-      .studioInviteForm {{ display:grid; grid-template-columns:minmax(220px,1fr) 240px 300px auto; gap:10px; align-items:end; }}
+      .studioInviteForm {{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 14px; align-items:end; }}
+      .studioInviteForm label {{ margin-top:0; }}
+      .studioInviteForm .btn {{ justify-self:start; white-space:nowrap; }}
       .studioClientGrid {{ display:grid; gap:12px; margin-top:12px; }}
       .studioClientCard {{ padding:0; overflow:hidden; }}
       .studioClientMain {{ display:grid; grid-template-columns:minmax(280px,1fr) 440px auto; gap:16px; align-items:center; padding:16px; }}
@@ -503,18 +426,23 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
       .studioClientMetrics {{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }}
       .studioClientMetrics b {{ display:block; margin-top:4px; font-size:22px; font-weight:950; }}
       .studioClientSide {{ display:flex; gap:10px; flex-wrap:wrap; justify-content:flex-end; align-items:center; }}
-      .studioInviteLinkBox input {{ width:100%; max-width:620px; font-size:12px; padding:10px 12px; border-radius:12px; font-family:monospace; }}
       .studioInviteTable th, .studioInviteTable td {{ vertical-align:top; }}
       @media(max-width:1050px) {{
         .studioHero, .studioClientMain, .studioInviteForm {{ grid-template-columns:1fr; }}
         .studioClientSide {{ justify-content:flex-start; }}
       }}
       @media(max-width:720px) {{
+        /* One invitation under the other: five columns do not fit a phone. */
+        .studioInviteTable thead {{ display:none; }}
+        .studioInviteTable, .studioInviteTable tbody, .studioInviteTable tr, .studioInviteTable td {{ display:block; }}
+        .studioInviteTable tr {{ padding:10px 0; border-bottom:1px solid var(--line); }}
+        .studioInviteTable td {{ padding:5px 0; border:0; overflow-wrap:anywhere; }}
+        .studioInviteTable td[data-label]::before {{ content:attr(data-label); display:block; color:#556377; font-size:12px; font-weight:850; }}
         .studioHeroStats, .studioClientMetrics {{ grid-template-columns:repeat(2,minmax(0,1fr)); }}
       }}
       @media(max-width:520px) {{
         .studioHeroStats, .studioClientMetrics {{ grid-template-columns:1fr; }}
-        .studioHeroActions .btn, .studioInviteActions .btn, .studioInviteForm .btn {{ width:100%; }}
+        .studioHeroActions .btn, .studioInviteForm .btn {{ width:100%; }}
       }}
     </style>
     """
@@ -532,7 +460,7 @@ def studio_dashboard(request: Request, msg: str = "", err: str = ""):
     ))
 
 
-@router.post("/studio/invite")
+@router.post("/studio/invite", response_class=HTMLResponse)
 def studio_invite(
     request: Request,
     winery_email: str = Form(...),
@@ -553,51 +481,39 @@ def studio_invite(
         recommended_pack = ""
 
     if "@" not in winery_email or "." not in winery_email:
-        return RedirectResponse("/studio?err=Email%20non%20valida", status_code=303)
+        return RedirectResponse("/studio?err=Email%20non%20valida%3A%20controlla%20l%27indirizzo%20e%20riprova", status_code=303)
 
     can_view = True
     can_edit = (mode == "both")
     can_create = (mode == "both")
 
-    base_url = ""
     try:
-        base_url = (getattr(request.app.state, "app_base_url", "") or "").rstrip("/")
-    except Exception:
-        base_url = ""
-
-    if not base_url:
-        host = request.headers.get("host", "")
-        scheme = request.url.scheme
-        if host:
-            base_url = f"{scheme}://{host}".rstrip("/")
-
-    from qrfacile_app.services.invitations import create_invitation
-    invitation = create_invitation(invite_type="winery", inviter=user,
-        recipient_email=winery_email, winery_id=None,
-        permissions={"can_view":can_view,"can_edit":can_edit,"can_create":can_create})
-    token = invitation.pop("raw_token")
-    invite_path = f"/app/invite/winery/accept/{token}"
-    invite_url = f"{base_url}{invite_path}" if base_url else invite_path
+        invitation = create_invitation(invite_type="winery", inviter=user,
+            recipient_email=winery_email, winery_id=None,
+            permissions={"can_view":can_view,"can_edit":can_edit,"can_create":can_create})
+    except HTTPException as exc:
+        if exc.status_code not in (422, 429):
+            raise
+        return RedirectResponse(f"/studio?err={quote_plus(str(exc.detail))}", status_code=303)
+    invite_url = invite_link(request, invitation)
 
     recommended_label = _pack_label(recommended_pack)
 
-    sent, smtp_error = _send_winery_invite_email(
+    sent, _ = _send_winery_invite_email(
         to_email=winery_email,
         invite_link=invite_url,
-        studio_email=studio_email or "uno studio grafico",
+        studio_email=studio_email,
         recommended_pack_label=recommended_label,
+        collaborator=is_collaborator(request),
+        note=replaced_note(invitation["id"]),
     )
 
+    record_delivery(invite_id=invitation["id"], sent=sent)
     if sent:
-        msg = quote_plus("Invito creato ed email inviata alla cantina")
-        return RedirectResponse(f"/studio?msg={msg}", status_code=303)
-
-    msg = quote_plus("Invito creato. Email non inviata: copia il link dalla tabella e invialo manualmente")
-    if smtp_error:
-        err = quote_plus(f"SMTP: {smtp_error[:160]}")
-        return RedirectResponse(f"/studio?msg={msg}&err={err}", status_code=303)
-
-    return RedirectResponse(f"/studio?msg={msg}", status_code=303)
+        notice = "<div class='note note-ok' role='status'>Invito creato ed email inviata alla cantina. Se non arriva, manda tu il link qui sotto.</div>"
+    else:
+        notice = "<div class='note note-err' role='alert'>Invito creato. Email non inviata: copia il link qui sotto e mandalo tu.</div>"
+    return link_page(user, title="Invito alla cantina", link=invite_url, notice=notice, back=("/studio", "Area Studio"))
 
 
 @router.post("/studio/winery/{winery_id}/recommended-pack")
@@ -624,13 +540,13 @@ def studio_winery_recommended_pack(
                     return RedirectResponse("/studio?err=Cantina%20non%20trovata", status_code=303)
 
                 return RedirectResponse(
-                    f"/studio/winery/{int(winery_id)}?err=Il%20suggerimento%20piano%20va%20salvato%20dallo%20Studio%20collegato",
+                    f"/studio/winery/{int(winery_id)}?err=Il%20suggerimento%20piano%20va%20salvato%20dallo%20studio%20o%20collaboratore%20collegato",
                     status_code=303,
                 )
 
             perm = _studio_can_access_winery(cur, uid, int(winery_id))
             if not perm:
-                return RedirectResponse("/studio?err=Accesso%20negato", status_code=303)
+                return RedirectResponse("/studio?err=Accesso%20negato%3A%20chiedi%20alla%20cantina%20di%20collegarti", status_code=303)
 
             cur.execute(
                 """
@@ -667,7 +583,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
             else:
                 perm = _studio_can_access_winery(cur, uid, int(winery_id))
                 if not perm:
-                    return RedirectResponse("/studio?err=Accesso%20negato", status_code=303)
+                    return RedirectResponse("/studio?err=Accesso%20negato%3A%20chiedi%20alla%20cantina%20di%20collegarti", status_code=303)
 
             if role == "admin":
                 cur.execute(
@@ -704,6 +620,8 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
                     FROM label_collaborators lc
                     JOIN wine_labels wl ON wl.id = lc.wine_label_id
                     JOIN qr_wines qw ON qw.id = wl.wine_id
+                    JOIN studio_clients sc ON sc.studio_user_id = lc.collaborator_user_id
+                     AND sc.winery_id = wl.winery_id AND sc.can_view = TRUE
                     WHERE lc.collaborator_user_id=%s
                       AND lc.active=TRUE
                       AND lc.can_view=TRUE
@@ -719,7 +637,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
     actions = top_actions(
         ("/studio", "← Studio"),
         ("/app/dashboard", "Dashboard"),
-        ("/logout", "Logout"),
+        ("/logout", "Esci"),
     )
 
     label_total = len(labels)
@@ -732,7 +650,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
         status_tone = "green" if l.get("public_enabled") else "muted"
         export_action, export_note = "", f'<div class="note" style="margin-top:10px">{EXPORT_NOTE}</div>'
         if exportable is None or int(l["wine_id"]) in exportable:
-            export_action = f'<a class="btn" href="/app/wine/{int(l["wine_id"])}?tab=export">Export QR</a>'
+            export_action = f'<a class="btn" href="/app/wine/{int(l["wine_id"])}?tab=export">Scarica QR</a>'
             export_note = ""
         label_cards += f"""
         <article class="card studioLabelCard">
@@ -745,8 +663,8 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
                 {"<span>Annata <b>" + esc(l.get("vintage") or "") + "</b></span>" if l.get("vintage") else ""}
               </div>
               <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
-                {pill(l.get("label_type") or "-", "green")}
-                {pill(l.get("language") or "-", "warn")}
+                {pill(label_type_name(l.get("label_type")) or "-", "green")}
+                {pill(language_words(l.get("language")) or "-", "warn")}
                 {pill(status_text, status_tone)}
               </div>
               {export_note}
@@ -769,18 +687,58 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
         return "selected" if current_pack == v else ""
 
     options = [(key, _sel_pack(key)) for key in QR_PACKS]
-    if current_pack in HISTORICAL_QR_PACKS:
+    if current_pack in HISTORICAL_QR_PACKS or current_pack == "unlimited":
         options.append((current_pack, "selected"))
+
+    old_pack_html = ""
+    if current_pack == "unlimited":
+        old_pack_html = paypal_checkout_form(
+            request,
+            pack="unlimited",
+            billing_winery_id=int(winery_id),
+            button_class="btn",
+            disabled=True,
+            disabled_label="Vecchio pacchetto non acquistabile online",
+            style="margin-top:12px",
+        ) + paypal_checkout_script()
+
+    # Il suggerimento lo salva solo lo studio collegato: all'admin risponderebbe sempre con un errore.
+    plan_html = ""
+    if role != "admin":
+        plan_html = f"""      <div class="card studioPlanCard">
+        <div class="studioSectionHead">
+          <div>
+            <div class="studioKicker">Piano consigliato</div>
+            <div class="h2">Suggerimento commerciale</div>
+          </div>
+          {pill(wine_pack_label(current_pack) or "Da valutare", "blue" if current_pack else "muted")}
+        </div>
+
+        <form method="post" action="/studio/winery/{int(winery_id)}/recommended-pack" style="margin-top:12px">
+          <div class="studioPlanForm">
+            <select name="recommended_pack" aria-label="Pacchetto consigliato per la cantina">
+              <option value="" {_sel_pack("")}>Da valutare</option>
+              {''.join(f'<option value="{key}" {selected}>{esc(wine_pack_label(key))}</option>' for key, selected in options)}
+            </select>
+            <button class="btn btn-primary" type="submit">Salva suggerimento</button>
+          </div>
+        </form>
+
+        <div class="note">La cantina vede il suggerimento nella pagina dei suoi acquisti.</div>
+        {old_pack_html}
+      </div>"""
+
+    no_labels = "Questa cantina non ha ancora etichette."
+    if role != "admin":
+        no_labels = "Nessuna etichetta assegnata. Per lavorarci chiedi alla cantina di assegnartene una."
 
     body = f"""
     <section class="studioWineryWorkspace">
       <div class="card studioWineryHero">
         <div>
-          <div class="studioKicker">Workspace cantina</div>
+          <div class="studioKicker">Cantina</div>
           <h1 class="h1">{esc(perm.get('name') or 'Cantina')}</h1>
-          <div class="studioPerms mono">
-            view={perm.get('can_view')} · edit={perm.get('can_edit')} · create={perm.get('can_create')}
-          </div>
+          <div class="studioPerms">{_permission_text(perm)}</div>
           <div class="studioHeroActions">
             <a class="btn btn-primary" href="#studio-labels">Apri etichette</a>
             <a class="btn" href="/app/dashboard">Dashboard lotti</a>
@@ -795,44 +753,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
         </div>
       </div>
 
-      <div class="card studioPlanCard">
-        <div class="studioSectionHead">
-          <div>
-            <div class="studioKicker">Piano consigliato</div>
-            <div class="h2">Suggerimento commerciale</div>
-          </div>
-          {pill(wine_pack_label(current_pack) or "Da valutare", "blue" if current_pack else "muted")}
-        </div>
-
-        <form method="post" action="/studio/winery/{int(winery_id)}/recommended-pack" style="margin-top:12px">
-          <div class="studioPlanForm">
-            <select name="recommended_pack" aria-label="Pacchetto consigliato per la cantina">
-              <option value="" {_sel_pack("")}>Da valutare</option>
-              {''.join(f'<option value="{key}" {selected}>{esc(wine_pack_label(key))}</option>' for key, selected in options)}
-              <option value="unlimited" {_sel_pack("unlimited")}>Non disponibile online</option>
-            </select>
-            <button class="btn btn-primary" type="submit">Salva suggerimento</button>
-          </div>
-        </form>
-
-        <details class="studioCompactNote">
-          <summary>Note operative piano</summary>
-          <div class="note" style="margin-top:10px;background:rgba(255,255,255,.72)">
-            Il suggerimento è associato a questa cantina. I pacchetti legacy illimitati non sono proposti online.
-          </div>
-        </details>
-
-        {paypal_checkout_form(
-            request,
-            pack="unlimited",
-            billing_winery_id=int(winery_id),
-            button_class="btn",
-            disabled=True,
-            disabled_label="Pacchetto legacy non acquistabile online",
-            style="margin-top:12px",
-        )}
-        {paypal_checkout_script()}
-      </div>
+{plan_html}
 
       <div class="studioSectionHead studioSectionTop" id="studio-labels">
         <div>
@@ -843,7 +764,7 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
       </div>
 
       <div class="studioLabelGrid">
-        {label_cards if label_cards else "<div class='card'><div class='p'>Nessuna etichetta assegnata a questo studio per questa cantina.</div></div>"}
+        {label_cards if label_cards else f"<div class='card'><div class='p'>{no_labels}</div></div>"}
       </div>
     </section>
 
@@ -861,8 +782,6 @@ def studio_winery(request: Request, winery_id: int, msg: str = "", err: str = ""
       .studioTotal {{ color:#64748b; font-size:13px; font-weight:900; }}
       .studioPlanForm {{ display:flex; gap:10px; flex-wrap:wrap; align-items:end; }}
       .studioPlanForm select {{ max-width:360px; }}
-      .studioCompactNote {{ margin-top:12px; }}
-      .studioCompactNote summary {{ cursor:pointer; font-weight:900; color:#475569; }}
       .studioLabelGrid {{ display:grid; gap:12px; }}
       .studioLabelCard {{ padding:0; overflow:hidden; }}
       .studioLabelMain {{ display:flex; justify-content:space-between; gap:14px; align-items:center; flex-wrap:wrap; padding:16px; }}

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi.responses import FileResponse
 from PIL import Image, ImageOps
@@ -28,7 +30,7 @@ def _save_image(upload, qr_item_id: int) -> str:
     if data is None:
         raise ContentError("Una foto supera i 5 MB.")
     try:
-        probe = Image.open(io.BytesIO(data))
+        probe = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP"))
         fmt = (probe.format or "").upper()
         width, height = probe.size
         probe.verify()
@@ -38,7 +40,7 @@ def _save_image(upload, qr_item_id: int) -> str:
         raise ContentError("Le foto devono essere immagini JPG, PNG o WebP.")
     if width * height > MAX_IMAGE_PIXELS:
         raise ContentError("Una foto è troppo grande: usa immagini sotto i 5000 × 5000 pixel.")
-    image = Image.open(io.BytesIO(data))
+    image = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP"))
     image = ImageOps.exif_transpose(image)
     image.thumbnail((1600, 1600))
     image = image.convert("RGB")
@@ -47,7 +49,17 @@ def _save_image(upload, qr_item_id: int) -> str:
     target = Path(get_uploads_dir()) / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     image.info.clear()
-    image.save(target, format="PNG", optimize=True)
+    # The same picture has the same name: a photo in use may be this very file.
+    temporary = target.with_name(f".img-{uuid4().hex}.tmp")
+    try:
+        with temporary.open("xb") as handle:
+            image.save(handle, format="PNG", optimize=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     return relative
 
 

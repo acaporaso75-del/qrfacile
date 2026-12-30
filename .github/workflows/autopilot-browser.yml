@@ -20,16 +20,44 @@ jobs:
     timeout-minutes: 5
     outputs:
       aree: ${{ steps.aree.outputs.aree }}
+      motori: ${{ steps.motori.outputs.motori }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # Il ramo integrato e le correzioni urgenti provano sempre tutto. I rami di
+      # lavoro autopilot/g5-*, g6-* e seguenti provano le aree cambiate, i percorsi principali e
+      # quelle chieste nel messaggio del commit con "Aree: a, b" oppure "Aree: tutte".
       - id: aree
+        env:
+          RAMO: ${{ github.ref_name }}
         run: |
-          aree=$(ls tests/browser/prova_*.py | sed 's#.*/prova_##; s#\.py$##' | jq -Rnc '[inputs]')
+          tutte=$(ls tests/browser/prova_*.py | sed 's#.*/prova_##; s#\.py$##')
+          chieste=$(git log -1 --format=%B | sed -n 's/^Aree: *//p' | tr ',' ' ' | tr -s ' ' '\n')
+          scelte="$tutte"
+          if [[ "$RAMO" == autopilot/g[0-9]*-* ]] && ! grep -qx tutte <<< "$chieste"; then
+            cambiate=$(git diff --name-only origin/autopilot/integrazione-golive...HEAD -- tests/browser | sed -n 's#.*/prova_\(.*\)\.py$#\1#p')
+            scelte=$(printf '%s\n' primo_qr ruoli studio collaboratore $cambiate $chieste | sort -u | grep -Fx -f - <(echo "$tutte"))
+          fi
+          aree=$(jq -Rnc '[inputs]' <<< "$scelte")
           echo "$aree"
           test "$aree" != '[]'
           echo "aree=$aree" >> "$GITHUB_OUTPUT"
+      # Firefox e WebKit: sempre sui rami integrati; sugli altri solo se cambia questo file
+      # oppure se il messaggio del commit ha la riga "Motori: tutti".
+      - id: motori
+        env:
+          RAMO: ${{ github.ref_name }}
+        run: |
+          motori='[]'
+          if [[ "$RAMO" == autopilot/*integrazione* ]] \
+            || git log -1 --format=%B | grep -qx 'Motori: tutti' \
+            || ! git diff --quiet origin/autopilot/integrazione-golive...HEAD -- .github/workflows/autopilot-browser.yml; then
+            motori='["firefox","webkit"]'
+          fi
+          echo "$motori"
+          echo "motori=$motori" >> "$GITHUB_OUTPUT"
 
   area:
     needs: elenco
@@ -40,7 +68,9 @@ jobs:
       fail-fast: false
       matrix:
         area: ${{ fromJSON(needs.elenco.outputs.aree) }}
-    services:
+    # Il database usa e getta sta in memoria: su disco ogni salvataggio dell'app aspettava le altre scritture del computer
+    # della CI (fino a 1,9 s l'uno, misurati), anche quelle dell'installazione appena finita.
+    services: &servizi
       postgres:
         image: postgres:16
         env:
@@ -54,31 +84,90 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
+          --tmpfs /var/lib/postgresql/data
+    env: &variabili
       APP_ENV: test
       PROVE_DATABASE_URL: postgresql://postgres:qrfacile_test_only@127.0.0.1:5432/qrfacile_test_browser # pragma: allowlist secret
       PROVE_GRUPPO_SENZA_RETE: senzarete
     steps:
-      - uses: actions/checkout@v7
+      - &codice
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - &python
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install dependencies
+      - &lentezze
+        name: Write slow queries and lock waits in the database log
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
-          python -m pip install -q -r requirements.txt pytest playwright
-          python -m playwright install --with-deps chromium
-      - name: Block the app from reaching any external service
+          for voce in "log_min_duration_statement='500ms'" "log_lock_waits=on"; do
+            psql "$PROVE_DATABASE_URL" -qc "ALTER SYSTEM SET $voce"
+          done
+          psql "$PROVE_DATABASE_URL" -qtc "SELECT pg_reload_conf()"
+      # Il 29/12/2026 l'archivio di Ubuntu piu' vicino e' sceso a 20-90 kB al secondo: nessun comando era fermo, ma i
+      # pacchetti non finivano prima del limite del lavoro. Ogni comando ha quindi un tempo massimo e tre tentativi;
+      # il secondo usa un altro archivio e riprende i file a meta'. Se non basta il lavoro resta rosso. Si ripete
+      # solo l'installazione, mai le prove. Un solo apt per volta: insieme ad apt girano solo pip e il browser.
+      - &installa
+        name: Install dependencies
+        timeout-minutes: 10
+        env:
+          MOTORE: ${{ matrix.motore || 'chromium' }}
+        run: |
+          # Uso: con_limite SECONDI UTENTE COMANDO..., dove UTENTE e' "sudo" oppure "env" (chi lancia il lavoro).
+          con_limite() {
+            local secondi=$1 utente=$2 tentativo
+            shift 2
+            for tentativo in 1 2 3; do
+              if "$utente" timeout -k 10 "$secondi" "$@"; then return 0; fi
+              echo "::warning::Installazione, tentativo $tentativo di 3 non riuscito (limite $secondi s): ${*:1:6}"
+              if [ "$utente" = sudo ]; then altro_archivio "$tentativo"; fi
+            done
+            echo "::error::Installazione non riuscita dopo 3 tentativi: ${*:1:6}"
+            return 1
+          }
+          # Al secondo tentativo l'archivio vicino passa in fondo alla lista, al terzo torna primo.
+          altro_archivio() {
+            local da=1 a=9
+            if [ "$1" != 1 ]; then da=9 a=1; fi
+            sudo sed -i "/azure/s/priority:$da\$/priority:$a/" /etc/apt/apt-mirrors.txt
+          }
+          attendi() { local esito=0 lavoro; for lavoro in "$@"; do wait "$lavoro" || esito=1; done; return "$esito"; }
+          con_limite 60 env python -m pip install -q playwright
+
+          # Prima si scarica soltanto: interrompere uno scaricamento non lascia pacchetti installati a meta'.
+          # E' Playwright a sapere quali pacchetti servono al motore; anche il suo apt legge questo file.
+          solo_scarico=/etc/apt/apt.conf.d/99solo-scarico
+          printf '%s\n' 'APT::Get::Download-Only "true";' 'Acquire::Retries "1";' 'Acquire::http::Timeout "15";' \
+            'Acquire::https::Timeout "15";' 'DPkg::Lock::Timeout "30";' | sudo tee "$solo_scarico" > /dev/null
+          scarica_pacchetti() {
+            con_limite 120 sudo "$(command -v python)" -m playwright install-deps "$MOTORE" &&
+              con_limite 60 sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libwebp-dev libfreetype-dev
+          }
+          scarica_pacchetti & pacchetti=$!
+          con_limite 100 env python -m playwright install "$MOTORE" & browser=$!
+          attendi "$pacchetti" "$browser"
+          sudo rm "$solo_scarico"
+          # I pacchetti sono tutti sul disco: qui la rete non serve piu'.
+          sudo timeout -k 10 150 apt-get install -y --no-install-recommends /var/cache/apt/archives/*.deb
+          # Pillow si compila dal sorgente e ha bisogno dei pacchetti qui sopra.
+          con_limite 150 env python -m pip install -q -r requirements.txt pytest playwright
+      - &senza_rete
+        name: Block the app from reaching any external service
         run: |
           sudo groupadd "$PROVE_GRUPPO_SENZA_RETE"
           for comando in iptables ip6tables; do
             sudo "$comando" -I OUTPUT 1 ! -o lo -m owner --gid-owner "$PROVE_GRUPPO_SENZA_RETE" -j REJECT
           done
-          curl -sS -o /dev/null --max-time 15 https://github.com
+          # Senza blocco la rete deve funzionare, altrimenti la prova qui sotto non direbbe nulla.
+          # Basta l'intestazione; si riprova solo se la rete non risponde.
+          for tentativo in 1 2 3 4 5; do
+            if curl -sS -I -o /dev/null --max-time 10 https://github.com; then break; fi
+            if [ "$tentativo" = 5 ]; then echo "La rete della CI non risponde"; exit 1; fi
+            sleep 3
+          done
           if sudo setpriv --reuid="$(id -u)" --regid="$PROVE_GRUPPO_SENZA_RETE" --clear-groups \
             curl -sS -o /dev/null --max-time 5 https://github.com; then
             echo "Il blocco di rete non funziona"; exit 1
@@ -95,6 +184,73 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: prove-${{ matrix.area }}
+          path: ${{ runner.temp }}/prove
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Le aree piu' importanti anche con altri due motori. WebKit e' il motore su cui si basa Safari, ma qui
+  # gira su Linux: non e' Safari vero. Gli esiti hanno nomi diversi e non entrano nella matrice dei pulsanti.
+  motori:
+    needs: elenco
+    if: needs.elenco.outputs.motori != '[]'
+    name: motore ${{ matrix.motore }} ${{ matrix.area }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        motore: ${{ fromJSON(needs.elenco.outputs.motori) }}
+        area:
+          - primo_qr
+          - ruoli
+          - studio
+          - collaboratore
+          - accesso
+          - vino_azioni # pubblicazione
+          - g7_ruoli_b_pagina_pubblica
+          - export
+          - biglietti
+          - biglietti_pubblici
+          - g6_voci_salto # menu dal telefono a 390 px
+          - g8_motori
+          - g9_prove_stabili
+          - g11_clic_fermo # in WebKit il clic si perdeva se la pagina si allungava in quell'istante
+        # In WebKit su Linux, dopo un clic del mouse su un pulsante, Maiusc+Tab resta fermo su quel pulsante: succede
+        # anche in una pagina senza codice nostro. Per WebKit g8_motori ripete le altre prove di g6_voci_salto e
+        # rifa' quella con la sezione scelta da tastiera. Chromium e Firefox le eseguono tutte come sono.
+        exclude:
+          - motore: webkit
+            area: g6_voci_salto
+    services: *servizi
+    env: *variabili
+    steps:
+      - *codice
+      - *python
+      - *lentezze
+      - *installa
+      - *senza_rete
+      # Chromium riceve una regola DNS per il sito finto; gli altri motori no, quindi ci pensa il sistema.
+      - name: Send the fake external site to this computer
+        run: |
+          echo "127.0.0.2 listino.example.test" | sudo tee -a /etc/hosts
+          sudo iptables -t nat -I OUTPUT 1 -d 127.0.0.2 -p tcp --dport 80 -j REDIRECT --to-ports 8100
+      # Qui tutto pytest, e quindi anche il browser, gira nel gruppo senza uscita di rete.
+      - name: Run the browser checks for this area with this engine
+        timeout-minutes: 12
+        env:
+          AREA: ${{ matrix.area }}
+          PROVE_MOTORE: ${{ matrix.motore }}
+          PYTHONPATH: "tests/browser:."
+          PROVE_USCITA: ${{ runner.temp }}/prove
+        run: >-
+          sudo -E setpriv --reuid="$(id -u)" --regid="$PROVE_GRUPPO_SENZA_RETE" --clear-groups
+          env "PATH=$PATH" "HOME=$HOME" "PYTHONPATH=$PYTHONPATH"
+          python -m pytest -c tests/browser/pytest.ini --rootdir . -p ambiente -p no:cacheprovider -v -o faulthandler_timeout=90 -ra --durations=5 "tests/browser/prova_${AREA}.py"
+      - name: Save the results and the evidence of failures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: motore-${{ matrix.motore }}-${{ matrix.area }}
           path: ${{ runner.temp }}/prove
           if-no-files-found: warn
           retention-days: 14
