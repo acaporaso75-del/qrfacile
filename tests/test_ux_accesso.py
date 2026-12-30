@@ -612,10 +612,23 @@ def test_inline_errore_senza_cookie_o_dati(browser, percorso, dati, nome):
 
 
 @pytest.mark.parametrize("percorso,dati,nome", MODULI)
-def test_inline_documenti_modificati(browser, percorso, dati, nome):
-    response = browser.post(percorso, headers=INLINE, data={**dati, "terms_accepted": "old"})
+@pytest.mark.parametrize("documento", ["terms_accepted", "privacy_acknowledged"])
+def test_inline_documenti_modificati(browser, percorso, dati, nome, documento):
+    response = browser.post(percorso, headers=INLINE, data={**dati, documento: "old"})
     assert response.status_code == 422
     assert response.json()["updated"] is True
+    assert response.json()["field"] == documento
+    assert response.headers["cache-control"] == "no-store"
+    assert PAROLA not in response.text and dati["email"] not in response.text
+    cookie = response.cookies[auth_routes.REGISTER_FORM_COOKIE]
+    saved = auth_routes._read_register_form(cookie, percorso)
+    assert saved["email"] == dati["email"] and saved[nome] == dati[nome]
+    assert not {"password", "password_confirm", *CONSENSI} & saved.keys()
+    assert PAROLA not in json.dumps(saved)
+    page = browser.get(percorso)
+    assert page.headers["cache-control"] == "no-store"
+    assert dati["email"] in page.text and PAROLA not in page.text
+    assert dati["email"] not in browser.get(percorso).text
 
 
 @pytest.mark.integration

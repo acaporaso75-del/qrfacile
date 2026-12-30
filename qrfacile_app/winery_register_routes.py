@@ -432,7 +432,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                 ed esportare il QR per la stampa.
               </div>
             </form>
-            <script defer src="/static/register-inline.js?v=2"></script>
+            <script defer src="/static/register-inline.js?v=3"></script>
           </div>
 
           <aside style="

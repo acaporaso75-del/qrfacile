@@ -31,14 +31,23 @@ def route_handler(route):
         return route.fulfill(body="Login")
     if not url.path.startswith("/register-"):
         return route.abort()
+    # Use the browser cookie jar, not the TestClient's copy.
+    client.cookies.clear()
     if req.method == "POST":
         posts.append(url.path)
-        res = client.post(req.url, content=req.post_data_buffer, headers=req.headers)
+        res = client.post(req.url, content=req.post_data_buffer, headers=req.all_headers())
         assert secret not in res.text and secret not in str(res.headers)
     else:
-        res = client.get(req.url)
+        # WebKit omits Cookie on intercepted GETs. Forward only cookies
+        # the browser actually holds for this test URL and path.
+        headers = req.all_headers()
+        cookies = req.frame.page.context.cookies([req.url])
+        if cookies and "cookie" not in headers:
+            headers["cookie"] = "; ".join(c["name"] + "=" + c["value"] for c in cookies)
+        res = client.get(req.url, headers=headers)
     route.fulfill(status=res.status_code, body=res.content,
-                  headers={k: v for k, v in res.headers.items() if k in ("content-type", "content-security-policy")})
+                  headers={k: v for k, v in res.headers.items() if k in (
+                      "content-type", "content-security-policy", "set-cookie", "cache-control")})
 
 
 with sync_playwright() as pw:
@@ -90,6 +99,28 @@ with sync_playwright() as pw:
                 item(field).fill("QA")
                 button.click()
                 page.wait_for_url("**/login?created=1")
+            else:
+                item(field).fill(values[field])
+                for changed in ("terms_accepted", "privacy_acknowledged"):
+                    item("password").fill(secret)
+                    item("password_confirm").fill(secret)
+                    for key in ux["CONSENSI"]:
+                        item(key).check()
+                    version = item(changed).input_value()
+                    item(changed).evaluate("el => { el.value = 'old'; }")
+                    sent = len(posts)
+                    with page.expect_navigation(wait_until="domcontentloaded") as navigation:
+                        button.click()
+                    assert navigation.value.request.method == "GET"
+                    assert len(posts) == sent + 1 and not errors
+                    assert "I documenti sono stati aggiornati" in page.locator("body").inner_text()
+                    assert item("email").input_value() == values["email"]
+                    assert item(field).input_value() == values[field]
+                    assert item(changed).input_value() == version
+                    assert not any(item(k).is_checked() for k in ux["CONSENSI"])
+                    assert not item("password").input_value() and not item("password_confirm").input_value()
+                    assert secret not in page.url and values["email"] not in page.url
+                    assert page.evaluate("!localStorage.length && !sessionStorage.length")
             print(kind, width, "OK", flush=True)
         browser.close()
 assert store["commits"] == 3

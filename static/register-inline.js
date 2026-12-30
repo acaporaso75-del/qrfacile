@@ -97,9 +97,14 @@
         body: new URLSearchParams(new FormData(form)), signal: controller.signal
       });
       const data = await response.json().catch(() => ({}));
-      if (response.status === 422 && data.updated) {
-        // Only a new page has the new document versions: the plain form brings it back with what was typed.
-        form.submit();
+      if (response.status === 422 && data.updated === true) {
+        // Get current document versions without a second registration POST.
+        const page = new URL(location.href);
+        page.hash = "";
+        page.searchParams.set("err", data.message);
+        page.searchParams.set("field", data.field);
+        location.replace(page.href);
+        leaving = true;
       } else if (response.status === 422 && typeof data.message === "string") {
         feedback(data);
       } else if (response.ok && typeof data.login === "string" && data.login.startsWith("/login?created=1")) {
