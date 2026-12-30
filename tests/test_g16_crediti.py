@@ -81,3 +81,21 @@ def test_renamed_link_and_original_form_sent_twice_spends_at_most_one_more(site,
     assert one == two
     assert (site.created(), site.spent()) == (5, 2)
     assert site.sql("SELECT title FROM qr_items WHERE id=%s", (number,))[0]["title"] == "Estate"
+
+
+@TOGETHER
+@pytest.mark.parametrize("saved", [SITE, SITE + "/altro"], ids=["stesso-indirizzo", "indirizzo-cambiato"])
+def test_first_form_after_saving_its_qr_spends_nothing_more(site, saved, together):  # noqa: F811
+    """Creo il QR, ne salvo la destinazione, torno Indietro e rimando il primo modulo."""
+    action, fields = quota_used(site, EXTERNAL)
+    first = site.send(action, fields).headers["location"].split("?")[0]
+    answer = site.send(first + "/target", {"target_url": saved})
+    assert answer.status_code == 303 and "msg=" in answer.headers["location"]
+    rows = site.sql("SELECT payload FROM qr_items ORDER BY id")
+    for place in twice(site, action, fields, together):
+        assert place.startswith(first + "?msg=" if saved == SITE else "/app/new-external?err=")
+    assert (site.created(), site.spent()) == (4, 1)
+    assert site.sql("SELECT payload FROM qr_items ORDER BY id") == rows
+    # Dopo l'avviso la pagina riaperta crea davvero un altro QR.
+    assert "msg=" in site.send(action, {**site.open(*EXTERNAL[:2]), **EXTERNAL[2]}).headers["location"]
+    assert (site.created(), site.spent()) == (5, 2)
