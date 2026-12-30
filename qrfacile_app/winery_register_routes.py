@@ -2,6 +2,7 @@ import logging
 import time
 from urllib.parse import quote
 
+from qrfacile_app.annual_packages import compact_vat
 from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, wine_pack_label
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -17,6 +18,7 @@ from qrfacile_app.auth_routes import (
     SHOW_HIDE_SCRIPT,
     field_error,
     registration_error,
+    registration_success,
     registration_form,
     registration_response,
     restored_note,
@@ -116,6 +118,7 @@ def registration_fiscal_fields(*, name: str, billing_country: str = "IT", **fiel
     """
     values = {key: (fields.get(key) or "").strip() for key in FISCAL_REGISTRATION_FIELDS}
     country = (billing_country or "IT").strip().upper() or "IT"
+    values["vat"] = compact_vat(values["vat"])
     if not any(values.values()):
         return {"name": name.strip(), **values, "billing_country": country}
     return normalized_italian_fiscal_profile({"name": name, **values, "billing_country": country})
@@ -351,7 +354,8 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
               <div class="grid2 register-form-grid" style="margin-top:14px">
                 <div>
                   <label for="vat" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">P.IVA</label>
-                  {_input("vat", "text", "IT12345678901", form=form)}
+                  <small>11 cifre, con o senza IT. Mantieni gli zeri iniziali.</small>
+                  {_input("vat", "text", "IT01234567897", form=form)}
                 </div>
 
                 <div>
@@ -422,6 +426,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                 ed esportare il QR per la stampa.
               </div>
             </form>
+            <script defer src="/static/register-inline.js?v=1"></script>
           </div>
 
           <aside style="
@@ -554,9 +559,9 @@ def register_winery_post(
         "billing_address": billing_address, "city": city, "billing_cap": billing_cap, "province": province,
     }
 
-    def back(err: str, field: str = "") -> RedirectResponse:
+    def back(err: str, field: str = "", *, updated=False):
         return registration_error(
-            request, "/register-winery", err, field=field, values=typed, invite=invite, next=next
+            request, "/register-winery", err, field=field, values=typed, invite=invite, next=next, updated=updated
         )
 
     if "@" not in email:
@@ -578,6 +583,7 @@ def register_winery_post(
         return back(
             "I documenti sono stati aggiornati. Rileggi le versioni indicate e conferma di nuovo.",
             "privacy_acknowledged" if terms_accepted == REQUIRED_LEGAL_DOCUMENTS["terms"] else "terms_accepted",
+            updated=True,
         )
 
     name = (name or "").strip()
@@ -715,4 +721,4 @@ def register_winery_post(
         pass
 
     target = quote(safe_local_path(next, fallback=""), safe="/")
-    return RedirectResponse(f"/login?created=1&next={target}" if target else "/login?created=1", status_code=303)
+    return registration_success(request, f"/login?created=1&next={target}" if target else "/login?created=1")

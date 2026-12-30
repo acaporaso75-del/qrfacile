@@ -9,6 +9,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from passlib.hash import pbkdf2_sha256
 
+from qrfacile_app.annual_packages import compact_vat
 from qrfacile_app.auth_routes import (
     ACCOUNT_NOT_CREATED,
     EMAIL_TAKEN,
@@ -16,6 +17,7 @@ from qrfacile_app.auth_routes import (
     SHOW_HIDE_SCRIPT,
     field_error,
     registration_error,
+    registration_success,
     registration_form,
     registration_response,
     restored_note,
@@ -276,7 +278,8 @@ def register_studio_get(
 
                 <div>
                   <label for="vat" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Partita IVA</label>
-                  {_input("vat", "text", "IT12345678901", "", True, form=form)}
+                  <small>11 cifre, con o senza IT. Mantieni gli zeri iniziali.</small>
+                  {_input("vat", "text", "IT01234567897", "", True, form=form)}
                 </div>
 
                 <div>
@@ -362,6 +365,7 @@ def register_studio_get(
                 I dati fiscali saranno usati per fatturazione e gestione operativa.
               </div>
             </form>
+            <script defer src="/static/register-inline.js?v=1"></script>
           </div>
 
           <aside style="
@@ -494,9 +498,9 @@ def register_studio_post(
         "billing_cap": billing_cap, "billing_province": billing_province,
     }
 
-    def back(err: str, field: str = "") -> RedirectResponse:
+    def back(err: str, field: str = "", *, updated=False):
         return registration_error(
-            request, "/register-studio", err, field=field, values=typed, invite=invite, next=next
+            request, "/register-studio", err, field=field, values=typed, invite=invite, next=next, updated=updated
         )
 
     if "@" not in email:
@@ -518,10 +522,11 @@ def register_studio_post(
         return back(
             "I documenti sono stati aggiornati. Rileggi le versioni indicate e conferma di nuovo.",
             "privacy_acknowledged" if terms_accepted == REQUIRED_LEGAL_DOCUMENTS["terms"] else "terms_accepted",
+            updated=True,
         )
 
     company_name = (company_name or "").strip()
-    vat = (vat or "").strip()
+    vat = compact_vat(vat)
     sdi = (sdi or "").strip()
     pec = (pec or "").strip() or None
     contact_name = (contact_name or "").strip()
@@ -533,7 +538,7 @@ def register_studio_post(
     billing_province = (billing_province or "").strip() or None
 
     if not company_name or not vat or not sdi or not contact_name or not contact_phone:
-        missing = [key for key in REQUIRED_PROFILE_FIELDS if not typed[key].strip()]
+        missing = [key for key in REQUIRED_PROFILE_FIELDS if not (vat if key == "vat" else typed[key].strip())]
         return back("Compila tutti i campi obbligatori", missing[0])
 
     ts = now_epoch()
@@ -619,10 +624,10 @@ def register_studio_post(
         pass
 
     if invite:
-        return RedirectResponse(f"/login?created=1&next={_invite_next_after_login(inv)}", status_code=303)
+        return registration_success(request, f"/login?created=1&next={_invite_next_after_login(inv)}")
 
     target = quote(safe_local_path(next, fallback=""), safe="/")
     if target:
-        return RedirectResponse(f"/login?created=1&next={target}", status_code=303)
+        return registration_success(request, f"/login?created=1&next={target}")
 
-    return RedirectResponse("/login?created=1", status_code=303)
+    return registration_success(request, "/login?created=1")

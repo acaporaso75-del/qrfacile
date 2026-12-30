@@ -102,6 +102,7 @@ def _in_attesa_di_verifica(nav, posta):
     dati = nuova()
     compila(nav.page, dati)
     registra(nav.page)
+    expect(nav.page).to_have_url(re.compile(r"/login\?created=1"))
     primo = collegamento(posta.attendi(dati["email"])[0])
     nav.entra(dati["email"], dati["parola"])
     expect(nav.page).to_have_url(re.compile("/verify-email-required"))
@@ -154,6 +155,7 @@ def prova_registrazione_campo_vuoto(nav, db, campo):
 
 def prova_registrazione_errori_del_server(nav, db, posta, cantina):
     page = nav.page
+    nav.ammetti("422")  # la risposta con l'errore, letta senza ricaricare la pagina
     with nav.controllo("/register-winery", "Crea account Cantina", "password diverse: errore e nessun account", "visitatore"):
         dati = nuova()
         compila(page, dati, conferma=secrets.token_urlsafe(16))

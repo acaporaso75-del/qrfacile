@@ -76,7 +76,7 @@ def billing_profile_get(request: Request, msg: str = "", err: str = "", next: st
           <select id="bp-country" name="country">{options}</select>
           <p class="muted" style="font-size:14px;margin:2px 0 0">Per altri Paesi scrivi a info@qrfacile.it.</p></div>
         {_field("name", "Nome e cognome o ragione sociale", profile.get("name"), autocomplete="organization")}
-        {_field("vat_number", "Partita IVA (aziende)", profile.get("vat_number"), "Per aziende UE fuori dall'Italia viene verificata su VIES.")}
+        {_field("vat_number", "Partita IVA (aziende)", profile.get("vat_number"), "Italia — 11 cifre con o senza IT, compresi gli zeri iniziali. Per aziende UE fuori dall'Italia viene verificata su VIES.")}
         {_field("fiscal_code", "Codice fiscale (privati e associazioni)", profile.get("fiscal_code"))}
         {_field("address", "Indirizzo", profile.get("address"), autocomplete="street-address")}
         {_field("postcode", "CAP", profile.get("postcode"), autocomplete="postal-code")}

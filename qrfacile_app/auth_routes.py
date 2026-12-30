@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import APIRouter, Request, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from psycopg.rows import dict_row
 from psycopg import sql
 from passlib.hash import pbkdf2_sha256
@@ -215,9 +215,29 @@ def _kept_values(values: dict) -> dict[str, str]:
     return kept
 
 
+def inline_registration(request: Request) -> bool:
+    return getattr(request, "headers", {}).get("X-QRFacile-Registration") == "inline"
+
+
+def registration_feedback(message: str, field: str, *, updated=False) -> JSONResponse:
+    # Only server-defined messages and field names, never request values.
+    return JSONResponse(
+        {"message": message, "field": field, "updated": updated,
+         "existing": message.rstrip(".") == EMAIL_TAKEN.rstrip(".")},
+        status_code=422, headers={"Cache-Control": "no-store"},
+    )
+
+
+def registration_success(request: Request, location: str):
+    if inline_registration(request):
+        return JSONResponse({"login": location}, headers={"Cache-Control": "no-store"})
+    return RedirectResponse(location, status_code=303)
+
+
 def registration_error(
-    request: Request, path: str, err: str, *, values: dict, field: str = "", invite: str = "", next: str = ""
-) -> RedirectResponse:
+    request: Request, path: str, err: str, *, values: dict, field: str = "", invite: str = "", next: str = "",
+    updated: bool = False,
+) -> RedirectResponse | JSONResponse:
     """Back to the sign-up form keeping what was typed, never the password.
 
     Personal data must not end up in the URL (access logs, history): it travels
@@ -226,6 +246,8 @@ def registration_error(
     prefix: that would send personal data along with every other request.
     Callers pass in ``values`` only the fields that may be shown again.
     """
+    if inline_registration(request):
+        return registration_feedback(err, field, updated=updated)
     target = safe_local_path(next, fallback="")
     query = {
         "err": err,

@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from passlib.hash import pbkdf2_sha256
 from psycopg.rows import dict_row
 
+from qrfacile_app.auth_routes import inline_registration, registration_feedback, registration_success
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.db import pg
 from qrfacile_app.legal_core import record_registration_acceptances
@@ -70,6 +71,7 @@ def register_business_get(request: Request, err: str = "", msg: str = ""):
         </fieldset>
         <button class="btn btn-primary" type="submit">Crea account</button>
       </form>
+      <script defer src="/static/register-inline.js?v=1"></script>
       <p class="p" style="margin-top:12px">Hai una cantina? <a href="/register-winery">Registrati come cantina</a>.</p>
     </section>
     """
@@ -94,19 +96,25 @@ def register_business_post(
     privacy_acknowledged: str = Form(""),
 ):
     _require_link()
+    def back(message: str, field: str):
+        if inline_registration(request):
+            return registration_feedback(message, field)
+        return _back(message)
+
     email = (email or "").strip().lower()
     name = " ".join((business_name or "").split())[:120]
     if "@" not in email or len(email) > 254:
-        return _back("Email non valida")
+        return back("Email non valida", "email")
     policy_error = new_password_error(password or "")
     if policy_error:
-        return _back(policy_error)
+        return back(policy_error, "password")
     if password != (password_confirm or ""):
-        return _back("Le password non coincidono")
+        return back("Le password non coincidono", "password_confirm")
     if not name:
-        return _back("Indica il nome dell'attività")
+        return back("Indica il nome dell'attività", "business_name")
     if terms_accepted != "yes" or privacy_acknowledged != "yes":
-        return _back("Devi accettare i Termini e confermare la Privacy")
+        return back("Devi accettare i Termini e confermare la Privacy",
+                    "terms_accepted" if terms_accepted != "yes" else "privacy_acknowledged")
 
     with pg() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -124,7 +132,7 @@ def register_business_post(
                 user_id = int(cur.fetchone()["id"])
             except Exception:
                 conn.rollback()
-                return _back("Email già registrata")
+                return back("Email già registrata", "email")
             record_registration_acceptances(cur, user_id=user_id, request=request)
         conn.commit()
 
@@ -135,4 +143,4 @@ def register_business_post(
         create_verification(user_id=user_id, base_url=base_url)
     except Exception:  # noqa: BLE001 - the account can resend from /verify-email-required
         pass
-    return RedirectResponse("/login?created=1", status_code=303)
+    return registration_success(request, "/login?created=1")
