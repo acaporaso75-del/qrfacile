@@ -159,3 +159,15 @@ def test_business_billing_page_offers_only_link_pack(monkeypatch):
     for wine_pack in ("annual_start", "annual_pro", "start", "pro"):
         assert f'value="{wine_pack}"' not in html
     assert "QR vino disponibili" not in html and 'href="/app/dashboard"' not in html
+
+
+def test_business_inline_feedback_and_success(monkeypatch):
+    store = {"sql": [], "commits": 0, "rollbacks": 0, "verifications": []}
+    ui = _register_ui(monkeypatch, store=store)
+    request = SimpleNamespace(**{**vars(REQUEST), "headers": {"X-QRFacile-Registration": "inline"}})
+    response = ui.register_business_post(request, **{**FORM, "business_name": " "})
+    assert response.status_code == 422 and b"business_name" in response.body
+    assert FORM["password"].encode() not in response.body and not store["commits"]
+    success = ui.register_business_post(request, **FORM)
+    assert success.status_code == 200 and b"/login?created=1" in success.body
+    assert store["commits"] == 1
