@@ -79,9 +79,16 @@ def prova_g10_formati_e_nuovo_lotto(nav, db, cantina, prepara):  # noqa: F811
     entra(nav, studio)
     page.goto(f"{FORMATI}?winery_id={cantina['cantina_id']}")
     with nav.controllo(FORMATI, "moduli", "riquadri, campi e pulsanti sono staccati", "studio"):
-        moduli = riquadri(page.locator("main form.card"))
+        # Il secondo riquadro contiene due moduli: il modello di un solo vino e il file da importare.
+        moduli = riquadri(page.locator("main form.card, main section.card:has(form)"))
         assert len(moduli) == 2 and moduli[1]["y"] - moduli[0]["b"] >= 12, moduli
-        for modulo in page.locator("main form.card").all():
+        assert page.locator("main section.card form").count() == 2
+        modello, importa = riquadri(page.locator("main section.card form"))
+        (primo_campo,) = riquadri(page.locator("#codifico"))
+        (scarica,) = riquadri(page.get_by_role("button", name="Scarica per questo vino", exact=True))
+        assert modello["b"] <= importa["y"] and primo_campo["y"] - scarica["b"] >= 8, (modello, importa, scarica, primo_campo)
+        assert page.locator("main form.card, main section.card form").count() == 3
+        for modulo in page.locator("main form.card, main section.card form").all():
             fondo = max(r["b"] for r in riquadri(modulo.locator("select, input:not([type=hidden])")))
             (pulsante,) = riquadri(modulo.locator("button"))
             assert pulsante["y"] - fondo >= 8, (fondo, pulsante)
