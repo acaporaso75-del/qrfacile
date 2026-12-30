@@ -70,7 +70,7 @@ def register_business_get(request: Request, err: str = "", msg: str = ""):
       <h2 class="h2">Crea il tuo account aziendale</h2>
       <p class="p">Per negozi, ristoranti, professionisti, associazioni: un QR che porta a un link,
       a un PDF, a una mini-pagina o al tuo biglietto da visita. Puoi cambiare il contenuto quando vuoi, il QR stampato resta lo stesso.</p>
-      <form method="post" action="/register-business" style="display:grid;gap:12px">
+      <form method="post" action="/register-business" data-login-next="" style="display:grid;gap:12px">
         {csrf_input(request)}
         {_input("business_name", "Nome dell'attività o tuo nome", "text", "organization")}
         {_input("email", "Email", "email", "email")}
@@ -89,7 +89,7 @@ def register_business_get(request: Request, err: str = "", msg: str = ""):
         </fieldset>
         <button class="btn btn-primary" type="submit">Crea account</button>
       </form>
-      <script defer src="/static/register-inline.js?v=1"></script>
+      <script defer src="/static/register-inline.js?v=2"></script>
       <p class="p" style="margin-top:12px">Hai una cantina? <a href="/register-winery">Registrati come cantina</a>.</p>
     </section>
     """

@@ -1,7 +1,7 @@
 // Keep the original controls alive. Never serialize a draft into browser storage.
 (() => {
   "use strict";
-  const form = document.querySelector('form[action="/register-winery"],form[action="/register-studio"],form[action="/register-business"]');
+  const form = document.querySelector("form[data-login-next]");
   if (!form || !window.fetch || !window.AbortController || !window.URLSearchParams) return;
 
   const input = name => form.elements.namedItem(name);

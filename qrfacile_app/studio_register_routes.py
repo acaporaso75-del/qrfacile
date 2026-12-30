@@ -378,7 +378,7 @@ def register_studio_get(
                 I dati fiscali saranno usati per fatturazione e gestione operativa.
               </div>
             </form>
-            <script defer src="/static/register-inline.js?v=1"></script>
+            <script defer src="/static/register-inline.js?v=2"></script>
           </div>
 
           <aside style="

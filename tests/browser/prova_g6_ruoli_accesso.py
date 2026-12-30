@@ -77,6 +77,7 @@ def prova_uscita_da_visitatore(nav, db):
 @pytest.mark.parametrize("ruolo", ["cantina", "business"])
 def prova_accedi_con_email_gia_registrata(nav, db, ruolo, pagina):
     page, account = nav.page, persona(db, ruolo)
+    nav.ammetti("422")  # la risposta con l'errore, letta senza ricaricare la pagina
     entra(nav, account)
     quanti = db.execute("SELECT count(*) AS n FROM users").fetchone()["n"]
     registra(page, pagina, account)
