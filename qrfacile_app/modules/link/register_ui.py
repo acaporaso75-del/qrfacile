@@ -89,7 +89,7 @@ def register_business_get(request: Request, err: str = "", msg: str = ""):
         </fieldset>
         <button class="btn btn-primary" type="submit">Crea account</button>
       </form>
-      <script defer src="/static/register-inline.js?v=3"></script>
+      <script defer src="/static/register-inline.js?v=4"></script>
       <p class="p" style="margin-top:12px">Hai una cantina? <a href="/register-winery">Registrati come cantina</a>.</p>
     </section>
     """

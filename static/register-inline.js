@@ -67,6 +67,24 @@
     target.scrollIntoView({block: "center"});
   }
 
+  async function refreshDocuments(signal) {
+    // Keep typed values in this tab. The fresh form supplies only its legal section.
+    const response = await fetch(new URL(form.action).pathname, {
+      credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", signal
+    });
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("text/html")) throw new Error();
+    const fresh = new DOMParser().parseFromString(await response.text(), "text/html");
+    const fieldset = fresh.querySelector('form[data-login-next] input[name="terms_accepted"]')?.closest("fieldset");
+    const current = input("terms_accepted").closest("fieldset");
+    if (!fieldset || !current || fieldset.querySelectorAll("input").length !== 2) throw new Error();
+    for (const name of ["terms_accepted", "privacy_acknowledged"]) {
+      const box = fieldset.querySelector('input[type="checkbox"][name="' + name + '"][required]');
+      if (!box || !box.value) throw new Error();
+      box.defaultChecked = box.checked = false;
+    }
+    current.replaceWith(fieldset);
+  }
+
   form.addEventListener("input", e => {
     if (e.target === active) clear();
   });
@@ -98,13 +116,14 @@
       });
       const data = await response.json().catch(() => ({}));
       if (response.status === 422 && data.updated === true) {
-        // Get current document versions without a second registration POST.
-        const page = new URL(location.href);
-        page.hash = "";
-        page.searchParams.set("err", data.message);
-        page.searchParams.set("field", data.field);
-        location.replace(page.href);
-        leaving = true;
+        input("password").value = input("password_confirm").value = "";
+        input("terms_accepted").checked = input("privacy_acknowledged").checked = false;
+        try {
+          await refreshDocuments(controller.signal);
+          feedback(data);
+        } catch {
+          feedback({message: "Impossibile aggiornare i documenti. Ricarica la pagina prima di riprovare.", reload: true});
+        }
       } else if (response.status === 422 && typeof data.message === "string") {
         feedback(data);
       } else if (response.ok && typeof data.login === "string" && data.login.startsWith("/login?created=1")) {

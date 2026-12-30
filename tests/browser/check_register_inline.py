@@ -50,6 +50,57 @@ def route_handler(route):
                       "content-type", "content-security-policy", "set-cookie", "cache-control")})
 
 
+def check_tabs(browser, width, kind, values):
+    """Wait for both POSTs, then deliver the document updates in reverse order."""
+    ctx = browser.new_context(viewport={"width": width, "height": 800})
+    ctx.set_default_timeout(12000)
+    held = []
+    tabs = [ctx.new_page(), ctx.new_page()]
+    emails = ["uno@example.invalid", "due@example.invalid"]
+    path = "/register-" + kind
+    before = len(posts)
+    hold = False
+
+    def intercept(route):
+        req = route.request
+        if hold and req.method == "GET" and urlsplit(req.url).path == path:
+            held.append(route)
+        else:
+            route_handler(route)
+
+    ctx.route("**/*", intercept)
+    for tab, email in zip(tabs, emails):
+        tab.goto("https://testserver" + path)
+        if kind == "winery":
+            tab.locator("details.register-fiscal summary").click()
+        for key, value in dict(values, email=email, password=secret, password_confirm=secret).items():
+            field = tab.locator(f'form input[name="{key}"]')
+            if key in ux["CONSENSI"]:
+                field.check()
+            elif value:
+                field.fill(value)
+        tab.locator('[name="terms_accepted"]').evaluate("el => el.value = 'old'")
+    hold = True
+    for tab in tabs:
+        with tab.expect_request(lambda r: r.method == "GET" and urlsplit(r.url).path == path):
+            tab.locator('form button[type="submit"]').click(no_wait_after=True)
+    # Route events can follow the request event.
+    for _ in range(50):
+        if len(held) == 2:
+            break
+        tabs[0].wait_for_timeout(20)
+    assert len(held) == 2
+    for index in (1, 0):
+        tab = tabs[index]
+        route_handler(held[index])
+        tab.get_by_text("I documenti sono stati aggiornati", exact=False).first.wait_for()
+        assert tab.locator('form input[name="email"]').input_value() == emails[index]
+        assert not tab.locator('form input[name="password"]').input_value()
+        assert not tab.locator("form input[type=checkbox]:checked").count()
+    assert len(posts) == before + 2
+    ctx.close()
+
+
 with sync_playwright() as pw:
     for engine, width in [(pw.chromium, 360), (pw.webkit, 390), (pw.chromium, 1366)]:
         executable = os.getenv("QR_TEST_" + engine.name.upper())
@@ -109,9 +160,12 @@ with sync_playwright() as pw:
                     version = item(changed).input_value()
                     item(changed).evaluate("el => { el.value = 'old'; }")
                     sent = len(posts)
-                    with page.expect_navigation(wait_until="domcontentloaded") as navigation:
+                    prior_url = page.url
+                    with page.expect_response(lambda r: r.request.method == "GET" and
+                                              urlsplit(r.url).path == urlsplit(prior_url).path):
                         button.click()
-                    assert navigation.value.request.method == "GET"
+                    page.get_by_text("I documenti sono stati aggiornati", exact=False).first.wait_for()
+                    assert page.url == prior_url
                     assert len(posts) == sent + 1 and not errors
                     assert "I documenti sono stati aggiornati" in page.locator("body").inner_text()
                     assert item("email").input_value() == values["email"]
@@ -121,6 +175,7 @@ with sync_playwright() as pw:
                     assert not item("password").input_value() and not item("password_confirm").input_value()
                     assert secret not in page.url and values["email"] not in page.url
                     assert page.evaluate("!localStorage.length && !sessionStorage.length")
+                check_tabs(browser, width, kind, values)
             print(kind, width, "OK", flush=True)
         browser.close()
 assert store["commits"] == 3
