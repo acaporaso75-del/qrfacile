@@ -525,6 +525,59 @@ def _asked_page(next: str) -> str:
     return next_url
 
 
+LOGIN_INTRO = "Gestisci i tuoi QR e le pagine che aprono, in modo semplice, ordinato e aggiornabile."
+_LOGIN_INTROS = {
+    "wine": "Gestisci etichette digitali vino, QR code, lotti, crediti ed esportazioni in modo semplice, ordinato e aggiornabile.",
+    "link": "Gestisci i tuoi QR Link e cambia la pagina che aprono senza ristamparli.",
+    "vcard": "Gestisci i biglietti da visita digitali e i loro QR, e scarica i file per la stampa.",
+    "marketing": "Gestisci campagne e pagine promozionali con i loro QR.",
+    "menu": "Gestisci il tuo menù digitale: aggiorna piatti e prezzi senza ristampare il QR.",
+    "events": "Gestisci i programmi dei tuoi eventi e aggiorna orari e sale senza ristampare il QR.",
+    "quiz": "Gestisci quiz e formazione con i loro QR.",
+    "warehouse": "Gestisci gli articoli del magazzino e le loro ubicazioni con QR privati.",
+}
+# Le pagine che appartengono a un modulo; quelle comuni a tutti (crediti, inviti, scelta del modulo) restano fuori.
+_MODULE_PAGES = {
+    **{f"/app/{name}": "wine" for name in (
+        "dashboard", "new-wine", "new-wine-master", "new-label", "wine", "label", "labels", "wine-formats", "modules/wine", "export",
+        "compliance-replays")},
+    "/preview": "wine", "/app/business-cards": "vcard",
+    **{f"/app/{key}": key for key in ("link", "marketing", "menu", "events", "quiz", "warehouse")},
+    **{f"/app/ai/{key}": key for key in _LOGIN_INTROS},
+}
+_ALWAYS_OPEN_LINK_PAGES = ("/app/new-external/", "/app/external/")  # si aprono anche con QR Link spento
+
+
+def _module_on(module: str) -> bool:
+    """Vero se il modulo è acceso; se non si riesce a saperlo vale come spento, perché «Accedi» deve aprirsi sempre."""
+    try:
+        if module == "wine":
+            return True  # non ha un interruttore
+        if module == "vcard":
+            from qrfacile_app import business_card_ui
+
+            return business_card_ui.enabled()
+        if module == "marketing":
+            from qrfacile_app import marketing_beta
+
+            return marketing_beta.enabled()
+        return switches.is_enabled(module)
+    except Exception:
+        logger.warning("login_intro_switch_unreadable module=%s", module)
+        return False
+
+
+def login_intro(next: str) -> str:
+    """La frase iniziale di «Accedi» per il modulo acceso della pagina chiesta: sempre un testo scritto qui, mai l'indirizzo."""
+    path = urlsplit(_asked_page(next)).path.rstrip("/") + "/"
+    if path.startswith(_ALWAYS_OPEN_LINK_PAGES):
+        return _LOGIN_INTROS["link"]
+    for page_path, module in _MODULE_PAGES.items():
+        if path.startswith(page_path + "/"):
+            return _LOGIN_INTROS[module] if _module_on(module) else LOGIN_INTRO
+    return LOGIN_INTRO
+
+
 INVITE_RESUME = "/app/invite/resume"
 # Il riferimento lasciato dal link ricevuto, oppure il link stesso, anche se un programma di posta vi ha aggiunto qualcosa in coda.
 _INVITE_PAGE = re.compile(r"/app/invite/(?:resume|(?P<kind>studio|winery|collaborator|label|wine)/accept/(?P<token>[A-Za-z0-9_-]+)/?(?:[?#].*)?)")
@@ -974,8 +1027,7 @@ def _login_page(*, expired: str = "", created: str = "", reset: str = "", err: s
               </h1>
 
               <div class="p" style="font-size:16px;margin-top:12px;line-height:1.6">
-                Gestisci etichette digitali vino, QR code, lotti, crediti ed esportazioni
-                in modo semplice, ordinato e aggiornabile.
+                """ + login_intro(next) + """
               </div>
             </div>
 
