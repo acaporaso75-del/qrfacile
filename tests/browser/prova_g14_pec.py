@@ -52,13 +52,13 @@ def prova_g14_registrazione_con_pec(nav, db, tipo):
     if tipo == "studio":
         scrivi(modulo, {"contact_name": "Ada Prova", "contact_phone": "+39 333 0000000"})
 
-    def invia():
+    def invia_modulo():
         for casella in ("terms_accepted", "privacy_acknowledged"):
             modulo.locator(f"input[name={casella}]").check()
         modulo.get_by_role("button", name=crea, exact=True).click()
 
     with nav.controllo(percorso, crea, "password diverse: PEC, email e gruppi restano al loro posto", "visitatore"):
-        invia()
+        invia_modulo()
         expect(page.locator("#password_confirm-error")).to_have_text("Le password non coincidono")
         expect(modulo.locator("input[name=email]")).to_have_value(dati["email"])
         expect(modulo.locator("input[name=pec]")).to_have_value(pec)
@@ -66,7 +66,7 @@ def prova_g14_registrazione_con_pec(nav, db, tipo):
         nello_schermo(page)
     with nav.controllo(percorso, crea, "account creato: PEC ed email salvate distinte", "visitatore"):
         scrivi(modulo, {"password": dati["parola"], "password_confirm": dati["parola"]})
-        invia()
+        invia_modulo()
         expect(page).to_have_url(re.compile(r"/login\?created=1"))
         righe = db.execute(f"""SELECT t.pec, t.billing_address, t.billing_cap FROM users u JOIN {tabella} t ON t.{chiave}=u.id
                                WHERE u.email=%s""", (dati["email"],)).fetchall()
@@ -105,14 +105,14 @@ def prova_g14_dati_per_la_fattura(nav, db, cantina):
     modulo = page.locator(f'form[action="{pagina}"]')
     attesi = {"name": "organization", "address": "address-line1", "postcode": "postal-code", "city": "address-level2", "province": "address-level1"}
 
-    def controlla():
+    def controlla_gruppi():
         for nome, valore in attesi.items():
             expect(modulo.locator(f"input[name={nome}]")).to_have_attribute("autocomplete", FATTURA + valore)
         expect(modulo.locator("input[name=pec]")).to_have_attribute("autocomplete", "section-pec email")
         expect(modulo.locator("input[name=invoice_email]")).to_have_attribute("autocomplete", "email")
         nello_schermo(page)
 
-    controlla()
+    controlla_gruppi()
     salva = modulo.get_by_role("button", name="Salva dati fattura", exact=True)
     scrivi(modulo, {"name": cantina["nome"], "vat_number": "12345678900", "pec": pec, "invoice_email": cantina["email"],
                     "address": "Via Vigna 1", "postcode": "82100", "city": "Benevento", "province": "BN"})
@@ -120,7 +120,7 @@ def prova_g14_dati_per_la_fattura(nav, db, cantina):
         salva.click()
         expect(page.get_by_role("alert").filter(has_text="Partita IVA non valida")).to_be_visible()
         expect(modulo.locator("input[name=pec]")).to_have_value(pec)
-        controlla()
+        controlla_gruppi()
     with nav.controllo(pagina, "Salva dati fattura", "PEC ed email per la copia salvate distinte"):
         scrivi(modulo, {"vat_number": "12345678903"})
         salva.click()

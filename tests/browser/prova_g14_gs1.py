@@ -83,21 +83,21 @@ def prova_g14_bozza_pagina_per_pagina(nav, cantina, lotto):  # noqa: F811
     file = io.BytesIO()
     insieme.write(file)
 
-    def controlla(contenuto):
+    def controlla_bozza(contenuto):
         page.goto(lotto["stampa"])
         page.get_by_label("Bozza PDF").set_input_files({"name": "bozza.pdf", "mimeType": "application/pdf", "buffer": contenuto})
         page.get_by_role("button", name="Controlla QR ed EAN").click()
         expect(page.get_by_role("heading", name="Controllo bozza PDF")).to_be_visible()
 
     with nav.controllo(STAMPA, "Controlla QR ed EAN", "tre pagine: ognuna ha il suo esito"):
-        controlla(file.getvalue())
+        controlla_bozza(file.getvalue())
         expect(page.locator("main h2")).to_have_text(["Pagina 1", "Pagina 2", "Pagina 3"])
         expect(page.locator("main li")).to_have_text([
             "QR GS1 · Corretto", "EAN-13 · Corretto", "QR GS1 · Non verificabile", "EAN-13 · Non verificabile",
             "QR GS1 · Difformità", "EAN-13 · Non verificabile"])
         nello_schermo(page)
     with nav.controllo(STAMPA, "Controlla QR ed EAN", "una pagina: esito senza numero di pagina"):
-        controlla(giusta)
+        controlla_bozza(giusta)
         expect(page.locator("main li")).to_have_text(["QR GS1 · Corretto", "EAN-13 · Corretto"])
         expect(page.locator("main h2")).to_have_count(0)
 
