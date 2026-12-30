@@ -110,6 +110,8 @@ def prova_g22_documenti_aggiornati(nav, db, pagina):
     termini = modulo.locator("input[name=terms_accepted]")
     versione = termini.get_attribute("value")
     termini.evaluate("e => { e.value = 'versione-vecchia'; }")
+    invii = []
+    page.on("request", lambda r: invii.append(r.url) if r.method == "POST" and r.url.split("?")[0].endswith(pagina) else None)
     with nav.controllo(pagina, crea, "documenti aggiornati: modulo con le versioni nuove e i dati già scritti", "visitatore"):
         pulsante.click()
         expect(page.locator("#terms_accepted-error")).to_contain_text("I documenti sono stati aggiornati")
@@ -117,6 +119,7 @@ def prova_g22_documenti_aggiornati(nav, db, pagina):
         expect(modulo.locator("input[name=email]")).to_have_value(email)
         expect(modulo.locator("input[name=password]")).to_have_value("")
         assert email not in page.url and utente(db, email) is None
+        assert len(invii) == 1, "la pagina va riaperta senza inviare di nuovo la registrazione"
     with nav.controllo(pagina, crea, "confermate le versioni nuove: account creato", "visitatore"):
         for nome in ("password", "password_confirm"):
             modulo.locator(f"input[name={nome}]").fill(parola)
