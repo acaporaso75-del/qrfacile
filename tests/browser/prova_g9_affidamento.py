@@ -22,12 +22,14 @@ def prova_g9_codice_sbagliato_e_scheda(nav, db, cantina, lotto):  # noqa: F811
     page.goto(f"/app/wine/{lotto['w']}")
     expect(page.get_by_text(re.compile(r"aggiornato il \d\d/\d\d/\d{4} alle \d\d:\d\d"))).to_be_visible()
     expect(page.get_by_text("Conta i passi del percorso: 7 di 7 fatti.")).to_be_visible()
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
     nav.ammetti("409")
     with nav.controllo(SCHEDA, "Stampa GS1", "codice salvato sbagliato: la pagina dice quale e che cosa fare", "cantina"):
         collegamento_a(page, "Stampa GS1", lotto["stampa"]).click()
         expect(testo_pagina(page)).to_contain_text(f"Il codice a barre salvato per questo lotto ({sbagliato}) non è valido")
         expect(page.get_by_role("button", name="PDF", exact=True)).to_have_count(0)
+        page.wait_for_load_state()  # senza lo stile la larghezza non vale
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
     with nav.controllo(STAMPA, "Torna al lotto", "si torna alla scheda", "cantina"):
         collegamento_a(page, "Torna al lotto", f"/app/wine/{lotto['w']}").click()

@@ -279,6 +279,7 @@ def prova_uscita_dal_vecchio_indirizzo(nav, db, cantina):
         expect(page.get_by_role("heading", name="Vuoi uscire dal tuo account?")).to_be_visible()
         assert sessioni(db, cantina["id"]) == 1
         stesso_aspetto(pulsante_uscita(page, "Esci dall’account", "main"), page.get_by_role("link", name="Resta collegato"))
+        page.wait_for_load_state()  # senza lo stile la larghezza non vale
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(path=USCITA / f"uscita-conferma-{nav.vista}.png")
         page.get_by_role("link", name="Resta collegato").click()
@@ -296,6 +297,7 @@ def prova_uscita_con_sessione_scaduta(nav, db, cantina):
     expect(page).to_have_url(FATTO)
     page.goto("/app/dashboard?view=full")
     stesso_aspetto(pulsante_uscita(page, "Esci", ".topbar"), page.locator('.topbar-actions a[href="/app/billing"]'))
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.screenshot(path=USCITA / f"uscita-dashboard-{nav.vista}.png")
     page.locator(".sidebarFooter").screenshot(path=USCITA / f"uscita-menu-{nav.vista}.png")

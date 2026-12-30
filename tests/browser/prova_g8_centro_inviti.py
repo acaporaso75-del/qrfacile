@@ -18,6 +18,7 @@ VINO, ETICHETTA = "Numero del vino, solo per un singolo vino", "Numero dell'etic
 
 
 def nello_schermo(page):
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 

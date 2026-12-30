@@ -130,6 +130,7 @@ def prova_invito_aperto_da_un_azienda(nav, dsn, db, cantina, nuovo_studio, tipo,
         expect(page.locator("body")).to_contain_text(f"Questo invito richiede un account {serve}.")
         for pulsante in ("Accetta invito", "Rifiuta"):
             expect(page.get_by_role("button", name=pulsante)).to_have_count(0)
+        page.wait_for_load_state()  # senza lo stile la larghezza non vale
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     with nav.controllo("/app/invite/resume", CAMBIA, "sessione cancellata e si arriva all'accesso", "business"):
         page.get_by_role("button", name=CAMBIA, exact=True).click()

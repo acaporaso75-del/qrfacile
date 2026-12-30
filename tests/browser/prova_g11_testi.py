@@ -19,6 +19,7 @@ def commissioni(dsn):
 
 
 def senza_scorrere(page):
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
 
 

@@ -30,6 +30,7 @@ def prova_g11_dopo_la_registrazione_il_codice_non_resta(nav, dsn, db, cantina, n
         expect(page).to_have_url(f"{BASE}/login?created=1&next={INVITO}")
     expect(page.locator("main")).to_contain_text("Per rispondere all’invito serve un account")
     assert codice not in page.content()
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     db.execute("UPDATE users SET email_verified=1 WHERE email=%s", (email,))  # come dopo il link ricevuto per email
     rientra(page, {"email": email, "parola": parola})

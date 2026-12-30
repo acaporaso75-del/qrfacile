@@ -481,5 +481,6 @@ def prova_pagina_dentro_lo_schermo(nav, incarico, collaboratore, pagina, indiriz
     entra(nav, collaboratore)
     page.goto(indirizzo.format(**dati))
     with nav.controllo(pagina, "pagina intera", "niente scorrimento orizzontale", RUOLO):
+        page.wait_for_load_state()  # senza lo stile la larghezza non vale
         larga, visibile = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
         assert larga <= visibile, (larga, visibile)

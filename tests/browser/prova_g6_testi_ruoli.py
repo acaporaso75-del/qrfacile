@@ -19,6 +19,7 @@ DIRETTA = "Fatto: ora se ne occupa direttamente la cantina."
 
 
 def nello_schermo(page):
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     larga, visibile = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
     assert larga <= visibile, (larga, visibile)
 

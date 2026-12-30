@@ -15,6 +15,7 @@ def controlla_larghezza(nav, page, nome):
     cartella = USCITA / "schermate"
     cartella.mkdir(exist_ok=True)
     page.screenshot(path=str(cartella / f"{nome}-{nav.vista}.png"), full_page=True)
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     contenuto, finestra = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
     assert contenuto <= finestra, (nome, contenuto, finestra)
 

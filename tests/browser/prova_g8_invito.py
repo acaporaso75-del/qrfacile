@@ -36,6 +36,7 @@ def prova_g8_esce_e_torna_all_invito(nav, dsn, db, cantina, nuovo_studio, ruolo)
     entra(nav, altro)
     page.goto(link)
     invito_sbagliato(page, invitato)
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     with nav.controllo("/app/invite/studio/accept/…", CAMBIA, "sessione chiusa e pagina di accesso che riporta all'invito", ruolo, "/logout"):
         page.get_by_role("button", name=CAMBIA, exact=True).click()
@@ -90,6 +91,7 @@ def solo_quella_giusta(page, tipo):
     assert set(page.locator('a[href^="/register-"]').evaluate_all("e => e.map(x => x.getAttribute('href'))")) == {f"{PAGINE[tipo]}?next={INVITO}"}
     serve = "Cantina" if tipo == "cantina" else "Studio Grafico"
     expect(page.locator("main")).to_contain_text(f"Per rispondere all’invito serve un account {serve}.")
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
@@ -142,6 +144,7 @@ def prova_g8_senza_il_riferimento_si_sceglie_con_una_spiegazione(nav):
     page = nav.page
     page.goto(f"/login?next={INVITO}")
     expect(page.locator("main")).to_contain_text("Se ti ha invitato una cantina scegli Studio Grafico; se ti ha invitato uno studio scegli Cantina.")
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     for tipo, nome in REGISTRA.items():
         page.goto(f"/login?next={INVITO}")

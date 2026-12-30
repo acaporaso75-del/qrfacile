@@ -18,4 +18,5 @@ def prova_g8_testo_della_vetrina_wine(nav):
             assert len(misure) >= 10
             assert [m for m in misure if m[1] < 4.5] == []
             # larghezza_in_piu confronta con la vista di partenza, che qui cambia
+            page.wait_for_load_state()  # senza lo stile la larghezza non vale
             assert page.evaluate("document.documentElement.scrollWidth") <= larghezza

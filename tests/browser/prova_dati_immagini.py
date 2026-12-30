@@ -155,6 +155,7 @@ def prova_una_sola_azione_principale_e_nessuno_scorrimento_laterale(nav, cantina
                 if chiave:
                     sezione(page, chiave)
                 assert page.locator("main .btn-primary:visible").count() == 1, chiave
+                page.wait_for_load_state()  # senza lo stile la larghezza non vale
                 larghezza = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
                 assert larghezza[0] <= larghezza[1], (chiave, larghezza)
 

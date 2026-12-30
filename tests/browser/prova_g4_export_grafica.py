@@ -99,6 +99,7 @@ def prova_file_di_stampa_senza_permesso(nav, db, cantina, prepara):  # noqa: F81
         page.goto(STAMPA)
         expect(testo_pagina(page)).to_contain_text("Etichette che puoi vedere ma non scaricare: 1")
         expect(testo_pagina(page)).to_contain_text(CHIEDI)
+        page.wait_for_load_state()  # senza lo stile la larghezza non vale
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         _, contenuto = scarica(page, page.get_by_role("link", name="Scarica il PDF"))
         assert leggi_pdf(contenuto) == f"{BASE}/e/{dati['slug']}"
@@ -126,6 +127,7 @@ def prova_pdf_oltre_il_massimo(nav, db, cantina, prepara):  # noqa: F811
     with nav.controllo(STAMPA, "Prepara un solo PDF con tutte", "le etichette rimaste fuori entrano nello stesso PDF"):
         page.goto(f"{STAMPA}?limit=1")
         expect(testo_pagina(page)).to_contain_text("Etichette oltre il massimo di 1 per file: 1")
+        page.wait_for_load_state()  # senza lo stile la larghezza non vale
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         _, contenuto = scarica(page, page.get_by_role("link", name="Prepara un solo PDF con tutte", exact=True))
         documento = pypdfium2.PdfDocument(contenuto)

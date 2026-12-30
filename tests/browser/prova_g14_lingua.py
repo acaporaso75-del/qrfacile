@@ -28,6 +28,7 @@ def cambia_lingua(nav, page, pagina: str, indirizzo: str, ruolo: str) -> None:
             expect(page.locator("html")).to_have_attribute("lang", lingua)
             menu = page.get_by_role("navigation", name=nome, exact=True)
             expect(menu.locator("[aria-current=page]")).to_have_text([sigla])
+            page.wait_for_load_state()  # senza lo stile la larghezza non vale
             assert page.locator("html").evaluate("e => e.scrollWidth <= e.clientWidth")
 
 

@@ -47,6 +47,7 @@ def compila(page, valori):
 
 def larghezza_in_piu(nav, page):
     """Pixel che escono dallo schermo in orizzontale: deve essere 0."""
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     return max(0, page.evaluate("document.documentElement.scrollWidth") - VISTE[nav.vista]["viewport"]["width"])
 
 

@@ -204,6 +204,7 @@ def prova_copia_dei_lotti_sospesa(nav, db, cantina, prepara, ruolo):  # noqa: F8
         page.goto(f"{COPIA}?label_id={dati['l']}")
         expect(page.get_by_role("heading", name=SOSPESA)).to_be_visible()
         expect(page.get_by_role("button", name="Clona")).to_have_count(0)
+        page.wait_for_load_state()  # senza lo stile la larghezza non vale
         larga, visibile = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
         assert larga <= visibile, (larga, visibile)
         collegamento_a(page, "Nuovo lotto", f"/app/new-wine?winery_id={cantina['cantina_id']}").click()

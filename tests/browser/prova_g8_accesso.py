@@ -40,6 +40,7 @@ def nella_sua_area(page, account, arrivo):
 
 
 def nello_schermo(page):
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 

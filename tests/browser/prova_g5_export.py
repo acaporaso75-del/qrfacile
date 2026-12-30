@@ -54,6 +54,7 @@ def cerca(page, testo):
 
 
 def senza_scorrimento(page):
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 

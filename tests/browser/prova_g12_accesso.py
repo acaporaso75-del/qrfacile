@@ -17,6 +17,7 @@ FRASE = "Usa questo link: sostituisce quello che ti avevamo mandato prima."
 
 
 def nello_schermo(page):
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 

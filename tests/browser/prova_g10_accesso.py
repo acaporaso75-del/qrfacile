@@ -21,6 +21,7 @@ APRI, RIAPRI = "Apri l’invito", "Riapri l’invito"
 
 
 def nello_schermo(page):
+    page.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 

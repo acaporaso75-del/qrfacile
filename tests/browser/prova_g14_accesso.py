@@ -57,6 +57,7 @@ def prova_g14_la_frase_segue_il_modulo_e_l_accesso_ci_porta(nav, cantina, pagina
     with nav.controllo("/login", "frase iniziale", f"per {pagina} si legge «{FRASI[pagina]}»", "visitatore"):
         expect(inizio).to_contain_text(FRASI[pagina])
         assert page.evaluate(LIVELLI) == [1]
+        page.wait_for_load_state()  # senza lo stile la larghezza non vale
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert pagina not in page.locator("body").inner_text()
     if pagina == "/app/menu":  # basta una volta: i tentativi sbagliati sono contati

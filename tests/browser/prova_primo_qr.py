@@ -214,6 +214,7 @@ def prova_dal_login_al_qr_pubblicato(nav, app, db, cantina):
         for indice in range(immagini.count()):
             immagini.nth(indice).scroll_into_view_if_needed()
             esterno.wait_for_function("e => e.complete && e.naturalWidth > 0", arg=immagini.nth(indice).element_handle())
+        esterno.wait_for_load_state()  # senza lo stile la larghezza non vale
         larghezza = esterno.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
         assert larghezza[0] <= larghezza[1], f"la pagina pubblica esce dallo schermo: {larghezza}"
 

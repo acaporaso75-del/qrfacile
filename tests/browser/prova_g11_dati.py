@@ -15,6 +15,7 @@ SBAGLIATI = "Risultano ancora da completare: valori nutrizionali da correggere, 
 
 
 def senza_scorrere(pagina):
+    pagina.wait_for_load_state()  # senza lo stile la larghezza non vale
     assert pagina.locator("html").evaluate("e => e.scrollWidth <= e.clientWidth")
 
 
