@@ -972,7 +972,8 @@ def _render_label_page(
 
     preview_path = f"/app/wine/{int(row['wine_id'])}/preview" if preview else (public_path or f"/e/{ui.esc(slug)}")
     for lang_code in SUPPORTED_LOCALES:
-        active, current = (" active", " aria-current='page'") if lang_code == locale else ("", "")
+        active = " active" if lang_code == locale else ""
+        current = " aria-current='page'" if lang_code == locale else ""
         lang_links.append(
             f"<a class='langLink{active}' href='{preview_path}?lang={lang_code}' hreflang='{lang_code}' lang='{lang_code}'{current}>{lang_code.upper()}</a>"
         )
