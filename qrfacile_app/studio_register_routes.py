@@ -17,6 +17,7 @@ from qrfacile_app.auth_routes import (
     SHOW_HIDE_SCRIPT,
     field_error,
     registration_error,
+    registration_success,
     registration_form,
     registration_response,
     restored_note,
@@ -364,6 +365,7 @@ def register_studio_get(
                 I dati fiscali saranno usati per fatturazione e gestione operativa.
               </div>
             </form>
+            <script defer src="/static/register-inline.js?v=1"></script>
           </div>
 
           <aside style="
@@ -496,9 +498,9 @@ def register_studio_post(
         "billing_cap": billing_cap, "billing_province": billing_province,
     }
 
-    def back(err: str, field: str = "") -> RedirectResponse:
+    def back(err: str, field: str = "", *, updated=False):
         return registration_error(
-            request, "/register-studio", err, field=field, values=typed, invite=invite, next=next
+            request, "/register-studio", err, field=field, values=typed, invite=invite, next=next, updated=updated
         )
 
     if "@" not in email:
@@ -520,6 +522,7 @@ def register_studio_post(
         return back(
             "I documenti sono stati aggiornati. Rileggi le versioni indicate e conferma di nuovo.",
             "privacy_acknowledged" if terms_accepted == REQUIRED_LEGAL_DOCUMENTS["terms"] else "terms_accepted",
+            updated=True,
         )
 
     company_name = (company_name or "").strip()
@@ -621,10 +624,10 @@ def register_studio_post(
         pass
 
     if invite:
-        return RedirectResponse(f"/login?created=1&next={_invite_next_after_login(inv)}", status_code=303)
+        return registration_success(request, f"/login?created=1&next={_invite_next_after_login(inv)}")
 
     target = quote(safe_local_path(next, fallback=""), safe="/")
     if target:
-        return RedirectResponse(f"/login?created=1&next={target}", status_code=303)
+        return registration_success(request, f"/login?created=1&next={target}")
 
-    return RedirectResponse("/login?created=1", status_code=303)
+    return registration_success(request, "/login?created=1")

@@ -18,6 +18,7 @@ from qrfacile_app.auth_routes import (
     SHOW_HIDE_SCRIPT,
     field_error,
     registration_error,
+    registration_success,
     registration_form,
     registration_response,
     restored_note,
@@ -425,6 +426,7 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
                 ed esportare il QR per la stampa.
               </div>
             </form>
+            <script defer src="/static/register-inline.js?v=1"></script>
           </div>
 
           <aside style="
@@ -557,9 +559,9 @@ def register_winery_post(
         "billing_address": billing_address, "city": city, "billing_cap": billing_cap, "province": province,
     }
 
-    def back(err: str, field: str = "") -> RedirectResponse:
+    def back(err: str, field: str = "", *, updated=False):
         return registration_error(
-            request, "/register-winery", err, field=field, values=typed, invite=invite, next=next
+            request, "/register-winery", err, field=field, values=typed, invite=invite, next=next, updated=updated
         )
 
     if "@" not in email:
@@ -581,6 +583,7 @@ def register_winery_post(
         return back(
             "I documenti sono stati aggiornati. Rileggi le versioni indicate e conferma di nuovo.",
             "privacy_acknowledged" if terms_accepted == REQUIRED_LEGAL_DOCUMENTS["terms"] else "terms_accepted",
+            updated=True,
         )
 
     name = (name or "").strip()
@@ -718,4 +721,4 @@ def register_winery_post(
         pass
 
     target = quote(safe_local_path(next, fallback=""), safe="/")
-    return RedirectResponse(f"/login?created=1&next={target}" if target else "/login?created=1", status_code=303)
+    return registration_success(request, f"/login?created=1&next={target}" if target else "/login?created=1")
