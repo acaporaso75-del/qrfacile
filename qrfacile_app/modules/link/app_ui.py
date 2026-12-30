@@ -263,16 +263,29 @@ def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link
             if first:
                 variant = json.dumps([kind, name], separators=(",", ":"))
                 candidates.append(form_slug(f"link-edit:{variant}", uid, operation))
+            review = "Verifica i QR già creati prima di riprovare."
+            edited = None
             for slug in candidates:
                 cur.execute("SELECT id, owner_user_id, module, title, payload FROM qr_items WHERE slug=%s", (slug,))
                 sent = cur.fetchone()
                 if not sent:
+                    if edited:
+                        # The editor can also change the type. The original form
+                        # cannot establish intent to spend another credit then.
+                        if edited["payload"].get("type") == kind:
+                            return RedirectResponse(f"/app/link/{int(edited['id'])}", status_code=303)
+                        return _go("/app/link/new", err=review)
                     break
-                if (sent["owner_user_id"], sent["module"], sent["title"], sent["payload"]) == (uid, "link", name, payload):
+                if (sent["owner_user_id"], sent["module"]) != (uid, "link") or not isinstance(sent["payload"], dict):
+                    return _go("/app/link/new", err=review)
+                if sent["title"] == name and sent["payload"] == payload:
                     return RedirectResponse(f"/app/link/{int(sent['id'])}", status_code=303)
+                if sent["title"] == name and sent["payload"].get("content"):
+                    # Check for an existing variant before reusing the original.
+                    edited = sent
             else:
                 # A changed draft or occupied address must not trigger another charge.
-                return _go("/app/link/new", err="Verifica i QR già creati prima di riprovare.")
+                return _go("/app/link/new", err=review)
             if not shield.rate(cur,user,None,"CREATE"):
                 return _go("/app/link/new",err="Verifica email o limite di sicurezza.")
             cur.execute(

@@ -180,6 +180,45 @@ def test_resending_changed_link_form_charges_once(site, change, together):
     assert (site.created(), site.spent()) == (4, 1)
 
 
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_original_link_after_content_save_is_not_charged_again(site, concurrent):
+    path, action, original = LINK
+    for _ in range(3):
+        assert site.send(action, {**site.open(path, action), **original}).status_code == 303
+    site.credits(3)
+    fields = {**site.open(path, action), **original}
+    first = site.send(action, fields)
+    target = first.headers["location"]
+    assert re.fullmatch(r"/app/link/\d+", target)
+    assert (site.created(), site.spent()) == (4, 1)
+    saved = site.send(target + "/content", {"type": "link", "link_url": SITE})
+    assert saved.status_code == 303 and "msg=" in saved.headers["location"]
+    rows = site.sql("SELECT payload FROM qr_items WHERE id=%s", (int(target.rsplit("/", 1)[1]),))
+    assert rows[0]["payload"]["url"] == SITE
+    retry = site.send_twice(action, fields) if concurrent else [site.send(action, fields)]
+    assert (site.created(), site.spent()) == (4, 1)
+    assert all(r.status_code == 303 and r.headers["location"] == target for r in retry)
+    assert site.sql("SELECT payload FROM qr_items WHERE id=%s", (int(target.rsplit("/", 1)[1]),)) == rows
+
+
+@pytest.mark.parametrize("existing_variant", [False, True])
+def test_retry_when_original_type_was_replaced_never_charges(site, existing_variant):
+    path, action, original = LINK
+    fields = {**site.open(path, action), **original, "kind": "pdf"}
+    first = site.send(action, fields).headers["location"]
+    variant = {**fields, "kind": "link"}
+    if existing_variant:
+        second = site.send(action, variant).headers["location"]
+        assert second != first
+    saved = site.send(first + "/content", {"type": "link", "link_url": SITE})
+    assert saved.status_code == 303 and "msg=" in saved.headers["location"]
+    retry = site.send(action, fields)
+    assert retry.status_code == 303 and retry.headers["location"].startswith("/app/link/new?err=")
+    if existing_variant:
+        assert site.send(action, variant).headers["location"] == second
+    assert (site.created(), site.spent()) == (1 + int(existing_variant), 0)
+
+
 def test_changed_link_already_edited_is_preserved_on_retry(site):
     path, action, original = LINK
     fields = {**site.open(path, action), **original}
