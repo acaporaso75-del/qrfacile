@@ -579,3 +579,19 @@ def test_nuovo_invio_e_limite_invariato_su_postgresql(vero, monkeypatch):
     bloccato = rinvia()
     assert bloccato.status_code == 429 and "Verifica il tuo indirizzo email" in bloccato.text
     assert len(FintoSmtp.spedite) == email_verification.MAX_SEND_ATTEMPTS - 1
+
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+def test_esempio_partita_iva_valido(browser, percorso, dati, nome):
+    from qrfacile_app.annual_packages import italian_vat_is_well_formed
+
+    pagina = Pagina(browser.get(percorso).text)
+    assert italian_vat_is_well_formed(pagina.campi["vat"]["placeholder"])
+
+
+@pytest.mark.parametrize("valore,frammento", [
+    ("1234567897", "zeri iniziali"), ("01234567890", "controllo finale"), ("01234-567897", "solo le 11"),
+])
+def test_errore_iva_specifico(browser, valore, frammento):
+    _, pagina = _invia(browser, "/register-winery", {**CANTINA, **FISCALI, "vat": valore})
+    assert frammento in pagina.errore_di("vat")
+    assert "autofocus" in pagina.campi["vat"]
