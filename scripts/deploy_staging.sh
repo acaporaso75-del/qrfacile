@@ -158,6 +158,24 @@ require_rollback_source() {
     "Attendi che il servizio sia stabile"
 }
 
+# Keep configuration fingerprints in this shell only, never in the log.
+# The active file is ignored by git and can change during the build.
+env_digest() {
+  [[ -f "$1/.env" && ! -L "$1/.env" ]] || return 1
+  sha256sum < "$1/.env"
+}
+
+environment_matches() {
+  local actual
+  actual="$(env_digest "$1")" || return 1
+  [[ -n "$actual" && "$actual" == "$2" ]]
+}
+
+prepared_environments_match() {
+  environment_matches "$root" "$old_env_sha" &&
+    environment_matches "$candidate" "$candidate_env_sha"
+}
+
 restore_after_cutover_failure() {
   local rc=$1
   trap - EXIT
@@ -179,6 +197,9 @@ restore_after_cutover_failure() {
 activate_candidate() (
   local persistent
   [[ ! -e "$rollback" && ! -L "$rollback" && ! -e "$failed" && ! -L "$failed" ]] || die "destinazione rollback occupata"
+  prepared_environments_match || refuse_rollback_source \
+    "configurazione di staging cambiata durante la preparazione" \
+    "Verifica la configurazione attiva e prepara una nuova copia"
   trap 'restore_after_cutover_failure "$?"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -190,6 +211,7 @@ activate_candidate() (
       cp -a -- "$root/$persistent" "$candidate/$persistent"
     fi
   done
+  prepared_environments_match || die "configurazione di staging cambiata durante l'arresto"
   mv -T -- "$root" "$rollback"
   mv -T -- "$candidate" "$root"
   systemctl start "$service"
@@ -259,6 +281,7 @@ as_repo_owner git -C "$root" cat-file -e "$sha^{commit}" || die "SHA target non 
 require_rollback_source
 
 timestamp="$(date +%Y%m%d_%H%M%S)"
+old_env_sha="$(env_digest "$root")" || die "configurazione attiva assente, collegata o non leggibile"
 backup_root="${parent}/qrfacile-backups/staging"
 backup_dir="${backup_root}/${timestamp}_staging_${old_sha:0:12}"
 candidate="${parent}/.${name}.release-${timestamp}-${sha:0:12}"
@@ -333,13 +356,16 @@ tar -tzf "$archive_file" >/dev/null
   sha256sum "$(basename "$dump_file")" "$(basename "$archive_file")" > SHA256SUMS
   sha256sum -c SHA256SUMS
 )
+environment_matches "$root" "$old_env_sha" || die "configurazione di staging cambiata durante il backup"
 touch "$backup_dir/BACKUP_COMPLETE"
 
 install -d -m 0700 -o "$repo_user" -g "$repo_group" "$candidate"
 as_repo_owner git clone --no-hardlinks --no-checkout "$root" "$candidate"
 as_repo_owner git -C "$candidate" checkout --detach "$sha"
 [[ "$(as_repo_owner git -C "$candidate" rev-parse HEAD)" == "$sha" ]] || die "checkout candidato non corrisponde allo SHA richiesto"
+[[ ! -e "$candidate/.env" && ! -L "$candidate/.env" ]] || die "configurazione già presente nel candidato"
 cp -a "$root/.env" "$candidate/.env"
+environment_matches "$candidate" "$old_env_sha" || die "copia della configurazione diversa dal backup"
 cp -a "$root/venv" "$candidate/venv"
 if [[ -f "$root/gunicorn.conf.py" ]]; then
   cp -a "$root/gunicorn.conf.py" "$candidate/gunicorn.conf.py"
@@ -370,6 +396,7 @@ os.chmod(temporary, mode)
 os.replace(temporary, path)
 PY
 
+candidate_env_sha="$(env_digest "$candidate")" || die "configurazione candidata non leggibile"
 owner="$(stat -c '%u:%g' "$root")"
 chown -R "$owner" "$candidate"
 (

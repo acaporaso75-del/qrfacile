@@ -92,12 +92,15 @@ def test_cutover_preserves_late_changes_and_restores_service(tmp_path, failure):
         directory = tmp_path / release
         (directory / "uploads").mkdir(parents=True)
         (directory / "version").write_text(release)
+        (directory / ".env").write_text("APP_ENV=staging\nLABEL=" + release)
         (directory / "uploads" / "removed").write_text("original")
     (tmp_path / "running").write_text("old")
     harness = r'''
 source ./deploy.sh
 root=old candidate=new rollback=rollback failed=failed
 sha=new old_sha=old service=fixture.service
+old_env_sha=$(env_digest "$root")
+candidate_env_sha=$(env_digest "$candidate")
 systemctl() {
   case "$1" in
     stop)
