@@ -29,7 +29,7 @@ from qrfacile_app.legal_core import LINK_TERMS_SUMMARY, has_link_acceptance, rec
 from qrfacile_app.media import in_image_thread
 from qrfacile_app.modules import switches
 from qrfacile_app.modules.content_types import CONTENT_TYPES, ContentError
-from qrfacile_app.modules.drafts import form_slug
+from qrfacile_app.modules.drafts import FORM_ALREADY_USED, form_slug
 from qrfacile_app.modules.public import _content
 from qrfacile_app.modules.qr_files import QR_FORMATS, module_qr_url, qr_download
 from qrfacile_app.modules.stats import STATS_LEVELS, summary
@@ -263,7 +263,7 @@ def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link
             if first:
                 variant = json.dumps([kind, name], separators=(",", ":"))
                 candidates.append(form_slug(f"link-edit:{variant}", uid, operation))
-            review = "Verifica i QR già creati prima di riprovare."
+            review = FORM_ALREADY_USED
             edited = None
             for slug in candidates:
                 cur.execute("SELECT id, owner_user_id, module, title, payload FROM qr_items WHERE slug=%s", (slug,))

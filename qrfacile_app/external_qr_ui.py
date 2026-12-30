@@ -14,7 +14,7 @@ from qrfacile_app.db import pg
 from qrfacile_app.csrf_core import csrf_input
 from qrfacile_app.ui_shell import esc, page
 from qrfacile_app.util import new_slug
-from qrfacile_app.modules.drafts import form_slug
+from qrfacile_app.modules.drafts import FORM_ALREADY_USED, form_slug
 from qrfacile_app.modules.switches import is_enabled
 
 router = APIRouter()
@@ -137,16 +137,25 @@ def new_external_create(request: Request, target_url: str = Form(...), operation
             candidates = [first or new_slug()]
             if first:
                 candidates.append(form_slug(f"external-edit:{target_url}", uid, operation))
+            used = RedirectResponse("/app/new-external?err=" + quote(FORM_ALREADY_USED), 303)
+            edited = False
             for slug in candidates:
                 cur.execute("SELECT id, owner_user_id, qr_type, payload FROM qr_items WHERE slug=%s", (slug,))
                 sent = cur.fetchone()
                 if not sent:
+                    if edited:
+                        return used
                     break
-                if (sent["owner_user_id"], sent["qr_type"], sent["payload"]) == (uid, "external", {"url": target_url}):
+                payload = sent["payload"]
+                if (sent["owner_user_id"], sent["qr_type"]) != (uid, "external") or not isinstance(payload, dict):
+                    return used
+                if payload.get("url") == target_url:
                     return _created(sent["id"])
+                # Saving a destination adds "content": the address first sent is no longer known.
+                edited = edited or "content" in payload
             else:
                 # Both addresses hold something else: never spend another credit on a guess.
-                return RedirectResponse("/app/new-external?err=" + quote("Verifica i QR già creati prima di riprovare."), 303)
+                return used
             if not shield.rate(cur,u,None,"CREATE") or not shield.check(cur,uid,None,uid,target_url,"CREATE"):
                 return RedirectResponse("/app/new-external?err=" + quote(ADDRESS_REFUSED),303)
             cur.execute(
