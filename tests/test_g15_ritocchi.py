@@ -1,8 +1,7 @@
-"""Foto della galleria, due foto insieme dello stesso vino e «Accedi» con il database che non risponde."""
+"""Foto della galleria, foto del vino messe da parte e «Accedi» con il database che non risponde."""
 from __future__ import annotations
 
 import os
-import shutil
 from contextlib import contextmanager
 from io import BytesIO
 from types import SimpleNamespace
@@ -60,42 +59,29 @@ def test_gallery_photo_not_put_in_place_leaves_the_previous_one(folder, monkeypa
     assert failed and contents(folder) == before
 
 
-def interrupted_upload(monkeypatch, front, newer):
-    """La foto nuova non riesce a prendere il suo posto; ``newer`` è ciò che un'altra richiesta vi mette intanto."""
+@pytest.mark.parametrize("newer", [True, False], ids=["posto occupato", "posto libero"])
+def test_a_photo_that_cannot_go_back_is_never_deleted(folder, monkeypatch, newer):
+    """Chi trova il posto occupato non sa se quella foto è più nuova: quella messa da parte non si cancella."""
+    wine_images_ui._save_images(41, "front", picture("red"), ".png")
+    front = folder / "wine_assets" / "41" / "front"
+    before, other = contents(front), picture("green")
     original = os.replace
 
     def replace(source, destination, **options):
         if os.fspath(destination) != os.fspath(front):
             return original(source, destination, **options)
         if newer and not front.exists():
-            shutil.copytree(newer, front)
-        raise OSError("posto occupato" if newer else "errore simulato")
+            front.mkdir()
+            (front / "original.png").write_bytes(other)
+        raise OSError("errore simulato")
 
     monkeypatch.setattr(os, "replace", replace)
-
-
-def test_two_photos_together_leave_only_the_one_in_use(folder, tmp_path_factory, monkeypatch):
-    wine_images_ui._save_images(41, "front", picture("red"), ".png")
-    newer = tmp_path_factory.mktemp("altra") / "front"
-    newer.mkdir()
-    (newer / "original.png").write_bytes(picture("green"))
-    wine = folder / "wine_assets" / "41"
-    interrupted_upload(monkeypatch, wine / "front", newer)
-    with pytest.raises(OSError, match="posto occupato"):
-        wine_images_ui._save_images(41, "front", picture("blue"), ".png")
-    assert [path.name for path in wine.iterdir()] == ["front"]
-    assert contents(wine / "front") == contents(newer)
-
-
-def test_a_photo_that_cannot_go_back_is_never_deleted(folder, monkeypatch):
-    wine_images_ui._save_images(41, "front", picture("red"), ".png")
-    wine = folder / "wine_assets" / "41"
-    before = contents(wine / "front")
-    interrupted_upload(monkeypatch, wine / "front", None)
     with pytest.raises(OSError, match="errore simulato"):
         wine_images_ui._save_images(41, "front", picture("blue"), ".png")
-    left = list(wine.iterdir())
-    assert len(left) == 1 and left[0].name.endswith("-prima") and contents(left[0]) == before
+    aside = [path for path in front.parent.iterdir() if path != front]
+    assert len(aside) == 1 and aside[0].name.endswith("-prima") and contents(aside[0]) == before
+    if newer:
+        assert contents(front) == {"original.png": other}
 
 
 @pytest.fixture

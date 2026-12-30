@@ -171,13 +171,7 @@ def _save_images(wine_id: int, kind: str, data: bytes, ext: str) -> dict:
             os.replace(temp_dir, wine_dir)
         except BaseException:
             if replaced:
-                try:
-                    os.replace(previous_dir, wine_dir)
-                except OSError:
-                    # Se intanto un altro caricamento ha messo la sua foto, quella vecchia non serve più.
-                    # Altrimenti è l'unica copia e resta dov'è.
-                    if wine_dir.exists():
-                        shutil.rmtree(previous_dir, ignore_errors=True)
+                os.replace(previous_dir, wine_dir)
             raise
     except BaseException:
         # Solo la cartella creata da questa richiesta.
