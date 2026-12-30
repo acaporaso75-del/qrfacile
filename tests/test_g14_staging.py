@@ -39,7 +39,7 @@ git -C "$1" rev-parse HEAD > "$STATO/dichiarata" 2>/dev/null || true
 PYTHON = r'''#!/usr/bin/env bash
 case "$*" in
   *verify_release_health.py*) [[ "$(cat "$STATO/pid")" != 0 && "${@: -1}" == "$(cat "$STATO/dichiarata")" ]] ;;
-  "- "*.dump) echo dump > "$3" ;;
+  "- "*.dump\ *) [[ $# == 4 && "$4" == "$(git -C "$(dirname "$2")" rev-parse HEAD)" ]] && echo dump > "$3" ;;
   *"pip install"*) if [[ -x "$STATO/durante" ]]; then "$STATO/durante"; fi ;;
 esac
 '''
