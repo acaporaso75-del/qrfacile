@@ -12,6 +12,7 @@
   alert.style.cssText = "color:#991b1b;font-weight:600;margin:8px 0;line-height:1.45;overflow-wrap:anywhere";
   let active;
   let busy = false;
+  let uncertain = false;
 
   function clear() {
     if (active) {
@@ -21,6 +22,13 @@
     }
     alert.remove();
     alert.replaceChildren();
+    // An error printed by the server belongs to the previous attempt.
+    document.querySelectorAll('.note-err[role="alert"]').forEach(note => note.remove());
+    form.querySelectorAll('[id$="-error"]').forEach(note => note.remove());
+    form.querySelectorAll('[aria-invalid]').forEach(field => {
+      field.removeAttribute("aria-invalid");
+      field.removeAttribute("aria-describedby");
+    });
   }
 
   function link(label, href) {
@@ -31,12 +39,11 @@
     alert.append(" ", a);
   }
 
-  function feedback({message, field, existing, updated, reload}) {
+  function feedback({message, field, existing, reload}) {
     clear();
     const control = input(field);
     // Same id as the message printed by the server, which this one replaces.
     alert.id = (field || "registration") + "-error";
-    document.getElementById(alert.id)?.remove();
     if (control instanceof HTMLInputElement && control.type !== "hidden") {
       active = control;
       const panel = active.closest("details");
@@ -53,12 +60,8 @@
       link("Accedi", next ? "/login?next=" + encodeURIComponent(next).replaceAll("%2F", "/") : "/login");
       link("Password dimenticata?", "/forgot-password");
     }
-    if (updated) {
-      input("terms_accepted").checked = false;
-      input("privacy_acknowledged").checked = false;
-      link("Ricarica i documenti aggiornati", location.href);
-    }
-    if (reload) link("Ricarica la pagina", location.href);
+    // Without the fragment, which would only scroll the page.
+    if (reload) link("Ricarica la pagina", location.pathname + location.search);
     const target = active || alert;
     target.focus({preventScroll: true});
     target.scrollIntoView({block: "center"});
@@ -82,7 +85,7 @@
     }
     busy = true;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
+    const timer = setTimeout(() => controller.abort(), 60000);
     const label = submit.textContent;
     let leaving = false;
     try {
@@ -94,18 +97,23 @@
         body: new URLSearchParams(new FormData(form)), signal: controller.signal
       });
       const data = await response.json().catch(() => ({}));
-      if (response.status === 422 && typeof data.message === "string") {
+      if (response.status === 422 && data.updated) {
+        // Only a new page has the new document versions: the plain form brings it back with what was typed.
+        form.submit();
+      } else if (response.status === 422 && typeof data.message === "string") {
         feedback(data);
       } else if (response.ok && typeof data.login === "string" && data.login.startsWith("/login?created=1")) {
         location.replace(data.login);
         leaving = true;
-      } else if (response.status >= 400 && response.status < 500) {
+      } else if (response.status >= 400 && response.status < 500 && !uncertain) {
         // Refused before reaching the registration: the account was not created.
         feedback({message: "La richiesta non è stata accettata e l’account non è stato creato. Ricarica la pagina e riprova.", reload: true});
       } else {
         throw new Error();
       }
     } catch {
+      // From now on an earlier attempt may have created the account.
+      uncertain = true;
       feedback({message: "Non abbiamo ricevuto conferma. Prima di riprovare, controlla la tua email."});
     } finally {
       clearTimeout(timer);

@@ -629,3 +629,19 @@ def test_inline_creazione_e_doppione(vero, percorso, dati, nome):
     assert duplicate.json()["field"] == "email"
     assert vero.db.execute("SELECT count(*) FROM users").fetchone() == (1,)
     assert len(FintoSmtp.spedite) == 1
+
+
+@pytest.mark.parametrize("percorso", ["/register-winery", "/register-studio"])
+def test_la_pagina_chiesta_non_esce_dall_attributo_del_modulo(browser, percorso):
+    chiesta = "/app/billing?a=\"'<b>&c"
+    moduli = []
+
+    class Moduli(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag == "form" and dict(attrs).get("action") == percorso:
+                moduli.append(dict(attrs))
+
+    testo = browser.get(percorso, params={"next": chiesta}).text
+    Moduli().feed(testo)
+    assert [m["data-login-next"] for m in moduli] == [chiesta]
+    assert "<b>&c" not in testo
