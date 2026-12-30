@@ -303,17 +303,24 @@ install -d -m 0700 "$backup_root" "$backup_dir"
 dump_file="${backup_dir}/${timestamp}_staging_${old_sha:0:12}_database.dump"
 archive_file="${backup_dir}/${timestamp}_staging_${old_sha:0:12}_filesystem.tar.gz"
 
-"$root/venv/bin/python" - "$root/.env" "$dump_file" <<'PY'
+"$root/venv/bin/python" - "$root/.env" "$dump_file" "$old_sha" <<'PY'
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-env_path, dump_path = sys.argv[1:3]
+env_path, dump_path, old_sha = sys.argv[1:]
 values = {}
-for raw in Path(env_path).read_text(encoding="utf-8").splitlines():
+release_key = "QRFACILE_RELEASE_SHA"
+for raw in Path(env_path).read_text(encoding="utf-8-sig").splitlines():
     line = raw.strip()
+    # A process override can mask an obsolete declaration until rollback.
+    # Absent/empty values use the application's Git fallback.
+    if re.match(r"^(?:export\s+)?QRFACILE_RELEASE_SHA(?:\s|=|$)", line):
+        if line.partition("=")[0].strip() != release_key or "=" not in line or release_key in values:
+            raise SystemExit("QRFACILE_RELEASE_SHA ambiguo nella configurazione di staging")
     if not line or line.startswith("#") or "=" not in line:
         continue
     key, value = line.split("=", 1)
@@ -321,6 +328,10 @@ for raw in Path(env_path).read_text(encoding="utf-8").splitlines():
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
         value = value[1:-1]
     values[key.strip()] = value
+
+configured = values.get(release_key, "").strip().lower()
+if configured and configured != old_sha:
+    raise SystemExit("QRFACILE_RELEASE_SHA nel file di staging diverso dalla versione di ritorno")
 
 parsed = urlsplit(values.get("DATABASE_URL", ""))
 if not parsed.hostname or not parsed.path.lstrip("/") or not parsed.username:
@@ -378,11 +389,11 @@ from pathlib import Path
 
 path = Path(sys.argv[1])
 release = sys.argv[2]
-lines = path.read_text(encoding="utf-8").splitlines()
+lines = path.read_text(encoding="utf-8-sig").splitlines()
 result = []
 seen = False
 for line in lines:
-    if line.lstrip().startswith("QRFACILE_RELEASE_SHA="):
+    if line.partition("=")[0].strip() == "QRFACILE_RELEASE_SHA":
         result.append(f"QRFACILE_RELEASE_SHA={release}")
         seen = True
     else:
