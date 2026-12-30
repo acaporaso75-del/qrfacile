@@ -9,7 +9,7 @@ from typing import Mapping
 
 from fastapi import HTTPException
 
-from qrfacile_app.annual_packages import italian_vat_is_well_formed
+from qrfacile_app.annual_packages import checked_italian_vat, compact_vat
 from qrfacile_app.pricing_config import EU_VAT_RATES
 
 CUSTOMER_TYPES = ("company", "private", "association")
@@ -51,10 +51,7 @@ def normalize_billing_profile(data: Mapping[str, str]) -> dict:
     if profile["country"] == "IT":
         kind = profile["customer_type"]
         if kind == "company":
-            vat = raw_vat.removeprefix("IT")
-            if not italian_vat_is_well_formed(vat):
-                _fail("Partita IVA non valida: controlla le 11 cifre.")
-            profile["vat_number"] = vat
+            profile["vat_number"] = checked_italian_vat(data.get("vat_number"))
             if profile["sdi"] and not re.fullmatch(r"[A-Z0-9]{7}", profile["sdi"]):
                 _fail("Il codice destinatario (SDI) ha 7 caratteri.")
             if not profile["sdi"] and not profile["pec"]:
@@ -67,9 +64,8 @@ def normalize_billing_profile(data: Mapping[str, str]) -> dict:
         else:
             if not re.fullmatch(r"\d{11}", profile["fiscal_code"]) and not _FISCAL_CODE.match(profile["fiscal_code"]):
                 _fail("Codice fiscale dell'associazione non valido (11 cifre o 16 caratteri).")
-            profile["vat_number"] = raw_vat.removeprefix("IT")
-            if profile["vat_number"] and not italian_vat_is_well_formed(profile["vat_number"]):
-                _fail("Partita IVA non valida: controlla le 11 cifre.")
+            vat = compact_vat(data.get("vat_number"))
+            profile["vat_number"] = checked_italian_vat(vat) if vat else ""
             if not profile["sdi"] and not profile["pec"]:
                 profile["sdi"] = "0000000"
     else:

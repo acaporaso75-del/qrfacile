@@ -9,6 +9,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from passlib.hash import pbkdf2_sha256
 
+from qrfacile_app.annual_packages import compact_vat
 from qrfacile_app.auth_routes import (
     ACCOUNT_NOT_CREATED,
     EMAIL_TAKEN,
@@ -296,7 +297,8 @@ def register_studio_get(
 
                 <div>
                   <label for="vat" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">Partita IVA</label>
-                  {_input("vat", "text", "IT12345678901", "", True, form=form)}
+                  <small>11 cifre, con o senza IT. Mantieni gli zeri iniziali.</small>
+                  {_input("vat", "text", "IT01234567897", "", True, form=form)}
                 </div>
 
                 <div>
@@ -534,7 +536,7 @@ def register_studio_post(
         )
 
     company_name = (company_name or "").strip()
-    vat = (vat or "").strip()
+    vat = compact_vat(vat)
     sdi = (sdi or "").strip()
     pec = (pec or "").strip() or None
     contact_name = (contact_name or "").strip()
@@ -546,7 +548,7 @@ def register_studio_post(
     billing_province = (billing_province or "").strip() or None
 
     if not company_name or not vat or not sdi or not contact_name or not contact_phone:
-        missing = [key for key in REQUIRED_PROFILE_FIELDS if not typed[key].strip()]
+        missing = [key for key in REQUIRED_PROFILE_FIELDS if not (vat if key == "vat" else typed[key].strip())]
         return back("Compila tutti i campi obbligatori", missing[0])
 
     ts = now_epoch()

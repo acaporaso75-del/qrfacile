@@ -2,6 +2,7 @@ import logging
 import time
 from urllib.parse import quote
 
+from qrfacile_app.annual_packages import compact_vat
 from qrfacile_app.pricing_config import FREE_WINE_CREDITS_ON_REGISTER, wine_pack_label
 from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -118,6 +119,7 @@ def registration_fiscal_fields(*, name: str, billing_country: str = "IT", **fiel
     """
     values = {key: (fields.get(key) or "").strip() for key in FISCAL_REGISTRATION_FIELDS}
     country = (billing_country or "IT").strip().upper() or "IT"
+    values["vat"] = compact_vat(values["vat"])
     if not any(values.values()):
         return {"name": name.strip(), **values, "billing_country": country}
     return normalized_italian_fiscal_profile({"name": name, **values, "billing_country": country})
@@ -358,7 +360,8 @@ def register_winery_get(request: Request, invite: str = "", err: str = "", msg: 
               <div class="grid2 register-form-grid" style="margin-top:14px">
                 <div>
                   <label for="vat" style="display:block;margin-bottom:7px;font-weight:700;color:#334155">P.IVA</label>
-                  {_input("vat", "text", "IT12345678901", form=form)}
+                  <small>11 cifre, con o senza IT. Mantieni gli zeri iniziali.</small>
+                  {_input("vat", "text", "IT01234567897", form=form)}
                 </div>
 
                 <div>
