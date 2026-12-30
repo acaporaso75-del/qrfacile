@@ -132,13 +132,21 @@ def new_external_create(request: Request, target_url: str = Form(...), operation
         with conn.cursor(row_factory=dict_row) as cur:
             # One creation at a time per user: the same form sent twice finds the QR already there.
             cur.execute("SELECT pg_advisory_xact_lock(hashtext('external-create'), %s)", (uid,))
-            slug = form_slug("external", uid, operation) or new_slug()
-            cur.execute("SELECT id, owner_user_id, qr_type, payload FROM qr_items WHERE slug=%s", (slug,))
-            sent = cur.fetchone()
-            if sent:
+            # Back and a different address reuse the same form: that variant needs its own stable key.
+            first = form_slug("external", uid, operation)
+            candidates = [first or new_slug()]
+            if first:
+                candidates.append(form_slug(f"external-edit:{target_url}", uid, operation))
+            for slug in candidates:
+                cur.execute("SELECT id, owner_user_id, qr_type, payload FROM qr_items WHERE slug=%s", (slug,))
+                sent = cur.fetchone()
+                if not sent:
+                    break
                 if (sent["owner_user_id"], sent["qr_type"], sent["payload"]) == (uid, "external", {"url": target_url}):
                     return _created(sent["id"])
-                slug = new_slug()
+            else:
+                # Both addresses hold something else: never spend another credit on a guess.
+                return RedirectResponse("/app/new-external?err=" + quote("Verifica i QR già creati prima di riprovare."), 303)
             if not shield.rate(cur,u,None,"CREATE") or not shield.check(cur,uid,None,uid,target_url,"CREATE"):
                 return RedirectResponse("/app/new-external?err=" + quote(ADDRESS_REFUSED),303)
             cur.execute(
