@@ -29,7 +29,7 @@ from qrfacile_app.legal_core import LINK_TERMS_SUMMARY, has_link_acceptance, rec
 from qrfacile_app.media import in_image_thread
 from qrfacile_app.modules import switches
 from qrfacile_app.modules.content_types import CONTENT_TYPES, ContentError
-from qrfacile_app.modules.drafts import form_slug
+from qrfacile_app.modules.drafts import FORM_ALREADY_USED, form_slug
 from qrfacile_app.modules.public import _content
 from qrfacile_app.modules.qr_files import QR_FORMATS, module_qr_url, qr_download
 from qrfacile_app.modules.stats import STATS_LEVELS, summary
@@ -256,14 +256,36 @@ def link_new_post(request: Request, name: str = Form(""), kind: str = Form("link
             # Serialise concurrent creations of the same user (free quota, same form sent twice).
             cur.execute("SELECT pg_advisory_xact_lock(hashtext('link-create'), %s)", (uid,))
             payload = {"type": kind, "content": {}}
-            slug = form_slug("link", uid, operation) or new_slug()
-            cur.execute("SELECT id, owner_user_id, module, title, payload FROM qr_items WHERE slug=%s", (slug,))
-            sent = cur.fetchone()
-            if sent:
-                if (sent["owner_user_id"], sent["module"], sent["title"], sent["payload"]) == (uid, "link", name, payload):
-                    # Same form and same content (double click, slow network): the first one did the job.
+            # Keep the first submission compatible with existing forms. Back + edits
+            # reuse the operation, so a retry of the changed form needs its own stable key.
+            first = form_slug("link", uid, operation)
+            candidates = [first or new_slug()]
+            if first:
+                variant = json.dumps([kind, name], separators=(",", ":"))
+                candidates.append(form_slug(f"link-edit:{variant}", uid, operation))
+            review = FORM_ALREADY_USED
+            edited = None
+            for slug in candidates:
+                cur.execute("SELECT id, owner_user_id, module, title, payload FROM qr_items WHERE slug=%s", (slug,))
+                sent = cur.fetchone()
+                if not sent:
+                    if edited:
+                        # The editor can also change the type. The original form
+                        # cannot establish intent to spend another credit then.
+                        if edited["payload"].get("type") == kind:
+                            return RedirectResponse(f"/app/link/{int(edited['id'])}", status_code=303)
+                        return _go("/app/link/new", err=review)
+                    break
+                if (sent["owner_user_id"], sent["module"]) != (uid, "link") or not isinstance(sent["payload"], dict):
+                    return _go("/app/link/new", err=review)
+                if sent["title"] == name and sent["payload"] == payload:
                     return RedirectResponse(f"/app/link/{int(sent['id'])}", status_code=303)
-                slug = new_slug()
+                if sent["title"] == name and sent["payload"].get("content"):
+                    # Check for an existing variant before reusing the original.
+                    edited = sent
+            else:
+                # A changed draft or occupied address must not trigger another charge.
+                return _go("/app/link/new", err=review)
             if not shield.rate(cur,user,None,"CREATE"):
                 return _go("/app/link/new",err="Verifica email o limite di sicurezza.")
             cur.execute(

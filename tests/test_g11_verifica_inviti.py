@@ -270,6 +270,39 @@ def senza_diritto(mondo):  # noqa: F811
            WHERE lc.active AND (sc.id IS NULL OR NOT sc.can_view OR (lc.can_edit AND NOT sc.can_edit) OR lc.can_publish)""").fetchall()
 
 
+def verifica_revoca_in_attesa(lato, k, vino):
+    """La revoca del vino può annullare gli inviti ancora in attesa sulle sue etichette."""
+    numero = lato.inviti[k]
+    registro = lato.mondo.db.execute(
+        """SELECT meta FROM audit_log WHERE entity_type='invite' AND entity_id=%s
+           AND user_id=%s AND action='invitation_access_revoked'""",
+        (lato.inviti[vino], lato.titolare["id"]),
+    ).fetchall()
+    assert len(registro) == 1 and numero in registro[0]["meta"]["pending_invite_ids"]
+    assert lato.stato()[3][k] == "revoked"
+    assert not lato.mondo.uno("SELECT count(*) FROM invitation_grants WHERE invitation_id=%s", (numero,))
+    assert not any(etichetta[0] == k for etichetta in lato.stato()[1])
+
+
+def test_revoking_wine_before_label_answer_closes_only_its_pending_invite(mondo):  # noqa: F811
+    lato = Lato(mondo)
+    verifica_email(mondo)
+    lato.invita("label", 0, False)
+    lato.invita("label", 2, False)  # altro vino, stesso studio
+    lato.invita("wine", 0, True)
+    lato.accetta(2)
+    lato.revoca(2)
+    assert lato.stato()[3] == ("revoked", "pending", "accepted")
+    for _ in range(2):
+        with pytest.raises(HTTPException) as errore:
+            lato.accetta(0)
+        assert errore.value.status_code == 409
+        verifica_revoca_in_attesa(lato, 0, 2)
+    lato.accetta(1)
+    assert {r[0] for r in lato.stato()[1]} == {2}
+    assert senza_diritto(mondo) == []
+
+
 @pytest.mark.parametrize("finale", ["nasce", "non-nasce"])
 @pytest.mark.parametrize("seme", range(8))
 def test_a_queue_behind_a_link_being_born_finishes(mondo, altra, seme, finale):  # noqa: F811
@@ -292,8 +325,15 @@ def test_a_queue_behind_a_link_being_born_finishes(mondo, altra, seme, finale): 
         time.sleep(.02)
     altra.commit() if finale == "nasce" else altra.rollback()
     esiti = dict(zip(azioni, [r.fine() for r in richieste]))
-    # Chi trova il collegamento appena sparito riceve «riprova tra poco»: il secondo tentativo riesce.
-    assert all(esiti["accetta", k] or lato.prova(("accetta", k)) for k in range(6)), esiti
+    for k in range(6):
+        if esiti["accetta", k]:
+            continue
+        # Un conflitto transitorio si risolve al secondo tentativo. Una revoca resta invece definitiva.
+        try:
+            lato.accetta(k)
+        except HTTPException as errore:
+            assert errore.status_code == 409 and k in (0, 1) and esiti["revoca", 4], esiti
+            verifica_revoca_in_attesa(lato, k, 4)
     assert senza_diritto(mondo) == []
     (_, modifica, crea), = lato.stato()[0]
     assert not crea and (finale == "non-nasce" or modifica is False)  # un collegamento della cantina non cambia

@@ -10,6 +10,10 @@ from dataclasses import dataclass
 from qrfacile_app.util import new_slug
 
 
+FORM_ALREADY_USED = ("Questo modulo ha già creato un QR, poi modificato. Controlla i tuoi QR: "
+                     "per crearne un altro, compila di nuovo questa pagina.")
+
+
 def valid_module_slug(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9]{1,64}", value) is not None
 
