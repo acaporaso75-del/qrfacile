@@ -12,6 +12,8 @@ release from SHA, swaps only the requested application root, verifies /healthz,
 and automatically restores the previous release if any post-swap check fails.
 Before the backup and again before the swap, it stops without touching the
 service unless the running service is the release installed in PATH.
+The main process must not redirect Python, templates, static files or uploads
+outside the layout that this script swaps. Requires system python3 on Linux.
 EOF
 }
 
@@ -48,10 +50,71 @@ refuse_rollback_source() {
   die "$1. Servizio e cartella attiva non sono stati toccati. $2, poi rilancia lo script"
 }
 
+runtime_paths_match() {
+  # Never echo command lines or environment values. Read only the service's
+  # MainPID, without importing code from the application or its virtualenv.
+  python3 -I -S -B - "$root" "/proc/$1" <<'PY'
+import os
+from pathlib import Path
+import shlex
+import sys
+
+root, process = sys.argv[1], Path(sys.argv[2])
+
+
+def fields(name):
+    with (process / name).open("rb") as stream:
+        data = stream.read(2097153)
+    if not data or len(data) > 2097152 or not data.endswith(b"\0"):
+        raise ValueError
+    return [os.fsdecode(item) for item in data[:-1].split(b"\0")]
+
+
+def check_args(args):
+    values = iter(args)
+    for arg in values:
+        key, sep, value = arg.partition("=")
+        if key not in ("--pythonpath", "--app-dir", "--chdir"):
+            continue
+        if not sep:
+            value = next(values, "")
+        if value.rstrip("/") != root:
+            raise ValueError
+
+
+def verify():
+    args = fields("cmdline")
+    if not args[0]:
+        raise ValueError
+    check_args(args[1:])
+    paths = {"APP_ROOT": root, "STATIC_DIR": root + "/static",
+             "TEMPLATES_DIR": root + "/templates", "UPLOADS_DIR": root + "/uploads"}
+    for item in fields("environ"):
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise ValueError
+        if key in paths and value.rstrip("/") != paths[key]:
+            raise ValueError
+        if key == "APP_ENV" and value != "staging":
+            raise ValueError
+        if key == "PYTHONPATH" and value:
+            if any(part.rstrip("/") != root for part in value.split(":")):
+                raise ValueError
+        if key == "GUNICORN_CMD_ARGS":
+            check_args(shlex.split(value))
+
+
+try:
+    verify()
+except (OSError, ValueError):
+    sys.exit(1)
+PY
+}
+
 # The rollback puts back $root at $old_sha: check that this is what is running.
 # Call it only before the cutover trap, so that a refusal never stops the service.
 require_rollback_source() {
-  local pid cwd current changes
+  local pid cwd current changes final_pid
   current="$(as_repo_owner git -C "$root" rev-parse HEAD)" || die "SHA installato non leggibile in $root"
   [[ "$current" == "$old_sha" ]] || refuse_rollback_source \
     "la versione in $root è cambiata durante la preparazione: era $old_sha, ora è $current" \
@@ -70,7 +133,7 @@ require_rollback_source() {
     "$service non è attivo, quindi la versione di ritorno non è verificabile" \
     "Avvialo con 'systemctl start $service'; se non parte, rimetti prima in $root l'ultima versione funzionante"
 
-  # /healthz only repeats a configured SHA: the process directory shows which code runs.
+  # A matching directory alone cannot rule out command-line or environment overrides.
   cwd="$(readlink -- "/proc/$pid/cwd")" || refuse_rollback_source \
     "la cartella del processo $pid di $service non è leggibile" \
     "Controlla con 'systemctl status $service' che il servizio resti attivo"
@@ -83,9 +146,16 @@ require_rollback_source() {
     printf 'DEPLOY_AVVISO %s lavora in %s: vale solo la versione dichiarata da /healthz\n' "$service" "$cwd" >&2
   fi
 
+  runtime_paths_match "$pid" || refuse_rollback_source \
+    "percorsi del processo di $service diversi o non verificabili" \
+    "Verifica configurazione e percorsi effettivi prima di pianificare lo scambio"
   release_healthy "$old_sha" || refuse_rollback_source \
     "/healthz sulla porta $port non conferma la versione installata $old_sha" \
     "Se dichiara un'altra versione, allinea $root e QRFACILE_RELEASE_SHA e riavvia; se non risponde o dà errore, ripara prima il servizio"
+  final_pid="$(systemctl show --property=MainPID --value "$service")" || die "stato di $service non leggibile"
+  [[ "$final_pid" == "$pid" ]] || refuse_rollback_source \
+    "processo di $service cambiato durante la verifica dei percorsi" \
+    "Attendi che il servizio sia stabile"
 }
 
 restore_after_cutover_failure() {

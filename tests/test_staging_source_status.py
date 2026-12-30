@@ -15,6 +15,7 @@ root="$PWD"
 old_sha=1234567890123456789012345678901234567890
 sha=abcdef1234567890123456789012345678901234
 service=fixture.service
+runtime_paths_match() { return 0; }
 fault=$1
 phase=$2
 as_repo_owner() {
@@ -80,6 +81,7 @@ def test_real_git_after_preparation(tmp_path, change):
 source ./deploy.sh
 root="$PWD/app"
 service=fixture.service
+runtime_paths_match() { return 0; }
 as_repo_owner() { "$@"; }
 systemctl() { [[ "$1" == show ]] || exit 97; echo 12; }
 readlink() { echo "$root"; }

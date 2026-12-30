@@ -29,7 +29,9 @@ esac
 # Il servizio finto: un processo nella cartella indicata, che dichiara la versione di quella cartella.
 AVVIA = r'''#!/usr/bin/env bash
 cd "$1" || exit 1
-sleep 120 >/dev/null 2>&1 9>&- &
+# The fake service must not inherit the CI runner's test paths or APP_ENV.
+unset PYTHONPATH APP_ROOT STATIC_DIR TEMPLATES_DIR UPLOADS_DIR GUNICORN_CMD_ARGS
+APP_ENV=staging sleep 120 >/dev/null 2>&1 9>&- &
 echo $! > "$STATO/pid"
 echo $! >> "$STATO/tutti"
 git -C "$1" rev-parse HEAD > "$STATO/dichiarata" 2>/dev/null || true
