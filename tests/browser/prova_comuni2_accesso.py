@@ -37,6 +37,7 @@ def registra(page, pagina, account):
 @pytest.mark.parametrize("ruolo", ["visitatore", *INTERNI])
 def prova_email_gia_registrata(nav, db, ruolo, pagina):
     page = nav.page
+    nav.ammetti("422")  # la risposta con l'errore, letta senza ricaricare la pagina
     account = persona(db, "cantina" if ruolo == "visitatore" else ruolo)
     if ruolo != "visitatore":
         entra(nav, account)

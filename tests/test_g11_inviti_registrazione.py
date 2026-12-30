@@ -33,14 +33,14 @@ class Visita:
             permissions={"can_view": True})
         return creato["id"], creato["raw_token"], f"/app/invite/{tipo}/accept/{creato['raw_token']}"
 
-    def registra(self, chiesta, email="nuova@example.invalid"):
+    def registra(self, chiesta, email="nuova@example.invalid", **intestazioni):
         password = codice()[:24]
         campi = {"email": email, "password": password, "password_confirm": password, "next": chiesta,
                  "terms_accepted": REQUIRED_LEGAL_DOCUMENTS["terms"], "privacy_acknowledged": REQUIRED_LEGAL_DOCUMENTS["privacy"]}
         campi |= {"name": FISCALE["name"]} if self.tipo == "winery" else {
             "company_name": "Studio Prova", "vat": FISCALE["vat"], "sdi": FISCALE["sdi"], "contact_name": "Ada", "contact_phone": "000"}
         pagina = "/register-winery" if self.tipo == "winery" else "/register-studio"
-        return self.client.post(pagina, data=campi, headers={"origin": "http://testserver"})
+        return self.client.post(pagina, data=campi, headers={"origin": "http://testserver", **intestazioni})
 
     def ricordato(self):
         valore = self.client.cookies.get(invitations_ui.RESUME_COOKIE)
@@ -135,3 +135,13 @@ def test_nothing_is_remembered_without_a_new_account(visita, tipo):
     v = visita(tipo)
     risposta = v.registra(v.link, email=v.mondo.mia["titolare"]["email"])
     assert risposta.headers["location"].startswith("/register-") and ricordo(risposta) == []
+
+
+@pytest.mark.parametrize("tipo", TIPI)
+def test_the_invitation_is_remembered_without_reloading_the_page(visita, tipo):
+    v = visita(tipo)
+    risposta = v.registra(v.link, **{"X-QRFacile-Registration": "inline"})
+    assert (risposta.status_code, risposta.json()) == (200, {"login": f"/login?created=1&next={RIPRENDI}"})
+    assert v.codice not in str(risposta.headers) + risposta.text
+    assert v.ricordato() == v.invito
+    assert ricordo(risposta) == ricordo(v.client.get(v.link)) and "Max-Age=1800" in ricordo(risposta)[0]

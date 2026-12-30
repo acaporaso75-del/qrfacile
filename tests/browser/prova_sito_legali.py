@@ -90,6 +90,7 @@ CAMPI = {
 def prova_email_gia_registrata(nav, db, cantina, pagina, prossima):
     """L'errore sull'email offre di accedere o recuperare la password."""
     page, (campo, altri, pulsante) = nav.page, CAMPI[pagina]
+    nav.ammetti("422")  # la risposta con l'errore, letta senza ricaricare la pagina
     partenza = pagina + (f"?next={prossima}" if prossima else "")
     login = f"/login?next={prossima}" if prossima else APRI_WINE if pagina == "/register-winery" else "/login"
 

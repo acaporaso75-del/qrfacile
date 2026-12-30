@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from psycopg.rows import dict_row
 from psycopg import sql
 from passlib.hash import pbkdf2_sha256
@@ -250,9 +250,29 @@ def _kept_values(values: dict) -> dict[str, str]:
     return kept
 
 
+def inline_registration(request: Request) -> bool:
+    return getattr(request, "headers", {}).get("X-QRFacile-Registration") == "inline"
+
+
+def registration_feedback(message: str, field: str, *, updated=False) -> JSONResponse:
+    # Only server-defined messages and field names, never request values.
+    return JSONResponse(
+        {"message": message, "field": field, "updated": updated,
+         "existing": message.rstrip(".") == EMAIL_TAKEN.rstrip(".")},
+        status_code=422, headers={"Cache-Control": "no-store"},
+    )
+
+
+def registration_success(request: Request, location: str) -> RedirectResponse | JSONResponse:
+    if inline_registration(request):
+        return JSONResponse({"login": location}, headers={"Cache-Control": "no-store"})
+    return RedirectResponse(location, status_code=303)
+
+
 def registration_error(
-    request: Request, path: str, err: str, *, values: dict, field: str = "", invite: str = "", next: str = ""
-) -> RedirectResponse:
+    request: Request, path: str, err: str, *, values: dict, field: str = "", invite: str = "", next: str = "",
+    updated: bool = False,
+) -> RedirectResponse | JSONResponse:
     """Back to the sign-up form keeping what was typed, never the password.
 
     Personal data must not end up in the URL (access logs, history): it travels
@@ -261,6 +281,8 @@ def registration_error(
     prefix: that would send personal data along with every other request.
     Callers pass in ``values`` only the fields that may be shown again.
     """
+    if inline_registration(request):
+        return registration_feedback(err, field, updated=updated)
     target = safe_local_path(next, fallback="")
     query = {
         "err": err,
@@ -613,7 +635,7 @@ def invite_link_left(request: Request) -> str:
     return invite.link if invite else ""
 
 
-def login_after_registration(request: Request, next: str) -> RedirectResponse:
+def login_after_registration(request: Request, next: str) -> RedirectResponse | JSONResponse:
     """L'accesso dopo la registrazione, che poi porta alla pagina chiesta.
 
     Se è un invito ancora in attesa lo ricorda questo browser, come quando si apre il link: il codice non resta
@@ -627,7 +649,7 @@ def login_after_registration(request: Request, next: str) -> RedirectResponse:
     reference = waiting_invite_value(invite.link) if invite and not invite.resume and invite.link else ""
     if invite and (invite.resume or reference):
         target = INVITE_RESUME
-    response = RedirectResponse("/login?created=1" + (f"&next={quote(target, safe='/')}" if target else ""), status_code=303)
+    response = registration_success(request, "/login?created=1" + (f"&next={quote(target, safe='/')}" if target else ""))
     if reference:
         remember_invite(request, response, reference)
     elif invite and invite.resume:

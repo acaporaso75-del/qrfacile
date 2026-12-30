@@ -595,3 +595,37 @@ def test_errore_iva_specifico(browser, valore, frammento):
     _, pagina = _invia(browser, "/register-winery", {**CANTINA, **FISCALI, "vat": valore})
     assert frammento in pagina.errore_di("vat")
     assert "autofocus" in pagina.campi["vat"]
+
+
+INLINE = {"X-QRFacile-Registration": "inline"}
+
+
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+def test_inline_errore_senza_cookie_o_dati(browser, percorso, dati, nome):
+    response = browser.post(percorso, headers=INLINE, data={**dati, "password_confirm": PAROLA + "x"})
+    assert response.status_code == 422
+    assert response.json()["field"] == "password_confirm"
+    assert response.headers["cache-control"] == "no-store"
+    assert auth_routes.REGISTER_FORM_COOKIE not in response.cookies
+    assert PAROLA not in response.text and dati["email"] not in response.text
+    assert "location" not in response.headers
+
+
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+def test_inline_documenti_modificati(browser, percorso, dati, nome):
+    response = browser.post(percorso, headers=INLINE, data={**dati, "terms_accepted": "old"})
+    assert response.status_code == 422
+    assert response.json()["updated"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("percorso,dati,nome", MODULI)
+def test_inline_creazione_e_doppione(vero, percorso, dati, nome):
+    response = vero.browser.post(percorso, headers=INLINE, data=dati)
+    assert response.status_code == 200 and response.json()["login"].startswith("/login?created=1")
+    assert response.headers["cache-control"] == "no-store"
+    duplicate = vero.browser.post(percorso, headers=INLINE, data=dati)
+    assert duplicate.status_code == 422 and duplicate.json()["existing"]
+    assert duplicate.json()["field"] == "email"
+    assert vero.db.execute("SELECT count(*) FROM users").fetchone() == (1,)
+    assert len(FintoSmtp.spedite) == 1
